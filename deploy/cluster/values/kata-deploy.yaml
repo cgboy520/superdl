@@ -16,9 +16,12 @@ shims:
     runtimeClass:
       nodeSelector:
         node-restriction.kubernetes.io/superdl-pool: kata
+      # The guest gets default_memory (8192 MiB) and default_vcpus (1) of the qemu-nvidia-gpu
+      # config on top of the Pod limits, and VFIO pins all guest memory into the Pod cgroup: the
+      # overhead must cover that base plus QEMU / virtiofsd, or the sandbox is OOM-killed at start.
       overhead:
-        memory: "512Mi"
-        cpu: "250m"
+        memory: "8704Mi"
+        cpu: "1"
 
 # The chart default (qemu-runtime-rs) must be one of the enabled shims, or kata-deploy exits.
 defaultShim:
