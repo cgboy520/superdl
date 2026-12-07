@@ -3,16 +3,26 @@ deploymentMode: daemonset
 nodeSelector:
   node-restriction.kubernetes.io/superdl-pool: kata
 
+# Whole-GPU passthrough needs the NVIDIA guest (qemu-nvidia-gpu: NVIDIA guest kernel + rootfs,
+# GPUs cold-plugged on PCIe root ports); the generic qemu shim boots a guest without it.
 shims:
   disableAll: true
-  qemu:
+  qemu-nvidia-gpu:
     enabled: true
+    supportedArches:
+      - amd64
+    nvrc:
+      enableDCGM: false
     runtimeClass:
       nodeSelector:
         node-restriction.kubernetes.io/superdl-pool: kata
       overhead:
         memory: "512Mi"
         cpu: "250m"
+
+# The chart default (qemu-runtime-rs) must be one of the enabled shims, or kata-deploy exits.
+defaultShim:
+  amd64: qemu-nvidia-gpu
 
 runtimeClasses:
   enabled: true

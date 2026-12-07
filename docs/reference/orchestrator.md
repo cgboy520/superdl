@@ -57,7 +57,7 @@ All online-service endpoints are in [services.md](./services.md). Instance-level
 
 ### Spec and scheduling
 
-- gpu_adapter produces the resource request syntax **per pool** (HAMi `nvidia.com/gpu` + `gpucores` / `gpumem`; MIG profile; whole card), picks the RuntimeClass (kata-qemu / runc), emits the `superdl.io/gpu-model` nodeSelector from the canonical model, and passes through `annotations` (`nvidia.com/use-gputype`, switch `SUPERDL_HAMI_USE_GPUTYPE`, default off).
+- gpu_adapter produces the resource request syntax **per pool** (HAMi `nvidia.com/gpu` + `gpucores` / `gpumem`; MIG profile; kata whole card `nvidia.com/pgpu` from the gpu-operator sandbox device plugin), picks the RuntimeClass (kata-qemu-nvidia-gpu / runc), emits the `superdl.io/gpu-model` nodeSelector from the canonical model, and passes through `annotations` (`nvidia.com/use-gputype`, switch `SUPERDL_HAMI_USE_GPUTYPE`, default off).
 - **The `gpu_count == 0` decision comes before the pool branch**: empty resource request, no model pin, `runtimeClass=None`, `hostUsers=false`, nodeSelector only carries the pool label.
 - Pod spec multipliers: GPU instances scale vCPU / memory by card count, CPU instances always use 1; the instance disk is not scaled.
 - An uploaded image pins the Pod to its architecture (`kubernetes.io/arch` nodeSelector from `spec.image_arch`); creation refuses an architecture no Ready node of the pool has (`customImages.archUnavailable`), see [images.md](./images.md#uploaded-images).

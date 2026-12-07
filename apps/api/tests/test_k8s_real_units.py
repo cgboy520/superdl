@@ -435,12 +435,17 @@ class TestHamiCapacityAccounting:
 
     def test_no_gfd_label_falls_back_to_allocatable(self):
         """A non-partitioned pool (kata) without the GFD label: allocatable is the physical
-        count."""
+        count; vfio-bound cards are advertised as nvidia.com/pgpu by the sandbox device plugin
+        (no host driver, so no GFD label either)."""
         node = SimpleNamespace(
             metadata=SimpleNamespace(name="kata-n1", labels={POOL_NODE_LABEL: "kata"}),
-            status=SimpleNamespace(allocatable={"nvidia.com/gpu": "8"}),
+            status=SimpleNamespace(allocatable={"nvidia.com/pgpu": "8"}),
         )
         assert RealOrchestrator._physical_gpu_amount(node) == 8
+
+    def test_kata_passthrough_card_counts_as_one(self):
+        """A kata Pod holding nvidia.com/pgpu occupies whole cards."""
+        assert RealOrchestrator._pod_gpu_occupancy({"nvidia.com/pgpu": "2"}) == 2.0
 
     def test_hami_pool_missing_gfd_label_refused(self):
         """A hami node without the GFD label: refused, counted as 0."""

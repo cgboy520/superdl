@@ -130,7 +130,7 @@
       "gateway": "Gateway superdl(命名空间 superdl)的 status.conditions 中 Programmed 为 True;每个 listener 再单独判",
       "gpuOperator": "gpu-operator 所在命名空间下每个 operand DaemonSet 的就绪数等于期望数",
       "hami": "Deployment hami-scheduler 的就绪副本数不少于 1;设备插件未铺满按降级计",
-      "kataRuntimeclass": "RuntimeClass kata-qemu 存在;池内 Ready 且可调度的节点数单独计,为 0 时该能力未启用",
+      "kataRuntimeclass": "RuntimeClass kata-qemu-nvidia-gpu 存在;池内 Ready 且可调度的节点数单独计,为 0 时该能力未启用",
       "monitoring": "Prometheus StatefulSet 就绪副本数不少于 1;抓取健康由 Prometheus 侧补",
       "nodes": "每个节点的 Ready 条件为 True 且未被封锁",
       "nvidiaRuntimeclass": "RuntimeClass nvidia 存在",

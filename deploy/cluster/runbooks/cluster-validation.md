@@ -21,7 +21,7 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
    for g in /sys/kernel/iommu_groups/*/devices/*; do echo "$g"; done | grep -i nvidia
    ```
    Criterion: every card in its own group; with several cards per group the whole-card tier cannot be sold on that node.
-2. Two single-card Kata instances at once on an 8-card node (two Pods with `runtimeClassName: kata-qemu` + `nvidia.com/gpu: 1`):
+2. Two single-card Kata instances at once on an 8-card node (two Pods with `runtimeClassName: kata-qemu-nvidia-gpu` + `nvidia.com/pgpu: 1`):
    Criterion: `nvidia-smi` inside each container sees exactly 1 card, neither sees the other.
 3. Performance baseline:
    ```bash
@@ -92,7 +92,7 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 
 - [ ] Walk each of the full / light paths once end to end from the single page `../README.md`
 - [ ] **Light tier gpu-operator (k3s)**: with `toolkit.enabled=false` every operand is Running, and `nvidia.com/gpu.count` and `nvidia.com/cuda.driver-version.full` are still in `kubectl get node -o json | jq '.items[].metadata.labels'`
-- [ ] **Light tier kata-deploy (k3s)**: `kubectl get runtimeclass kata-qemu` exists; with kata pool nodes the `kata-deploy` DaemonSet is Ready, the node has the kata drop-in under `/var/lib/rancher/k3s/agent/etc/containerd/`, and a Pod with `runtimeClassName: kata-qemu` really runs
+- [ ] **Light tier kata-deploy (k3s)**: `kubectl get runtimeclass kata-qemu-nvidia-gpu` exists; with kata pool nodes the `kata-deploy` DaemonSet is Ready, the node has the kata drop-in under `/var/lib/rancher/k3s/agent/etc/containerd/`, and a Pod with `runtimeClassName: kata-qemu` really runs
 - [ ] All cluster-related environment variables left empty, nodes join only through admin "Platform configuration · Cluster access"
 - [ ] The light tier Cilium NetworkPolicy enforces the tenant egress deny-list (the same policy as the full tier)
 - [ ] The RKE2 / k3s cn mirror works

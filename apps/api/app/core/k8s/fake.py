@@ -11,6 +11,8 @@ from app.core.k8s import health
 from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     GPU_MODEL_NODE_LABEL,
+    KATA_GPU_RESOURCE,
+    KATA_RUNTIME_CLASS,
     MANAGED_LABEL,
     ORG_MOUNT_LABEL,
     ORG_MOUNT_REV_LABEL,
@@ -227,7 +229,7 @@ class FakeOrchestrator:
             alertmanager=WorkloadRow("alertmanager-kps", "monitoring", 1, 1),
             runtime_classes=[
                 RuntimeClassRow("nvidia", "nvidia"),
-                RuntimeClassRow("kata-qemu", "kata-qemu"),
+                RuntimeClassRow(KATA_RUNTIME_CLASS, KATA_RUNTIME_CLASS),
             ],
             csi_drivers=[CsiDriverRow(CEPH_CSI_DRIVER)] if self.probe_ceph_csi_ready else [],
             ceph_nodeplugin=WorkloadRow(
@@ -509,6 +511,7 @@ class FakeOrchestrator:
                 cap,
                 sum(
                     int(p.spec.gpu_resources.get("nvidia.com/gpu", "0"))
+                    + int(p.spec.gpu_resources.get(KATA_GPU_RESOURCE, "0"))
                     for p in self.pods.values()
                     if gpu_usage and p.spec.node_selector.get(POOL_NODE_LABEL) == pool
                 ),
