@@ -14,7 +14,7 @@ Endpoints and invariants are in [`docs/reference/nodes.md`](../../../docs/refere
 ## Prerequisites
 
 - The node has **no unreleased instances**, stopped / frozen / failed included. Emptying a node is steps 2–3 of [gpu-fault-sop.md](./gpu-fault-sop.md).
-- The target pool's runtime is ready: kata checks `kubectl get runtimeclass kata-qemu`, hami checks `hami-scheduler`,
+- The target pool's runtime is ready: kata checks `kubectl get runtimeclass kata-qemu-nvidia-gpu`, hami checks `hami-scheduler`,
   mig checks gpu-operator. The admin cluster page's component health uses the same criteria.
 - Switching to the mig pool requires a MIG-capable model (A100 / A800 / A30 / H100 / H800 / H200 / H20 / B200 / GB200 families).
 - Switching to the kata pool requires a model that can be passed through whole (`core/gpu_models.PASSTHROUGH_CAPABLE_FAMILIES`: discrete PCIe / SXM boards).

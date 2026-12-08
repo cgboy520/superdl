@@ -139,8 +139,8 @@ class TestGateWiring:
     async def test_dedicated_create_blocked_when_kata_runtimeclass_missing(
         self, sm, fake_auto_ready, client
     ):
-        """Dedicated tier without RuntimeClass kata-qemu → immediate 409; the shared tier is
-        unaffected."""
+        """Dedicated tier without RuntimeClass kata-qemu-nvidia-gpu → immediate 409; the shared tier
+        is unaffected."""
         from app.modules.nodes.models import ClusterStatus
 
         await seed_skus(sm)
@@ -237,7 +237,7 @@ class TestGateWiring:
             pool_label="kata",
             distro="k3s",
         )
-        assert kata.runtime_class == "kata-qemu"
+        assert kata.runtime_class == "kata-qemu-nvidia-gpu"
 
     async def test_build_pod_spec_with_cluster_reads_distro(self, sm, fake_auto_ready):
         from app.core.k8s.base import ClusterProbe
@@ -449,7 +449,7 @@ class TestClusterEndpoints:
         kata = {c["key"]: c for c in body["components"]}["kata_runtimeclass"]
         assert kata["state"] == "disabled"
         assert kata["headline"] == {"key": "poolNodes", "value": "0", "tone": "normal"}
-        assert _fact(kata, "runtimeClass")[0] == "kata-qemu"
+        assert _fact(kata, "runtimeClass")[0] == "kata-qemu-nvidia-gpu"
         assert body["pools_ready"].get("kata", 0) == 0
 
     async def test_kata_pool_counts_only_ready_nodes(self, sm, fake_auto_ready, client):

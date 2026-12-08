@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from app.core.k8s.base import (
+    KATA_RUNTIME_CLASS,
     ComponentDetail,
     ComponentFact,
     ComponentFacts,
@@ -240,9 +241,9 @@ def kata_runtimeclass_facts(
     kata_deploy: WorkloadRow,
     kata_nodes: Sequence[NodeRow],
 ) -> ComponentFacts:
-    """Missing kata-qemu = down; no ready schedulable node = disabled, otherwise judged by the
-    kata-deploy readiness ratio."""
-    row = next((r for r in runtime_classes if r.name == "kata-qemu"), None)
+    """Missing KATA_RUNTIME_CLASS = down; no ready schedulable node = disabled, otherwise judged by
+    the kata-deploy readiness ratio."""
+    row = next((r for r in runtime_classes if r.name == KATA_RUNTIME_CLASS), None)
     ready_nodes = [n for n in kata_nodes if n.ready and n.schedulable]
     if row is None:
         state: ComponentState = "down"

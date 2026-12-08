@@ -27,6 +27,7 @@ from app.core.gpu_models import model_matches, supports_mig, supports_passthroug
 from app.core.idempotency import find_replay
 from app.core.k8s import get_orchestrator
 from app.core.k8s.base import (
+    KATA_RUNTIME_CLASS,
     POOL_NODE_LABEL,
     ClusterProbe,
     ComponentFact,
@@ -673,7 +674,7 @@ async def require_hami_ready(session: AsyncSession) -> None:
 
 
 async def require_kata_runtimeclass(session: AsyncSession) -> None:
-    """Dedicated-tier dispatch gate: 409 when RuntimeClass kata-qemu is missing."""
+    """Dedicated-tier dispatch gate: 409 when RuntimeClass KATA_RUNTIME_CLASS is missing."""
     row = await _fresh_cluster_status(session)
     if not row.kata_runtimeclass:
         raise AppError(
@@ -743,7 +744,8 @@ _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     (
         "kata_runtimeclass",
         "kata-deploy",
-        f"kubectl get runtimeclass kata-qemu; kubectl get node -l {POOL_NODE_LABEL}=kata",
+        f"kubectl get runtimeclass {KATA_RUNTIME_CLASS};"
+        f" kubectl get node -l {POOL_NODE_LABEL}=kata",
     ),
     ("storage", "ceph-csi-cephfs", "kubectl get csidriver; kubectl -n ceph-csi-cephfs get ds,pod"),
     ("gateway", "envoy-gateway", "kubectl -n superdl get gateway superdl -o yaml"),

@@ -140,7 +140,7 @@
       "gateway": "Gateway superdl (namespace superdl) has Programmed=True in status.conditions; each listener is judged separately",
       "gpuOperator": "Every operand DaemonSet in the gpu-operator namespace has numberReady equal to desiredNumberScheduled",
       "hami": "Deployment hami-scheduler has at least 1 ready replica; an incomplete device-plugin rollout counts as degraded",
-      "kataRuntimeclass": "RuntimeClass kata-qemu exists; ready schedulable nodes in the kata pool are counted separately, and 0 means the capability is not enabled",
+      "kataRuntimeclass": "RuntimeClass kata-qemu-nvidia-gpu exists; ready schedulable nodes in the kata pool are counted separately, and 0 means the capability is not enabled",
       "monitoring": "The Prometheus StatefulSet has at least 1 ready replica; scrape health comes from Prometheus",
       "nodes": "Every node has Ready=True and is not cordoned",
       "nvidiaRuntimeclass": "RuntimeClass nvidia exists",

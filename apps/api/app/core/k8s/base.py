@@ -657,6 +657,11 @@ INFRA_ROLE_LABELS = (
     "node-role.kubernetes.io/etcd",
 )
 GPU_WORKLOAD_CONFIG_LABEL = "nvidia.com/gpu.workload.config"
+# Kata whole-card passthrough: the RuntimeClass kata-deploy creates for its qemu-nvidia-gpu shim
+# (NVIDIA guest kernel + rootfs, cold-plugged PCIe root ports) and the resource the gpu-operator
+# sandbox device plugin advertises for cards bound to vfio-pci.
+KATA_RUNTIME_CLASS = "kata-qemu-nvidia-gpu"
+KATA_GPU_RESOURCE = "nvidia.com/pgpu"
 GPU_DEPLOY_DEVICE_PLUGIN_LABEL = "nvidia.com/gpu.deploy.device-plugin"
 MANAGED_LABEL = "superdl.io/managed"
 INSTANCE_LABEL = "superdl.io/instance"

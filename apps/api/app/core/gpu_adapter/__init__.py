@@ -1,7 +1,8 @@
 """GPU resource request abstraction: device-plugin syntax dispatched per node pool (the tier only
 expresses the sales class).
 
-- kata → RuntimeClass=kata-qemu + VFIO whole-card passthrough, no user namespace
+- kata → RuntimeClass=kata-qemu-nvidia-gpu + VFIO whole-card passthrough (nvidia.com/pgpu from the
+  gpu-operator sandbox device plugin), no user namespace
 - mig  → runc + MIG device plugin + hostUsers=false (hardware isolation)
 - hami → runc + HAMi soft partitioning + hostUsers=false (software limit, not a security boundary,
   see docs/reference/security.md)
@@ -16,6 +17,8 @@ from app.core.k8s.base import (
     GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
     GPU_WORKLOAD_CONFIG_LABEL,
+    KATA_GPU_RESOURCE,
+    KATA_RUNTIME_CLASS,
     LEGACY_POOL_NODE_LABEL,
     POOL_NODE_LABEL,
 )
@@ -78,8 +81,8 @@ def build_gpu_request(
         node_selector[GPU_MODEL_NODE_LABEL] = gpu_model
     if pool_label == POOL_KATA:
         return GpuRequest(
-            resources={"nvidia.com/gpu": str(gpu_count)},
-            runtime_class="kata-qemu",
+            resources={KATA_GPU_RESOURCE: str(gpu_count)},
+            runtime_class=KATA_RUNTIME_CLASS,
             host_users=True,
             node_selector=node_selector,
         )

@@ -33,6 +33,8 @@ from app.core.k8s.base import (
     INFRA_NODE_LABEL,
     INFRA_ROLE_LABELS,
     INSTANCE_LABEL,
+    KATA_GPU_RESOURCE,
+    KATA_RUNTIME_CLASS,
     MANAGED_LABEL,
     NETGW_CONTAINER,
     NETGW_L3_LABEL,
@@ -705,7 +707,7 @@ def _assemble_probe(
         dcgm_present=bool(w.dcgm),
         kps_present=w.kps_present,
         gpu_operator_present=w.gpu_operator_present,
-        kata_runtimeclass="kata-qemu" in rc_names,
+        kata_runtimeclass=KATA_RUNTIME_CLASS in rc_names,
         nvidia_runtimeclass="nvidia" in rc_names,
         gateway_ready=gw.programmed,
         cert_manager_ready=any(d.name == "cert-manager" and d.ready > 0 for d in w.cert_manager),
@@ -1450,11 +1452,11 @@ class RealOrchestrator:
 
     @staticmethod
     def _gpu_amount(resources: dict[str, Any] | None) -> int:
-        """Whole cards + MIG slices counted together (in the hami pool nvidia.com/gpu is the
-        virtualised share)."""
+        """Whole cards (nvidia.com/gpu, kata passthrough cards KATA_GPU_RESOURCE) + MIG slices
+        counted together (in the hami pool nvidia.com/gpu is the virtualised share)."""
         total = 0
         for key, value in (resources or {}).items():
-            if key == "nvidia.com/gpu" or key.startswith("nvidia.com/mig-"):
+            if key in ("nvidia.com/gpu", KATA_GPU_RESOURCE) or key.startswith("nvidia.com/mig-"):
                 total += int(value)
         return total
 

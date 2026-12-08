@@ -14,6 +14,8 @@ from app.core.k8s.base import (
     GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
     GPU_WORKLOAD_CONFIG_LABEL,
+    KATA_GPU_RESOURCE,
+    KATA_RUNTIME_CLASS,
     LEGACY_POOL_NODE_LABEL,
 )
 from app.modules.orchestrator.service import build_pod_spec
@@ -61,7 +63,18 @@ def test_no_gpu_model_keeps_pool_only_selector():
 def test_snapshot_selector_pins_model():
     req = spec_to_gpu_request(gpu_spec("dedicated", "kata", gpu_model_selector="H100-80G"), 2)
     assert req.node_selector[GPU_MODEL_NODE_LABEL] == "H100-80G"
-    assert req.resources == {"nvidia.com/gpu": "2"}
+    assert req.resources == {"nvidia.com/pgpu": "2"}
+
+
+def test_kata_requests_sandbox_cards_on_nvidia_gpu_runtime():
+    """Kata whole cards: the sandbox device plugin's nvidia.com/pgpu on the qemu-nvidia-gpu
+    RuntimeClass; nvidia.com/gpu would never schedule (no device plugin advertises it on vfio
+    nodes) and kata-qemu boots a guest without the NVIDIA stack."""
+    req = spec_to_gpu_request(gpu_spec("dedicated", "kata"), 2)
+    assert KATA_GPU_RESOURCE == "nvidia.com/pgpu"
+    assert KATA_RUNTIME_CLASS == "kata-qemu-nvidia-gpu"
+    assert req.resources == {KATA_GPU_RESOURCE: "2"}
+    assert req.runtime_class == KATA_RUNTIME_CLASS
 
 
 def test_hami_gputype_annotation_hami_pool_only_and_raw_value():

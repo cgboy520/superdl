@@ -133,7 +133,7 @@ spec:
         (!has(object.spec.hostIPC) || object.spec.hostIPC == false)
       message: "tenant Pods may not use hostNetwork/hostPID/hostIPC"
     - expression: >-
-        (has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu') ||
+        (has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu-nvidia-gpu') ||
         (has(object.spec.hostUsers) && object.spec.hostUsers == false)
       message: "non-Kata tenant Pods must set hostUsers: false explicitly (userns isolation); the Kata tier is VM-isolated and omits the field"
     - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
@@ -205,8 +205,8 @@ spec:
       message: "tenant Pods may not set or change spec.nodeName to bypass the scheduler"
     - expression: >-
         !has(object.spec.runtimeClassName) ||
-        object.spec.runtimeClassName in ['kata-qemu', 'nvidia']
-      message: "tenant Pod runtimeClassName may only be kata-qemu / nvidia"
+        object.spec.runtimeClassName in ['kata-qemu-nvidia-gpu', 'nvidia']
+      message: "tenant Pod runtimeClassName may only be kata-qemu-nvidia-gpu / nvidia"
     - expression: >-
         variables.allContainers.all(c, !has(c.env) || !c.env.exists(e, e.name.startsWith('NVIDIA_')))
       message: "tenant Pods may not set NVIDIA_* environment variables (GPU visibility is controlled by the platform allocation chain; forged visibility = seeing every GPU on the machine)"
@@ -339,8 +339,8 @@ spec:
       message: "setting spec.nodeName to bypass the scheduler is forbidden (only the platform prewarm Job is allowed)"
     - expression: >-
         !has(object.spec.runtimeClassName) ||
-        object.spec.runtimeClassName in ['kata-qemu', 'nvidia']
-      message: "runtimeClassName may only be kata-qemu / nvidia"
+        object.spec.runtimeClassName in ['kata-qemu-nvidia-gpu', 'nvidia']
+      message: "runtimeClassName may only be kata-qemu-nvidia-gpu / nvidia"
     - expression: >-
         !variables.netgw || variables.allContainers.all(c,
           c.image.matches('^[^@]+/superdl-netgw@sha256:[0-9a-f]{64}$') &&

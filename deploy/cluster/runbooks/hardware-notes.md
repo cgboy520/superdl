@@ -34,6 +34,14 @@ page records what differs per platform so nobody re-discovers it on a live node.
 - Whole-GPU passthrough (`kata` pool) needs one IOMMU group per GPU; boards that share a group with
   a sibling device cannot sell single-GPU instances on that node (see
   [cluster-validation.md](./cluster-validation.md) section B).
+- The kata guest drives the GPU itself: the upstream `qemu-nvidia-gpu` guest ships NVIDIA's open
+  kernel modules, which support Turing and newer only. Volta (V100) and older need a guest built with
+  the closed kernel modules of a branch that still supports them (R580 for Volta), built with the
+  kata `local-build` targets and shipped through the kata-deploy `image` override; the host stays
+  driverless either way.
+- A kata GPU sandbox is sized `default_memory` + Pod limits and VFIO pins all of it, charged to the
+  Pod cgroup; the RuntimeClass `overhead` in `values/kata-deploy.yaml` covers the guest base, so a
+  card's sellable memory is the node memory minus one overhead per instance.
 
 ## Distribution baseline
 
