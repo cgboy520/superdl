@@ -26,6 +26,14 @@ class AdminOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class AdminSiteOut(BaseModel):
+    """Deployment facts the console shell reads: the operator's site name and the identity form
+    (None = the deployment has none)."""
+
+    site_name: str | None
+    kyc_form: str | None
+
+
 AdminRole = Literal["admin", "ops", "finance", "readonly"]
 
 REASON_MAX_LENGTH = 256

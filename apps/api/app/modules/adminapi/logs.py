@@ -185,9 +185,22 @@ def _mask_fields(fields: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _cluster_event(fields: dict[str, Any], labels: dict[str, str]) -> tuple[str, str]:
+    """Level and one readable line of a cluster event (collector JSON: type, reason, kind, name,
+    msg); the event's namespace joins the remaining fields."""
+    level = "warning" if fields.pop("type", None) == "Warning" else "info"
+    reason, kind, name, msg = (fields.pop(key, None) for key in ("reason", "kind", "name", "msg"))
+    subject = "/".join(str(part) for part in (kind, name) if part)
+    head = " · ".join(str(part) for part in (reason, subject) if part)
+    if labels.get("namespace"):
+        fields["namespace"] = labels["namespace"]
+    return level, f"{head}: {msg}" if head else str(msg)
+
+
 def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]:
     """One log entry for the console: structured lines yield level, event, request id and the
-    remaining fields; anything else is returned as text."""
+    remaining fields, a cluster event yields its level and one readable line; anything else is
+    returned as text."""
     fields: dict[str, Any] = {}
     stripped = line.strip()
     if stripped.startswith("{"):
@@ -197,8 +210,11 @@ def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]
             parsed = None
         if isinstance(parsed, dict):
             fields = _mask_fields(parsed)
-    level = fields.pop("level", None)
-    event = fields.pop("event", None)
+    if labels.get("job") == EVENTS_JOB and "msg" in fields:
+        level, event = _cluster_event(fields, labels)
+    else:
+        level = fields.pop("level", None)
+        event = fields.pop("event", None)
     request_id = fields.pop("request_id", None)
     fields.pop("timestamp", None)
     return {

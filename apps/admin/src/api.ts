@@ -130,7 +130,7 @@ import {
   adminMonitoringPanelApiAdminV1MonitoringPanelsPanelGet,
   adminSetTenantRealNameApiAdminV1TenantsUserIdRealNamePut,
   adminClearTenantRealNameApiAdminV1TenantsUserIdRealNameDelete,
-  getSiteConfigApiV1SiteConfigGet,
+  adminSiteApiAdminV1SiteGet,
 } from "@superdl/api-client";
 import type {
   AdminListOrgsApiAdminV1OrgsGetParams,
@@ -1171,9 +1171,9 @@ export function fetchAdminMe(): Promise<AdminOut> {
   return adminMeApiAdminV1MeGet();
 }
 
-/** Public site settings: brand name and whether the deployment has an identity form (kyc_form). */
+/** Site name and identity form (kyc_form) of the deployment, from the admin API: the admin host routes /api/admin only. */
 export function useSiteConfig() {
-  return useKeyedQuery(["admin", "site-config"], () => getSiteConfigApiV1SiteConfigGet(), { staleTime: 5 * 60_000 });
+  return useKeyedQuery(["admin", "site"], () => adminSiteApiAdminV1SiteGet(), { staleTime: 5 * 60_000 });
 }
 
 /** Overview aggregates (exact COUNT, readable by every role); the polling interval is given by the page (pausable), default POLL.daily. */

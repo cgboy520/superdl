@@ -29,15 +29,15 @@ In-app notifications, SMS, admin alerts (the Alertmanager webhook and platform n
 - When a row opens or reopens (never on repeats): a critical alert texts `oncall_phone`, and an alert whose rule name starts with `GPU` in a tenant namespace notifies that active tenant (type `gpu_fault`, in-app + SMS, 5 per hour per user).
 - **Notices** (`source=platform`, `notify/alerts.py::admin_notice`) are written in the caller's transaction, deduplicated by `dedup_key`, and stay open until acknowledged: acknowledging a notice closes it (`resolved_reason=acked`). Acknowledging a condition records who and when and leaves it firing.
 
-  | Rule (`notify/alert_catalog.py::NOTICE_RULES`) | Severity           | Raised when                                                                                      | Audience   |
-  | ---------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------ | ---------- |
-  | `ticket.stale`                                 | warning            | a ticket waits for staff for 24 hours, once per ticket ([tickets.md](./tickets.md))              | every role |
-  | `sku.price_move` / `sku.price_move_24h`        | warning / critical | a SKU price moves ≥ 50 % in one step / cumulatively within 24 hours ([catalog.md](./catalog.md)) | every role |
-  | `policy.large_move`                            | critical           | a sensitive policy key moves ≥ 50 % ([admin.md](./admin.md))                                     | every role |
-  | `fund.reconcile_mismatch`                      | critical           | the daily fund reconciliation does not match, once per day                                       | every role |
-  | `admin.mfa_bound`                              | warning            | an admin binds two-step verification                                                             | every role |
-  | `billing.adjustment`                           | info               | a balance adjustment is made ([billing.md](./billing.md))                                        | `admin`    |
-  | `legacy`                                       | as stored          | platform alert rows the migration moved out of `notifications`                                   | every role |
+  | Rule (`notify/alert_catalog.py::NOTICE_RULES`) | Severity           | Raised when                                                                                        | Audience   |
+  | ---------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------- | ---------- |
+  | `ticket.stale`                                 | warning            | a ticket waits for staff for 24 hours, once per ticket ([tickets.md](./tickets.md))                | every role |
+  | `sku.price_move` / `sku.price_move_24h`        | warning / critical | a SKU price moves ≥ 50 % in one step / cumulatively within 24 hours ([catalog.md](./catalog.md))   | every role |
+  | `policy.large_move`                            | critical           | a sensitive policy key moves ≥ 50 % ([admin.md](./admin.md))                                       | every role |
+  | `fund.reconcile_mismatch`                      | critical           | the daily fund reconciliation does not match, once per day                                         | every role |
+  | `admin.mfa_bound`                              | warning            | an admin binds two-step verification                                                               | every role |
+  | `billing.adjustment`                           | info               | a balance adjustment is made ([billing.md](./billing.md))                                          | `admin`    |
+  | `legacy`                                       | as stored          | platform alert rows the migration moved out of `notifications`; the console shows the stored title | every role |
 
 - A row with an `audience` is visible to that admin role only, in lists, groups, counts and acknowledgement (404 for the others).
 - Lists and counts: `state=open` = firing rows; groups (`/alerts/groups`, by rule and severity, most severe first) and the summary (`/alerts/summary`, critical / warning) count open rows only, each with its unacknowledged share. Resolved rows are deleted 90 days after `resolved_at`.

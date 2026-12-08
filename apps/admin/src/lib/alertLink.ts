@@ -57,11 +57,23 @@ export function alertLink(a: Pick<AlertRow, "target_kind" | "target_id">): AppLi
   return targetLink(a.target_kind, a.target_id);
 }
 
+/** Rule of the notices carried over from before alert rules existed. */
+const LEGACY_RULE = "legacy";
+
+/** Title of an alert row: a carried-over notice keeps the title stored with it, the rest read the catalogue. */
+export function alertRowTitle(
+  a: Pick<AlertRow, "rule" | "title">,
+  catalogTitle: (rule: string, fallback: string) => string,
+): string {
+  if (a.rule === LEGACY_RULE && a.title) return a.title;
+  return catalogTitle(a.rule, a.title || a.rule);
+}
+
 /** Title and object of an alert row. */
 export function useAlertText() {
   const { t } = useTranslation();
   const ops = useOps();
-  const title = (a: Pick<AlertRow, "rule" | "title">) => ops.alertTitle(a.rule, a.title || a.rule);
+  const title = (a: Pick<AlertRow, "rule" | "title">) => alertRowTitle(a, ops.alertTitle);
   const object = (a: Pick<AlertRow, "labels" | "target_kind" | "target_id">): string => {
     const labels = a.labels ?? {};
     const pick = (key: string) => (typeof labels[key] === "string" && labels[key] ? labels[key] : null);
