@@ -1,21 +1,20 @@
 /** Account settings: four tabs (SSH keys / notifications / identity verification / account), `?tab=`
- *  in the URL (whitelisted + replace); #ssh / #notify deep links land on their tab and scroll-highlight. */
+ *  in the URL (whitelisted + replace). */
 
 import type { TokenPairOut, UserOut } from "@superdl/api-client";
 import { deletionStatusMap, fontSize, formatDateTime, maskHandle, metaOf, space, useFormat } from "@superdl/ui";
 import {
   DangerZone,
   DataErrorAlert,
-  GatedButton,
   PageContainer,
-  PhoneField,
+  HandleField,
   TableErrorEmpty,
   TypeConfirmModal,
   useConfirm,
 } from "@superdl/ui/components";
-import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { App, Alert, Button, Card, Form, Input, Modal, Skeleton, Space, Table, Tabs, Tag, Typography } from "antd";
+import { App, Alert, Button, Card, Form, Input, Modal, Skeleton, Space, Tabs, Tag, Typography } from "antd";
 import { useState } from "react";
 
 import {
@@ -30,11 +29,14 @@ import {
   useSubmitKyc,
 } from "../api/mutations";
 import { useMe, useMyDeletionRequest, usePolicies, useSiteConfig, useSshKeys } from "../api/queries";
+import { ResponsiveTable } from "../components/ResponsiveTable";
 import { WarnThresholdField } from "../components/WarnThresholdField";
 import { ChangePasswordModal } from "../components/account/ChangePasswordModal";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
-import { useHashScroll } from "../lib/useHashScroll";
 import { CodeField } from "../components/CodeField";
+import { isEmail as isEmailHandle, isPhone as isPhoneHandle } from "../features/auth/handles";
+import { useHandleField } from "../features/auth/useHandleField";
 import { useVerificationCode } from "../lib/useVerificationCode";
 import { authStore } from "../stores/auth";
 
@@ -48,14 +50,6 @@ export function settingsValidateSearch(search: Record<string, unknown>): { tab?:
   return (SETTINGS_TABS as readonly string[]).includes(tab) ? { tab: tab as SettingsTab } : {};
 }
 
-/** Legacy #ssh / #notify deep links (billing balance card "change") map to their tab. */
-export function tabOfHash(hash: string): SettingsTab | undefined {
-  const id = hash.replace(/^#/, "");
-  if (id === "ssh") return "ssh";
-  if (id === "notify") return "notify";
-  return undefined;
-}
-
 export const Route = createFileRoute("/_console/settings")({
   beforeLoad: requireAuth,
   validateSearch: settingsValidateSearch,
@@ -66,14 +60,12 @@ function SettingsPage() {
   const { t } = useTranslation();
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
-  const hash = useRouterState({ select: (s) => s.location.hash });
   const meQ = useMe();
   const { data: me } = meQ;
   const { data: policies } = usePolicies();
   const siteQ = useSiteConfig();
   const kycAvailable = kycTabAvailable(siteQ.isSuccess, siteQ.data?.kyc_form) && !me?.managed;
-  useHashScroll({ highlight: true });
-  const requested: SettingsTab = tab ?? tabOfHash(hash) ?? "ssh";
+  const requested: SettingsTab = tab ?? "ssh";
   const activeTab: SettingsTab = requested === "realname" && !kycAvailable ? "ssh" : requested;
 
   return (
@@ -87,9 +79,9 @@ function SettingsPage() {
             key: "notify",
             label: t("settings.notifyCard"),
             children: (
-              <div id="notify">
+              <Card>
                 <WarnThresholdField />
-              </div>
+              </Card>
             ),
           },
           ...(kycAvailable
@@ -142,12 +134,12 @@ function SshTab() {
   const delKey = useDeleteSshKey();
 
   return (
-    <Card id="ssh" extra={<Typography.Text type="secondary">{t("copy.sshKeyOnly")}</Typography.Text>}>
+    <Card>
       <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
         {(keys ?? []).length === 0 && !isLoading && !isError ? (
           <Typography.Text type="secondary">{t("settings.noKeys")}</Typography.Text>
         ) : (
-          <Table
+          <ResponsiveTable
             rowKey="id"
             size="small"
             loading={isLoading}
@@ -166,6 +158,7 @@ function SshTab() {
               { title: t("settings.colAddedAt"), render: (_, r) => formatDateTime(r.created_at) },
               {
                 title: t("storage.colActions"),
+                key: "actions",
                 render: (_, r) => (
                   <Button
                     size="small"
@@ -193,9 +186,9 @@ function SshTab() {
           <Form.Item
             name="name"
             label={t("storage.nameLabel")}
-            rules={[{ required: true, message: t("settings.keyNameHint") }]}
+            rules={[{ required: true, message: t("settings.keyNameRequired") }]}
           >
-            <Input style={{ width: 240 }} maxLength={64} />
+            <Input style={{ width: 240 }} maxLength={64} placeholder={t("settings.keyNameHint")} />
           </Form.Item>
           <Form.Item
             name="public_key"
@@ -210,9 +203,14 @@ function SshTab() {
           >
             <Input.TextArea rows={3} placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5… you@host" />
           </Form.Item>
-          <Button type="primary" htmlType="submit" loading={addKey.isPending}>
-            {t("create.addKey")}
-          </Button>
+          <Space size={space.md} wrap>
+            <Button type="primary" htmlType="submit" loading={addKey.isPending}>
+              {t("create.addKey")}
+            </Button>
+            <HelpLink topic="connect" anchor="generate-key">
+              {t("settings.sshHelp")}
+            </HelpLink>
+          </Space>
         </Form>
       </Space>
     </Card>
@@ -237,7 +235,49 @@ function AccountTab({ me }: { me: UserOut | undefined }) {
       message.success(t("settings.handleBound"));
     },
   });
-  const primary = me?.email ?? me?.phone ?? "";
+  const primary = (site?.primary_handle === "phone" ? (me?.phone ?? me?.email) : (me?.email ?? me?.phone)) ?? "";
+
+  const emailRow = me && (
+    <Space size={space.sm} wrap>
+      <Typography.Text>
+        {me.email ? t("settings.emailLine", { email: maskHandle(me.email) }) : t("settings.noEmail")}
+      </Typography.Text>
+      <Button size="small" type="link" onClick={() => setHandleKind("email")}>
+        {me.email ? t("settings.changeEmail") : t("settings.addEmail")}
+      </Button>
+    </Space>
+  );
+  const phoneRow = me && (
+    <Space size={space.sm} wrap>
+      <Typography.Text>
+        {me.phone ? t("settings.phoneLine", { phone: maskHandle(me.phone) }) : t("settings.noPhone")}
+      </Typography.Text>
+      <Button size="small" type="link" onClick={() => setHandleKind("phone")}>
+        {me.phone ? t("settings.changePhone") : t("settings.addPhone")}
+      </Button>
+      {me.phone && !phoneRequired && (
+        <Button
+          size="small"
+          type="link"
+          danger
+          loading={removePhone.isPending}
+          onClick={() =>
+            confirm({
+              title: t("settings.removePhoneConfirm"),
+              consequences: [t("settings.removePhoneBody")],
+              okText: t("settings.removePhone"),
+              danger: true,
+              onOk: async () => {
+                await removePhone.mutateAsync();
+              },
+            })
+          }
+        >
+          {t("settings.removePhone")}
+        </Button>
+      )}
+    </Space>
+  );
 
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
@@ -256,43 +296,8 @@ function AccountTab({ me }: { me: UserOut | undefined }) {
                   )}
                 </Space>
               )}
-              <Space size={space.sm} wrap>
-                <Typography.Text>
-                  {me.email ? t("settings.emailLine", { email: maskHandle(me.email) }) : t("settings.noEmail")}
-                </Typography.Text>
-                <Button size="small" type="link" onClick={() => setHandleKind("email")}>
-                  {me.email ? t("settings.changeEmail") : t("settings.addEmail")}
-                </Button>
-              </Space>
-              <Space size={space.sm} wrap>
-                <Typography.Text>
-                  {me.phone ? t("settings.phoneLine", { phone: maskHandle(me.phone) }) : t("settings.noPhone")}
-                </Typography.Text>
-                <Button size="small" type="link" onClick={() => setHandleKind("phone")}>
-                  {me.phone ? t("settings.changePhone") : t("settings.addPhone")}
-                </Button>
-                {me.phone && !phoneRequired && (
-                  <Button
-                    size="small"
-                    type="link"
-                    danger
-                    loading={removePhone.isPending}
-                    onClick={() =>
-                      confirm({
-                        title: t("settings.removePhoneConfirm"),
-                        consequences: [t("settings.removePhoneBody")],
-                        okText: t("settings.removePhone"),
-                        danger: true,
-                        onOk: async () => {
-                          await removePhone.mutateAsync();
-                        },
-                      })
-                    }
-                  >
-                    {t("settings.removePhone")}
-                  </Button>
-                )}
-              </Space>
+              {site?.primary_handle === "phone" ? phoneRow : emailRow}
+              {site?.primary_handle === "phone" ? emailRow : phoneRow}
             </>
           ) : (
             <Skeleton.Input active size="small" style={{ width: 200 }} />
@@ -308,7 +313,8 @@ function AccountTab({ me }: { me: UserOut | undefined }) {
               {t("settings.changePasswordHint")}
             </Typography.Text>
           </Space>
-          <Space>
+          <Space wrap>
+            <Button onClick={() => void logout()}>{t("settings.logout")}</Button>
             <Button
               onClick={() =>
                 confirm({
@@ -321,11 +327,7 @@ function AccountTab({ me }: { me: UserOut | undefined }) {
             >
               {t("settings.logoutAll")}
             </Button>
-            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-              {t("settings.logoutAllHint")}
-            </Typography.Text>
           </Space>
-          <Button onClick={() => void logout()}>{t("settings.logout")}</Button>
         </Space>
       </Card>
       {me?.managed ? (
@@ -335,24 +337,17 @@ function AccountTab({ me }: { me: UserOut | undefined }) {
       )}
       <ChangePasswordModal open={changeOpen} onClose={() => setChangeOpen(false)} />
       <PasswordModal open={pwdOpen} handle={primary} onClose={() => setPwdOpen(false)} />
-      <HandleModal kind={handleKind} dialCodes={site?.phone_dial_codes ?? []} onClose={() => setHandleKind(null)} />
+      <HandleModal kind={handleKind} onClose={() => setHandleKind(null)} />
     </Space>
   );
 }
 
 /** Add or replace an email / phone: code to the new handle, then confirm. */
-function HandleModal({
-  kind,
-  dialCodes,
-  onClose,
-}: {
-  kind: "email" | "phone" | null;
-  dialCodes: readonly string[];
-  onClose: () => void;
-}) {
+function HandleModal({ kind, onClose }: { kind: "email" | "phone" | null; onClose: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [form] = Form.useForm<{ handle: string; code: string }>();
+  const handleField = useHandleField();
   const codes = useVerificationCode("bind_handle", t("settings.codeSent"));
   const confirmHandle = useConfirmHandle({
     onSuccess: () => {
@@ -374,33 +369,32 @@ function HandleModal({
       }}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" requiredMark={false}>
         <Form.Item
           name="handle"
           label={isEmail ? t("login.emailLabel") : t("login.phoneLabel")}
           rules={[
-            isEmail
-              ? { required: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/, message: t("login.emailInvalid") }
-              : { required: true, message: t("login.phoneInvalid") },
+            {
+              validator: (_, v: string | undefined) =>
+                v && (isEmail ? isEmailHandle(v) : isPhoneHandle(v))
+                  ? Promise.resolve()
+                  : Promise.reject(new Error(isEmail ? t("login.emailInvalid") : t("login.phoneInvalid"))),
+            },
           ]}
         >
-          {isEmail ? (
-            <Input placeholder={t("login.emailPlaceholder")} maxLength={254} autoComplete="email" inputMode="email" />
-          ) : (
-            <PhoneField
-              dialCodes={dialCodes}
-              placeholder={t("login.phonePlaceholder")}
-              dialCodeLabel={t("login.dialCodeLabel")}
-            />
-          )}
+          <HandleField {...handleField} accept={isEmail ? "email" : "phone"} />
         </Form.Item>
         <CodeField
           code={codes}
-          placeholder={t("settings.codePlaceholder")}
+          label={t("login.codeLabel")}
+          placeholder={t("login.codePlaceholder")}
           requiredMessage={t("settings.codeRequired")}
           getCodeLabel={t("settings.getCode")}
           onSend={() => {
-            void form.validateFields(["handle"]).then(({ handle }) => codes.send(handle));
+            form.validateFields(["handle"]).then(
+              ({ handle }) => codes.send(handle),
+              () => undefined,
+            );
           }}
         />
       </Form>
@@ -520,7 +514,11 @@ function DeletionZone({ handle }: { handle: string }) {
           title={t("settings.deletion.dangerZone")}
           description={
             <Space orientation="vertical" size={space.xs}>
-              <span>{t("settings.deletion.dangerNote")}</span>
+              <span>
+                {t("settings.deletion.dangerNote")}
+                {" · "}
+                <HelpLink topic="account" anchor="delete" />
+              </span>
               {req && statusMeta && (
                 <Space size={space.sm}>
                   <Tag color={statusMeta.color}>{t(statusMeta.labelKey)}</Tag>
@@ -552,9 +550,6 @@ function DeletionZone({ handle }: { handle: string }) {
                 <>
                   <ul style={{ margin: 0, paddingInlineStart: 20 }}>
                     <li>{t("settings.deletion.noteResources")}</li>
-                    <li>{t("settings.deletion.noteBalance")}</li>
-                    <li>{t("settings.deletion.noteAnonymize")}</li>
-                    <li>{t("settings.deletion.noteLedger")}</li>
                     <li>{t("settings.deletion.noteCooldown")}</li>
                   </ul>
                   <Link to="/legal/deletion-notice" target="_blank" style={{ fontSize: fontSize.caption }}>
@@ -592,7 +587,7 @@ function DeletionZone({ handle }: { handle: string }) {
 }
 
 /** Identity verification (shown only when the compliance profile offers a KYC form): skeleton /
- *  error with retry / verified / unverified; with real_name_enabled=false the form is disabled. */
+ *  error with retry / verified tag / form; with real_name_enabled=false one line says it is not offered. */
 function KycTab({
   me,
   enabled,
@@ -616,30 +611,25 @@ function KycTab({
   });
   const verified = me?.kyc_status === "verified";
   return (
-    <Card
-      extra={
-        loading || error ? undefined : (
-          <Tag color={verified ? "green" : "orange"}>
-            {verified ? t("settings.verified") : t("settings.unverified")}
-          </Tag>
-        )
-      }
-    >
+    <Card>
       {loading ? (
         <Skeleton active paragraph={{ rows: 1 }} title={false} />
       ) : error ? (
         <DataErrorAlert onRetry={onRetry} />
       ) : verified ? (
-        <Typography.Text type="secondary">{t("settings.realNameDoneNote")}</Typography.Text>
+        <Tag color="green">{t("settings.verified")}</Tag>
+      ) : !enabled ? (
+        <Typography.Text type="secondary">{t("settings.realNameDisabled")}</Typography.Text>
       ) : (
         <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
           <Typography.Text type="secondary">
-            {enabled ? t("settings.realNameNote") : t("settings.realNameDisabled")}
+            {t("settings.realNameNote")}
+            {" · "}
+            <HelpLink topic="account" anchor="real-name" />
           </Typography.Text>
           <Form
             form={form}
             layout="inline"
-            disabled={!enabled}
             onFinish={(v) => submit.mutate({ full_name: v.full_name, identity_number: v.identity_number })}
           >
             <Form.Item name="full_name" rules={[{ required: true, min: 2, message: t("settings.realNameNameRule") }]}>
@@ -667,14 +657,9 @@ function KycTab({
                 maxLength={18}
               />
             </Form.Item>
-            <GatedButton
-              type="primary"
-              htmlType="submit"
-              loading={submit.isPending}
-              reason={enabled ? undefined : t("settings.realNameDisabled")}
-            >
+            <Button type="primary" htmlType="submit" loading={submit.isPending}>
               {t("settings.submitVerify")}
-            </GatedButton>
+            </Button>
           </Form>
         </Space>
       )}

@@ -162,9 +162,9 @@ async def list_invitations(user: CurrentUser, session: DbSession) -> list[Invita
 async def invite(
     body: InvitationCreate, user: CurrentUser, session: DbSession, request: Request
 ) -> InvitationOut:
-    """Invite an email address (admins invite members, the owner also admins). The answer never
-    tells whether an account exists; a pending invitation for the same address is returned
-    unchanged."""
+    """Invite an email address or a phone number (admins invite members, the owner also admins).
+    The answer never tells whether an account exists; a pending invitation for the same handle is
+    returned unchanged."""
     await check_rate_limit(f"org-invite:{user.id}", max_attempts=30, window_seconds=3600.0)
     out = await service.invite(session, user.id, body)
     set_audit_target(request, f"org-invitation:{out.uuid}", detail={"role": body.role})
@@ -185,7 +185,7 @@ async def revoke_invitation(
 async def received_invitations(
     user: CurrentUser, session: DbSession
 ) -> list[ReceivedInvitationOut]:
-    """Pending invitations addressed to the caller's verified email."""
+    """Pending invitations addressed to the caller's verified email or phone."""
     return await service.received_invitations(session, user)
 
 

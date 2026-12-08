@@ -1,16 +1,18 @@
-/** Tenant storage (owners and admins): directories on the platform's Ceph cluster, each reached with the tenant's own cephx key, mounted at /mnt/org/<name> in every member's instances from their next start. The platform checks each path with the key before mounting it; the key never comes back. */
+/** Tenant storage (owners and admins): directories on the platform's Ceph cluster, each reached with the tenant's own cephx key, mounted at /mnt/org/<name> in every member's instances from their next start. The platform checks each path with the key before mounting it; the key never comes back. The page says where a mount lands; the rest is in the help centre. */
 
 import type { OrgMountOut } from "@superdl/api-client";
 import { fontSize, formatDateTime, orgMountStatusMap, space } from "@superdl/ui";
 import { GatedButton, RowActions, StatusTag, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
-import { Alert, App, Card, Checkbox, Input, Modal, Space, Switch, Table, Typography } from "antd";
+import { App, Card, Checkbox, Input, Modal, Space, Switch, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCreateOrgMount, useDeleteOrgMount, useRecheckOrgMount, useUpdateOrgMount } from "../../api/mutations";
 import { useOrgMounts } from "../../api/queries";
+import { HelpLink } from "../../features/help/HelpLink";
 import { ORG_MOUNT_ROOT } from "../../lib/disks";
 import { Field } from "../Field";
+import { ResponsiveTable } from "../ResponsiveTable";
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const PATH_RE = /^\/(?:[A-Za-z0-9._@+=-]+\/?)*$/;
@@ -75,7 +77,6 @@ function MountModal({ mount, open, onClose }: { mount: OrgMountOut | null; open:
       destroyOnHidden
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Typography.Text type="secondary">{t("org.storage.formHint")}</Typography.Text>
         {!editing && (
           <Field
             label={t("org.storage.name")}
@@ -92,7 +93,7 @@ function MountModal({ mount, open, onClose }: { mount: OrgMountOut | null; open:
             />
           </Field>
         )}
-        <Field label={t("org.storage.cephPath")} required error={errors.path} hint={t("org.storage.cephPathHint")}>
+        <Field label={t("org.storage.cephPath")} required error={errors.path}>
           <Input
             value={path}
             maxLength={255}
@@ -102,7 +103,7 @@ function MountModal({ mount, open, onClose }: { mount: OrgMountOut | null; open:
             placeholder="/volumes/team-a/datasets"
           />
         </Field>
-        <Field label={t("org.storage.cephUser")} required error={errors.user} hint={t("org.storage.cephUserHint")}>
+        <Field label={t("org.storage.cephUser")} required error={errors.user}>
           <Input
             value={user}
             maxLength={71}
@@ -133,6 +134,8 @@ function MountModal({ mount, open, onClose }: { mount: OrgMountOut | null; open:
         </Checkbox>
         <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
           {t("org.storage.nextStart")}
+          {" · "}
+          <HelpLink topic="org" anchor="storage" />
         </Typography.Text>
       </Space>
     </Modal>
@@ -151,7 +154,6 @@ export function StorageTab() {
   const remove = useDeleteOrgMount({ onSuccess: () => message.success(t("org.storage.removed")) });
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-      <Alert type="info" showIcon title={t("org.storage.intro", { root: ORG_MOUNT_ROOT })} />
       <Card
         size="small"
         title={t("org.storage.title")}
@@ -161,10 +163,15 @@ export function StorageTab() {
           </GatedButton>
         }
       >
+        <Typography.Paragraph type="secondary">
+          {t("org.storage.intro", { root: ORG_MOUNT_ROOT })}
+          {" · "}
+          <HelpLink topic="org" anchor="storage" />
+        </Typography.Paragraph>
         {q.isError ? (
           <TableErrorEmpty isError compact onRetry={() => void q.refetch()} />
         ) : (
-          <Table<OrgMountOut>
+          <ResponsiveTable<OrgMountOut>
             rowKey="uuid"
             size="small"
             loading={q.isLoading}
@@ -227,6 +234,7 @@ export function StorageTab() {
               },
               {
                 title: t("org.colActions"),
+                key: "actions",
                 render: (_, m) => (
                   <RowActions
                     primary={

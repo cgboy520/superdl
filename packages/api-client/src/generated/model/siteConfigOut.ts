@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PaymentChannelOut } from './paymentChannelOut';
+import type { SiteConfigOutPrimaryHandle } from './siteConfigOutPrimaryHandle';
 
 /**
  * Public site configuration (site name and slogan, footer filing numbers, operator information
@@ -25,6 +26,7 @@ export interface SiteConfigOut {
   phone_dial_codes: string[];
   phone_required: boolean;
   police_record_number: string | null;
+  primary_handle: SiteConfigOutPrimaryHandle;
   site_name: string | null;
   site_slogan: string | null;
   support_email: string | null;

@@ -158,6 +158,59 @@ class TestComplianceProfilePhoneRules:
         data = await _register_with_phone(client, sm, EMAIL, PHONE)
         assert data["user"]["phone"] == PHONE
 
+    async def test_cn_profile_registers_with_a_phone_alone(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """Fails when profile cn still demands an email at sign-up, or when the phone-only account
+        cannot sign in afterwards."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        await issue_code(sm, PHONE, "register")
+        resp = await client.post(
+            "/api/v1/auth/register",
+            json={"phone": PHONE, "phone_code": "123456", "accept_terms": True},
+        )
+        assert resp.status_code == 201, resp.text
+        user = resp.json()["user"]
+        assert user["phone"] == PHONE
+        assert user["email"] is None and user["email_verified_at"] is None
+        await issue_code(sm, PHONE, "login")
+        resp = await client.post("/api/v1/auth/login", json={"handle": PHONE, "code": "123456"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["user"]["id"] == user["id"]
+
+    async def test_cn_profile_optional_email_needs_its_own_code(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """Fails when an unverified email can be attached to a phone sign-up."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        await issue_code(sm, PHONE, "register")
+        body = {"phone": PHONE, "phone_code": "123456", "email": EMAIL, "accept_terms": True}
+        resp = await client.post("/api/v1/auth/register", json=body)
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "CODE_INVALID"
+        await issue_code(sm, PHONE, "register")
+        await issue_code(sm, EMAIL, "register")
+        resp = await client.post("/api/v1/auth/register", json={**body, "email_code": "123456"})
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["user"]["email"] == EMAIL
+        assert resp.json()["user"]["email_verified_at"] is not None
+
+    async def test_generic_profile_rejects_a_phone_alone(self, client: AsyncClient, sm):
+        """Fails when the international profile lets an account exist without an email."""
+        await issue_code(sm, PHONE, "register")
+        resp = await client.post(
+            "/api/v1/auth/register",
+            json={"phone": PHONE, "phone_code": "123456", "accept_terms": True},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "account.emailRequired"
+
+    async def test_site_config_publishes_the_primary_handle(self, client: AsyncClient, monkeypatch):
+        assert (await client.get("/api/v1/site-config")).json()["primary_handle"] == "email"
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        site = (await client.get("/api/v1/site-config")).json()
+        assert site["primary_handle"] == "phone" and site["phone_dial_codes"] == ["86"]
+
     async def test_generic_profile_accepts_any_region(self, client: AsyncClient, sm):
         data = await _register_with_phone(client, sm, EMAIL, "+14155550123")
         assert data["user"]["phone"] == "+14155550123"

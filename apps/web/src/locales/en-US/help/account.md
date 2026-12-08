@@ -1,0 +1,42 @@
+## Signing up and signing in {#sign-in}
+
+Signing up takes only a verification code: enter the phone number or email the sign-up page asks for. No password is needed. You can bind the other contact later in [Account settings]({{console}}/settings).
+
+- **Code**: receive a verification code on the phone number or email you signed up with.
+- **Password**: set one first in [Account settings]({{console}}/settings), at least 12 characters. If you forget it, choose **Forgot password?** on the login page and set a new one with a code.
+- **Tenant member sign-in**: for an account a tenant created for you. Choose it on the login page and enter the tenant code, username and password. If you forget the password, ask a tenant admin to reset it.
+
+## Identity verification {#real-name}
+
+Some sites must verify your identity before you can top up or create resources. Submit your name and ID number in [Account settings]({{console}}/settings); they are checked together with the phone number on the account.
+
+- The data is used for the check only, and the ID number is stored masked.
+- One identity can verify a limited number of accounts.
+- Member accounts created by a tenant need no verification.
+
+## Phone number and email {#contact}
+
+Bind or change them in [Account settings]({{console}}/settings) by entering the code sent to the new number or address. Notices such as low balance and upcoming expiry arrive in the app; with a phone number bound, important ones are also sent by text message.
+
+## Password and sessions {#sessions}
+
+- After a password change, other devices must sign in again.
+- **Log out of all devices** is for a lost phone or an account that may be compromised.
+- A session lasts 7 days at most; after that you sign in again.
+
+## SSH keys {#ssh-keys}
+
+ed25519, rsa and ecdsa public keys are accepted, up to 50 per account. See [Connecting](connect.md#keys) for when a key takes effect.
+
+## Deleting your account {#delete}
+
+Request it in [Account settings]({{console}}/settings): give a reason and confirm by typing the account's phone number or email again.
+
+- First release every instance, delete every data disk and bring the balance to zero (you can request a refund).
+- If you own a tenant that still has other members, transfer ownership or dissolve it first.
+- A 7-day cooling-off period follows, and you can cancel at any time during it. After that the platform reviews and carries out the request.
+- Your phone number, email and identity data are then erased for good. Bills are kept as the law requires, no longer linked to your identity.
+
+## Acceptable use {#acceptable-use}
+
+Instances must not be used for crypto mining or other prohibited purposes. An account that does so is suspended without a refund; see the Terms of Service.

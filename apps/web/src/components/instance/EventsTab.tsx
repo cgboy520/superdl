@@ -8,7 +8,16 @@ import { keys } from "../../api/keys";
 import { useWorkloadEventPages, type WorkloadSubject } from "../../api/queries";
 import { EventsPanel } from "./EventsPanel";
 
-export function EventsTab({ subject, status }: { subject: WorkloadSubject; status?: string }) {
+export function EventsTab({
+  subject,
+  status,
+  metered,
+}: {
+  subject: WorkloadSubject;
+  status?: string;
+  /** false for prepaid (subscription) workloads */
+  metered?: boolean;
+}) {
   const queryClient = useQueryClient();
   const subjectKind = subject.kind;
   const subjectId = subject.kind === "instance" ? subject.uuid : subject.slug;
@@ -27,6 +36,7 @@ export function EventsTab({ subject, status }: { subject: WorkloadSubject; statu
   return (
     <EventsPanel
       events={events}
+      metered={metered}
       isLoading={isLoading}
       isError={isError}
       onRetry={() => void refetch()}

@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCreateTenantUsers } from "../../api/mutations";
+import { HelpLink } from "../../features/help/HelpLink";
 import { Field } from "../Field";
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -159,7 +160,11 @@ export function CreateAccountsModal({ open, code, onClose }: { open: boolean; co
       destroyOnHidden
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Typography.Text type="secondary">{t("org.accounts.createHint", { code })}</Typography.Text>
+        <Typography.Text type="secondary">
+          {t("org.accounts.createHint", { code })}
+          {" · "}
+          <HelpLink topic="org" anchor="accounts" />
+        </Typography.Text>
         <Segmented<Mode>
           value={mode}
           onChange={setMode}
@@ -186,12 +191,7 @@ export function CreateAccountsModal({ open, code, onClose }: { open: boolean; co
           </Field>
         )}
         {mode === "list" && (
-          <Field
-            label={t("org.accounts.names")}
-            required
-            error={nameError}
-            hint={t("org.accounts.namesHint", { code })}
-          >
+          <Field label={t("org.accounts.names")} required error={nameError} hint={t("org.accounts.namesHint")}>
             <Input.TextArea
               rows={6}
               value={list}
@@ -277,16 +277,14 @@ export function CreateAccountsModal({ open, code, onClose }: { open: boolean; co
               />
             )}
             {passwordError && <Typography.Text type="danger">{passwordError}</Typography.Text>}
-            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-              {t("org.accounts.passwordNote")}
-            </Typography.Text>
           </Space>
         </Field>
-        <Field label={t("org.members.remark")} hint={t("org.accounts.remarkHint")}>
+        <Field label={t("org.members.remark")}>
           <Input
             value={remark}
             maxLength={64}
             onChange={(e) => setRemark(e.target.value)}
+            placeholder={t("org.accounts.remarkHint")}
             aria-label={t("org.members.remark")}
           />
         </Field>

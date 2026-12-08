@@ -1,6 +1,6 @@
-/** Legal document Markdown rendering: react-markdown + rehype-sanitize (default schema without img); one pipeline for both consoles. */
+/** Markdown rendering for legal documents and help articles: react-markdown + rehype-sanitize (default schema without img); one pipeline for both consoles. */
 
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 
 const schema = {
@@ -8,6 +8,10 @@ const schema = {
   tagNames: (defaultSchema.tagNames ?? []).filter((tag) => tag !== "img"),
 };
 
-export function LegalMarkdown({ content }: { content: string }) {
-  return <ReactMarkdown rehypePlugins={[[rehypeSanitize, schema]]}>{content}</ReactMarkdown>;
+export function LegalMarkdown({ content, components }: { content: string; components?: Components }) {
+  return (
+    <ReactMarkdown rehypePlugins={[[rehypeSanitize, schema]]} components={components}>
+      {content}
+    </ReactMarkdown>
+  );
 }

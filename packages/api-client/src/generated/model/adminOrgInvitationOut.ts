@@ -9,8 +9,8 @@ import type { AdminOrgInvitationOutStatus } from './adminOrgInvitationOutStatus'
 
 export interface AdminOrgInvitationOut {
   created_at: string;
-  email_masked: string;
   expires_at: string;
+  handle_masked: string;
   role: AdminOrgInvitationOutRole;
   status: AdminOrgInvitationOutStatus;
   uuid: string;

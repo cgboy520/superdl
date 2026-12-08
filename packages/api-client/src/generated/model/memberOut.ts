@@ -12,7 +12,7 @@ import type { MemberOutStatus } from './memberOutStatus';
  * sign-in switch, deletion and balance take-back by the tenant's admins).
  */
 export interface MemberOut {
-  email_masked: string;
+  contact_masked: string;
   joined_at: string;
   label: string;
   login_disabled?: boolean;

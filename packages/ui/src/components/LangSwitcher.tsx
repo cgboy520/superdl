@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { SUPPORTED_LANGS } from "../i18n";
 
-export function LangSwitcher({ variant = "dark", width = 88 }: { variant?: "dark" | "light"; width?: number }) {
+export function LangSwitcher({ variant = "dark", width = 110 }: { variant?: "dark" | "light"; width?: number }) {
   const { t, i18n } = useTranslation("shared");
   const value = i18n.resolvedLanguage === "en-US" ? "en-US" : "zh-CN";
   const labels: Record<(typeof SUPPORTED_LANGS)[number], string> = {

@@ -18,7 +18,7 @@ export function ArgRowsEditor({ rows, onChange }: { rows: ArgRow[]; onChange: (r
       addLabel={t("services.form.addArg")}
       renderRow={(row, i, autoFocus) => (
         <Input
-          style={{ flex: "1 1 320px", minWidth: 0 }}
+          style={{ flex: "1 1 200px", minWidth: 0 }}
           placeholder={t("services.form.argPlaceholder")}
           aria-label={t("services.form.argAria", { index: i + 1 })}
           autoFocus={autoFocus}

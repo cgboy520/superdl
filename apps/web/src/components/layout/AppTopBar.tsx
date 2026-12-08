@@ -1,4 +1,4 @@
-/** Top bar: public uses the brand gradient and anchor navigation; console uses a neutral background and the right slot. */
+/** Top bar: public uses the brand gradient and anchor navigation (theme and language move into the menu drawer below md); console uses a neutral background and the right slot. */
 
 import { MenuOutlined, MoonOutlined, SunOutlined } from "@ant-design/icons";
 import { brand, brandInverseButtonStyle, fontSize, layout, space } from "@superdl/ui";
@@ -81,16 +81,13 @@ export function AppTopBar({ variant, right }: { variant: "public" | "console"; r
       </Link>
       {isPublic && (
         <nav className="topbar-nav-center" aria-label={t("nav.site")}>
-          <Link to="/market" className="topbar-link">
+          <Link to="/market" className="topbar-link" activeProps={{ className: "topbar-link--active" }}>
             {t("topbar.market")}
           </Link>
           <Link to="/" hash="pricing" className="topbar-link">
             {t("topbar.pricing")}
           </Link>
-          <Link to="/" hash="ranking" className="topbar-link">
-            {t("topbar.ranking")}
-          </Link>
-          <Link to="/help" className="topbar-link">
+          <Link to="/help" className="topbar-link" activeProps={{ className: "topbar-link--active" }}>
             {t("topbar.help")}
           </Link>
         </nav>
@@ -98,8 +95,12 @@ export function AppTopBar({ variant, right }: { variant: "public" | "console"; r
       <div className="app-topbar-right">
         {isPublic ? (
           <>
-            <ThemeToggle />
-            <LangSwitcher />
+            {screens.md && (
+              <>
+                <ThemeToggle />
+                <LangSwitcher />
+              </>
+            )}
             {loggedIn ? (
               <Link to={CONSOLE_HOME}>
                 <Button ghost>{t("common.enterConsole")}</Button>
@@ -133,7 +134,6 @@ export function AppTopBar({ variant, right }: { variant: "public" | "console"; r
               [
                 { to: "/market", hash: undefined, label: t("topbar.market") },
                 { to: "/", hash: "pricing", label: t("topbar.pricing") },
-                { to: "/", hash: "ranking", label: t("topbar.ranking") },
                 { to: "/help", hash: undefined, label: t("topbar.help") },
               ] as const
             ).map((l) => (
@@ -148,6 +148,12 @@ export function AppTopBar({ variant, right }: { variant: "public" | "console"; r
                 {l.label}
               </Link>
             ))}
+            {!screens.md && (
+              <Space size={space.sm} style={{ marginTop: space.md }}>
+                <ThemeToggle variant="plain" />
+                <LangSwitcher variant="light" />
+              </Space>
+            )}
           </nav>
         ) : (
           <nav aria-label={t("nav.primary")}>

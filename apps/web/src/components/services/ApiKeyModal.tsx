@@ -76,7 +76,6 @@ export function ApiKeyModal({ slug, open, onClose }: { slug: string; open: boole
             if (name.trim() !== "") create.mutate(name.trim());
           }}
         />
-        <Typography.Text type="secondary">{t("copy.apiKeyOnce")}</Typography.Text>
       </Space>
     </Modal>
   );

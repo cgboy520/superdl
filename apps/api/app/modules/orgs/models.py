@@ -1,6 +1,6 @@
-"""Organizations: members (one organization per user, exactly one owner), email invitations and
-the organization's storage mounts. Funds stay per user; the organization scopes visibility, shared
-gateways and shared storage."""
+"""Organizations: members (one organization per user, exactly one owner), invitations by email or
+phone and the organization's storage mounts. Funds stay per user; the organization scopes
+visibility, shared gateways and shared storage."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -77,8 +77,8 @@ class OrgMember(Base):
 
 
 class OrgInvitation(Base):
-    """One pending invitation per (organization, email); expiry is derived on read and written back
-    lazily."""
+    """One pending invitation per (organization, handle); `handle` is the invited email or E.164
+    phone. Expiry is derived on read and written back lazily."""
 
     __tablename__ = "org_invitations"
     __table_args__ = (
@@ -89,13 +89,13 @@ class OrgInvitation(Base):
         Index(
             "uq_org_invitations_pending",
             "org_id",
-            "email",
+            "handle",
             unique=True,
             postgresql_where=text("status = 'pending'"),
         ),
         Index(
-            "ix_org_invitations_email_pending",
-            "email",
+            "ix_org_invitations_handle_pending",
+            "handle",
             postgresql_where=text("status = 'pending'"),
         ),
     )
@@ -103,7 +103,7 @@ class OrgInvitation(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     uuid: Mapped[str] = mapped_column(String(32), unique=True)
     org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
-    email: Mapped[str] = mapped_column(String(254))
+    handle: Mapped[str] = mapped_column(String(254))
     role: Mapped[str] = mapped_column(String(8))
     remark: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default=INVITE_PENDING)

@@ -1,4 +1,4 @@
-/** Three-step start guide: top up, pick a spec and connect via SSH. */
+/** Three-step start guide: register and top up, pick a spec, connect over SSH. */
 
 import { brand, fontFamilyMono, fontSize, fontWeight, layout, space, textOnAccent } from "@superdl/ui";
 import { Link } from "@tanstack/react-router";
@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useIsLoggedIn } from "../../stores/auth";
 import { LandingSection } from "./LandingSection";
 
-function StepCard({ n, title, desc, children }: { n: number; title: string; desc: string; children?: ReactNode }) {
+function StepCard({ n, title, children }: { n: number; title: string; children?: ReactNode }) {
   const { token } = theme.useToken();
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: space.sm }}>
@@ -27,7 +27,6 @@ function StepCard({ n, title, desc, children }: { n: number; title: string; desc
       <Typography.Text style={{ fontWeight: fontWeight.semibold, fontSize: fontSize.sectionTitle }}>
         {title}
       </Typography.Text>
-      <Typography.Text type="secondary">{desc}</Typography.Text>
       {children}
     </div>
   );
@@ -38,7 +37,7 @@ export function QuickStartSection() {
   const loggedIn = useIsLoggedIn();
 
   return (
-    <LandingSection id="quickstart" title={t("landing.quickStart.title")} subtitle={t("landing.quickStart.subtitle")}>
+    <LandingSection id="quickstart" title={t("landing.quickStart.title")}>
       <div
         style={{
           display: "grid",
@@ -47,15 +46,15 @@ export function QuickStartSection() {
           alignItems: "start",
         }}
       >
-        <StepCard n={1} title={t("landing.quickStart.step1")} desc={t("landing.quickStart.step1Desc")}>
+        <StepCard n={1} title={t("landing.quickStart.step1")}>
           <Link to={loggedIn ? "/billing" : "/login"} search={loggedIn ? {} : { mode: "register" }}>
             {loggedIn ? t("landing.quickStart.step1LinkIn") : t("landing.quickStart.step1Link")}
           </Link>
         </StepCard>
-        <StepCard n={2} title={t("landing.quickStart.step2")} desc={t("landing.quickStart.step2Desc")}>
+        <StepCard n={2} title={t("landing.quickStart.step2")}>
           <Link to="/market">{t("landing.quickStart.step2Link")}</Link>
         </StepCard>
-        <StepCard n={3} title={t("landing.quickStart.step3")} desc={t("landing.quickStart.step3Desc")}>
+        <StepCard n={3} title={t("landing.quickStart.step3")}>
           <div
             style={{
               background: brand.ink,

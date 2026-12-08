@@ -1,18 +1,20 @@
-/** 包周期冒烟:市场页选包月 → 创建页「支付并创建」→ 余额一次性扣掉整段周期 → 列表显示「包月 · 剩 N 天」→ 续费 → 扣款回执。 */
+/** 包周期冒烟:创建页选包月 →「支付并创建」→ 余额一次性扣掉整段周期 → 列表显示「包月 · 剩 N 天」→ 续费 → 扣款回执。 */
 import { expect, test } from "@playwright/test";
 
-import { fillCustomImageForm, moneyPattern, pickSharedStandardSku, setupUser, waitFirstRowRunning } from "./helpers";
+import {
+  fillCustomImageForm,
+  moneyPattern,
+  openCreateForSharedSku,
+  pickBillingMode,
+  setupUser,
+  waitFirstRowRunning,
+} from "./helpers";
 
 test("买包月并续费", async ({ page }) => {
   await setupUser(page, "5000");
 
-  await pickSharedStandardSku(page);
-  await page
-    .getByRole("group", { name: "计费方式" })
-    .getByRole("button", { name: /^包\s*月/ })
-    .click();
-  await page.getByRole("button", { name: "配置实例" }).click();
-  await expect(page).toHaveURL(/period=month/);
+  await openCreateForSharedSku(page);
+  await pickBillingMode(page, /^包\s*月/);
 
   await fillCustomImageForm(page);
   const submit = page.getByRole("button", { name: "支付并创建" });

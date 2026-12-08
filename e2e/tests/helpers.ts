@@ -61,13 +61,13 @@ export function genEd25519Key(): string {
 export async function registerViaUi(page: Page, email: string): Promise<void> {
   await page.goto("/login");
   await page.getByRole("button", { name: "免费注册" }).click();
-  await page.getByPlaceholder("邮箱", { exact: true }).fill(email);
+  await page.getByLabel("邮箱", { exact: true }).fill(email);
   const codeSent = page.waitForResponse((r) => r.url().includes("/api/v1/auth/verification-code"));
   await page.getByRole("button", { name: "获取验证码" }).click();
   expect((await codeSent).status()).toBe(204);
-  await page.getByPlaceholder("邮箱验证码").fill("123456");
+  await page.getByLabel("验证码").fill("123456");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "注册并登录" }).click();
+  await page.getByRole("button", { name: /^注\s*册$/ }).click();
   await expect(page).not.toHaveURL(/login/, { timeout: 15_000 });
 }
 
@@ -133,17 +133,23 @@ export async function addSshKeyViaUi(page: Page): Promise<void> {
   await expect(page.getByText("公钥已添加")).toBeVisible({ timeout: 10_000 });
 }
 
-/** 选中市场页首个「共享·标准」SKU。 */
-export async function pickSharedStandardSku(page: Page): Promise<void> {
+/** 从市场页首个「共享型」规格点「租用」,进入创建页。 */
+export async function openCreateForSharedSku(page: Page): Promise<void> {
   await page.goto("/market");
-  const skuRow = page.locator("[data-row-key]", { hasText: "共享·标准" }).first();
+  const skuRow = page.locator("[data-row-key]", { hasText: "共享型" }).first();
   await expect(skuRow).toBeVisible({ timeout: 15_000 });
-  await skuRow.getByRole("radio").check();
+  await skuRow.getByRole("link", { name: /租\s*用/ }).click();
+  await expect(page).toHaveURL(/market\/create/);
 }
 
-/** 在「镜像地址」页签填写镜像并勾选 e2e 公钥,不提交表单。 */
+/** 在创建页的「计费」一行选择计费方式。 */
+export async function pickBillingMode(page: Page, name: RegExp): Promise<void> {
+  await page.getByRole("group", { name: "计费方式" }).getByRole("button", { name }).click();
+}
+
+/** 选择「镜像地址」来源、填写镜像并勾选 e2e 公钥,不提交表单。 */
 export async function fillCustomImageForm(page: Page): Promise<void> {
-  await page.getByRole("tab", { name: "镜像地址" }).click();
+  await page.getByRole("button", { name: "镜像地址" }).click();
   await page.getByPlaceholder("registry.example.com/your/image:tag").fill("registry.superdl.local/pytorch:2.9.0-cu128");
   await page.getByRole("checkbox", { name: /e2e-key/ }).check();
 }

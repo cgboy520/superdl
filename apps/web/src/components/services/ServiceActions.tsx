@@ -6,7 +6,6 @@ import { fontSize, space } from "@superdl/ui";
 import {
   CopyButton,
   GatedButton,
-  RowActions,
   RowMoreMenu,
   TypeConfirmModal,
   useConfirm,
@@ -233,16 +232,6 @@ export function ServiceActions({
       {t("services.actions.rollout")}
     </GatedButton>
   ) : undefined;
-  const secondary =
-    stopOrStart && rolloutButton ? (
-      <Space size={space.xs}>
-        {stopOrStart}
-        {rolloutButton}
-      </Space>
-    ) : (
-      (rolloutButton ?? stopOrStart)
-    );
-
   const more: RowMenuItem[] = [
     { key: "keys", label: t("services.actions.keys"), onClick: () => goTab("keys") },
     { key: "settings", label: t("services.actions.settings"), onClick: () => goTab("settings") },
@@ -258,7 +247,12 @@ export function ServiceActions({
 
   return (
     <>
-      <RowActions primary={primary} secondary={secondary} more={more} size={size} />
+      <Space size={space.xs} wrap>
+        {primary}
+        {stopOrStart}
+        {rolloutButton}
+        <RowMoreMenu items={more} size={size} />
+      </Space>
       <DeleteServiceModal
         service={service}
         open={deleteOpen}

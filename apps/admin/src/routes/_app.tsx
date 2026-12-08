@@ -356,7 +356,7 @@ function AppLayout() {
             {screens.md && (
               <>
                 <CommandTrigger />
-                <LangSwitcher width={110} />
+                <LangSwitcher />
                 <AlertBell />
               </>
             )}
@@ -405,7 +405,7 @@ function AppLayout() {
                           }}
                         >
                           <CommandTrigger />
-                          <LangSwitcher width={110} />
+                          <LangSwitcher />
                           <AlertBell />
                         </div>
                         {menu}

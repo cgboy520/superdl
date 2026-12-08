@@ -1,14 +1,16 @@
-/** Hourly bill table: billing page (per month, with the instance column), instance detail Bills tab and service detail Bills tab share one table with the same columns. Query results are injected by the caller; amounts are always rendered as strings. */
+/** Hourly bill table: billing page (per month, with the instance column), instance detail Bills tab and service detail Bills tab share one table with the same columns (one card per hour below md). Query results are injected by the caller; amounts are always rendered as strings. */
 
 import type { BillHourlyOut, PageBillHourlyOut } from "@superdl/api-client";
 import { flattenPages, formatDateTime } from "@superdl/ui";
 import { EmptyState, LoadMore, TableErrorEmpty } from "@superdl/ui/components";
 import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
-import { Space, Table } from "antd";
+import { Space } from "antd";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useFormat } from "@superdl/ui";
+
+import { ResponsiveTable } from "./ResponsiveTable";
 
 export type HourlyBillsQuery = UseInfiniteQueryResult<InfiniteData<PageBillHourlyOut>>;
 
@@ -28,7 +30,7 @@ export function HourlyBillsTable({
 
   return (
     <Space orientation="vertical" style={{ width: "100%" }}>
-      <Table
+      <ResponsiveTable<BillHourlyOut>
         rowKey="id"
         size="small"
         pagination={false}
@@ -57,7 +59,8 @@ export function HourlyBillsTable({
             title: t("instances.colBillUnit"),
             render: (_, r) => (
               <span>
-                {formatHourlyPrice(r.unit_price)} × {r.gpu_count}
+                {formatHourlyPrice(r.unit_price)}
+                {r.gpu_count > 0 && ` × ${r.gpu_count}`}
               </span>
             ),
           },

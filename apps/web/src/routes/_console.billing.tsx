@@ -1,10 +1,10 @@
-/** Billing: balance and top-up, monthly overview, bills, ledger and CSV export; tab and month in the URL. */
+/** Billing: balance and top-up, monthly overview, bills, ledger, refunds, invoices and CSV export; tab and month in the URL. */
 
 import { POLL, useAutoRefresh, useThemeColors } from "@superdl/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { App, Button, Card, Col, DatePicker, Row, Space, Tabs, Typography } from "antd";
+import { App, Button, Card, Col, DatePicker, Grid, Row, Space, Tabs, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
 
 import { exportBillingApiV1BillingExportGet } from "@superdl/api-client";
@@ -19,10 +19,19 @@ import {
   space,
   useCsvExport,
 } from "@superdl/ui";
-import { AttentionBar, KpiGrid, moneyOr, PageContainer, StatCard, type AttentionItem } from "@superdl/ui/components";
+import {
+  AttentionBar,
+  GatedButton,
+  KpiGrid,
+  moneyOr,
+  PageContainer,
+  StatCard,
+  type AttentionItem,
+} from "@superdl/ui/components";
 import { useFormat } from "@superdl/ui";
 
 import { useBillSummary, useDailySummary, useMe, usePolicies, useSiteConfig, useWallet } from "../api/queries";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
 import { RechargeModal } from "./-RechargeModal";
 import { MonthlyBillsTab } from "./-MonthlyBillsTab";
@@ -191,31 +200,28 @@ function BillingPage() {
       ),
     });
   }
-  // Only a successful site-config answer without a KYC form hides the warning; a failed
+  // Only a successful site-config answer without a KYC form lifts the gate; a failed
   // /site-config keeps it because the server-side recharge gate stays active.
   const kycMayBeRequired = siteQ.isError || Boolean(site?.kyc_form);
-  if (
+  const needsRealName =
     kycMayBeRequired &&
-    policies?.real_name_required_for_recharge &&
+    Boolean(policies?.real_name_required_for_recharge) &&
     me != null &&
     !me.managed &&
-    me.kyc_status !== "verified"
-  ) {
-    attention.push({
-      key: "realName",
-      severity: "warning",
-      title: t("billing.realNameRequired"),
-      action: (
-        <Link to="/settings">
-          <Button size="small">{t("billing.goVerify")}</Button>
-        </Link>
-      ),
-    });
-  }
+    me.kyc_status !== "verified";
+
+  // The button sits beside the tab bar, outside the tablist; a phone has no room there, so it moves below the table.
+  const wide = Grid.useBreakpoint().md ?? false;
+  const exportButton = (activeTab === "bills" || activeTab === "ledger") && (
+    <Button size="small" block={!wide} loading={exporting} onClick={() => void exportCsv()}>
+      {t("billing.exportCsv")}
+    </Button>
+  );
 
   return (
     <PageContainer
       title={t("billing.title")}
+      extra={<HelpLink topic="billing">{t("billing.rulesLink")}</HelpLink>}
       freshness={{
         updatedAt: walletQ.dataUpdatedAt,
         intervalMs: auto.intervalMs,
@@ -229,7 +235,7 @@ function BillingPage() {
         {attention.length > 0 && <AttentionBar items={attention} />}
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
-            <Card>
+            <Card style={{ height: "100%" }}>
               <div
                 style={{
                   display: "flex",
@@ -247,10 +253,26 @@ function BillingPage() {
                     {moneyOr(formatMoney(wallet?.balance ?? "0.00"), wallet != null)}
                   </div>
                 </div>
-                <Button type="primary" onClick={() => setRechargeOpen(true)}>
+                <GatedButton
+                  type="primary"
+                  reason={needsRealName ? t("billing.realNameRequired") : undefined}
+                  onClick={() => setRechargeOpen(true)}
+                >
                   {t("billing.recharge")}
-                </Button>
+                </GatedButton>
               </div>
+              {needsRealName && (
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: "block", marginTop: space.sm, fontSize: fontSize.caption }}
+                >
+                  {t("billing.realNameRequired")}
+                  {" · "}
+                  <Link to="/settings" search={{ tab: "realname" }}>
+                    {t("billing.goVerify")}
+                  </Link>
+                </Typography.Text>
+              )}
               {me?.low_balance_warn_hours != null && (
                 <Typography.Text
                   type="secondary"
@@ -258,7 +280,7 @@ function BillingPage() {
                 >
                   {t("billing.thresholdLine", { hours: me.low_balance_warn_hours })}
                   {" · "}
-                  <Link to="/settings" hash="notify">
+                  <Link to="/settings" search={{ tab: "notify" }}>
                     {t("billing.thresholdEdit")}
                   </Link>
                 </Typography.Text>
@@ -267,7 +289,8 @@ function BillingPage() {
           </Col>
           <Col xs={24} lg={12}>
             <Card
-              title={t("billing.monthSpend", { month })}
+              style={{ height: "100%" }}
+              title={t("billing.monthSpend")}
               extra={
                 <DatePicker
                   picker="month"
@@ -341,37 +364,26 @@ function BillingPage() {
         </Row>
 
         <Card>
-          <div style={{ display: "flex", alignItems: "flex-start", gap: space.md }}>
-            <Tabs
-              style={{ flex: 1, minWidth: 0 }}
-              activeKey={activeTab}
-              onChange={(k) => setSearch({ tab: k as BillingTab })}
-              items={[
-                {
-                  key: "bills",
-                  label: t("billing.tabBills"),
-                  children: <MonthlyBillsTab month={month} tzOffsetMinutes={tzOffsetMinutes} />,
-                },
-                { key: "ledger", label: t("billing.tabLedger"), children: <LedgerTable /> },
-                { key: "refunds", label: t("billing.tabRefunds"), children: <RefundTab /> },
-                { key: "invoices", label: t("billing.tabInvoices"), children: <InvoiceTab /> },
-              ]}
-            />
-            {(activeTab === "bills" || activeTab === "ledger") && (
-              <div style={{ paddingTop: space.md }}>
-                <Button size="small" loading={exporting} onClick={() => void exportCsv()}>
-                  {t("billing.exportCsv")}
-                </Button>
-              </div>
+          <div style={{ position: "relative" }}>
+            {wide && exportButton && (
+              <div style={{ position: "absolute", top: space.sm, insetInlineEnd: 0, zIndex: 1 }}>{exportButton}</div>
             )}
           </div>
-          {activeTab === "bills" && (
-            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-              {t("copy.dailyCostNote")}
-              {" · "}
-              {t("copy.billingDayBoundary", { tz: site?.billing_timezone ?? "UTC" })}
-            </Typography.Text>
-          )}
+          <Tabs
+            activeKey={activeTab}
+            onChange={(k) => setSearch({ tab: k as BillingTab })}
+            items={[
+              {
+                key: "bills",
+                label: t("billing.tabBills"),
+                children: <MonthlyBillsTab month={month} tzOffsetMinutes={tzOffsetMinutes} />,
+              },
+              { key: "ledger", label: t("billing.tabLedger"), children: <LedgerTable /> },
+              { key: "refunds", label: t("billing.tabRefunds"), children: <RefundTab /> },
+              { key: "invoices", label: t("billing.tabInvoices"), children: <InvoiceTab /> },
+            ]}
+          />
+          {!wide && exportButton && <div style={{ marginTop: space.md }}>{exportButton}</div>}
         </Card>
         <RechargeModal open={rechargeOpen} onClose={() => setRechargeOpen(false)} resumeOrderNo={resumeOrderNo} />
       </Space>

@@ -1,21 +1,11 @@
-/** Storage: mount layout (system disk at /root, data disks at their mount paths, tenant storage under /mnt/org) + data-disk list (usage, the instances mounting each disk, snapshot price, expiry countdown, expand / move / delete). Every disk lives on the platform's Ceph cluster and mounts on all of the user's instances from their next start; "Add storage" expands the /data disk by default or creates a disk at a chosen path. */
+/** Storage: the data-disk list (mount path, usage, cost, expiry countdown, expand / move / delete). Every disk mounts on all of the user's instances from their next start; "Add storage" expands the /data disk by default or creates a disk at a chosen path. */
 
 import { POLL, useAutoRefresh } from "@superdl/ui";
 import { type DiskOut } from "@superdl/api-client";
-import {
-  diskDailyEstimate,
-  diskStatusMap,
-  drawerWidth,
-  fontSize,
-  formatDateTime,
-  formatSizeGb,
-  idemKeyOf,
-  space,
-  statusColors,
-  useThemeColors,
-} from "@superdl/ui";
+import { diskDailyEstimate, diskStatusMap, drawerWidth, fontSize, formatSizeGb, idemKeyOf, space } from "@superdl/ui";
 import {
   DiskSizeField,
+  EmptyState,
   GatedButton,
   OptionTileGroup,
   PageContainer,
@@ -25,31 +15,16 @@ import {
 } from "@superdl/ui/components";
 import { createFileRoute } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
-import {
-  Alert,
-  App,
-  Button,
-  Card,
-  Drawer,
-  Empty,
-  Grid,
-  Input,
-  Modal,
-  Space,
-  Table,
-  Tag,
-  theme,
-  Tooltip,
-  Typography,
-} from "antd";
+import { App, Button, Card, Drawer, Grid, Input, Modal, Skeleton, Space, Table, Tag, Typography } from "antd";
 import { useState } from "react";
 
 import { useFormat } from "@superdl/ui";
 import { useCreateDisk, useDeleteDisk, useUpdateDisk } from "../api/mutations";
-import { useDisks, useMyOrg, useOrgMounts, usePolicies } from "../api/queries";
+import { useDisks, usePolicies } from "../api/queries";
 import { Field } from "../components/Field";
 import { UsageCell } from "../components/storage/UsageCell";
-import { DEFAULT_MOUNT_PATH, defaultDiskName, isValidMountPath, ORG_MOUNT_ROOT, suggestMountPath } from "../lib/disks";
+import { HelpLink } from "../features/help/HelpLink";
+import { DEFAULT_MOUNT_PATH, defaultDiskName, isValidMountPath, suggestMountPath } from "../lib/disks";
 import { requireAuth } from "../lib/guard";
 
 export const Route = createFileRoute("/_console/storage")({
@@ -59,60 +34,7 @@ export const Route = createFileRoute("/_console/storage")({
 
 /** Default step of the expansion controls (GB): default target = current + 50; the slider moves freely. */
 const EXPAND_DEFAULT_STEP_GB = 50;
-const MOUNTED_LIST_MAX = 3;
-
 const liveDisks = (disks: DiskOut[] | undefined) => (disks ?? []).filter((d) => d.status !== "deleted");
-
-function Segment({ path, desc, color, extra }: { path: string; desc: string; color: string; extra?: React.ReactNode }) {
-  const { token } = theme.useToken();
-  return (
-    <div style={{ flex: 1, borderTop: `3px solid ${color}`, padding: "8px 12px", background: token.colorBgContainer }}>
-      <Typography.Text strong code>
-        {path}
-      </Typography.Text>
-      <br />
-      <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-        {desc}
-      </Typography.Text>
-      {extra}
-    </div>
-  );
-}
-
-function MountOverview({ priceText, disks }: { priceText: string; disks: DiskOut[] }) {
-  const { t } = useTranslation();
-  const colors = useThemeColors();
-  const screens = Grid.useBreakpoint();
-  const { data: org } = useMyOrg();
-  const inTenant = Boolean(org?.org);
-  const { data: mounts } = useOrgMounts({ enabled: inTenant });
-  const orgMounts = (mounts ?? []).filter((m) => m.enabled && m.status === "ready");
-  const dataPaths = disks.map((d) => d.mount_path).sort();
-  return (
-    <Card size="small" title={t("storage.mountOverviewTitle")}>
-      <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-        <div style={{ display: "flex", gap: 8, flexDirection: screens.md ? "row" : "column" }}>
-          <Segment path="/root" desc={t("storage.segRoot")} color={statusColors.blue} />
-          <Segment
-            path={dataPaths.length > 1 ? dataPaths.join(" · ") : DEFAULT_MOUNT_PATH}
-            desc={t("storage.segData", { price: priceText })}
-            color={colors.primary}
-          />
-          {inTenant && orgMounts.length > 0 && (
-            <Segment
-              path={`${ORG_MOUNT_ROOT}/*`}
-              desc={t("storage.segOrg", { n: orgMounts.length })}
-              color={statusColors.purple}
-            />
-          )}
-        </div>
-        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-          {t("copy.storageOnCeph")}
-        </Typography.Text>
-      </Space>
-    </Card>
-  );
-}
 
 export function DeleteDiskModal({ disk, onClose }: { disk: DiskOut | null; onClose: () => void }) {
   const { t } = useTranslation();
@@ -145,68 +67,106 @@ export function DeleteDiskModal({ disk, onClose }: { disk: DiskOut | null; onClo
   );
 }
 
-/** Expiry / reclamation column: active bills daily; grace / frozen count down from the start + /policies days */
-function ExpiryCell({
-  disk,
-  graceDays,
-  frozenDays,
-}: {
-  disk: DiskOut;
-  graceDays: number | undefined;
-  frozenDays: number | undefined;
-}) {
+/** Status of a disk that is not plainly active: badge, the "provisioning" tag and the grace / frozen countdown (from the start + /policies days). Renders nothing for an active, provisioned disk. */
+function DiskState({ disk }: { disk: DiskOut }) {
   const { formatDaysLeft } = useFormat();
   const { t } = useTranslation();
-  const policyTip =
-    graceDays != null && frozenDays != null
-      ? t("copy.diskExpirePolicy", { graceDays, frozenDays })
-      : t("copy.diskExpirePolicyFallback");
-  if (disk.status === "active") {
-    return <Typography.Text type="secondary">{t("storage.activeBilling")}</Typography.Text>;
-  }
-  if (disk.status === "grace") {
-    const left = graceDays == null ? null : formatDaysLeft(disk.grace_started_at, graceDays);
-    return (
-      <Tooltip title={policyTip}>
-        <Typography.Text type="warning">{t("storage.graceLine", { left: left ?? "—" })}</Typography.Text>
-      </Tooltip>
-    );
-  }
-  if (disk.status === "frozen") {
-    const left = frozenDays == null ? null : formatDaysLeft(disk.frozen_started_at, frozenDays);
-    return (
-      <Tooltip title={policyTip}>
-        <Typography.Text type="danger">{t("storage.frozenLine", { left: left ?? "—" })}</Typography.Text>
-      </Tooltip>
-    );
-  }
-  if (disk.status === "deleting") {
-    return <Typography.Text type="secondary">{t("storage.deletingLabel")}</Typography.Text>;
-  }
-  return <span>—</span>;
+  const { data: policies } = usePolicies();
+  const graceDays = policies?.disk_grace_days;
+  const frozenDays = policies?.disk_frozen_days;
+  const provisioning = !disk.provisioned && disk.status !== "deleting";
+  if (disk.status === "active" && !provisioning) return null;
+  const countdown =
+    disk.status === "grace" ? (
+      <Typography.Text type="warning">
+        {t("storage.graceLine", {
+          left: (graceDays == null ? null : formatDaysLeft(disk.grace_started_at, graceDays)) ?? "—",
+        })}
+      </Typography.Text>
+    ) : disk.status === "frozen" ? (
+      <Typography.Text type="danger">
+        {t("storage.frozenLine", {
+          left: (frozenDays == null ? null : formatDaysLeft(disk.frozen_started_at, frozenDays)) ?? "—",
+        })}
+      </Typography.Text>
+    ) : null;
+  return (
+    <Space size={space.xs} wrap>
+      {disk.status !== "active" && !countdown && <StatusTag map={diskStatusMap} value={disk.status} variant="badge" />}
+      {countdown}
+      {provisioning && (
+        <Tag color="gold" style={{ marginInlineEnd: 0 }}>
+          {t("storage.provisioning")}
+        </Tag>
+      )}
+    </Space>
+  );
 }
 
-function MountedCell({ disk }: { disk: DiskOut }) {
+function DiskName({ disk }: { disk: DiskOut }) {
+  return (
+    <Space orientation="vertical" size={0}>
+      <Typography.Text strong>{disk.name}</Typography.Text>
+      <DiskState disk={disk} />
+    </Space>
+  );
+}
+
+function DiskCost({ disk }: { disk: DiskOut }) {
+  const { t } = useTranslation();
+  const { formatMoney, formatPrice, minorUnits } = useFormat();
+  return (
+    <Space orientation="vertical" size={0}>
+      <span>
+        {t("common.dailyApprox", {
+          amount: formatMoney(diskDailyEstimate(disk.price_gb_month, disk.size_gb, minorUnits === 0 ? 0 : 2)),
+        })}
+      </span>
+      <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+        {t("common.gbMonthPrice", { price: formatPrice(disk.price_gb_month) })}
+      </Typography.Text>
+    </Space>
+  );
+}
+
+function DiskActions({
+  disk,
+  onExpand,
+  onMove,
+  onDelete,
+}: {
+  disk: DiskOut;
+  onExpand: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
   const { t } = useTranslation();
   const users = disk.mounted_by ?? [];
-  if (users.length === 0) return <Typography.Text type="secondary">{t("storage.mountedNone")}</Typography.Text>;
+  const deleteReason =
+    disk.status === "deleting"
+      ? t("storage.deletingLabel")
+      : users.length > 0
+        ? t("storage.deleteNeedsStopped", { names: users.map((u) => u.name).join(", ") })
+        : undefined;
   return (
-    <Space size={[space.xs, space.xs]} wrap>
-      {users.slice(0, MOUNTED_LIST_MAX).map((u) => (
-        <Tag key={u.uuid} style={{ marginInlineEnd: 0 }}>
-          {u.name}
-        </Tag>
-      ))}
-      {users.length > MOUNTED_LIST_MAX && (
-        <Tooltip
-          title={users
-            .slice(MOUNTED_LIST_MAX)
-            .map((u) => u.name)
-            .join(", ")}
-        >
-          <Tag style={{ marginInlineEnd: 0 }}>+{users.length - MOUNTED_LIST_MAX}</Tag>
-        </Tooltip>
-      )}
+    <Space wrap>
+      <GatedButton
+        size="small"
+        reason={disk.status === "active" ? undefined : t("storage.expandNeedsActive")}
+        onClick={onExpand}
+      >
+        {t("storage.expand")}
+      </GatedButton>
+      <GatedButton
+        size="small"
+        reason={disk.status === "deleting" ? t("storage.deletingLabel") : undefined}
+        onClick={onMove}
+      >
+        {t("storage.changePath")}
+      </GatedButton>
+      <GatedButton size="small" danger reason={deleteReason} onClick={onDelete}>
+        {t("storage.delete")}
+      </GatedButton>
     </Space>
   );
 }
@@ -221,8 +181,8 @@ function useMountPathError(path: string, disks: DiskOut[], selfUuid: string | nu
 
 type AddMode = "expand" | "new";
 
-/** "Add storage": expand the /data disk (default when one exists) or create a disk at a chosen mount path. */
-function AddStorageModal({ open, disks, onClose }: { open: boolean; disks: DiskOut[]; onClose: () => void }) {
+/** "Add storage": with a /data disk the user picks between expanding it (default) and a new disk; without one the form creates a disk directly. */
+export function AddStorageModal({ open, disks, onClose }: { open: boolean; disks: DiskOut[]; onClose: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const { data: policies } = usePolicies();
@@ -249,11 +209,7 @@ function AddStorageModal({ open, disks, onClose }: { open: boolean; disks: DiskO
       onClose();
     },
   });
-  const expandReason = !dataDisk
-    ? t("storage.addExpandNone")
-    : dataDisk.status !== "active"
-      ? t("storage.expandNeedsActive")
-      : undefined;
+  const expandReason = dataDisk && dataDisk.status !== "active" ? t("storage.expandNeedsActive") : undefined;
   const submit = () => {
     if (mode === "expand" && dataDisk) {
       update.mutate({ uuid: dataDisk.uuid, body: { size_gb: targetGb } });
@@ -283,25 +239,25 @@ function AddStorageModal({ open, disks, onClose }: { open: boolean; disks: DiskO
       destroyOnHidden
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <OptionTileGroup<AddMode>
-          label={t("storage.addModalTitle")}
-          hideLabel
-          columns={2}
-          size="sm"
-          value={mode}
-          onChange={setMode}
-          options={[
-            {
-              value: "expand",
-              title: t("storage.addExpand", { path: DEFAULT_MOUNT_PATH }),
-              description: dataDisk
-                ? t("storage.addExpandDesc", { name: dataDisk.name, size: formatSizeGb(dataDisk.size_gb) })
-                : t("storage.addExpandNone"),
-              reason: expandReason,
-            },
-            { value: "new", title: t("storage.addNew"), description: t("storage.addNewDesc") },
-          ]}
-        />
+        {dataDisk && (
+          <OptionTileGroup<AddMode>
+            label={t("storage.addModalTitle")}
+            hideLabel
+            columns={2}
+            size="sm"
+            value={mode}
+            onChange={setMode}
+            options={[
+              {
+                value: "expand",
+                title: t("storage.addExpand", { path: DEFAULT_MOUNT_PATH }),
+                description: t("storage.addExpandDesc", { name: dataDisk.name, size: formatSizeGb(dataDisk.size_gb) }),
+                reason: expandReason,
+              },
+              { value: "new", title: t("storage.addNew") },
+            ]}
+          />
+        )}
         {mode === "expand" && dataDisk && policies && (
           <>
             <DiskSizeField
@@ -329,13 +285,14 @@ function AddStorageModal({ open, disks, onClose }: { open: boolean; disks: DiskO
                 onChange={(e) => setName(e.target.value)}
               />
             </Field>
-            <Field label={t("storage.mountPathLabel")} error={pathError} hint={t("storage.mountPathHint")}>
+            <Field label={t("storage.mountPathLabel")} error={pathError}>
               <Input
                 maxLength={70}
                 aria-label={t("storage.mountPathLabel")}
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 onPressEnter={submit}
+                className="mono"
               />
             </Field>
             <Field label={t("storage.sizeLabel")}>
@@ -379,25 +336,23 @@ function MountPathModal({ disk, disks, onClose }: { disk: DiskOut | null; disks:
       confirmLoading={update.isPending}
       destroyOnHidden
     >
-      <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Field label={t("storage.mountPathLabel")} error={error} hint={t("storage.mountPathHint")}>
-          <Input
-            maxLength={70}
-            aria-label={t("storage.mountPathLabel")}
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-          />
-        </Field>
-        <Alert type="info" showIcon title={t("storage.pathNextStart")} />
-      </Space>
+      <Field label={t("storage.mountPathLabel")} error={error} hint={t("storage.pathNextStart")}>
+        <Input
+          maxLength={70}
+          aria-label={t("storage.mountPathLabel")}
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          className="mono"
+        />
+      </Field>
     </Modal>
   );
 }
 
 function StoragePage() {
   const { t } = useTranslation();
-  const { formatMoney, formatPrice, minorUnits } = useFormat();
   const { message } = App.useApp();
+  const screens = Grid.useBreakpoint();
   const auto = useAutoRefresh(POLL.steady);
   const {
     data: disksData,
@@ -417,26 +372,37 @@ function StoragePage() {
   const [deleteTarget, setDeleteTarget] = useState<DiskOut | null>(null);
   const [newSize, setNewSize] = useState(100);
 
-  const priceText = policies
-    ? t("common.gbMonthPrice", { price: formatPrice(policies.disk_price_gb_month) })
-    : t("storage.priceFallback");
-  const graceDays = policies?.disk_grace_days;
-  const frozenDays = policies?.disk_frozen_days;
-
   const expand = useUpdateDisk({
     onSuccess: () => {
       message.success(t("storage.expanded"));
       setExpandTarget(null);
     },
   });
+  const actionsOf = (disk: DiskOut) => (
+    <DiskActions
+      disk={disk}
+      onExpand={() => {
+        setNewSize(disk.size_gb + EXPAND_DEFAULT_STEP_GB);
+        setExpandTarget(disk);
+      }}
+      onMove={() => setPathTarget(disk)}
+      onDelete={() => setDeleteTarget(disk)}
+    />
+  );
+  const usageOf = (disk: DiskOut) => (
+    <UsageCell usedBytes={disk.bytes_used} sizeGb={disk.size_gb} checkedAt={disk.usage_checked_at} />
+  );
 
   return (
     <PageContainer
       title={t("storage.title")}
       extra={
-        <Button type="primary" onClick={() => setAddOpen(true)}>
-          {t("storage.addStorage")}
-        </Button>
+        <>
+          <HelpLink topic="data">{t("storage.help")}</HelpLink>
+          <Button type="primary" onClick={() => setAddOpen(true)}>
+            {t("storage.addStorage")}
+          </Button>
+        </>
       }
       freshness={{
         updatedAt: dataUpdatedAt,
@@ -447,159 +413,103 @@ function StoragePage() {
         refreshing: isRefetching,
       }}
     >
-      <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-        <MountOverview priceText={priceText} disks={disks} />
+      {isError ? (
         <Card>
-          {isError ? (
-            <TableErrorEmpty isError onRetry={() => void refetch()} />
-          ) : disks.length === 0 && !isLoading ? (
-            <Empty description={t("copy.diskRetention")}>
+          <TableErrorEmpty isError onRetry={() => void refetch()} />
+        </Card>
+      ) : disks.length === 0 && !isLoading ? (
+        <Card>
+          <EmptyState
+            scene="disk"
+            description={t("storage.empty")}
+            action={
               <Button type="primary" onClick={() => setAddOpen(true)}>
                 {t("storage.createFirst")}
               </Button>
-            </Empty>
-          ) : (
-            <Table<DiskOut>
-              rowKey="uuid"
-              loading={isLoading}
-              pagination={false}
-              scroll={{ x: 1080 }}
-              dataSource={disks}
-              columns={[
-                { title: t("storage.nameLabel"), dataIndex: "name" },
-                {
-                  title: t("storage.colMountPath"),
-                  render: (_, r) => <Typography.Text code>{r.mount_path}</Typography.Text>,
-                },
-                {
-                  title: t("storage.colUsage"),
-                  render: (_, r) => (
-                    <UsageCell usedBytes={r.bytes_used} sizeGb={r.size_gb} checkedAt={r.usage_checked_at} />
-                  ),
-                },
-                {
-                  title: t("storage.colBilling"),
-                  render: (_, r) => (
-                    <Space orientation="vertical" size={0}>
-                      <span>{t("common.gbMonthPrice", { price: formatPrice(r.price_gb_month) })}</span>
-                      <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                        {t("common.dailyApprox", {
-                          amount: formatMoney(diskDailyEstimate(r.price_gb_month, r.size_gb, minorUnits === 0 ? 0 : 2)),
-                        })}
-                      </Typography.Text>
-                    </Space>
-                  ),
-                },
-                {
-                  title: t("storage.colStatus"),
-                  render: (_, r) => (
-                    <Space size={space.xs}>
-                      <StatusTag map={diskStatusMap} value={r.status} variant="badge" />
-                      {!r.provisioned && r.status !== "deleting" && (
-                        <Tooltip title={t("storage.provisioningHint")}>
-                          <Tag color="gold" style={{ marginInlineEnd: 0 }}>
-                            {t("storage.provisioning")}
-                          </Tag>
-                        </Tooltip>
-                      )}
-                    </Space>
-                  ),
-                },
-                {
-                  title: t("storage.colExpiry"),
-                  render: (_, r) => <ExpiryCell disk={r} graceDays={graceDays} frozenDays={frozenDays} />,
-                },
-                { title: t("storage.colMounted"), render: (_, r) => <MountedCell disk={r} /> },
-                { title: t("storage.colCreated"), render: (_, r) => formatDateTime(r.created_at) },
-                {
-                  title: t("storage.colActions"),
-                  render: (_, r) => {
-                    const users = r.mounted_by ?? [];
-                    const canExpand = r.status === "active";
-                    const canMove = r.status !== "deleting";
-                    const deleteReason =
-                      r.status === "deleting"
-                        ? t("storage.deletingLabel")
-                        : users.length > 0
-                          ? t("storage.deleteNeedsStopped", { names: users.map((u) => u.name).join(", ") })
-                          : undefined;
-                    return (
-                      <Space>
-                        <GatedButton
-                          size="small"
-                          reason={canExpand ? undefined : t("storage.expandNeedsActive")}
-                          onClick={() => {
-                            setNewSize(r.size_gb + EXPAND_DEFAULT_STEP_GB);
-                            setExpandTarget(r);
-                          }}
-                        >
-                          {t("storage.expand")}
-                        </GatedButton>
-                        <GatedButton
-                          size="small"
-                          reason={canMove ? undefined : t("storage.deletingLabel")}
-                          onClick={() => setPathTarget(r)}
-                        >
-                          {t("storage.changePath")}
-                        </GatedButton>
-                        <GatedButton size="small" danger reason={deleteReason} onClick={() => setDeleteTarget(r)}>
-                          {t("storage.delete")}
-                        </GatedButton>
-                      </Space>
-                    );
-                  },
-                },
-              ]}
-            />
-          )}
+            }
+          />
         </Card>
+      ) : screens.md ? (
+        <Card>
+          <Table<DiskOut>
+            rowKey="uuid"
+            loading={isLoading}
+            pagination={false}
+            dataSource={disks}
+            columns={[
+              { title: t("storage.nameLabel"), render: (_, r) => <DiskName disk={r} /> },
+              {
+                title: t("storage.colMountPath"),
+                render: (_, r) => <Typography.Text code>{r.mount_path}</Typography.Text>,
+              },
+              { title: t("storage.colUsage"), render: (_, r) => usageOf(r) },
+              { title: t("storage.colBilling"), render: (_, r) => <DiskCost disk={r} /> },
+              { title: t("storage.colActions"), render: (_, r) => actionsOf(r) },
+            ]}
+          />
+        </Card>
+      ) : isLoading ? (
+        <Card>
+          <Skeleton active title={false} paragraph={{ rows: 3 }} />
+        </Card>
+      ) : (
+        <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+          {disks.map((d) => (
+            <Card key={d.uuid} size="small" data-row-key={d.uuid}>
+              <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
+                  <DiskName disk={d} />
+                  <Typography.Text code>{d.mount_path}</Typography.Text>
+                </div>
+                {usageOf(d)}
+                <DiskCost disk={d} />
+                {actionsOf(d)}
+              </Space>
+            </Card>
+          ))}
+        </Space>
+      )}
 
-        {addOpen && <AddStorageModal open={addOpen} disks={disks} onClose={() => setAddOpen(false)} />}
-        {pathTarget && <MountPathModal disk={pathTarget} disks={disks} onClose={() => setPathTarget(null)} />}
+      {addOpen && <AddStorageModal open={addOpen} disks={disks} onClose={() => setAddOpen(false)} />}
+      {pathTarget && <MountPathModal disk={pathTarget} disks={disks} onClose={() => setPathTarget(null)} />}
 
-        <Drawer
-          title={t("storage.expandDrawerTitle", { name: expandTarget?.name ?? "" })}
-          open={Boolean(expandTarget)}
-          onClose={() => setExpandTarget(null)}
-          size={drawerWidth.md}
-          footer={
-            <Space style={{ width: "100%", justifyContent: "flex-end" }}>
-              <Button onClick={() => setExpandTarget(null)}>{t("create.cancel")}</Button>
-              <Button
-                type="primary"
-                loading={expand.isPending}
-                disabled={!expandTarget || newSize <= expandTarget.size_gb}
-                onClick={() => expandTarget && expand.mutate({ uuid: expandTarget.uuid, body: { size_gb: newSize } })}
-              >
-                {t("storage.confirmExpandTo", { size: formatSizeGb(newSize) })}
-              </Button>
-            </Space>
-          }
-        >
-          {expandTarget && policies && (
-            <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-              <DiskSizeField
-                value={newSize}
-                onChange={setNewSize}
-                min={policies.disk_min_gb}
-                max={policies.disk_max_gb}
-                baseline={expandTarget.size_gb}
-                priceGbMonth={expandTarget.price_gb_month}
-                ariaLabel={t("create.diskSizeAria")}
-              />
-              <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                {t("storage.expandSnapshotPrice", {
-                  price: t("common.gbMonthPrice", { price: expandTarget.price_gb_month }),
-                })}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                {t("storage.expandOnline")}
-              </Typography.Text>
-            </Space>
-          )}
-        </Drawer>
-        <DeleteDiskModal disk={deleteTarget} onClose={() => setDeleteTarget(null)} />
-      </Space>
+      <Drawer
+        title={t("storage.expandDrawerTitle", { name: expandTarget?.name ?? "" })}
+        open={Boolean(expandTarget)}
+        onClose={() => setExpandTarget(null)}
+        size={drawerWidth.md}
+        footer={
+          <Space style={{ width: "100%", justifyContent: "flex-end" }}>
+            <Button onClick={() => setExpandTarget(null)}>{t("create.cancel")}</Button>
+            <Button
+              type="primary"
+              loading={expand.isPending}
+              disabled={!expandTarget || newSize <= expandTarget.size_gb}
+              onClick={() => expandTarget && expand.mutate({ uuid: expandTarget.uuid, body: { size_gb: newSize } })}
+            >
+              {t("storage.confirmExpandTo", { size: formatSizeGb(newSize) })}
+            </Button>
+          </Space>
+        }
+      >
+        {expandTarget && policies && (
+          <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+            <DiskSizeField
+              value={newSize}
+              onChange={setNewSize}
+              min={policies.disk_min_gb}
+              max={policies.disk_max_gb}
+              baseline={expandTarget.size_gb}
+              priceGbMonth={expandTarget.price_gb_month}
+              ariaLabel={t("create.diskSizeAria")}
+            />
+            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+              {t("storage.expandOnline")}
+            </Typography.Text>
+          </Space>
+        )}
+      </Drawer>
+      <DeleteDiskModal disk={deleteTarget} onClose={() => setDeleteTarget(null)} />
     </PageContainer>
   );
 }

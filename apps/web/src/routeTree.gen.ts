@@ -24,6 +24,7 @@ import { Route as ConsoleServicesRouteImport } from './routes/_console.services'
 import { Route as ConsoleSettingsRouteImport } from './routes/_console.settings'
 import { Route as ConsoleStorageRouteImport } from './routes/_console.storage'
 import { Route as ConsoleSupportRouteImport } from './routes/_console.support'
+import { Route as HelpTopicRouteImport } from './routes/help_.$topic'
 import { Route as LegalDeletionNoticeRouteImport } from './routes/legal.deletion-notice'
 import { Route as LegalPrivacyRouteImport } from './routes/legal.privacy'
 import { Route as LegalTermsRouteImport } from './routes/legal.terms'
@@ -107,6 +108,11 @@ const ConsoleSupportRoute = ConsoleSupportRouteImport.update({
   path: '/support',
   getParentRoute: () => ConsoleRoute,
 } as any)
+const HelpTopicRoute = HelpTopicRouteImport.update({
+  id: '/help_/$topic',
+  path: '/help/$topic',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LegalDeletionNoticeRoute = LegalDeletionNoticeRouteImport.update({
   id: '/legal/deletion-notice',
   path: '/legal/deletion-notice',
@@ -164,6 +170,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof ConsoleSettingsRoute
   '/storage': typeof ConsoleStorageRoute
   '/support': typeof ConsoleSupportRoute
+  '/help/$topic': typeof HelpTopicRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
@@ -188,6 +195,7 @@ export interface FileRoutesByTo {
   '/settings': typeof ConsoleSettingsRoute
   '/storage': typeof ConsoleStorageRoute
   '/support': typeof ConsoleSupportRoute
+  '/help/$topic': typeof HelpTopicRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
@@ -214,6 +222,7 @@ export interface FileRoutesById {
   '/_console/settings': typeof ConsoleSettingsRoute
   '/_console/storage': typeof ConsoleStorageRoute
   '/_console/support': typeof ConsoleSupportRoute
+  '/help_/$topic': typeof HelpTopicRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
@@ -240,6 +249,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/storage'
     | '/support'
+    | '/help/$topic'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
@@ -264,6 +274,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/storage'
     | '/support'
+    | '/help/$topic'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
@@ -289,6 +300,7 @@ export interface FileRouteTypes {
     | '/_console/settings'
     | '/_console/storage'
     | '/_console/support'
+    | '/help_/$topic'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
@@ -304,6 +316,7 @@ export interface RootRouteChildren {
   ConsoleRoute: typeof ConsoleRouteWithChildren
   HelpRoute: typeof HelpRoute
   LoginRoute: typeof LoginRoute
+  HelpTopicRoute: typeof HelpTopicRoute
   LegalDeletionNoticeRoute: typeof LegalDeletionNoticeRoute
   LegalPrivacyRoute: typeof LegalPrivacyRoute
   LegalTermsRoute: typeof LegalTermsRoute
@@ -416,6 +429,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleSupportRouteImport
       parentRoute: typeof ConsoleRoute
     }
+    '/help_/$topic': {
+      id: '/help_/$topic'
+      path: '/help/$topic'
+      fullPath: '/help/$topic'
+      preLoaderRoute: typeof HelpTopicRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/legal/deletion-notice': {
       id: '/legal/deletion-notice'
       path: '/legal/deletion-notice'
@@ -521,6 +541,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConsoleRoute: ConsoleRouteWithChildren,
   HelpRoute: HelpRoute,
   LoginRoute: LoginRoute,
+  HelpTopicRoute: HelpTopicRoute,
   LegalDeletionNoticeRoute: LegalDeletionNoticeRoute,
   LegalPrivacyRoute: LegalPrivacyRoute,
   LegalTermsRoute: LegalTermsRoute,

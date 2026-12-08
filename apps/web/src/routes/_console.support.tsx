@@ -1,4 +1,4 @@
-/** Support: self-service (FAQ anchors) + contact support (platform config support group) + my tickets. New tickets go through a Modal, the detail is its own conversation page. */
+/** Support: my tickets. New tickets go through a Modal, the detail is its own conversation page; self-help lives in the help centre. */
 
 import {
   flattenPages,
@@ -14,13 +14,13 @@ import {
 import { LoadMore, Mono, PageContainer, StatusTag, TableErrorEmpty } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { App, Button, Card, Col, Empty, Form, Input, List, Modal, Row, Select, Space, Tag, Typography } from "antd";
+import { App, Button, Card, Empty, Form, Input, List, Modal, Select, Space, Tag, Typography } from "antd";
 import { useMemo, useState } from "react";
 
 import type { TicketCreate, TicketOut } from "@superdl/api-client";
 import { useCreateTicket } from "../api/mutations";
 import { useInstances, useTicketPages } from "../api/queries";
-import { ContactCard } from "../components/ContactCard";
+import { SupportContact } from "../features/help/SupportContact";
 import { requireAuth } from "../lib/guard";
 
 export const Route = createFileRoute("/_console/support")({
@@ -33,29 +33,6 @@ export const Route = createFileRoute("/_console/support")({
   }),
   component: SupportPage,
 });
-
-/** Self-service: static anchors straight into the /help FAQ (entry keys aligned with FAQ_KEYS in help.tsx). */
-const SELF_HELP_KEYS = ["createFailed", "billingStart", "dataPersist", "arrears"] as const;
-
-function SelfHelpCard() {
-  const { t } = useTranslation();
-  return (
-    <Card title={t("support.selfHelpTitle")} style={{ height: "100%" }}>
-      <List
-        size="small"
-        dataSource={[...SELF_HELP_KEYS]}
-        renderItem={(k) => (
-          <List.Item style={{ paddingInline: 0 }}>
-            <Link to="/help" hash={`faq-${k}`}>
-              {t(`support.selfHelp.${k}` as "support.selfHelp.createFailed")}
-            </Link>
-          </List.Item>
-        )}
-      />
-      <Link to="/help">{t("support.selfHelpMore")}</Link>
-    </Card>
-  );
-}
 
 function CreateTicketModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation(["web", "shared"]);
@@ -100,9 +77,6 @@ function CreateTicketModal({ open, onClose }: { open: boolean; onClose: () => vo
           .catch(() => undefined);
       }}
     >
-      <Typography.Paragraph type="secondary" style={{ fontSize: fontSize.caption }}>
-        {t("support.createNote")}
-      </Typography.Paragraph>
       <Form form={form} layout="vertical" initialValues={{ category: "instance" }}>
         <Form.Item name="category" label={t("support.colCategory")} rules={[{ required: true }]}>
           <Select
@@ -163,27 +137,15 @@ function SupportPage() {
       width="narrow"
       title={t("support.title")}
       extra={
-        <Button type="primary" onClick={() => setCreating(true)}>
-          {t("support.create")}
-        </Button>
+        <Space size={space.lg}>
+          <Link to="/help">{t("help.title")}</Link>
+          <Button type="primary" onClick={() => setCreating(true)}>
+            {t("support.create")}
+          </Button>
+        </Space>
       }
     >
       <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-        <Row gutter={16}>
-          <Col xs={24} md={12}>
-            <SelfHelpCard />
-          </Col>
-          <Col xs={24} md={12}>
-            <ContactCard
-              title={t("support.contactTitle")}
-              emailLabel={t("support.contactEmail")}
-              wechatLabel={t("support.contactWechat")}
-              hint={t("support.contactHint")}
-              missingText={t("support.contactMissing")}
-              style={{ height: "100%" }}
-            />
-          </Col>
-        </Row>
         <Card
           title={t("support.myTickets")}
           extra={
@@ -261,6 +223,7 @@ function SupportPage() {
             onLoadMore={() => void tickets.fetchNextPage()}
           />
         </Card>
+        <SupportContact />
         <CreateTicketModal open={creating} onClose={closeCreate} />
       </Space>
     </PageContainer>

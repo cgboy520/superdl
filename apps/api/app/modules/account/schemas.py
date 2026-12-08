@@ -18,15 +18,15 @@ class VerificationCodeRequest(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    """Email + email code are always required; phone + SMS code only when the compliance profile
-    requires a phone number."""
+    """The compliance profile's primary handle and its code are required (`primary_handle` of
+    `GET /site-config`); the other handle is optional and comes with its own code."""
 
-    email: NormalizedEmail
-    email_code: str = CodeStr
-    password: PasswordStr | None = None
-    accept_terms: bool = False
+    email: NormalizedEmail | None = None
+    email_code: str | None = Field(default=None, min_length=4, max_length=8)
     phone: NormalizedPhone | None = None
     phone_code: str | None = Field(default=None, min_length=4, max_length=8)
+    password: PasswordStr | None = None
+    accept_terms: bool = False
 
 
 class LoginRequest(BaseModel):

@@ -1,20 +1,36 @@
-/** Event timeline panel (display only): "this record is the billing basis" sits in a title tooltip, not a permanent bar; edges around running are tagged "billing boundary"; billing boundaries only / failures only filters; cursor pagination.
+/** Event timeline panel (display only): one plain sentence per event, grouped by local day, cursor pagination. `metered` marks where per-second billing starts and stops.
  *  Invalidation is the caller's job; shared by the instance and service detail pages. */
 
-import { QuestionCircleOutlined } from "@ant-design/icons";
 import type { InstanceEventOut } from "@superdl/api-client";
-import { fontSize, formatDateTime, instanceStatusMap, metaOf, space } from "@superdl/ui";
+import { formatDate, space } from "@superdl/ui";
 import { DataErrorAlert, LoadMore } from "@superdl/ui/components";
-import { Empty, Segmented, Space, Tag, Timeline, Tooltip, Typography } from "antd";
-import { useState } from "react";
+import { Empty, Space, Timeline, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
-import { useEventReasonText } from "../common";
+import { useEventText } from "./eventText";
 
-type EventFilter = "all" | "billing" | "failed";
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+function timeOfDay(iso: string): string {
+  const d = new Date(iso);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** Consecutive events of one local day, in the given (newest first) order. */
+function groupByDay(events: InstanceEventOut[]): { day: string; events: InstanceEventOut[] }[] {
+  const groups: { day: string; events: InstanceEventOut[] }[] = [];
+  for (const e of events) {
+    const day = formatDate(e.created_at);
+    const last = groups.at(-1);
+    if (last?.day === day) last.events.push(e);
+    else groups.push({ day, events: [e] });
+  }
+  return groups;
+}
 
 export function EventsPanel({
   events,
+  metered = true,
   isLoading,
   isError,
   onRetry,
@@ -24,6 +40,8 @@ export function EventsPanel({
   onLoadMore,
 }: {
   events: InstanceEventOut[];
+  /** false for prepaid (subscription) workloads: no billing notes */
+  metered?: boolean;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
@@ -32,65 +50,33 @@ export function EventsPanel({
   isFetchNextPageError: boolean;
   onLoadMore: () => void;
 }) {
-  const { t } = useTranslation(["web", "shared"]);
-  const reasonText = useEventReasonText();
-  const [filter, setFilter] = useState<EventFilter>("all");
-  const statusText = (s: string | null | undefined) => {
-    if (!s) return "—";
-    const meta = metaOf(instanceStatusMap, s);
-    return meta ? t(meta.labelKey) : s;
-  };
-  const isBoundary = (e: InstanceEventOut) => e.from_status === "running" || e.to_status === "running";
-  const visible = events.filter((e) =>
-    filter === "billing" ? isBoundary(e) : filter === "failed" ? e.to_status === "failed" : true,
-  );
+  const { t } = useTranslation();
+  const eventText = useEventText();
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-      <Space size={space.md} wrap align="center">
-        <Segmented<EventFilter>
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: t("instances.eventsAll") },
-            { value: "billing", label: t("instances.eventsBillingOnly") },
-            { value: "failed", label: t("instances.eventsFailedOnly") },
-          ]}
-        />
-        <Tooltip title={t("copy.eventsAreBilling")}>
-          <Typography.Text type="secondary" style={{ fontSize: fontSize.caption, cursor: "help" }}>
-            <QuestionCircleOutlined /> {t("instances.eventsBillingBasis")}
-          </Typography.Text>
-        </Tooltip>
-      </Space>
       {isError && <DataErrorAlert onRetry={onRetry} />}
-      {!isError && !isLoading && visible.length === 0 && (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={filter === "all" ? t("instances.eventsEmpty") : t("instances.eventsNoMatch")}
-        />
+      {!isError && !isLoading && events.length === 0 && (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("instances.eventsEmpty")} />
       )}
-      <Timeline
-        items={visible.map((e) => ({
-          color: e.to_status === "running" ? "green" : e.to_status === "failed" ? "red" : "gray",
-          content: (
-            <Space orientation="vertical" size={0}>
-              <Space size={space.sm} align="center">
-                <Typography.Text strong>
-                  {statusText(e.from_status)} → {statusText(e.to_status)}
-                </Typography.Text>
-                {isBoundary(e) && <Tag style={{ marginInlineEnd: 0 }}>{t("instances.billingBoundary")}</Tag>}
-              </Space>
-              <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                {t("instances.eventMetaLine", {
-                  time: formatDateTime(e.created_at),
-                  reason: reasonText(e.reason),
-                  actor: e.actor,
-                })}
-              </Typography.Text>
-            </Space>
-          ),
-        }))}
-      />
+      {groupByDay(events).map((g) => (
+        <Space key={g.day} orientation="vertical" size={space.md} style={{ width: "100%" }}>
+          <Typography.Text type="secondary">{g.day}</Typography.Text>
+          <Timeline
+            items={g.events.map((e) => ({
+              key: e.id,
+              color: e.to_status === "running" ? "green" : e.to_status === "failed" ? "red" : "gray",
+              content: (
+                <Space size={space.md} align="baseline">
+                  <Typography.Text type="secondary" style={{ fontVariantNumeric: "tabular-nums" }}>
+                    {timeOfDay(e.created_at)}
+                  </Typography.Text>
+                  <span>{eventText(e, metered)}</span>
+                </Space>
+              ),
+            }))}
+          />
+        </Space>
+      ))}
       <LoadMore
         hasNextPage={hasNextPage}
         loading={isFetchingNextPage}

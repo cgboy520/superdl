@@ -1,4 +1,4 @@
-/** Page header (shared by both consoles): breadcrumb / back → title + description → actions on the right; optional "data freshness" row (Freshness).
+/** Page header (shared by both consoles): breadcrumb / back → title + description → actions on the right; optional "data freshness" (Freshness): a row under the title, or the first button of the action group inside FreshnessCompact.
  *  Route links are rendered by the caller and passed via breadcrumb (this package has no router dependency). */
 
 import { ArrowLeftOutlined } from "@ant-design/icons";
@@ -6,7 +6,7 @@ import { Breadcrumb, Button, Space, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { fontSize, space } from "../tokens";
-import { Freshness, type FreshnessProps } from "./Freshness";
+import { Freshness, useFreshnessCompact, type FreshnessProps } from "./Freshness";
 
 export type { FreshnessProps } from "./Freshness";
 
@@ -27,6 +27,8 @@ export interface PageHeaderProps {
 }
 
 export function PageHeader({ title, description, extra, breadcrumb, back, freshness, tags }: PageHeaderProps) {
+  const compact = useFreshnessCompact();
+  const refresh = compact && freshness?.onRefresh ? <Freshness {...freshness} /> : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: space.sm, marginBottom: space.lg }}>
       {breadcrumb && breadcrumb.length > 0 && (
@@ -71,10 +73,11 @@ export function PageHeader({ title, description, extra, breadcrumb, back, freshn
                 {description}
               </Typography.Text>
             )}
-            {freshness && <Freshness {...freshness} />}
+            {freshness && !compact && <Freshness {...freshness} />}
           </div>
-          {extra && (
+          {(extra || refresh) && (
             <Space size={space.sm} wrap>
+              {refresh}
               {extra}
             </Space>
           )}

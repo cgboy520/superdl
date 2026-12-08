@@ -455,6 +455,7 @@ export * from './serviceRevisionCreateMarket';
 export * from './serviceRevisionCreatePeriod';
 export * from './settlementGapResolve';
 export * from './siteConfigOut';
+export * from './siteConfigOutPrimaryHandle';
 export * from './skuAdminOut';
 export * from './skuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams';
 export * from './skuCreate';

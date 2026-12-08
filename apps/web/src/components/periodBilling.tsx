@@ -1,4 +1,4 @@
-/** Subscription (prepaid) shared pieces: discount reading, local quote, units and the three-line cost breakdown; shared by the market / create pages and the renewal modal, same source as the backend core/pricing.py. The local quote is a preview only, the charged amount follows the API quote, the breakdown must carry a hint. */
+/** Subscription (prepaid) shared pieces: discount reading, local quote, units and the three-line cost breakdown; used by the order forms, the spec list and the renewal modal, same source as the backend core/pricing.py. The local quote is a preview only, the charged amount follows the API quote. */
 
 import { fontSize, periodMap, quoteSubscription, space, type BillingPeriod, type PeriodQuote } from "@superdl/ui";
 import { Space, Typography } from "antd";

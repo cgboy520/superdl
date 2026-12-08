@@ -31,13 +31,17 @@ export function BillingCell({
     </Space>
   ) : (
     <Space orientation="vertical" size={0}>
-      <Space size={space.sm}>
+      <Space size={[space.sm, 0]} wrap>
         {r.market === "spot" ? (
           <SpotTag market={r.market} />
         ) : (
           <Tag style={{ marginInlineEnd: 0 }}>{t("instances.payAsYouGo")}</Tag>
         )}
-        <span>{t("instances.pricePerCard", { price: formatHourlyPrice(r.price_hourly), count: r.gpu_count })}</span>
+        <span style={{ whiteSpace: "nowrap" }}>
+          {r.gpu_count > 0
+            ? t("instances.pricePerCard", { price: formatHourlyPrice(r.price_hourly), count: r.gpu_count })
+            : formatHourlyPrice(r.price_hourly)}
+        </span>
       </Space>
       <Space size={space.sm}>
         <SpotReclaimTag market={r.market} />

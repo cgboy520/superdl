@@ -96,6 +96,20 @@ export const skuTierMap = {
   cpu: { labelKey: "shared:status.tier.cpu", color: "#475569", hintKey: "shared:status.tierHint.cpu" },
 } as const satisfies Record<SkuVariant, ColorMeta>;
 
+/** GPU type the user console shows: dedicated = whole cards, shared = part of a card. CPU specs have no type. */
+export type GpuType = "dedicated" | "shared";
+
+export function gpuTypeOf(tier: string | null | undefined): GpuType | null {
+  if (tier === "dedicated") return "dedicated";
+  if (tier === "shared") return "shared";
+  return null;
+}
+
+export const gpuTypeMap = {
+  dedicated: { labelKey: "shared:status.gpuType.dedicated", color: "#4F46E5" },
+  shared: { labelKey: "shared:status.gpuType.shared", color: "#475569" },
+} as const satisfies Record<GpuType, ColorMeta>;
+
 /** Instance form, matching instances.workload_type exactly: dev = SSH + JupyterLab dev box (default, unmarked in lists), service = public HTTPS service container. */
 export type WorkloadType = "dev" | "service";
 
@@ -577,6 +591,7 @@ export const ALL_STATUS_MAPS = [
   refundStatusMap,
   invoiceStatusMap,
   skuTierMap,
+  gpuTypeMap,
   workloadTypeMap,
   marketMap,
   ledgerTypeMap,

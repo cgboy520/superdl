@@ -1,4 +1,4 @@
-/** The three instance item kinds — expiring / frozen / failed — (joined by notification items in the AttentionBar). Expiring items carry "Renew now" and "Enable auto-renew". */
+/** Instance items of the AttentionBar: expiring subscriptions ("Renew now" / "Enable auto-renew") and instances frozen for arrears. Failed instances are rows of the list, not banner items. */
 
 import { isBillingPeriod, periodMap, space } from "@superdl/ui";
 import { Link } from "@tanstack/react-router";
@@ -37,9 +37,6 @@ export function useInstanceAttention(rows: InstanceOut[], onRenew: (i: InstanceO
         left: formatExpiry(sub.expires_at) ?? "",
         time: formatDateTime(sub.expires_at),
       }),
-      description: policies
-        ? t("copy.periodExpirePolicy", { hours: policies.freeze_grace_hours })
-        : t("copy.periodExpirePolicyFallback"),
       action: (
         <Space size={space.sm}>
           <Button size="small" type="primary" onClick={() => onRenew(inst)}>
@@ -67,18 +64,6 @@ export function useInstanceAttention(rows: InstanceOut[], onRenew: (i: InstanceO
           <Button size="small" type="primary" danger>
             {t("attention.goRecharge")}
           </Button>
-        </Link>
-      ),
-    });
-  }
-  for (const inst of rows.filter((r) => r.status === "failed").slice(0, 3)) {
-    items.push({
-      key: `failed:${inst.uuid}`,
-      severity: "error",
-      title: t("attention.failed", { name: inst.name }),
-      action: (
-        <Link to="/instances/$uuid" params={{ uuid: inst.uuid }} search={{ tab: "events" }}>
-          <Button size="small">{t("attention.viewEvents")}</Button>
         </Link>
       ),
     });

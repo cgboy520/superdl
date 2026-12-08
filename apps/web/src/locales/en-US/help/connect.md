@@ -1,0 +1,45 @@
+## SSH {#ssh}
+
+Instances accept key login only. There is no password login.
+
+1. Add an SSH public key in [Account settings]({{console}}/settings) and select it when you create the instance.
+2. Once the instance is Running, copy the full command from **Connect** on the instance page. It looks like this:
+
+   ```
+   ssh -p <port> root@<host>
+   ```
+
+3. If you keep several private keys, name the matching one with `-i`:
+
+   ```
+   ssh -i ~/.ssh/id_ed25519 -p <port> root@<host>
+   ```
+
+The port is assigned when the instance is created and stays the same across stops and starts.
+
+## Generating an SSH key {#generate-key}
+
+Run this on your own computer:
+
+```
+ssh-keygen -t ed25519
+cat ~/.ssh/id_ed25519.pub
+```
+
+The first command creates a key pair; pressing Enter at every prompt is fine. The second prints the public key. Copy the whole line and add it under SSH keys in [Account settings]({{console}}/settings). The private key (`~/.ssh/id_ed25519`) stays on your computer; never send it to anyone.
+
+## JupyterLab {#jupyter}
+
+Choose **Open JupyterLab** under **Connect** on the instance page. It opens directly, with nothing to type.
+
+- The entry link works once and expires quickly. If you see "unauthorized", go back to the page and open it again.
+- If the link may have leaked, reset the token on the same page. Old links stop working at once. A running instance restarts automatically, so save your work first.
+
+## When a key takes effect {#keys}
+
+- The keys an instance accepts are chosen when it is created.
+- After you delete a key, new instances and restarted instances no longer accept it. A running instance keeps accepting it until its next restart, so restart it if the key must stop working now.
+
+## If you cannot connect {#cannot-connect}
+
+See [Troubleshooting](trouble.md#ssh).

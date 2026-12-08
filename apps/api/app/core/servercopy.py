@@ -55,17 +55,17 @@ _COPY: dict[str, dict[str, str]] = {
         ),
     },
     "orchestrator.schedule_timeout.title": {
-        "en-US": "Instance creation failed: scheduling timed out",
-        "zh-CN": "实例创建失败:调度超时",  # cjk-ok
+        "en-US": "Instance creation failed: resources were not ready in time",
+        "zh-CN": "实例创建失败:资源准备超时",  # cjk-ok
     },
     "orchestrator.schedule_timeout.content": {
         "en-US": (
-            'Instance "{name}" timed out while scheduling or pulling its image and was terminated;'
-            " {charge} Try another tier or try again later; contact support if it keeps failing."
+            'Instance "{name}" could not get its resources ready in time and was terminated;'
+            " {charge} Try another spec or try again later; contact support if it keeps failing."
         ),
         "zh-CN": (
-            "实例「{name}」调度或镜像拉取超时,已自动终止,{charge}"  # cjk-ok
-            "可换个档位重试,或稍后再试;多次失败请联系客服。"  # cjk-ok
+            "实例「{name}」未能在限定时间内准备好资源,已自动终止,{charge}"  # cjk-ok
+            "可换个规格重试,或稍后再试;多次失败请联系客服。"  # cjk-ok
         ),
     },
     "orchestrator.schedule_timeout.refunded": {
@@ -563,9 +563,9 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "{instance} 续费 包{period}×{count}",  # cjk-ok
     },
     "billing.remark.unstarted_refund": {
-        "en-US": "Instance never started (scheduling timeout); subscription prepayment returned in"
-        " full",
-        "zh-CN": "实例调度超时未启动,包周期预付原额退回",  # cjk-ok
+        "en-US": "Instance never started (resources not ready in time); subscription prepayment"
+        " returned in full",
+        "zh-CN": "实例资源准备超时未启动,包周期预付原额退回",  # cjk-ok
     },
     "billing.remark.refund": {
         "en-US": "Refund {refund_no} (order {order_no})",

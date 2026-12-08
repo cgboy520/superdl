@@ -758,7 +758,7 @@ export default interface Resources {
       "colCode": "代码",
       "colCreated": "创建时间",
       "colDissolved": "解散时间",
-      "colEmail": "邮箱",
+      "colEmail": "邮箱或手机号",
       "colExpires": "过期时间",
       "colJoined": "加入时间",
       "colMembers": "成员数",
@@ -1619,7 +1619,8 @@ export default interface Resources {
       "deletionManaged": "该账号由租户创建,请联系租户管理员注销",
       "deletionNotCancellable": "注销申请状态为 {{status}},不可撤销",
       "deletionNotPending": "注销申请状态为 {{status}},不可处理",
-      "deletionOrgOwner": "您是租户所有者,租户内还有 {{members}} 名其他成员:请先转让所有者或解散租户",
+      "deletionOrgOwner": "你是租户所有者,租户内还有 {{members}} 名其他成员:请先转让所有者或解散租户",
+      "emailRequired": "当前站点要求填写邮箱,请填写邮箱与邮箱验证码",
       "emailRequiredFirst": "请先绑定邮箱,再解绑手机号",
       "emailTaken": "该邮箱已注册,请直接登录",
       "handleTaken": "该联系方式已绑定其他账号",
@@ -1772,7 +1773,7 @@ export default interface Resources {
       "validation": "参数校验失败"
     },
     "customImages": {
-      "archUnavailable": "该镜像为 {{arch}} 架构,所选规格的节点是 {{archs}}",
+      "archUnavailable": "该镜像为 {{arch}} 架构,所选规格为 {{archs}}",
       "chunkIndex": "分片序号超出范围",
       "chunkMismatch": "分片大小或校验和不符,请重新发送",
       "chunksMissing": "还有分片未上传完,请上传后再完成",
@@ -1822,7 +1823,7 @@ export default interface Resources {
     "metering": {
       "badNodeName": "节点名不合法",
       "badRange": "range 须为 1h/6h/24h",
-      "unavailable": "监控数据暂不可用,不影响计费(计费依据为实例事件流水)"
+      "unavailable": "监控数据暂不可用,不影响计费"
     },
     "netgw": {
       "attachmentNotFound": "该实例未接入此网关",
@@ -1917,14 +1918,14 @@ export default interface Resources {
       "healthPathSlash": "健康检查路径须以 / 开头",
       "imageRefInvalid": "镜像地址格式不正确,示例:registry.example.com/pytorch:2.9",
       "imageRefNotAllowed": "该镜像仓库未被允许,请使用平台镜像或以下仓库:{{registries}}",
-      "imageRefNotPinned": "服务镜像需要指定版本,不能用 latest。请填固定 tag 或 digest,示例:registry.example.com/vllm:v0.6.3",
+      "imageRefNotPinned": "服务镜像需要指定版本,不能用 latest。示例:registry.example.com/vllm:v0.6.3",
       "instanceNotFound": "实例不存在",
       "instanceQuota": "实例数已达上限({{max}} 台),请释放后再创建或联系客服提额",
       "invalidTransition": "实例当前状态({{from}})不允许该操作",
-      "logsNeedsRunning": "仅运行中或关机中的实例可读取容器日志:已关机实例无 Pod 日志,请开机后再试",
+      "logsNeedsRunning": "仅运行中或关机中的实例可查看日志,请开机后再试",
       "logsUnavailable": "日志读取失败,请稍后重试",
-      "noCapacity": "「{{model}} × {{pool}} 池」当前无可分配容量,请稍后重试或选择其他规格",
-      "noCapacityCpu": "「{{pool}} 池」当前无可分配的 CPU 容量,请稍后重试或选择其他规格",
+      "noCapacity": "{{model}} 暂时没有可用资源,请稍后重试或选择其他规格",
+      "noCapacityCpu": "暂时没有可用的 CPU 资源,请稍后重试或选择其他规格",
       "periodNotEnabled": "该规格暂不支持包周期,请选择按量计费",
       "periodOnOnDemand": "按量计费的实例不能带计费周期",
       "periodRequired": "包周期实例必须选择计费周期",
@@ -1946,7 +1947,7 @@ export default interface Resources {
       "vcpuQuota": "CPU 实例的 vCPU 总数将超过上限({{max}} 核),请释放后再创建或联系客服提额"
     },
     "orgs": {
-      "alreadyMember": "您已属于一个租户,请先退出",
+      "alreadyMember": "你已属于一个租户,请先退出",
       "cannotRemoveOwner": "不能移除租户所有者",
       "codeLocked": "租户代码是其所建账号用户名的一部分,已有账号时不能修改",
       "codeTaken": "租户代码 {{code}} 已被使用",
@@ -1970,13 +1971,13 @@ export default interface Resources {
       "mountUserReserved": "这个 cephx 身份属于平台,请填写租户自己的密钥",
       "notFound": "租户不存在",
       "notManaged": "只能这样管理本租户创建的账号",
-      "notMember": "您不在任何租户中",
+      "notMember": "你不在任何租户中",
       "ownerCannotLeave": "所有者不能直接退出,请先转让所有者或解散租户",
       "ownerMustBeOwnAccount": "所有者必须是自行注册的账号,不能是租户创建的账号",
       "ownerRoleViaTransfer": "更换所有者请使用「转让所有者」",
       "realNameRequired": "创建租户前需完成实名认证",
       "reclaimNotManaged": "只能从本租户创建的账号收回余额",
-      "roleNotAllowed": "您在租户中的角色无权执行此操作",
+      "roleNotAllowed": "你在租户中的角色无权执行此操作",
       "transferAmount": "请输入大于 0 的金额",
       "transferSelf": "请选择其他成员",
       "transferTargetInvalid": "请选择租户内的其他成员作为新所有者",
@@ -2186,13 +2187,17 @@ export default interface Resources {
         "retention_reclaim": "留存到期回收",
         "rollout": "版本更新:旧版本关机",
         "rollout_retire": "版本更新:旧版本释放",
-        "schedule_timeout": "调度超时",
+        "schedule_timeout": "资源准备超时",
         "subscription_expired": "包周期到期停机",
         "subscription_freeze": "包周期到期冻结",
         "subscription_renew": "包周期续费",
         "tenant_frozen": "账号被冻结",
         "user_start": "用户开机",
         "user_stop": "用户关机"
+      },
+      "gpuType": {
+        "dedicated": "专用型",
+        "shared": "共享型"
       },
       "imageCache": {
         "cached": "已缓存",

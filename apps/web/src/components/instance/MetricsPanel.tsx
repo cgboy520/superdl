@@ -38,7 +38,7 @@ export function MetricsPanel({ uuid, running }: { uuid: string; running: boolean
   );
 
   if (error && isApiError(error) && error.status === 503) {
-    return <Alert type="warning" showIcon title={t("copy.monitoringDown")} />;
+    return <Alert type="warning" showIcon title={t("instances.metricsDown")} />;
   }
   if (error) {
     return <DataErrorAlert onRetry={() => void refetch()} />;

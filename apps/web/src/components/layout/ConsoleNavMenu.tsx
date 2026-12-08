@@ -1,4 +1,4 @@
-/** Console navigation menu (one rendering for the sidebar and the narrow-screen drawer): group titles only for multi-item groups, a divider before single-item groups; the unread badge is not in the main navigation (the bell carries it).
+/** Console navigation menu (one rendering for the sidebar and the narrow-screen drawer): titled groups render their title, an untitled group follows a divider; the unread badge is not in the main navigation (the bell carries it).
  *  Item labels are Links (middle-click / new tab, with aria-current); the caller decides whether to close the drawer after a click. */
 
 import { Link, useRouterState } from "@tanstack/react-router";
@@ -27,7 +27,7 @@ export function ConsoleNavMenu({ onNavigate }: { onNavigate?: () => void }) {
         </Link>
       ),
     }));
-    if (g.items.length > 1) {
+    if (g.labelKey) {
       items.push({ key: `group:${g.key}`, type: "group", label: t(g.labelKey), children });
     } else {
       if (gi > 0) items.push({ key: `divider:${g.key}`, type: "divider" });

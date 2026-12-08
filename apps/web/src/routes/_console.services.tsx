@@ -1,11 +1,10 @@
-/** Online service list: URL filters, cursor pagination and transitional polling. */
+/** Online service list: URL filters, cursor pagination and transitional polling; a table from md up, cards below. */
 
-import { QuestionCircleOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ServiceOut } from "@superdl/api-client";
 import {
   controlWidth,
   fontSize,
-  formatDateTime,
   isServiceStatus,
   layout,
   localToday,
@@ -25,17 +24,18 @@ import {
   TableErrorEmpty,
 } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Button, Input, Select, Skeleton, Space, Table, Tag, theme, Tooltip, Typography } from "antd";
+import { Button, Card, Grid, Input, Select, Skeleton, Space, Table, Typography } from "antd";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useDailySummary, usePolicies, useServicePages, useTransientServiceRefresh } from "../api/queries";
+import { useDailySummary, useServicePages, useTransientServiceRefresh } from "../api/queries";
 import { BillingCell } from "../components/BillingCell";
-import { ServiceStatusBadge, TierTag } from "../components/common";
+import { ServiceStatusBadge } from "../components/common";
 import { ServiceActions } from "../components/services/ServiceActions";
+import { useSpecLine } from "../components/services/useSpecLine";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
 import { useCursorList } from "../lib/useCursorList";
-import { specGpuModel } from "../lib/instanceSpec";
 
 export interface ServicesSearch {
   q?: string;
@@ -60,12 +60,43 @@ function hostOf(url: string): string {
   return url.replace(/^https?:\/\//, "");
 }
 
+function ServiceName({ service }: { service: ServiceOut }) {
+  const { t } = useTranslation();
+  return (
+    <Space orientation="vertical" size={0}>
+      <Link to="/services/$slug" params={{ slug: service.slug }}>
+        {service.name}
+      </Link>
+      <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+        <Mono>{service.slug}</Mono> · {t("services.revisionTag", { no: service.revision })}
+      </Typography.Text>
+    </Space>
+  );
+}
+
+function ServiceEndpoint({ service }: { service: ServiceOut }) {
+  const { t } = useTranslation();
+  return (
+    <Space orientation="vertical" size={0} style={{ minWidth: 0 }}>
+      <Space size={space.sm} style={{ minWidth: 0 }}>
+        <Typography.Text code style={{ overflowWrap: "anywhere" }}>
+          {hostOf(service.url)}
+        </Typography.Text>
+        <CopyButton text={service.url} ariaLabel={t("services.copyEndpoint")} />
+      </Space>
+      <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+        {service.require_api_key ? t("services.authRequired") : t("services.authPublic")}
+      </Typography.Text>
+    </Space>
+  );
+}
+
 function ServicesPage() {
   const { t } = useTranslation(["web", "shared"]);
-  const { token } = theme.useToken();
   const navigate = useNavigate();
+  const screens = Grid.useBreakpoint();
+  const specLine = useSpecLine();
   const { q, status } = Route.useSearch();
-  const { data: policies } = usePolicies();
   const commitQ = useCallback(
     (next: string | undefined) => void navigate({ to: "/services", search: { q: next, status }, replace: true }),
     [navigate, status],
@@ -113,6 +144,17 @@ function ServicesPage() {
     setSearch({ status: undefined });
   };
   const count = isLoading || isError || hasNextPage ? undefined : rows.length;
+  const instanceOf = (r: ServiceOut) => r.current_instance ?? r.rollout_instance;
+  const specOf = (r: ServiceOut) => {
+    const inst = instanceOf(r);
+    return inst ? specLine(inst) : "—";
+  };
+  const statusOf = (r: ServiceOut) => (
+    <ServiceStatusBadge status={r.status} frozenDeadline={r.current_instance?.frozen_deadline} />
+  );
+  const billingOf = (r: ServiceOut) => (
+    <BillingCell instance={instanceOf(r)} todayByInstance={todayByInstance} dailyReady={daily != null} />
+  );
 
   const emptyText = isError ? (
     <TableErrorEmpty isError onRetry={() => void refetch()} />
@@ -130,13 +172,7 @@ function ServicesPage() {
   ) : (
     <EmptyState
       scene="list"
-      description={
-        <>
-          {t("services.emptyTitle")}
-          <br />
-          {t("services.emptyHint")}
-        </>
-      }
+      description={t("services.emptyTitle")}
       action={
         <Link to="/services/new">
           <Button type="primary">{t("services.deploy")}</Button>
@@ -148,23 +184,6 @@ function ServicesPage() {
   return (
     <PageContainer
       title={t("services.title")}
-      tags={
-        <Tooltip
-          trigger={["hover", "focus", "click"]}
-          title={
-            policies?.freeze_grace_hours !== undefined
-              ? t("services.policyBanner", { hours: policies.freeze_grace_hours })
-              : t("services.policyBannerFallback")
-          }
-        >
-          <QuestionCircleOutlined
-            tabIndex={0}
-            className="focus-ring"
-            aria-label={t("services.policyHelp")}
-            style={{ color: token.colorTextSecondary, cursor: "help" }}
-          />
-        </Tooltip>
-      }
       extra={
         <>
           <Button
@@ -173,6 +192,7 @@ function ServicesPage() {
             loading={isRefetching}
             onClick={() => void refetch()}
           />
+          <HelpLink topic="services">{t("services.help")}</HelpLink>
           <Link to="/services/new">
             <Button type="primary">{t("services.deploy")}</Button>
           </Link>
@@ -203,92 +223,46 @@ function ServicesPage() {
           onChange={(e) => setKeyword(e.target.value)}
         />
       </FilterBar>
-      <Table<ServiceOut>
-        rowKey="slug"
-        loading={isLoading}
-        dataSource={rows}
-        pagination={false}
-        scroll={{ x: 1080 }}
-        sticky={{ offsetHeader: layout.topBarHeight }}
-        locale={{ emptyText }}
-        columns={[
-          {
-            title: t("services.colName"),
-            width: 220,
-            fixed: "left",
-            render: (_, r) => (
-              <Space orientation="vertical" size={0}>
-                <Link to="/services/$slug" params={{ slug: r.slug }}>
-                  {r.name}
-                </Link>
-                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                  <Mono>{r.slug}</Mono>
-                </Typography.Text>
+      {screens.md ? (
+        <Table<ServiceOut>
+          rowKey="slug"
+          loading={isLoading}
+          dataSource={rows}
+          pagination={false}
+          scroll={{ x: "max-content" }}
+          sticky={{ offsetHeader: layout.topBarHeight }}
+          locale={{ emptyText }}
+          columns={[
+            { title: t("services.colName"), fixed: "left", render: (_, r) => <ServiceName service={r} /> },
+            { title: t("services.colStatus"), render: (_, r) => statusOf(r) },
+            { title: t("services.colEndpoint"), render: (_, r) => <ServiceEndpoint service={r} /> },
+            { title: t("services.colSpec"), render: (_, r) => specOf(r) },
+            { title: t("services.colBilling"), render: (_, r) => billingOf(r) },
+            { title: t("services.colActions"), fixed: "right", render: (_, r) => <ServiceActions service={r} /> },
+          ]}
+        />
+      ) : rows.length === 0 ? (
+        <Card>{emptyText}</Card>
+      ) : (
+        <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+          {rows.map((r) => (
+            <Card key={r.slug} size="small" data-row-key={r.slug}>
+              <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
+                  <ServiceName service={r} />
+                  {statusOf(r)}
+                </div>
+                <ServiceEndpoint service={r} />
+                <div style={{ display: "flex", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
+                  <span>{specOf(r)}</span>
+                  {billingOf(r)}
+                </div>
+                <ServiceActions service={r} />
               </Space>
-            ),
-          },
-          {
-            title: t("services.colStatus"),
-            render: (_, r) => (
-              <ServiceStatusBadge status={r.status} frozenDeadline={r.current_instance?.frozen_deadline} />
-            ),
-          },
-          {
-            title: t("services.colEndpoint"),
-            render: (_, r) => (
-              <Space orientation="vertical" size={0}>
-                <Space size={space.sm}>
-                  <Typography.Text code>{hostOf(r.url)}</Typography.Text>
-                  <CopyButton text={r.url} />
-                </Space>
-                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                  {r.status === "running" || r.status === "unready"
-                    ? `${r.ready ? t("services.ready") : t("services.notReady")} · ${
-                        r.require_api_key ? t("services.authRequired") : t("services.authPublic")
-                      }`
-                    : t("services.endpointOffline")}
-                </Typography.Text>
-              </Space>
-            ),
-          },
-          {
-            title: t("services.colSpec"),
-            render: (_, r) => {
-              const inst = r.current_instance ?? r.rollout_instance;
-              if (!inst) return "—";
-              return (
-                <Space>
-                  <span>
-                    {specGpuModel(inst.spec)} × {inst.gpu_count}
-                  </span>
-                  <TierTag tier={inst.spec.tier as string} pool={inst.spec.pool_label as string} />
-                </Space>
-              );
-            },
-          },
-          {
-            title: t("services.colRevision"),
-            render: (_, r) => <Tag>{t("services.revisionTag", { no: r.revision })}</Tag>,
-          },
-          {
-            title: t("services.colBilling"),
-            render: (_, r) => (
-              <BillingCell
-                instance={r.current_instance ?? r.rollout_instance}
-                todayByInstance={todayByInstance}
-                dailyReady={daily != null}
-              />
-            ),
-          },
-          { title: t("services.colCreated"), render: (_, r) => formatDateTime(r.created_at) },
-          {
-            title: t("services.colActions"),
-            fixed: "right",
-            width: 260,
-            render: (_, r) => <ServiceActions service={r} />,
-          },
-        ]}
-      />
+            </Card>
+          ))}
+        </Space>
+      )}
       <LoadMore
         hasNextPage={hasNextPage}
         loading={isFetchingNextPage}

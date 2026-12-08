@@ -30,7 +30,7 @@ class TestAdminOrgs:
         detail = (await client.get(f"/api/admin/v1/orgs/{uuid}", headers=admin)).json()
         assert detail["owner_user_id"] == owner_uid
         assert detail["members"] == 2
-        assert all("***@" in m["email_masked"] for m in detail["member_list"])
+        assert all("***@" in m["contact_masked"] for m in detail["member_list"])
         assert org_email(1) not in str(detail)
 
     async def test_detail_shows_code_created_accounts_and_mounts_without_the_key(

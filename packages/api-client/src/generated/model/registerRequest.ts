@@ -6,21 +6,13 @@
  */
 
 /**
- * Email + email code are always required; phone + SMS code only when the compliance profile
- * requires a phone number.
+ * The compliance profile's primary handle and its code are required (`primary_handle` of
+ * `GET /site-config`); the other handle is optional and comes with its own code.
  */
 export interface RegisterRequest {
   accept_terms?: boolean;
-  /**
-     * Email address; trimmed and lower-cased
-     * @maxLength 254
-     */
-  email: string;
-  /**
-     * @minLength 4
-     * @maxLength 8
-     */
-  email_code: string;
+  email?: string | null;
+  email_code?: string | null;
   password?: string | null;
   phone?: string | null;
   phone_code?: string | null;

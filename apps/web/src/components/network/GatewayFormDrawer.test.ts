@@ -2,7 +2,7 @@
 import type { GatewayOut } from "@superdl/api-client";
 import { describe, expect, it } from "vitest";
 
-import { EMPTY, fromGateway, toBody } from "./GatewayFormDrawer";
+import { EMPTY, fromGateway, hasAdvanced, toBody } from "./GatewayFormDrawer";
 
 describe("toBody", () => {
   it("sends the WireGuard fields and the tunnel address, no PSK when empty", () => {
@@ -90,5 +90,25 @@ describe("fromGateway", () => {
       remote_id: null,
       psk: null,
     });
+  });
+});
+
+describe("hasAdvanced", () => {
+  it("keeps the advanced section closed for a form with defaults only", () => {
+    expect(
+      hasAdvanced({ ...EMPTY, name: "corp", remote: ["10.1.0.0/16"], endpoint: "vpn.example.com:51820" }, false),
+    ).toBe(false);
+  });
+
+  it("opens it when an optional setting is in use, so an edit never hides a configured value", () => {
+    expect(hasAdvanced({ ...EMPTY, dnsServers: ["10.1.0.53"] }, false)).toBe(true);
+    expect(hasAdvanced({ ...EMPTY, mtu: 1380 }, false)).toBe(true);
+    expect(hasAdvanced({ ...EMPTY, protocol: "ipsec", ipsecVersion: 1 }, false)).toBe(true);
+    expect(hasAdvanced({ ...EMPTY, protocol: "openconnect", servercert: "pin-sha256:x" }, false)).toBe(true);
+    expect(hasAdvanced({ ...EMPTY, l3: true }, false)).toBe(true);
+  });
+
+  it("ignores whole-subnet access on a tenant gateway, where its fields are required and shown up front", () => {
+    expect(hasAdvanced({ ...EMPTY, l3: true }, true)).toBe(false);
   });
 });

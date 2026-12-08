@@ -80,7 +80,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-CONSENT_VERSION = "2"
+CONSENT_VERSION = "3"
 DISCLOSURE_ITEMS = (
     "identity",
     "available_balance",
@@ -126,8 +126,8 @@ class MemberLabel:
     label: str
 
 
-def _label(remark: str | None, email: str | None) -> str:
-    return remark or mask_handle(email)
+def _label(remark: str | None, contact: str | None) -> str:
+    return remark or mask_handle(contact)
 
 
 def _org_out(org: Organization) -> OrgOut:
@@ -179,7 +179,7 @@ async def org_statuses(session: AsyncSession, org_ids: Iterable[int]) -> dict[in
 async def member_labels(
     session: AsyncSession, org_id: int, user_ids: Iterable[int]
 ) -> dict[int, MemberLabel]:
-    """user_id → (member_id, remark or masked email) for members of org_id; others are absent."""
+    """user_id → (member_id, remark or masked contact) for members of org_id; others are absent."""
     ids = list(set(user_ids))
     if not ids:
         return {}
@@ -188,8 +188,10 @@ async def member_labels(
             select(OrgMember).where(OrgMember.org_id == org_id, OrgMember.user_id.in_(ids))
         )
     ).all()
-    emails = await account_service.emails_by_user(session, [m.user_id for m in members])
-    return {m.user_id: MemberLabel(m.id, _label(m.remark, emails.get(m.user_id))) for m in members}
+    contacts = await account_service.contacts_by_user(session, [m.user_id for m in members])
+    return {
+        m.user_id: MemberLabel(m.id, _label(m.remark, contacts.get(m.user_id))) for m in members
+    }
 
 
 async def org_id_by_uuid(session: AsyncSession, uuid: str) -> int | None:
@@ -331,14 +333,14 @@ def _member_out(m: OrgMember, profile: account_service.AccountProfile | None) ->
     """An account the tenant created shows its username in full; any other member stays
     masked."""
     managed = profile is not None and profile.managed_org_id == m.org_id
-    email = profile.email if profile else None
+    contact = profile.contact if profile else None
     username = profile.username if managed and profile else None
     return MemberOut.model_validate(
         {
             "member_id": m.id,
             "role": m.role,
-            "label": m.remark or username or mask_handle(email),
-            "email_masked": mask_handle(email),
+            "label": m.remark or username or mask_handle(contact),
+            "contact_masked": mask_handle(contact),
             "remark": m.remark,
             "status": profile.status if profile else "deleted",
             "joined_at": m.joined_at,
@@ -421,13 +423,14 @@ async def create_org(
 async def _received_rows(
     session: AsyncSession, user: "User"
 ) -> list[tuple[OrgInvitation, Organization]]:
-    if not user.email or user.email_verified_at is None:
+    handles = [h for h in (user.email if user.email_verified_at else None, user.phone) if h]
+    if not handles:
         return []
     rows = await session.execute(
         select(OrgInvitation, Organization)
         .join(Organization, Organization.id == OrgInvitation.org_id)
         .where(
-            OrgInvitation.email == user.email,
+            OrgInvitation.handle.in_(handles),
             OrgInvitation.status == INVITE_PENDING,
             OrgInvitation.expires_at > now_utc(),
             Organization.status == ORG_ACTIVE,
@@ -454,7 +457,7 @@ async def my_org(session: AsyncSession, user: "User") -> MyOrgOut:
         raise not_found(key="orgs.notMember")
     members = await _members(session, org.id)
     admins = [m for m in members if m.role in ADMINS]
-    emails = await account_service.emails_by_user(session, [m.user_id for m in admins])
+    contacts = await account_service.contacts_by_user(session, [m.user_id for m in admins])
     return MyOrgOut.model_validate(
         {
             "org": _org_out(org),
@@ -463,7 +466,7 @@ async def my_org(session: AsyncSession, user: "User") -> MyOrgOut:
             "member_count": len(members),
             "admins": [
                 OrgContactOut.model_validate(
-                    {"role": m.role, "label": mask_handle(emails.get(m.user_id))}
+                    {"role": m.role, "label": mask_handle(contacts.get(m.user_id))}
                 )
                 for m in admins
             ],
@@ -591,18 +594,18 @@ async def remove_member(session: AsyncSession, user_id: int, member_id: int) -> 
 
 
 async def _invitation_outs(session: AsyncSession, rows: list[OrgInvitation]) -> list[InvitationOut]:
-    emails = await account_service.emails_by_user(session, {r.invited_by for r in rows})
+    contacts = await account_service.contacts_by_user(session, {r.invited_by for r in rows})
     return [
         InvitationOut.model_validate(
             {
                 "uuid": r.uuid,
-                "email": r.email
+                "handle": r.handle
                 if _invitation_status(r) == INVITE_PENDING
-                else mask_handle(r.email),
+                else mask_handle(r.handle),
                 "role": r.role,
                 "remark": r.remark,
                 "status": _invitation_status(r),
-                "invited_by": mask_handle(emails.get(r.invited_by)),
+                "invited_by": mask_handle(contacts.get(r.invited_by)),
                 "created_at": r.created_at,
                 "expires_at": r.expires_at,
             }
@@ -628,8 +631,8 @@ async def list_invitations(session: AsyncSession, user_id: int) -> list[Invitati
 
 
 async def invite(session: AsyncSession, user_id: int, body: InvitationCreate) -> InvitationOut:
-    """Never looks the email up: the answer is the same whether an account exists. A pending,
-    unexpired invitation for the same email is returned unchanged; the in-app notice goes through
+    """Never looks the handle up: the answer is the same whether an account exists. A pending,
+    unexpired invitation for the same handle is returned unchanged; the in-app notice goes through
     the outbox."""
     org, me = await require_org_role(session, user_id, ADMINS, lock=True)
     if body.role == ROLE_ADMIN and me.role != ROLE_OWNER:
@@ -648,7 +651,7 @@ async def invite(session: AsyncSession, user_id: int, body: InvitationCreate) ->
     for inv in pending:
         if ensure_utc(inv.expires_at) <= now:
             inv.status = INVITE_EXPIRED
-        elif inv.email == body.email:
+        elif inv.handle == body.handle:
             await session.commit()
             return (await _invitation_outs(session, [inv]))[0]
         else:
@@ -659,7 +662,7 @@ async def invite(session: AsyncSession, user_id: int, body: InvitationCreate) ->
     inv = OrgInvitation(
         uuid=uuid4().hex,
         org_id=org.id,
-        email=body.email,
+        handle=body.handle,
         role=body.role,
         remark=body.remark or None,
         invited_by=user_id,
@@ -693,12 +696,12 @@ async def revoke_invitation(session: AsyncSession, user_id: int, uuid: str) -> N
 
 @outbox_handler(INVITE_NOTIFY_TASK)
 async def handle_invite_notify(session: AsyncSession, task: OutboxTask) -> None:
-    """Resolve the invited email to a verified active account and notify it in-app (deduplicated
+    """Resolve the invited email or phone to an active account and notify it in-app (deduplicated
     per invitation); nothing happens without such an account."""
     inv = await session.get(OrgInvitation, task.payload["invitation_id"])
     if inv is None or _invitation_status(inv) != INVITE_PENDING:
         return
-    user_id = await account_service.active_user_id_by_verified_email(session, inv.email)
+    user_id = await account_service.active_user_id_by_contact(session, inv.handle)
     org = await session.get(Organization, inv.org_id)
     if user_id is None or org is None:
         return
@@ -714,9 +717,9 @@ async def handle_invite_notify(session: AsyncSession, task: OutboxTask) -> None:
 
 
 async def received_invitations(session: AsyncSession, user: "User") -> list[ReceivedInvitationOut]:
-    """Pending invitations addressed to the caller's verified email."""
+    """Pending invitations addressed to the caller's verified email or phone."""
     rows = await _received_rows(session, user)
-    emails = await account_service.emails_by_user(session, {inv.invited_by for inv, _ in rows})
+    contacts = await account_service.contacts_by_user(session, {inv.invited_by for inv, _ in rows})
     blocked = "member_of_org" if await membership_of(session, user.id) is not None else None
     return [
         ReceivedInvitationOut.model_validate(
@@ -724,7 +727,7 @@ async def received_invitations(session: AsyncSession, user: "User") -> list[Rece
                 "uuid": inv.uuid,
                 "org_name": org.name,
                 "role": inv.role,
-                "invited_by": mask_handle(emails.get(inv.invited_by)),
+                "invited_by": mask_handle(contacts.get(inv.invited_by)),
                 "created_at": inv.created_at,
                 "expires_at": inv.expires_at,
                 "blocked": blocked,
@@ -812,7 +815,7 @@ async def finance(session: AsyncSession, user_id: int) -> OrgFinanceOut:
     available = await billing_service.available_by_user(session, ids)
     billed = await billing_service.billed_by_user_since(session, since, end)
     running = await orchestrator_queries.running_cost_by_user(session, ids)
-    emails = await account_service.emails_by_user(session, ids)
+    contacts = await account_service.contacts_by_user(session, ids)
     zero = Decimal("0.00")
     rows: list[MemberFinanceOut] = []
     for m in members:
@@ -823,7 +826,7 @@ async def finance(session: AsyncSession, user_id: int) -> OrgFinanceOut:
                 {
                     "member_id": m.id,
                     "role": m.role,
-                    "label": _label(m.remark, emails.get(m.user_id)),
+                    "label": _label(m.remark, contacts.get(m.user_id)),
                     "available_balance": avail,
                     "month_to_date": billed.get(m.user_id, zero),
                     "window_start": since[m.user_id],
@@ -887,7 +890,7 @@ async def _admin_outs(session: AsyncSession, orgs: list[Organization]) -> list[A
             )
         ).all()
     )
-    emails = await account_service.emails_by_user(session, owners.values())
+    contacts = await account_service.contacts_by_user(session, owners.values())
     return [
         AdminOrgOut.model_validate(
             {
@@ -896,8 +899,8 @@ async def _admin_outs(session: AsyncSession, orgs: list[Organization]) -> list[A
                 "code": o.code,
                 "status": o.status,
                 "owner_user_id": owners.get(o.id),
-                "owner_email_masked": (
-                    mask_handle(emails.get(owners[o.id])) if o.id in owners else None
+                "owner_contact_masked": (
+                    mask_handle(contacts.get(owners[o.id])) if o.id in owners else None
                 ),
                 "members": counts.get(o.id, 0),
                 "pending_invitations": pending.get(o.id, 0),
@@ -976,7 +979,7 @@ async def admin_org_detail(session: AsyncSession, uuid: str) -> AdminOrgDetailOu
                 {
                     "user_id": m.user_id,
                     "role": m.role,
-                    "email_masked": mask_handle(p.email if p else None),
+                    "contact_masked": mask_handle(p.contact if p else None),
                     "username": p.username if p else None,
                     "managed": bool(p and p.managed_org_id == org.id),
                     "login_disabled": bool(p and p.login_disabled),
@@ -992,7 +995,7 @@ async def admin_org_detail(session: AsyncSession, uuid: str) -> AdminOrgDetailOu
             AdminOrgInvitationOut.model_validate(
                 {
                     "uuid": i.uuid,
-                    "email_masked": mask_handle(i.email),
+                    "handle_masked": mask_handle(i.handle),
                     "role": i.role,
                     "status": _invitation_status(i),
                     "created_at": i.created_at,

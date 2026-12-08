@@ -48,7 +48,7 @@ export function InvitationsTab({ my }: { my: MyOrgOut }) {
           dataSource={list.data ?? []}
           locale={{ emptyText: t("org.invitations.empty") }}
           columns={[
-            { title: t("org.invitations.email"), render: (_, i) => i.email },
+            { title: t("org.invitations.handle"), render: (_, i) => i.handle },
             { title: t("org.invitations.role"), render: (_, i) => t(`org.role.${i.role}`) },
             {
               title: t("org.members.remark"),
@@ -69,7 +69,7 @@ export function InvitationsTab({ my }: { my: MyOrgOut }) {
                   reason={i.status === "pending" ? undefined : t("org.invitations.notPending")}
                   onClick={() =>
                     confirm({
-                      title: t("org.invitations.revokeTitle", { email: i.email }),
+                      title: t("org.invitations.revokeTitle", { handle: i.handle }),
                       consequences: [t("org.invitations.revokeConsequence")],
                       okText: t("org.invitations.revoke"),
                       cancelText: t("org.cancel"),

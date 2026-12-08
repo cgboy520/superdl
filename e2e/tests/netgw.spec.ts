@@ -92,6 +92,7 @@ test("private network whole-subnet access: attach and detach an instance", async
   await form.getByLabel("网关隧道地址").fill("10.250.0.2");
   await form.getByLabel("服务器地址").fill("vpn.example.com:51820");
   await form.getByLabel("服务器公钥").fill(PEER_KEY);
+  await form.getByRole("button", { name: /高级/ }).click();
   await form.getByRole("switch", { name: "开启子网互通" }).click();
   await form.getByLabel("实例网段").fill("192.168.250.0/24");
   await form.getByRole("button", { name: "创建网关" }).click();

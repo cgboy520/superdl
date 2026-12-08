@@ -3,7 +3,7 @@
 import { isApiError, type ServiceOut, type ServiceRevisionCreate } from "@superdl/api-client";
 import { drawerWidth, idemKeyOf, marketLabelKey, space, useApiErrorText } from "@superdl/ui";
 import { GatedButton, useConfirm } from "@superdl/ui/components";
-import { Alert, App, Button, Card, Checkbox, Drawer, Space, Tag, Typography } from "antd";
+import { App, Button, Card, Checkbox, Drawer, Space, Tag, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -18,11 +18,12 @@ import {
   type ArgRow,
   type EnvRow,
 } from "../../lib/serviceSpec";
+import { HelpLink } from "../../features/help/HelpLink";
 import { useLeaveGuard } from "../../lib/useLeaveGuard";
 import { SshKeyPicker } from "../create/SshKeyPicker";
 import { ContainerFields } from "./ContainerCard";
 import { PublicAccessFields } from "./PublicAccessCard";
-import { specGpuModel } from "../../lib/instanceSpec";
+import { useSpecLine } from "./useSpecLine";
 
 export function RevisionDrawer({
   service,
@@ -43,6 +44,7 @@ function RevisionForm({ service, onClose }: { service: ServiceOut; onClose: () =
   const { message } = App.useApp();
   const confirm = useConfirm();
   const errText = useApiErrorText();
+  const specLine = useSpecLine();
   const c = service.container;
   const inst = service.current_instance;
   const [image, setImage] = useState(c?.image_ref ?? "");
@@ -144,11 +146,6 @@ function RevisionForm({ service, onClose }: { service: ServiceOut; onClose: () =
     });
   };
 
-  const specLine = inst
-    ? inst.gpu_count === 0
-      ? t("create.summaryCpu", { vcpu: inst.spec.vcpu as number, mem: inst.spec.mem_gb as number })
-      : t("instances.specLine", { model: specGpuModel(inst.spec), count: inst.gpu_count })
-    : "—";
   const billingKey = inst ? marketLabelKey(inst.market, inst.subscription?.period) : null;
 
   return (
@@ -168,7 +165,9 @@ function RevisionForm({ service, onClose }: { service: ServiceOut; onClose: () =
       }
     >
       <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-        <Alert type="warning" showIcon title={t("services.revision.notice")} />
+        <Typography.Text type="secondary">
+          {t("services.revision.notice")} <HelpLink topic="services" anchor="update" />
+        </Typography.Text>
         <Card size="small" title={t("services.revision.sectionContainer")}>
           <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
             <ContainerFields
@@ -197,11 +196,7 @@ function RevisionForm({ service, onClose }: { service: ServiceOut; onClose: () =
                     </Button>
                   </Space>
                 ))}
-                <Typography.Text type="secondary">{t("services.revision.keptHint")}</Typography.Text>
               </Space>
-            )}
-            {(inst?.data_disk_ids ?? []).length > 0 && (
-              <Alert type="info" showIcon title={t("services.revision.diskNote")} />
             )}
           </Space>
         </Card>
@@ -224,15 +219,13 @@ function RevisionForm({ service, onClose }: { service: ServiceOut; onClose: () =
             <Checkbox checked={withSsh} onChange={(e) => setWithSsh(e.target.checked)}>
               {t("services.form.withSsh")}
             </Checkbox>
-            <Typography.Text type="secondary">{t("services.form.withSshHint")}</Typography.Text>
             {withSsh && <SshKeyPicker value={keyIds} onChange={setKeyIds} />}
           </Space>
         </Card>
         <Card size="small" title={t("services.revision.sectionSpec")}>
           <Typography.Text type="secondary">
             {t("services.revision.specFixed", {
-              no: service.revision,
-              spec: specLine,
+              spec: inst ? specLine(inst) : "—",
               billing: billingKey ? t(billingKey) : (inst?.market ?? "—"),
             })}
           </Typography.Text>

@@ -1,50 +1,44 @@
-/** Service deploy page: basics, container, service and advanced configuration as a sectioned form, with a checkout preview. */
+/** Service deploy form: one card of labelled rows (spec, count, billing, container, data disk, service, more settings) beside the order summary. */
 
+import { DownOutlined, RightOutlined } from "@ant-design/icons";
 import { isApiError, type DiskOut, type SkuMarketOut } from "@superdl/api-client";
 import {
   billingUnits,
   compareAmounts,
+  controlWidth,
   diskDailyEstimate,
-  fontSize,
   formatDate,
   idemKeyOf,
   isBillingPeriod,
+  marketMap,
   mulPrice,
   PERIOD_HOURS,
   periodMap,
   POLL,
-  skuVariant,
   space,
+  useApiErrorText,
+  useFormat,
 } from "@superdl/ui";
-import {
-  DataErrorAlert,
-  GatedButton,
-  KeyValue,
-  PageContainer,
-  scrollToSection,
-  SectionAnchor,
-  SectionRail,
-  type SectionDef,
-} from "@superdl/ui/components";
+import { DataErrorAlert, GatedButton, PageContainer, scrollToSection } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { App, Button, Checkbox, Input, Space, Typography } from "antd";
+import { Alert, App, Button, Card, Checkbox, Input, Space } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useFormat } from "@superdl/ui";
-import { useApiErrorText } from "@superdl/ui";
 import { useCreateDisk, useCreateService } from "../api/mutations";
 import { useDisks, usePolicies, useSkus, useWallet } from "../api/queries";
-import { CheckoutBar } from "../components/CheckoutBar";
+import { BillingModeChips, type BillingMode } from "../components/billingMode";
 import { useConsentGate } from "../components/ConsentGate";
-import { StorageCard, hasDataDisk, type DiskMode } from "../components/create/StorageCard";
-import { SkuPicker } from "../components/create/SkuPicker";
+import { FormRow, FormRows } from "../components/create/FormRow";
+import { GpuCountChips, gpuCountOptions, SkuPicker } from "../components/create/SkuPicker";
 import { SshKeyPicker } from "../components/create/SshKeyPicker";
-import { PeriodQuoteRows, periodQuoteOf, usePeriodDiscounts } from "../components/periodBilling";
+import { DataDiskField, hasDataDisk, type DiskMode } from "../components/create/StorageCard";
+import { MissingList, OrderLayout, OrderSummary, type OrderRow } from "../components/OrderSummary";
+import { periodQuoteOf, usePeriodDiscounts } from "../components/periodBilling";
 import { ContainerFields } from "../components/services/ContainerCard";
 import { PublicAccessFields } from "../components/services/PublicAccessCard";
-import { BillingModeCard, type BillingMode } from "../components/skuTable";
-import { SpotPriceInline, spotPriceOf, useSpotPolicy } from "../components/spotBilling";
+import { spotPriceOf, useSpotPolicy } from "../components/spotBilling";
+import { HelpLink } from "../features/help/HelpLink";
 import { parseDeployDeepLink } from "../lib/deployLink";
 import { DEFAULT_MOUNT_PATH, defaultDiskName } from "../lib/disks";
 import { requireAuth } from "../lib/guard";
@@ -58,6 +52,7 @@ import {
   type EnvRow,
 } from "../lib/serviceSpec";
 import { useLeaveGuard } from "../lib/useLeaveGuard";
+import { useSkuTitle } from "../lib/useSkuTitle";
 
 export const Route = createFileRoute("/_console/services_/new")({
   validateSearch: parseDeployDeepLink,
@@ -65,13 +60,15 @@ export const Route = createFileRoute("/_console/services_/new")({
   component: DeployPage,
 });
 
-const SECTION_IDS = ["deploy-basics", "deploy-container", "deploy-access", "deploy-advanced"] as const;
+/** Row ids the "still missing" links scroll to, in fill-in order. */
+const ROW_IDS = ["row-spec", "row-container", "row-access", "row-more"] as const;
 
 function DeployPage() {
   const { t } = useTranslation(["web", "shared"]);
   const { t: tErr } = useTranslation("errors");
   const fmt = useFormat();
   const { formatHourlyPrice } = fmt;
+  const skuTitle = useSkuTitle();
   const {
     sku_id: skuFromUrl,
     gpus: gpusFromUrl,
@@ -111,9 +108,10 @@ function DeployPage() {
   const [withSsh, setWithSsh] = useState(false);
   const [keyIds, setKeyIds] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [touchedIds, setTouchedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [moreOpen, setMoreOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const touch = (id: string) => setTouchedIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  const [noCapacity, setNoCapacity] = useState(false);
+  const [diskCreatedButFailed, setDiskCreatedButFailed] = useState(false);
   const [formNonce] = useState(() => crypto.randomUUID());
   const [mountedAt] = useState(() => Date.now());
   const [mountSnapshot] = useState(() => ({ skuId, gpuCount, billingMode, newDiskName }));
@@ -171,11 +169,10 @@ function DeployPage() {
   const expiresAt = period ? new Date(mountedAt + PERIOD_HOURS[period] * periodCount * 3_600_000).toISOString() : null;
   const diskPriceGbMonth = policies?.disk_price_gb_month;
   const creatingDisk = diskMode === "new" && !hasDataDisk(disks);
-  const diskGb = creatingDisk ? diskGbValue : 0;
   const diskDaily =
-    diskPriceGbMonth === undefined
+    diskPriceGbMonth === undefined || !creatingDisk
       ? undefined
-      : diskDailyEstimate(diskPriceGbMonth, diskGb, fmt.minorUnits === 0 ? 0 : 2);
+      : diskDailyEstimate(diskPriceGbMonth, diskGbValue, fmt.minorUnits === 0 ? 0 : 2);
   const needAmount = period ? quote?.amount : hourlyTotal;
   const balanceReady = wallet != null && (!period || quote != null);
   const enough = balanceReady && needAmount != null && compareAmounts(wallet.balance, needAmount) >= 0;
@@ -187,7 +184,7 @@ function DeployPage() {
   const commandList = commandToList(command);
   const argList = argRows.map((r) => r.value.trim()).filter((v) => v !== "");
 
-  /** The first issue of each section (for the disabled primary button tooltip and the left step rail); the order is the fill-in order. */
+  /** The first issue of each row group, in fill-in order: the disabled primary button's tooltip and the "still missing" links. */
   const sectionIssues: (string | null)[] = [
     sku ? null : t("services.form.specNeeded"),
     (() => {
@@ -212,16 +209,10 @@ function DeployPage() {
   const firstIssueIndex = sectionIssues.findIndex((i) => i != null);
   const firstIssue = firstIssueIndex >= 0 ? sectionIssues[firstIssueIndex] : null;
   const canSubmit = firstIssue == null;
-  const issueCount = sectionIssues.filter((i) => i != null).length;
 
-  const sections: SectionDef[] = SECTION_IDS.map((id, i) => ({
-    id,
-    title: t(`services.form.section${String(i + 1)}` as "services.form.section1"),
-    issue: sectionIssues[i] ?? null,
-    touched: touchedIds.has(id),
-  }));
   const scrollTo = (i: number) => {
-    const id = SECTION_IDS[i];
+    const id = ROW_IDS[i];
+    if (id === "row-more") setMoreOpen(true);
     if (id) scrollToSection(id);
   };
 
@@ -256,6 +247,7 @@ function DeployPage() {
       String(withSsh),
     ]);
     try {
+      setNoCapacity(false);
       let createdDisk: DiskOut | null = null;
       if (creatingDisk) {
         try {
@@ -297,13 +289,11 @@ function DeployPage() {
         });
       } catch (err) {
         if (isApiError(err) && err.code === "NO_CAPACITY") {
-          message.warning(t("copy.noCapacityGuide"), 6);
+          setNoCapacity(true);
         } else {
           message.error(errText(err));
         }
-        if (createdDisk) {
-          message.warning(t("services.form.diskCreatedButDeployFailed"), 6);
-        }
+        if (createdDisk) setDiskCreatedButFailed(true);
       }
     } finally {
       setSubmitting(false);
@@ -314,91 +304,72 @@ function DeployPage() {
   const pending = submitting || createService.isPending;
   const gate = useConsentGate({
     spot: isSpot,
-    eco: sku != null && skuVariant(sku.tier, sku.pool_label) === "shared_hami",
     spotPolicy,
-    confirmLabel: t("services.form.ecoConfirm"),
+    confirmLabel: t("consent.spotConfirmDeploy"),
     loading: pending,
     onProceed: () => doCreate(),
   });
-  const submit = gate.submit;
 
-  const cards = (
-    <>
-      <div onFocusCapture={() => touch(SECTION_IDS[0])} onClickCapture={() => touch(SECTION_IDS[0])}>
-        <SectionAnchor id={SECTION_IDS[0]} title={t("services.form.section1")}>
-          <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-            <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
-              <Typography.Text type="secondary">{t("services.form.nameLabel")}</Typography.Text>
-              <Input
-                placeholder={t("services.form.namePlaceholder")}
-                maxLength={64}
-                aria-label={t("services.form.nameLabel")}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                style={{ width: "100%", maxWidth: 320 }}
-              />
-            </Space>
-            <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-              <Typography.Text type="secondary">{t("services.form.specLabel")}</Typography.Text>
-              <SkuPicker
-                skus={skus}
-                isLoading={skusQ.isLoading}
-                isError={skusQ.isError}
-                onRetry={() => void skusQ.refetch()}
-                value={sku}
-                onChange={(s) => setSkuId(s?.id)}
-                gpuCount={gpuCount}
-                onGpuCount={setGpuCount}
-                {...(isSpot && spotPolicy ? { spot: spotPolicy } : {})}
-              />
-            </Space>
-            <BillingModeCard
+  const orderRows: OrderRow[] = [
+    ...(diskDaily !== undefined
+      ? [{ label: t("create.diskRow"), value: t("common.dailyApprox", { amount: fmt.formatMoney(diskDaily) }) }]
+      : []),
+    ...(period ? [{ label: t("create.expiresAtLabel"), value: formatDate(expiresAt) }] : []),
+  ];
+  const saved = quote && compareAmounts(quote.discountAmount, "0") > 0 ? quote.discountAmount : null;
+
+  const form = (
+    <Card styles={{ body: { paddingBlock: space.sm } }}>
+      <FormRows>
+        <FormRow id={ROW_IDS[0]} label={t("create.specRow")} required error={submitted ? sectionIssues[0] : null}>
+          <SkuPicker
+            skus={skus}
+            isLoading={skusQ.isLoading}
+            isError={skusQ.isError}
+            onRetry={() => void skusQ.refetch()}
+            value={skuId}
+            onChange={(s) => {
+              setSkuId(s.id);
+              setNoCapacity(false);
+            }}
+            cards={priceUnits}
+          />
+        </FormRow>
+        {sku && gpuCountOptions(sku).length > 1 && (
+          <FormRow label={t("create.qtyRow")}>
+            <GpuCountChips sku={sku} value={gpuCount} onChange={setGpuCount} />
+          </FormRow>
+        )}
+        {sku && (
+          <FormRow label={t("create.billingRow")}>
+            <BillingModeChips
               value={mode}
               onChange={setBillingMode}
               periodEnabled={!periodBlocked}
-              spotEnabled={sku?.spot_enabled ?? true}
+              spotEnabled={sku.spot_enabled}
               count={periodCount}
               onCountChange={setPeriodCount}
+              spotNote={t("services.form.spotNote")}
             />
-            {isSpot && (
-              <Typography.Text type="warning" style={{ fontSize: fontSize.caption }}>
-                {t("copy.spotNotForService")}
-              </Typography.Text>
-            )}
-          </Space>
-        </SectionAnchor>
-      </div>
-
-      <div onFocusCapture={() => touch(SECTION_IDS[1])} onClickCapture={() => touch(SECTION_IDS[1])}>
-        <SectionAnchor id={SECTION_IDS[1]} title={t("services.form.section2")}>
-          <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-            <ContainerFields
-              image={image}
-              onImage={setImage}
-              command={command}
-              onCommand={setCommand}
-              argRows={argRows}
-              onArgRows={setArgRows}
-              envRows={envRows}
-              onEnvRows={setEnvRows}
-              {...(sku?.archs ? { archs: sku.archs } : {})}
-            />
-            <StorageCard
-              variant="section"
-              mode={diskMode}
-              onModeChange={setDiskMode}
-              newName={newDiskName}
-              onNewNameChange={setNewDiskName}
-              newGb={diskGbValue}
-              onNewGbChange={setNewDiskGb}
-              {...(sku ? { systemDiskGb: sku.disk_gb } : {})}
-            />
-          </Space>
-        </SectionAnchor>
-      </div>
-
-      <div onFocusCapture={() => touch(SECTION_IDS[2])} onClickCapture={() => touch(SECTION_IDS[2])}>
-        <SectionAnchor id={SECTION_IDS[2]} title={t("services.form.section3")}>
+          </FormRow>
+        )}
+        <FormRow id={ROW_IDS[1]} label={t("services.form.containerRow")} required>
+          <ContainerFields
+            image={image}
+            onImage={setImage}
+            command={command}
+            onCommand={setCommand}
+            argRows={argRows}
+            onArgRows={setArgRows}
+            envRows={envRows}
+            onEnvRows={setEnvRows}
+            {...(sku?.archs ? { archs: sku.archs } : {})}
+          />
+        </FormRow>
+        <FormRow label={t("create.diskRow")}>
+          <DataDiskField mode={diskMode} onModeChange={setDiskMode} newGb={diskGbValue} onNewGbChange={setNewDiskGb} />
+        </FormRow>
+        <FormRow id={ROW_IDS[2]} label={t("services.form.accessRow")} required>
           <PublicAccessFields
             port={servicePort}
             onPort={setServicePort}
@@ -407,239 +378,165 @@ function DeployPage() {
             requireApiKey={requireApiKey}
             onRequireApiKey={setRequireApiKey}
           />
-        </SectionAnchor>
-      </div>
+        </FormRow>
+        <div id={ROW_IDS[3]}>
+          <Button
+            type="link"
+            style={{ paddingInline: 0 }}
+            icon={moreOpen ? <DownOutlined /> : <RightOutlined />}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            {t("create.more")}
+          </Button>
+          {moreOpen && (
+            <div style={{ display: "flex", flexDirection: "column", gap: space.md, marginTop: space.md }}>
+              <FormRow label={t("services.form.nameLabel")}>
+                <Input
+                  placeholder={t("services.form.namePlaceholder")}
+                  maxLength={64}
+                  aria-label={t("services.form.nameLabel")}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  style={{ maxWidth: controlWidth.lg }}
+                />
+              </FormRow>
+              <FormRow label={t("create.sshRow")} error={sectionIssues[3]}>
+                <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+                  <Checkbox
+                    checked={withSsh}
+                    onChange={(e) => setWithSsh(e.target.checked)}
+                    style={{ lineHeight: "32px" }}
+                  >
+                    {t("services.form.withSsh")}
+                  </Checkbox>
+                  {withSsh && <SshKeyPicker value={keyIds} onChange={setKeyIds} />}
+                </Space>
+              </FormRow>
+              {creatingDisk && (
+                <FormRow label={t("create.diskNameLabel")}>
+                  <Input
+                    maxLength={64}
+                    aria-label={t("create.diskNameLabel")}
+                    value={newDiskName}
+                    onChange={(e) => setNewDiskName(e.target.value)}
+                    style={{ maxWidth: controlWidth.lg }}
+                  />
+                </FormRow>
+              )}
+            </div>
+          )}
+        </div>
+      </FormRows>
+    </Card>
+  );
 
-      <div onFocusCapture={() => touch(SECTION_IDS[3])} onClickCapture={() => touch(SECTION_IDS[3])}>
-        <SectionAnchor id={SECTION_IDS[3]} title={t("services.form.section4")}>
-          <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-            <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-              <Checkbox checked={withSsh} onChange={(e) => setWithSsh(e.target.checked)}>
-                {t("services.form.withSsh")}
-              </Checkbox>
-              <Typography.Text type="secondary">{t("services.form.withSshHint")}</Typography.Text>
-              {withSsh && <SshKeyPicker value={keyIds} onChange={setKeyIds} />}
-            </Space>
-            <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
-              <Typography.Text type="secondary">{t("services.form.strategyLabel")}</Typography.Text>
-              <Typography.Text>{t("services.form.strategyRecreate")}</Typography.Text>
-            </Space>
-            <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-              <Typography.Text strong>{t("services.form.summaryLabel")}</Typography.Text>
-              <KeyValue
-                layout="vertical"
-                columns={{ xs: 1, sm: 2 }}
-                items={[
-                  {
-                    label: t("services.form.summarySpec"),
-                    value: sku
-                      ? isCpu
-                        ? t("create.summaryCpu", { vcpu: sku.vcpu, mem: sku.mem_gb })
-                        : t("instances.specLine", { model: sku.display_model, count: gpuCount })
-                      : t("services.form.summaryNone"),
-                  },
-                  {
-                    label: t("services.form.summaryBilling"),
-                    value: sku
-                      ? period && quote
-                        ? fmt.formatPeriodPrice(quote.amount, period, periodCount)
-                        : hourlyTotal
-                          ? formatHourlyPrice(hourlyTotal)
-                          : null
-                      : t("services.form.summaryNone"),
-                  },
-                  {
-                    label: t("services.form.summaryImage"),
-                    value: imageRef || t("services.form.summaryNone"),
-                    mono: Boolean(imageRef),
-                  },
-                  {
-                    label: t("services.form.summaryPort"),
-                    value: servicePort ?? t("services.form.summaryNone"),
-                  },
-                  {
-                    label: t("services.form.summaryHealth"),
-                    value: healthPath.trim() || t("services.form.summaryNone"),
-                  },
-                  {
-                    label: t("services.form.summaryAuth"),
-                    value: requireApiKey ? t("services.form.authRequire") : t("services.form.authPublic"),
-                  },
-                  {
-                    label: t("services.form.summarySsh"),
-                    value: withSsh ? t("services.detail.sshOn") : t("services.detail.sshOff"),
-                  },
-                ]}
-              />
-            </Space>
-          </Space>
-        </SectionAnchor>
-      </div>
-    </>
+  const notices = [
+    walletQ.isError && <DataErrorAlert key="wallet" onRetry={() => void walletQ.refetch()} />,
+    diskCreatedButFailed && (
+      <Alert
+        key="disk"
+        type="warning"
+        showIcon
+        title={t("services.form.diskCreatedButDeployFailed")}
+        action={
+          <Link to="/storage">
+            <Button size="small">{t("create.goStorage")}</Button>
+          </Link>
+        }
+      />
+    ),
+    noCapacity && <Alert key="capacity" type="warning" showIcon title={t("copy.noCapacityGuide")} />,
+    sku && !canSubmit && (
+      <MissingList
+        key="missing"
+        items={sectionIssues.flatMap((issue, i) =>
+          issue ? [{ key: ROW_IDS[i] ?? String(i), label: issue, onClick: () => scrollTo(i) }] : [],
+        )}
+      />
+    ),
+  ];
+
+  const action = (block: boolean) => (
+    <span onClickCapture={() => setSubmitted(true)} style={block ? { display: "block" } : undefined}>
+      {walletQ.isError ? (
+        <GatedButton type="primary" size="large" block={block} reason={t("services.form.walletQueryFailedRetry")}>
+          {submitLabel}
+        </GatedButton>
+      ) : !sku ? (
+        <GatedButton type="primary" size="large" block={block} reason={t("services.form.specNeeded")}>
+          {submitLabel}
+        </GatedButton>
+      ) : !balanceReady ? (
+        <Button type="primary" size="large" block={block} loading disabled>
+          {submitLabel}
+        </Button>
+      ) : enough ? (
+        <GatedButton
+          type="primary"
+          size="large"
+          block={block}
+          reason={canSubmit ? undefined : firstIssue}
+          loading={pending}
+          onClick={gate.submit}
+        >
+          {submitLabel}
+        </GatedButton>
+      ) : (
+        <Link to="/billing" style={block ? { display: "block" } : undefined}>
+          <Button type="primary" danger size="large" block={block}>
+            {t("create.notEnoughGoRecharge")}
+          </Button>
+        </Link>
+      )}
+    </span>
   );
 
   return (
-    <PageContainer title={t("services.deploy")} back={{ label: t("services.backToList"), onClick: onCancel }}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 16, width: "100%" }}>
-        <SectionRail sections={sections} submitted={submitted} ariaLabel={t("services.form.railAria")}>
-          {cards}
-        </SectionRail>
-
-        {walletQ.isError && <DataErrorAlert onRetry={() => void walletQ.refetch()} />}
-        <CheckoutBar
-          changeKey={sku ? `${sku.id}-${mode}-${periodCount}-${gpuCount}` : "none"}
-          summary={
-            sku
-              ? isCpu
-                ? t("create.summaryCpu", { vcpu: sku.vcpu, mem: sku.mem_gb })
-                : t("create.summary", {
-                    model: sku.display_model,
-                    count: gpuCount,
-                    vcpu: sku.vcpu * gpuCount,
-                    mem: sku.mem_gb * gpuCount,
-                  })
-              : t("services.form.specNeeded")
-          }
-          {...(!canSubmit && sku ? { noticeSummary: t("create.issuesShort", { count: issueCount }) } : {})}
-          notice={
-            !canSubmit && sku ? (
-              <Space size={space.sm} wrap style={{ fontSize: fontSize.caption }}>
-                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                  {t("create.issuesTitle", { count: issueCount })}
-                </Typography.Text>
-                {sectionIssues.map((issue, i) =>
-                  issue ? (
-                    <Button
-                      key={SECTION_IDS[i]}
-                      type="link"
-                      size="small"
-                      style={{ paddingInline: 0, fontSize: fontSize.caption }}
-                      onClick={() => scrollTo(i)}
-                    >
-                      {issue}
-                    </Button>
-                  ) : null,
-                )}
-              </Space>
-            ) : undefined
-          }
-          breakdown={period && quote ? <PeriodQuoteRows quote={quote} gpuCount={gpuCount} cpu={isCpu} /> : undefined}
-          items={
-            period && quote
-              ? [
-                  {
-                    label: t("period.costLabel", { period: t(periodMap[period].labelKey) }),
-                    value: fmt.formatPeriodPrice(quote.amount, period, periodCount),
-                  },
-                  ...(diskGb > 0 && diskDaily !== undefined
-                    ? [
-                        {
-                          label: t("create.diskCostLabel"),
-                          hint: t("create.dailyCostHint"),
-                          value: t("common.dailyApprox", { amount: fmt.formatMoney(diskDaily) }),
-                        },
-                      ]
-                    : []),
-                  {
-                    label: t("create.expiresAtLabel"),
-                    value: t("create.expiresAtApprox", { date: formatDate(expiresAt) }),
-                    muted: true,
-                  },
-                ]
-              : [
-                  {
-                    label: t("create.configCostLabel"),
-                    suffix: !sku ? undefined : isCpu ? t("sku.wholeMachine") : t("sku.timesCards", { count: gpuCount }),
-                    value:
-                      hourlyTotal === null ? (
-                        "--"
-                      ) : isSpot && sku ? (
-                        <SpotPriceInline baseHourly={sku.price_hourly} units={priceUnits} policy={spotPolicy} />
-                      ) : (
-                        formatHourlyPrice(hourlyTotal)
-                      ),
-                  },
-                  ...(diskGb > 0 && diskDaily !== undefined
-                    ? [
-                        {
-                          label: t("create.diskCostLabel"),
-                          hint: t("create.dailyCostHint"),
-                          value: t("common.dailyApprox", { amount: fmt.formatMoney(diskDaily) }),
-                        },
-                      ]
-                    : []),
-                ]
-          }
-          detail={
-            unitHourly !== null && hourlyTotal !== null ? (
-              <Space orientation="vertical" size={space.xs} style={{ maxWidth: 360 }}>
-                {period && quote ? (
-                  <PeriodQuoteRows quote={quote} gpuCount={gpuCount} cpu={isCpu} />
-                ) : (
-                  <span>
-                    {isCpu
-                      ? t("create.detailInstanceLineCpu", { total: formatHourlyPrice(hourlyTotal) })
-                      : t("create.detailInstanceLine", {
-                          unit: formatHourlyPrice(unitHourly),
-                          count: gpuCount,
-                          total: formatHourlyPrice(hourlyTotal),
-                        })}
-                  </span>
-                )}
-                <span>
-                  {diskGb > 0 && diskPriceGbMonth
-                    ? t("create.detailDiskLine", {
-                        size: diskGb,
-                        price: t("common.gbMonthPrice", { price: fmt.formatPrice(diskPriceGbMonth) }),
-                      })
-                    : t("create.detailDiskNone")}
-                </span>
-                <Typography.Text type="secondary">
-                  {period ? t("create.balanceNeedNotePeriod") : t("create.balanceNeedNote")}
-                </Typography.Text>
-              </Space>
-            ) : undefined
-          }
-          balance={wallet?.balance ?? null}
-          balanceReady={balanceReady}
-          actions={
-            <span onClickCapture={() => setSubmitted(true)}>
-              {walletQ.isError ? (
-                <GatedButton type="primary" size="large" reason={t("services.form.walletQueryFailedRetry")}>
-                  {submitLabel}
-                </GatedButton>
-              ) : !sku ? (
-                <GatedButton type="primary" size="large" reason={t("services.form.specNeeded")}>
-                  {submitLabel}
-                </GatedButton>
-              ) : !balanceReady ? (
-                <Button type="primary" size="large" loading disabled>
-                  {submitLabel}
-                </Button>
-              ) : enough ? (
-                <GatedButton
-                  type="primary"
-                  size="large"
-                  reason={canSubmit ? undefined : firstIssue}
-                  loading={pending}
-                  onClick={submit}
-                >
-                  {submitLabel}
-                </GatedButton>
-              ) : (
-                <Link to="/billing">
-                  <Button type="primary" danger size="large">
-                    {t("create.notEnoughGoRecharge")}
-                  </Button>
-                </Link>
-              )}
-            </span>
-          }
-        />
-
-        {gate.modal}
-        {leave.modal}
-      </div>
+    <PageContainer
+      title={t("services.deploy")}
+      back={{ label: t("services.backToList"), onClick: onCancel }}
+      extra={<HelpLink topic="services">{t("services.form.help")}</HelpLink>}
+    >
+      <OrderLayout
+        form={form}
+        summary={
+          <OrderSummary
+            title={
+              !sku
+                ? t("create.orderNoSpec")
+                : isCpu
+                  ? skuTitle(sku)
+                  : t("create.orderTitle", { spec: skuTitle(sku), n: gpuCount })
+            }
+            mode={t(period ? periodMap[period].labelKey : marketMap[isSpot ? "spot" : "on_demand"].labelKey)}
+            price={
+              period
+                ? quote
+                  ? fmt.formatPeriodPrice(quote.amount, period, periodCount)
+                  : "—"
+                : hourlyTotal
+                  ? formatHourlyPrice(hourlyTotal)
+                  : "—"
+            }
+            priceNote={
+              saved
+                ? t("create.saved", { amount: fmt.formatMoney(saved) })
+                : isSpot && spotPolicy
+                  ? t("create.spotPriceNote", { discount: fmt.formatSpotDiscount(spotPolicy.discountPct) })
+                  : undefined
+            }
+            rows={orderRows}
+            balance={wallet?.balance ?? null}
+            balanceReady={balanceReady}
+            notices={notices}
+            action={action}
+            footer={<HelpLink topic="billing">{t("market.billingHelp")}</HelpLink>}
+          />
+        }
+      />
+      {gate.modal}
+      {leave.modal}
     </PageContainer>
   );
 }

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.core.handles import TENANT_CODE_RE, USERNAME_NAME_RE, NormalizedEmail
+from app.core.handles import TENANT_CODE_RE, USERNAME_NAME_RE, NormalizedContact
 from app.core.money import MoneyOut
 from app.core.security import PasswordStr
 
@@ -96,7 +96,9 @@ class MemberUpdate(BaseModel):
 
 
 class InvitationCreate(BaseModel):
-    email: NormalizedEmail
+    """`handle` is the invitee's email or E.164 phone."""
+
+    handle: NormalizedContact
     role: InviteRole = "member"
     remark: Remark | None = None
 
@@ -145,7 +147,7 @@ class MemberOut(BaseModel):
     member_id: int
     role: OrgRole
     label: str
-    email_masked: str
+    contact_masked: str
     remark: str | None
     status: MemberStatus
     joined_at: datetime
@@ -155,12 +157,12 @@ class MemberOut(BaseModel):
 
 
 class InvitationOut(BaseModel):
-    """Sent invitation. A pending one shows the email the inviter typed (the list never tells
-    whether an account exists for it); once answered, revoked or expired it is masked like any
-    member's."""
+    """Sent invitation. A pending one shows the email or phone the inviter typed (the list never
+    tells whether an account exists for it); once answered, revoked or expired it is masked like
+    any member's."""
 
     uuid: str
-    email: str
+    handle: str
     role: InviteRole
     remark: str | None
     status: InvitationStatus
@@ -228,7 +230,7 @@ class AdminOrgOut(BaseModel):
     code: str
     status: OrgStatus
     owner_user_id: int | None
-    owner_email_masked: str | None
+    owner_contact_masked: str | None
     members: int
     pending_invitations: int
     created_at: datetime
@@ -236,11 +238,11 @@ class AdminOrgOut(BaseModel):
 
 
 class AdminOrgMemberOut(BaseModel):
-    """managed = created by the tenant (signs in with username, no email)."""
+    """managed = created by the tenant (signs in with username, no email or phone)."""
 
     user_id: int
     role: OrgRole
-    email_masked: str
+    contact_masked: str
     username: str | None = None
     managed: bool = False
     login_disabled: bool = False
@@ -250,7 +252,7 @@ class AdminOrgMemberOut(BaseModel):
 
 class AdminOrgInvitationOut(BaseModel):
     uuid: str
-    email_masked: str
+    handle_masked: str
     role: InviteRole
     status: InvitationStatus
     created_at: datetime

@@ -1,16 +1,15 @@
-/** Small pieces: status badge (≤ 5-line wrapper of StatusTag) / tier tag / purchase-mode tag. */
+/** Small pieces: status badge (≤ 5-line wrapper of StatusTag) / GPU type tag / purchase-mode tag. */
 
 import type { InstanceSubscriptionOut } from "@superdl/api-client";
 import {
-  instanceEventReasonMap,
   instanceStatusMap,
   isSubscriptionExpired,
   marketLabelKey,
   marketMap,
+  gpuTypeMap,
+  gpuTypeOf,
   metaOf,
   serviceStatusMap,
-  skuTierMap,
-  skuVariant,
   spotReclaimTag,
   statusColors,
   subscriptionStatusMap,
@@ -52,8 +51,11 @@ export function ServiceStatusBadge({ status, frozenDeadline }: { status: string;
   );
 }
 
-export function TierTag({ tier, pool }: { tier: string; pool?: string | null }) {
-  return <StatusTag map={skuTierMap} value={skuVariant(tier, pool)} />;
+/** Dedicated / shared tag; CPU specs render nothing. */
+export function GpuTypeTag({ tier }: { tier: string | null | undefined }) {
+  const type = gpuTypeOf(tier);
+  if (!type) return null;
+  return <StatusTag map={gpuTypeMap} value={type} />;
 }
 
 export function SubscriptionTag({
@@ -81,14 +83,6 @@ export function SubscriptionTag({
       {tail ? t("period.tagWithExpiry", { period: periodLabel, expiry: tail }) : periodLabel}
     </HexTag>
   );
-}
-
-export function useEventReasonText() {
-  const { t } = useTranslation(["web", "shared"]);
-  return (reason: string) => {
-    const meta = metaOf(instanceEventReasonMap, reason);
-    return meta ? t(meta.labelKey) : reason;
-  };
 }
 
 export function SpotTag({ market }: { market: string }) {

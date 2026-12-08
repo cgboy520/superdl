@@ -1257,9 +1257,11 @@ async def org_gateway_views(
     session: AsyncSession, gws: Sequence[NetGateway]
 ) -> list[OrgGatewayOut]:
     parts = await _view_parts(session, gws)
-    emails = await account_service.emails_by_user(session, {g.user_id for g in gws})
+    contacts = await account_service.contacts_by_user(session, {g.user_id for g in gws})
     return [
-        OrgGatewayOut.model_validate({**p.base, "created_by": mask_handle(emails.get(gw.user_id))})
+        OrgGatewayOut.model_validate(
+            {**p.base, "created_by": mask_handle(contacts.get(gw.user_id))}
+        )
         for gw, p in zip(gws, parts, strict=True)
     ]
 

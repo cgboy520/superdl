@@ -14,10 +14,12 @@ ProfileName = Literal["none", "cn"]
 
 @dataclass(frozen=True)
 class ComplianceProfile:
-    """`phone_dial_codes` empty = any region; `kyc_form` None = no identity-verification form;
-    `invoice_tax_id_rule` names the tax-ID validator billing applies to invoice requests."""
+    """`primary_handle` is the handle sign-up requires; `phone_dial_codes` empty = any region;
+    `kyc_form` None = no identity-verification form; `invoice_tax_id_rule` names the tax-ID
+    validator billing applies to invoice requests."""
 
     name: ProfileName
+    primary_handle: Literal["email", "phone"]
     phone_required: bool
     phone_dial_codes: tuple[str, ...]
     kyc_form: Literal["cn_id_card"] | None
@@ -28,6 +30,7 @@ class ComplianceProfile:
 PROFILES: dict[ProfileName, ComplianceProfile] = {
     "none": ComplianceProfile(
         name="none",
+        primary_handle="email",
         phone_required=False,
         phone_dial_codes=(),
         kyc_form=None,
@@ -36,6 +39,7 @@ PROFILES: dict[ProfileName, ComplianceProfile] = {
     ),
     "cn": ComplianceProfile(
         name="cn",
+        primary_handle="phone",
         phone_required=True,
         phone_dial_codes=("86",),
         kyc_form="cn_id_card",

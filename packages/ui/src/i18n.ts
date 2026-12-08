@@ -1,5 +1,6 @@
-/** Shared i18n bootstrap for both consoles: `shared` / `errors` come from ui; language detection is
- *  localStorage("superdl.lang") → navigator, and missing translations fall back to en-US. */
+/** Shared i18n bootstrap for both consoles: `shared` / `errors` come from ui. Language order:
+ *  localStorage("superdl.lang") → navigator → the deployment default (applyDeploymentLocale);
+ *  missing translations fall back to en-US. */
 
 import i18n, { type i18n as I18nInstance, type Resource } from "i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
@@ -13,6 +14,28 @@ import sharedZh from "../locales/zh-CN/shared.json";
 export const SUPPORTED_LANGS = ["zh-CN", "en-US"] as const;
 export type AppLang = (typeof SUPPORTED_LANGS)[number];
 
+const LANG_KEY = "superdl.lang";
+
+/** True until the deployment default is applied, when neither a stored choice nor the browser picked a language. */
+let awaitingDeploymentLocale = false;
+
+function undecidedByUserOrBrowser(): boolean {
+  try {
+    if (localStorage.getItem(LANG_KEY) !== null) return false;
+    const primaries = SUPPORTED_LANGS.map((l) => l.split("-")[0]);
+    return !navigator.languages.some((l) => primaries.includes(l.toLowerCase().split("-")[0]));
+  } catch {
+    return false;
+  }
+}
+
+/** Switch to the deployment's default locale (site-config) when nothing else chose a language; otherwise a no-op. */
+export function applyDeploymentLocale(locale: string | null | undefined): void {
+  if (!awaitingDeploymentLocale || !locale) return;
+  awaitingDeploymentLocale = false;
+  if ((SUPPORTED_LANGS as readonly string[]).includes(locale)) void i18n.changeLanguage(locale);
+}
+
 export function initAppI18n(opts: {
   /** Default ns of the console ("web" / "admin") */
   appNs: string;
@@ -22,6 +45,7 @@ export function initAppI18n(opts: {
     "zh-CN": { [opts.appNs]: opts.appResources["zh-CN"], shared: sharedZh, errors: errorsZh },
     "en-US": { [opts.appNs]: opts.appResources["en-US"], shared: sharedEn, errors: errorsEn },
   } as Resource;
+  awaitingDeploymentLocale = undecidedByUserOrBrowser();
   void i18n
     .use(LanguageDetector)
     .use(initReactI18next)
@@ -34,7 +58,7 @@ export function initAppI18n(opts: {
       detection: {
         order: ["localStorage", "navigator"],
         caches: ["localStorage"],
-        lookupLocalStorage: "superdl.lang",
+        lookupLocalStorage: LANG_KEY,
       },
       returnNull: false,
     });

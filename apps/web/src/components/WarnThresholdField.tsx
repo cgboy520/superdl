@@ -1,4 +1,4 @@
-/** Low-balance warning threshold (N hours ahead): number input + save button + note; shared by the billing balance card and account settings. */
+/** Low-balance warning threshold (N hours ahead): number input + save button + note. */
 import { CheckOutlined } from "@ant-design/icons";
 import { fontSize } from "@superdl/ui";
 import { App, Button, InputNumber, Space, Typography } from "antd";
@@ -35,7 +35,7 @@ export function WarnThresholdField({ size, style }: { size?: "small" | "middle";
     if (v != null) setThreshold.mutate(v);
   };
   return (
-    <Space style={style}>
+    <Space style={style} wrap>
       <Typography.Text type="secondary">{t("settings.warnThresholdLabel")}</Typography.Text>
       <InputNumber
         size={size}

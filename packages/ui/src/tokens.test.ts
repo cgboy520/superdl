@@ -18,7 +18,7 @@ import {
   webTheme,
 } from "./tokens";
 import { contrastRatio, textOnColor } from "./color";
-import { nodeStatusMap, severityMap, skuTierMap } from "./status";
+import { gpuTypeMap, nodeStatusMap, severityMap, skuTierMap } from "./status";
 
 const contrast = contrastRatio;
 
@@ -41,6 +41,12 @@ describe("token contrast (WCAG AA ≥4.5:1)", () => {
   it("SKU tier badges: white text on dark backgrounds", () => {
     for (const [k, v] of Object.entries(skuTierMap)) {
       expect(contrast("#FFFFFF", v.color), `skuTierMap.${k}`).toBeGreaterThanOrEqual(AA);
+    }
+  });
+
+  it("GPU type badges: white text on dark backgrounds", () => {
+    for (const [k, v] of Object.entries(gpuTypeMap)) {
+      expect(contrast("#FFFFFF", v.color), `gpuTypeMap.${k}`).toBeGreaterThanOrEqual(AA);
     }
   });
 

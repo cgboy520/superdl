@@ -2,7 +2,7 @@
 
 import { useNavigate, getRouteApi } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Select, Space, Table, Tag, theme } from "antd";
+import { Select, Space, Tag, theme } from "antd";
 import { useMemo } from "react";
 
 import { type LedgerEntryOut } from "@superdl/api-client";
@@ -11,6 +11,7 @@ import { EmptyState, LoadMore, TableErrorEmpty } from "@superdl/ui/components";
 import { useFormat } from "@superdl/ui";
 
 import { useLedgerPages } from "../api/queries";
+import { ResponsiveTable } from "../components/ResponsiveTable";
 import { BillingTab } from "./_console.billing";
 
 const routeApi = getRouteApi("/_console/billing");
@@ -59,7 +60,7 @@ export function LedgerTable() {
           }),
         ]}
       />
-      <Table
+      <ResponsiveTable<LedgerEntryOut>
         rowKey="id"
         size="small"
         pagination={false}

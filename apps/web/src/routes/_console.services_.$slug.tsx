@@ -6,6 +6,7 @@ import { fontSize, formatDateTime, instanceStatusMap, isTransientServiceStatus, 
 import {
   CopyButton,
   DataErrorAlert,
+  EmptyState,
   EntityHeader,
   KeyValue,
   moneyOr,
@@ -13,7 +14,7 @@ import {
   TableErrorEmpty,
 } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Alert, App, Badge, Breadcrumb, Card, Grid, Skeleton, Space, Table, Tabs, Tag, Typography } from "antd";
+import { App, Badge, Breadcrumb, Card, Grid, Skeleton, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useFormat } from "@superdl/ui";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,7 +27,7 @@ import {
   useServiceBillPages,
   useServiceRevisions,
 } from "../api/queries";
-import { ServiceStatusBadge, SpotTag, SubscriptionTag, TierTag } from "../components/common";
+import { GpuTypeTag, ServiceStatusBadge, SpotTag, SubscriptionTag } from "../components/common";
 import { HourlyBillsTable } from "../components/HourlyBillsTable";
 import { EventsTab } from "../components/instance/EventsTab";
 import { LogsTab } from "../components/instance/LogsTab";
@@ -36,8 +37,8 @@ import { EndpointCard } from "../components/services/EndpointCard";
 import { RevisionDrawer } from "../components/services/RevisionDrawer";
 import { ServiceActions } from "../components/services/ServiceActions";
 import { SettingsTab } from "../components/services/SettingsTab";
+import { useSpecLine } from "../components/services/useSpecLine";
 import { requireAuth } from "../lib/guard";
-import { specGpuModel } from "../lib/instanceSpec";
 
 export const SERVICE_DETAIL_TABS = ["overview", "keys", "metrics", "logs", "history", "settings"] as const;
 export type ServiceDetailTab = (typeof SERVICE_DETAIL_TABS)[number];
@@ -85,10 +86,6 @@ function OverviewTab({ service }: { service: ServiceOut }) {
               {
                 label: t("services.detail.healthLabel"),
                 value: c?.health_path ?? t("services.detail.healthNone"),
-              },
-              {
-                label: t("services.detail.authLabel"),
-                value: service.require_api_key ? t("services.authRequired") : t("services.authPublic"),
               },
               {
                 label: "SSH",
@@ -143,7 +140,6 @@ function OverviewTab({ service }: { service: ServiceOut }) {
               },
             ]}
           />
-          <Typography.Text type="secondary">{t("services.detail.configImmutableNote")}</Typography.Text>
         </Space>
       </Card>
       <Card size="small" title={t("services.detail.curlCard")}>
@@ -240,6 +236,7 @@ function ServiceDetail() {
   const { t } = useTranslation(["web", "shared"]);
   const { message } = App.useApp();
   const { formatHourlyPrice, formatMoney, formatPeriodPrice } = useFormat();
+  const specLine = useSpecLine();
   const { slug } = Route.useParams();
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
@@ -298,7 +295,6 @@ function ServiceDetail() {
           status={<ServiceStatusBadge status={service.status} frozenDeadline={inst?.frozen_deadline} />}
           tags={
             <>
-              {inst && <TierTag tier={inst.spec.tier as string} pool={inst.spec.pool_label as string} />}
               <Tag>{t("services.revisionTag", { no: service.revision })}</Tag>
               {inst && <SubscriptionTag market={inst.market} subscription={inst.subscription} />}
               {inst && <SpotTag market={inst.market} />}
@@ -308,7 +304,12 @@ function ServiceDetail() {
             { label: t("services.detail.labelId"), value: service.slug, mono: true, copy: service.slug },
             {
               label: t("services.detail.labelSpec"),
-              value: inst ? t("instances.specLine", { model: specGpuModel(inst.spec), count: inst.gpu_count }) : null,
+              value: inst ? (
+                <Space size={space.sm}>
+                  {specLine(inst)}
+                  <GpuTypeTag tier={inst.spec.tier as string} />
+                </Space>
+              ) : null,
             },
             {
               label: t("services.detail.labelBilling"),
@@ -319,10 +320,12 @@ function ServiceDetail() {
                       inst.subscription.period,
                       inst.subscription.period_count,
                     )
-                  : t("instances.pricePerCard", {
-                      price: formatHourlyPrice(inst.price_hourly),
-                      count: inst.gpu_count,
-                    })
+                  : inst.gpu_count > 0
+                    ? t("instances.pricePerCard", {
+                        price: formatHourlyPrice(inst.price_hourly),
+                        count: inst.gpu_count,
+                      })
+                    : formatHourlyPrice(inst.price_hourly)
                 : null,
             },
             inst?.subscription
@@ -385,13 +388,7 @@ function ServiceDetail() {
                   {
                     key: "keys",
                     label: t("services.detail.tabKeys"),
-                    children: (
-                      <ApiKeysCard
-                        slug={service.slug}
-                        requireApiKey={service.require_api_key}
-                        released={service.released_at != null}
-                      />
-                    ),
+                    children: <ApiKeysCard slug={service.slug} released={service.released_at != null} />,
                   },
                 ]
               : []),
@@ -401,7 +398,7 @@ function ServiceDetail() {
               children: inst ? (
                 <MetricsPanel uuid={inst.uuid} running={live} />
               ) : (
-                <Alert type="info" showIcon title={t("services.detail.metricsNotRunning")} />
+                <EmptyState compact description={t("services.detail.metricsNotRunning")} />
               ),
             },
             {
@@ -423,7 +420,11 @@ function ServiceDetail() {
                     <RevisionsTab service={service} />
                   </Card>
                   <Card size="small" title={t("services.detail.tabEvents")}>
-                    <EventsTab subject={{ kind: "service", slug: service.slug }} status={service.status} />
+                    <EventsTab
+                      subject={{ kind: "service", slug: service.slug }}
+                      status={service.status}
+                      metered={inst?.market !== "subscription"}
+                    />
                   </Card>
                 </Space>
               ),

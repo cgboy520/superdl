@@ -1,13 +1,14 @@
-/** "My images" tab of the create / deploy pages: ready uploaded images (own and tenant-shared) with their architecture and, for dev boxes, the SSH / Jupyter readiness check. */
+/** "My images" source of the order forms: ready uploaded images (own and tenant-shared); warns when the image is built for another architecture or, for dev boxes, does not start SSH / Jupyter. */
 
 import type { CustomImageOut } from "@superdl/api-client";
 import { controlWidth, fontSize, space } from "@superdl/ui";
-import { CopyField, DataErrorAlert } from "@superdl/ui/components";
+import { DataErrorAlert } from "@superdl/ui/components";
 import { Link } from "@tanstack/react-router";
-import { Alert, Select, Space, Tag, Typography } from "antd";
+import { Alert, Select, Space, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useCustomImages } from "../../api/queries";
+import { HelpLink } from "../../features/help/HelpLink";
 
 export const imageLabel = (img: Pick<CustomImageOut, "name" | "tag">) => `${img.name}:${img.tag}`;
 
@@ -59,53 +60,32 @@ export function MyImagePicker({
           </Space>
         }
       />
-      {selected && (
-        <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
-          <Space size={space.sm} wrap>
-            <CopyField value={selected.image_ref ?? ""} code />
-            {selected.architecture && <Tag variant="filled">{selected.architecture}</Tag>}
-            {!selected.owned && (
-              <Tag variant="filled">{t("create.myImageShared", { owner: selected.owner_label ?? "" })}</Tag>
-            )}
-          </Space>
-          {selected.description && (
-            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-              {selected.description}
-            </Typography.Text>
-          )}
-          {archMismatch(selected) && (
-            <Alert
-              type="error"
-              showIcon
-              title={t("create.myImageArchMismatch", {
-                arch: selected.architecture ?? "",
-                archs: (archs ?? []).join(" / "),
-              })}
-            />
-          )}
-          {purpose === "dev" && !selected.dev_ready && (
-            <Alert
-              type="warning"
-              showIcon
-              title={t("create.myImageNotDevReady")}
-              description={
-                <span>
-                  {t("create.myImageNotDevReadyBody")} <Link to="/images">{t("create.myImageRecipe")}</Link>
-                </span>
-              }
-            />
-          )}
-          {purpose === "dev" && selected.dev_ready && (
-            <Typography.Text type="success" style={{ fontSize: fontSize.caption }}>
-              {t("create.myImageDevReady")}
-            </Typography.Text>
-          )}
-          {purpose === "service" && (selected.exposed_ports ?? []).length > 0 && (
-            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-              {t("create.myImagePorts", { ports: (selected.exposed_ports ?? []).join(", ") })}
-            </Typography.Text>
-          )}
-        </Space>
+      {selected && archMismatch(selected) && (
+        <Alert
+          type="error"
+          showIcon
+          title={t("create.myImageArchMismatch", {
+            arch: selected.architecture ?? "",
+            archs: (archs ?? []).join(" / "),
+          })}
+        />
+      )}
+      {selected && purpose === "dev" && !selected.dev_ready && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("create.myImageNotDevReady")}
+          action={
+            <HelpLink topic="images" anchor="upload">
+              {t("create.myImageRecipe")}
+            </HelpLink>
+          }
+        />
+      )}
+      {selected && purpose === "service" && (selected.exposed_ports ?? []).length > 0 && (
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+          {t("create.myImagePorts", { ports: (selected.exposed_ports ?? []).join(", ") })}
+        </Typography.Text>
       )}
     </Space>
   );

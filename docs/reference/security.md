@@ -54,7 +54,7 @@ Three GPU isolation levels; the single source of truth for the tier is `pool_lab
 - The HAMi pool is **performance isolation / resource limiting**, not **security isolation**. Tenant containers run as root.
 - Cross-tenant VRAM residue: HAMi places several tenants on the same unpartitioned GPU (MIG does not have this problem).
 - Default `shared_tier_allowed_pools = "mig,hami"`; dropping hami means the shared tier sells MIG only.
-- The frontend shows a consent modal for the economy tier (hami pool); copy and code change in one commit.
+- The user console asks for no consent on a shared spec; the disclosure (on some shared specs the share only limits usage and is not a security boundary) is the `shared` section of the help centre's GPU article (`apps/web/src/locales/*/help/gpu.md`); copy and code change in one commit.
 
 - Tenant container hardening baseline (`core/k8s/real.py::tenant_security_context`, applied unconditionally): `allowPrivilegeEscalation=false`, `seccompProfile=RuntimeDefault`, `capabilities.drop=[ALL]` then only `SYS_CHROOT` / `SETUID` / `SETGID` added back. `runAsNonRoot` is not set. The one platform container in a tenant Pod that adds anything else is the L3 attach init container `netgw-attach` (`NET_ADMIN` only, see [netgw.md](./netgw.md)): platform image pinned by digest, finished before the workspace starts, and in a user-namespaced Pod, so the capability reaches nothing but that Pod's own network namespace.
 - The two credential landing points inside the instance container are pinned by the entrypoint (`deploy/instance-images/entrypoint.sh`, contract in [../../deploy/instance-images/README.md](../../deploy/instance-images/README.md)):

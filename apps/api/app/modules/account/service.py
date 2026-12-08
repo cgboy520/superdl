@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import status
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -125,36 +125,54 @@ def _check_phone_policy(phone: str | None) -> None:
         )
 
 
+def _register_handles(
+    email: str | None, email_code: str | None, phone: str | None, phone_code: str | None
+) -> list[tuple[Handle, str, str]]:
+    """(handle, code, taken-error key) of each handle given at sign-up, primary first. The
+    profile's primary handle must be among them, the phone must satisfy the profile, and every
+    handle carries a code."""
+    profile = current_profile()
+    if profile.primary_handle == "email" and email is None:
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.emailRequired")
+    _check_phone_policy(phone)
+    handles: list[tuple[Handle, str, str]] = []
+    if phone:
+        handles.append((Handle("phone", phone), phone_code or "", "account.phoneTaken"))
+    if email:
+        handles.append((Handle("email", email), email_code or "", "account.emailTaken"))
+    if profile.primary_handle == "email":
+        handles.reverse()
+    if any(not code for _, code, _ in handles):
+        raise AppError(ErrorCode.CODE_INVALID, key="account.codeInvalid")
+    return handles
+
+
 async def register(
     session: AsyncSession,
     *,
-    email: str,
-    email_code: str,
-    password: str | None,
+    email: str | None = None,
+    email_code: str | None = None,
     phone: str | None = None,
     phone_code: str | None = None,
+    password: str | None = None,
     accept_terms: bool = False,
     client_ip: str | None = None,
 ) -> TokenPair:
-    """Email is the primary handle; a phone is bound at sign-up only with its own SMS code, and
-    only when the compliance profile allows / requires it."""
+    """Sign up with the compliance profile's primary handle (email, or phone under `cn`); the
+    other handle is bound at sign-up only when given, and each handle is verified with its own
+    code."""
     if not accept_terms:
         raise AppError(ErrorCode.TERMS_NOT_ACCEPTED, key="account.termsNotAccepted")
+    handles = _register_handles(email, email_code, phone, phone_code)
     await check_rate_limit(
-        f"user-register:{client_ip or '-'}:{ratelimit_key(email)}",
+        f"user-register:{client_ip or '-'}:{ratelimit_key(handles[0][0].value)}",
         max_attempts=5,
         window_seconds=300.0,
     )
-    _check_phone_policy(phone)
-    phone_handle = Handle("phone", phone) if phone else None
-    if phone_handle is not None and not phone_code:
-        raise AppError(ErrorCode.CODE_INVALID, key="account.codeInvalid")
-    email_handle = Handle("email", email)
-    await verification.consume_code(session, email_handle, email_code, "register")
-    if phone_handle is not None:
-        await verification.consume_code(session, phone_handle, phone_code or "", "register")
-    for handle, key in ((email_handle, "account.emailTaken"), (phone_handle, "account.phoneTaken")):
-        if handle is not None and await _user_by_handle(session, handle) is not None:
+    for handle, code, _ in handles:
+        await verification.consume_code(session, handle, code, "register")
+    for handle, _, key in handles:
+        if await _user_by_handle(session, handle) is not None:
             logger.warning(
                 "user_register_failed",
                 account=mask_handle(handle.value),
@@ -164,7 +182,7 @@ async def register(
             raise AppError(ErrorCode.HANDLE_TAKEN, key=key)
     user = User(
         email=email,
-        email_verified_at=now_utc(),
+        email_verified_at=now_utc() if email else None,
         phone=phone,
         password_hash=await hash_password(password) if password else None,
     )
@@ -696,7 +714,7 @@ async def user_statuses(session: AsyncSession, user_ids: Iterable[int]) -> dict[
 class AccountProfile:
     """What a tenant's member list shows about an account."""
 
-    email: str | None
+    contact: str | None
     username: str | None
     managed_org_id: int | None
     login_disabled: bool
@@ -713,7 +731,7 @@ async def profiles_by_user(
     rows = await session.execute(
         select(
             User.id,
-            User.email,
+            _contact_column(),
             User.username,
             User.managed_org_id,
             User.login_disabled,
@@ -750,22 +768,30 @@ async def username_taken(session: AsyncSession, usernames: Iterable[str]) -> lis
     return sorted(n for n in rows.all() if n)
 
 
-async def emails_by_user(session: AsyncSession, user_ids: Iterable[int]) -> dict[int, str | None]:
-    """user_id → email (None once removed or anonymised); unknown ids are absent."""
+def _contact_column() -> ColumnElement[str | None]:
+    """The handle shown for an account: its email, else its phone (accounts without an email)."""
+    return func.coalesce(User.email, User.phone)
+
+
+async def contacts_by_user(session: AsyncSession, user_ids: Iterable[int]) -> dict[int, str | None]:
+    """user_id → email or phone (None for tenant-created or anonymised accounts); unknown ids are
+    absent."""
     ids = list(user_ids)
     if not ids:
         return {}
-    rows = await session.execute(select(User.id, User.email).where(User.id.in_(ids)))
-    return dict(rows.all())
+    rows = await session.execute(select(User.id, _contact_column()).where(User.id.in_(ids)))
+    return {r[0]: r[1] for r in rows.all()}
 
 
-async def active_user_id_by_verified_email(session: AsyncSession, email: str) -> int | None:
-    """The active account whose verified email is `email` (already normalised), else None."""
-    return await session.scalar(
-        select(User.id).where(
-            User.email == email, User.email_verified_at.is_not(None), User.status == "active"
-        )
+async def active_user_id_by_contact(session: AsyncSession, contact: str) -> int | None:
+    """The active account that owns `contact` (a normalised email or E.164 phone), else None; an
+    email counts only once verified."""
+    owns = (
+        and_(User.email == contact, User.email_verified_at.is_not(None))
+        if "@" in contact
+        else User.phone == contact
     )
+    return await session.scalar(select(User.id).where(owns, User.status == "active"))
 
 
 async def require_real_name_if_required(session: AsyncSession, user: User, *, key: str) -> None:

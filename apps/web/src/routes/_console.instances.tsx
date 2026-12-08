@@ -1,6 +1,6 @@
 /** Instance list: URL filters, cursor pagination, transitional polling, attention items and the empty-state onboarding. */
 
-import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { SearchOutlined } from "@ant-design/icons";
 import { type InstanceMetricsSummaryOut, type InstanceOut } from "@superdl/api-client";
 import {
   controlWidth,
@@ -23,7 +23,7 @@ import {
   TableErrorEmpty,
 } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Button, Card, Grid, Input, Popover, Skeleton, Space, Table, Tooltip, Typography } from "antd";
+import { Button, Card, Grid, Input, Popover, Skeleton, Space, Table, Typography } from "antd";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -36,7 +36,7 @@ import {
 } from "../api/queries";
 import { useNotificationAttention } from "../components/useNotificationAttention";
 import { BillingCell } from "../components/BillingCell";
-import { InstanceStatusBadge, TierTag } from "../components/common";
+import { InstanceStatusBadge } from "../components/common";
 import { RenewModal } from "../components/RenewModal";
 import { GpuSparkline } from "../components/GpuSparkline";
 import { InstanceActions } from "../components/InstanceActions";
@@ -46,7 +46,7 @@ import { OnboardingSteps } from "../components/OnboardingSteps";
 import { requireAuth } from "../lib/guard";
 import { useCursorList } from "../lib/useCursorList";
 import { listSearchStore } from "../stores/listSearch";
-import { specGpuModel } from "../lib/instanceSpec";
+import { useSkuTitle } from "../lib/useSkuTitle";
 
 /** View keys of the status count bar = the ?status= allow-list; running / stopped go straight to the server filter, attention is a client-derived set. */
 const SUMMARY_KEYS = ["running", "stopped", "attention"] as const;
@@ -100,39 +100,20 @@ function UtilCell({ instance, summary }: { instance: InstanceOut; summary: Insta
   );
 }
 
-/** Status column (shared by table and mobile cards): the stopped tooltip explains the freeze policy (policy notes are never permanent bars). */
-function StatusCell({ instance, freezeGraceHours }: { instance: InstanceOut; freezeGraceHours?: number }) {
-  const { t } = useTranslation(["web", "shared"]);
-  return (
-    <Tooltip
-      title={
-        instance.status === "stopped"
-          ? freezeGraceHours !== undefined
-            ? t("copy.freezePolicy", { hours: freezeGraceHours })
-            : t("copy.freezePolicyFallback")
-          : undefined
-      }
-    >
-      <span>
-        <InstanceStatusBadge status={instance.status} frozenDeadline={instance.frozen_deadline} />
-      </span>
-    </Tooltip>
-  );
-}
-
-/** Spec column: GPU model × count + tier badge, popover with the full configuration (hover / focus / click, reachable by touch). */
+/** Spec column: spec title × card count; the popover carries the host configuration, image and creation time (hover / focus / click, reachable by touch). */
 function SpecCell({ instance }: { instance: InstanceOut }) {
   const { t } = useTranslation(["web", "shared"]);
+  const skuTitle = useSkuTitle();
+  const units = Math.max(1, instance.gpu_count);
   return (
     <Popover
       trigger={["hover", "focus", "click"]}
       content={
         <Space orientation="vertical" size={space.xs}>
-          <span>{instance.spec.sku_name as string}</span>
           <span>
             {t("common.hostSpec", {
-              vcpu: (instance.spec.vcpu as number) * instance.gpu_count,
-              mem: (instance.spec.mem_gb as number) * instance.gpu_count,
+              vcpu: (instance.spec.vcpu as number) * units,
+              mem: (instance.spec.mem_gb as number) * units,
               disk: instance.spec.disk_gb as number,
             })}
           </span>
@@ -143,16 +124,15 @@ function SpecCell({ instance }: { instance: InstanceOut }) {
         </Space>
       }
     >
-      <Space>
-        <Typography.Text
-          tabIndex={0}
-          className="focus-ring"
-          style={{ textDecoration: "underline dotted", cursor: "help" }}
-        >
-          {specGpuModel(instance.spec)} × {instance.gpu_count}
-        </Typography.Text>
-        <TierTag tier={instance.spec.tier as string} pool={instance.spec.pool_label as string} />
-      </Space>
+      <Typography.Text
+        tabIndex={0}
+        className="focus-ring"
+        style={{ textDecoration: "underline dotted", cursor: "help" }}
+      >
+        {instance.gpu_count > 0
+          ? t("instances.specLine", { model: skuTitle(instance.spec), count: instance.gpu_count })
+          : skuTitle(instance.spec)}
+      </Typography.Text>
     </Popover>
   );
 }
@@ -166,20 +146,24 @@ const UtilCellMemo = memo(
       next.summary?.items.find((i) => i.uuid === prev.instance.uuid),
 );
 
+/** Whether the utilisation cell has more than a placeholder to show (cards leave it out otherwise). */
+function hasUtil(instance: InstanceOut, summary: InstanceMetricsSummaryOut | undefined): boolean {
+  if (instance.status !== "running" || !summary) return false;
+  return !summary.available || summary.items.some((i) => i.uuid === instance.uuid && i.points.length > 0);
+}
+
 /** Mobile instance card (<md replaces the table): shares the name / status / spec / utilisation / billing cells with the table. */
 function InstanceCard({
   instance,
   summary,
   todayByInstance,
   dailyReady,
-  freezeGraceHours,
   onShowEvents,
 }: {
   instance: InstanceOut;
   summary: InstanceMetricsSummaryOut | undefined;
   todayByInstance: ReadonlyMap<number, string>;
   dailyReady: boolean;
-  freezeGraceHours?: number;
   onShowEvents: () => void;
 }) {
   return (
@@ -187,13 +171,13 @@ function InstanceCard({
       <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
         <Space style={{ width: "100%", justifyContent: "space-between" }} align="start">
           <InstanceNameCellMemo instance={instance} />
-          <StatusCell instance={instance} freezeGraceHours={freezeGraceHours} />
+          <InstanceStatusBadge status={instance.status} frozenDeadline={instance.frozen_deadline} />
         </Space>
-        <SpecCell instance={instance} />
-        <Space size={space.lg} wrap align="start">
-          <UtilCellMemo instance={instance} summary={summary} />
-          <BillingCell instance={instance} todayByInstance={todayByInstance} dailyReady={dailyReady} />
+        <Space style={{ width: "100%", justifyContent: "space-between" }} wrap>
+          <SpecCell instance={instance} />
+          {hasUtil(instance, summary) && <UtilCellMemo instance={instance} summary={summary} />}
         </Space>
+        <BillingCell instance={instance} todayByInstance={todayByInstance} dailyReady={dailyReady} />
         <InstanceActions instance={instance} onShowEvents={onShowEvents} />
       </Space>
     </Card>
@@ -350,7 +334,6 @@ function InstancesPage() {
             summary={metrics}
             todayByInstance={todayByInstance}
             dailyReady={daily != null}
-            freezeGraceHours={policies?.freeze_grace_hours}
             onShowEvents={() => void openDetail(r.uuid, "events")}
           />
         ))}
@@ -377,7 +360,7 @@ function InstancesPage() {
         {
           title: t("instances.colStatus"),
           width: 140,
-          render: (_, r) => <StatusCell instance={r} freezeGraceHours={policies?.freeze_grace_hours} />,
+          render: (_, r) => <InstanceStatusBadge status={r.status} frozenDeadline={r.frozen_deadline} />,
         },
         {
           title: t("instances.colSpec"),
@@ -395,7 +378,7 @@ function InstancesPage() {
         {
           title: t("instances.colActions"),
           fixed: "right",
-          width: 250,
+          width: 264,
           render: (_, r) => <InstanceActions instance={r} onShowEvents={() => void openDetail(r.uuid, "events")} />,
         },
       ]}
@@ -405,19 +388,10 @@ function InstancesPage() {
   return (
     <PageContainer
       title={t("instances.title")}
-      description={t("instances.description")}
       extra={
-        <>
-          <Button
-            aria-label={t("instances.refreshList")}
-            icon={<ReloadOutlined />}
-            loading={isRefetching}
-            onClick={() => void refetch()}
-          />
-          <Link to="/market">
-            <Button type="primary">{t("instances.rentNew")}</Button>
-          </Link>
-        </>
+        <Link to="/market">
+          <Button type="primary">{t("instances.rentNew")}</Button>
+        </Link>
       }
       freshness={{
         updatedAt: metricsQ.dataUpdatedAt,

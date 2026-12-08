@@ -99,7 +99,7 @@ Three purchase modes (`instances.market`), orthogonal to `skus.tier`: one SKU, t
 
 Selector and reclamation are in `app/modules/orchestrator/preempt.py`, triggered from soft admission `_soft_admit_capacity`; cases in `apps/api/tests/test_spot.py`. The money side is in [billing.md](./billing.md).
 
-Three hard rules are written verbatim in the spot consent modal (see [../ui-ux-spec.md](../ui-ux-spec.md) §1 rule 5); **changing the code means changing the copy, both in one commit**:
+Three hard rules; the help centre's billing article states them to users in plain words (section `spot` of `apps/web/src/locales/*/help/billing.md`; the spot notice on the order forms is [../ui-ux-spec.md](../ui-ux-spec.md) §1 rule 6); **changing the code means changing the copy, both in one commit**:
 
 1. **Select only within the same pool and model.** Candidate predicate `status='running' AND market='spot' AND spec->>'pool_label' = pool AND spec->>'gpu_model_selector' IS NOT DISTINCT FROM canonical model` (unrecognised models snapshot as NULL).
 2. **Newest `created_at` first.** The only ordering (ties by `id` descending).
