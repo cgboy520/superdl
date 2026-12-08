@@ -159,13 +159,6 @@ class AdminDeletionRequestOut(DeletionRequestOut):
 
 
 class AdminDeletionReject(BaseModel):
-    """Reject a deletion request (reason required, written to note)."""
-
-    note: str = Field(min_length=2, max_length=512)
-
-
-class AdminDeletionApprove(BaseModel):
-    """Execute the deletion (operator reason required, written to note and the audit detail;
-    irreversible actions always leave a trace)."""
+    """Reject a deletion request (reason required, written to note and sent to the user)."""
 
     note: str = Field(min_length=2, max_length=512)

@@ -132,7 +132,6 @@ async def create_test_sku(sm: async_sessionmaker[AsyncSession], **overrides) -> 
                 select(Sku).where(
                     Sku.gpu_model == wanted.gpu_model,
                     Sku.tier == wanted.tier,
-                    Sku.pool_label == wanted.pool_label,
                     Sku.mig_profile.is_(None)
                     if wanted.mig_profile is None
                     else Sku.mig_profile == wanted.mig_profile,
@@ -175,6 +174,7 @@ async def seed_node_spec(
     label_synced: bool = False,
     vram_gb: int = 0,
     disk_gb: int = 0,
+    desired_pool: str | None = None,
 ) -> None:
     """Insert one node inventory row seen just now."""
     from app.core.timeutil import now_utc
@@ -196,6 +196,7 @@ async def seed_node_spec(
                 mem_gb=mem_gb,
                 disk_gb=disk_gb,
                 status=status,
+                desired_pool=desired_pool,
                 last_seen=now_utc(),
             )
         )
@@ -274,13 +275,11 @@ async def issue_code(sm, handle: str, purpose: str, code: str = "123456") -> Non
 
 def make_sku(**overrides) -> Sku:
     defaults = {
-        "name": "RTX 4090 · shared standard",
         "gpu_model": "RTX4090",
         "tier": "shared",
         "gpu_cores_pct": 50,
         "vram_gb": 8,
         "oversell_cores": Decimal("1.50"),
-        "pool_label": "hami",
         "vcpu": 8,
         "mem_gb": 32,
         "disk_gb": 100,
@@ -326,20 +325,16 @@ async def seed_skus(sm: async_sessionmaker[AsyncSession]) -> None:
             [
                 make_sku(),
                 make_sku(
-                    name="RTX 4090 · dedicated",
                     tier="dedicated",
                     gpu_cores_pct=100,
                     vram_gb=24,
-                    pool_label="kata",
                     price_hourly=Decimal("3.9900"),
                     max_gpus_per_instance=8,
                 ),
                 make_sku(
-                    name="A100 · dedicated (delisted)",
                     gpu_model="A100",
                     tier="dedicated",
                     vram_gb=80,
-                    pool_label="kata",
                     price_hourly=Decimal("9.9900"),
                     status="off",
                 ),
@@ -653,7 +648,7 @@ def prom_mock(values: list[tuple[float, float]] | None = None, *, fail: bool = F
     return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://prom")
 
 
-CREATE_BODY = {"pool": "hami", "hostname": "gpu-node-7", "note": "rack A3", "ttl_hours": 24}
+CREATE_BODY = {"tier": "shared", "hostname": "gpu-node-7", "note": "rack A3", "ttl_hours": 24}
 
 
 async def set_platform_setting(sm: async_sessionmaker[AsyncSession], key: str, value: str) -> None:

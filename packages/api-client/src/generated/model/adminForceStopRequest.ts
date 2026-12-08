@@ -5,10 +5,9 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * Optional reason of an admin stop or reclaim, shown to the user.
+ */
 export interface AdminForceStopRequest {
-  /**
-     * @minLength 2
-     * @maxLength 256
-     */
-  reason: string;
+  reason?: string | null;
 }

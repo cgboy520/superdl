@@ -7,9 +7,14 @@ from app.core.gpu_adapter import (
     HAMI_USE_GPUTYPE_ANNOTATION,
     POOL_NODE_LABEL,
     build_gpu_request,
+    plan_node_labels,
     pool_node_labels,
+    resolve_pool,
     spec_to_gpu_request,
+    tier_block,
+    tier_of_pool,
 )
+from app.core.gpu_models import canonical_gpu_model
 from app.core.k8s.base import (
     GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
@@ -17,6 +22,7 @@ from app.core.k8s.base import (
     KATA_GPU_RESOURCE,
     KATA_RUNTIME_CLASS,
     LEGACY_POOL_NODE_LABEL,
+    MIG_CONFIG_LABEL,
 )
 from app.modules.orchestrator.service import build_pod_spec
 from tests.helpers import gpu_spec, make_instance
@@ -139,3 +145,114 @@ def test_unknown_pool_is_fail_closed():
             mig_profile=None,
             pool_label="shared_std",
         )
+
+
+@pytest.mark.parametrize(
+    ("raw", "dedicated", "shared"),
+    [
+        ("NVIDIA GeForce RTX 4090", "kata", "hami"),
+        ("Tesla V100-SXM2-32GB", "kata", "hami"),
+        ("NVIDIA A100-SXM4-80GB", "kata", "mig"),
+        ("NVIDIA H100 80GB HBM3", "kata", "mig"),
+        ("A30", "kata", "mig"),
+        ("GA100-PCIE-64GB", "passthrough_unsupported", "hami"),
+        ("GB10", "passthrough_unsupported", "hami"),
+        ("Mystery-9000", "model_unknown", "hami"),
+    ],
+)
+def test_type_resolves_the_mechanism_from_the_model(raw: str, dedicated: str, shared: str):
+    """Dedicated is whole-card passthrough or refused; shared is MIG when the model has a slice
+    table and software sharing otherwise (an unrecognised model included)."""
+    model = canonical_gpu_model(raw)
+    assert (tier_block("dedicated", model) or resolve_pool("dedicated", model)) == dedicated
+    assert tier_block("shared", model) is None
+    assert resolve_pool("shared", model) == shared
+
+
+def test_mig_family_without_a_size_shares_through_hami_until_qualified():
+    """A bare family name has no slice table; the size picks one."""
+    assert resolve_pool("shared", canonical_gpu_model("A100")) == "hami"
+    assert resolve_pool("shared", canonical_gpu_model("A100-40G")) == "mig"
+
+
+def test_cpu_type_and_pool_round_trip():
+    assert resolve_pool("cpu", None) == "cpu"
+    assert [tier_of_pool(p) for p in ("kata", "mig", "hami", "cpu", "", None, "gpu")] == [
+        "dedicated",
+        "shared",
+        "shared",
+        "cpu",
+        None,
+        None,
+        None,
+    ]
+    with pytest.raises(ValueError, match="unknown tier"):
+        resolve_pool("economy", "RTX4090")
+
+
+def test_mig_request_asks_for_slices_of_the_profile():
+    req = build_gpu_request(
+        gpu_count=2, gpu_cores_pct=14, vram_gb=10, mig_profile="1g.10gb", pool_label="mig"
+    )
+    assert req.resources == {"nvidia.com/mig-1g.10gb": "2"}
+    assert req.node_selector[POOL_NODE_LABEL] == "mig"
+
+
+class TestPlanNodeLabels:
+    """One planner drives the type switch, the layout change and the patrol."""
+
+    @staticmethod
+    def _plan(**overrides):
+        base = {
+            "observed_pool": "mig",
+            "wanted_pool": "mig",
+            "mig_config": "all-1g.10gb",
+            "mig_state": "success",
+            "wanted_profile": "1g.10gb",
+            "node_empty": True,
+        }
+        return plan_node_labels(**{**base, **overrides})
+
+    def test_converged_node_writes_nothing(self):
+        plan = self._plan()
+        assert (plan.labels, plan.pending, plan.blocked) == ({}, False, False)
+
+    def test_leaving_mig_disables_first_then_waits_then_moves(self):
+        """MIG → dedicated never writes the passthrough labels while cards are still cut."""
+        first = self._plan(wanted_pool="kata")
+        assert first.labels == {MIG_CONFIG_LABEL: "all-disabled"} and first.pending
+
+        waiting = self._plan(wanted_pool="kata", mig_config="all-disabled", mig_state="pending")
+        assert waiting.labels == {} and waiting.pending
+
+        done = self._plan(wanted_pool="kata", mig_config="all-disabled", mig_state="success")
+        assert done.labels == pool_node_labels("kata") and not done.pending
+
+    def test_a_mig_node_never_cut_moves_at_once(self):
+        plan = self._plan(wanted_pool="hami", mig_config="", mig_state="")
+        assert plan.labels == pool_node_labels("hami")
+
+    def test_entering_mig_writes_pool_and_layout_together(self):
+        plan = self._plan(observed_pool="kata", mig_config="", mig_state="")
+        assert plan.labels == {**pool_node_labels("mig"), MIG_CONFIG_LABEL: "all-1g.10gb"}
+        assert plan.pending
+
+    def test_entering_mig_without_a_layout_only_writes_the_pool(self):
+        plan = self._plan(observed_pool="hami", mig_config="", mig_state="", wanted_profile=None)
+        assert plan.labels == pool_node_labels("mig") and not plan.pending
+
+    def test_layout_change_waits_for_the_node_to_empty(self):
+        busy = self._plan(wanted_profile="3g.40gb", node_empty=False)
+        assert busy.blocked and busy.labels == {}
+
+        empty = self._plan(wanted_profile="3g.40gb")
+        assert empty.labels == {MIG_CONFIG_LABEL: "all-3g.40gb"} and empty.pending
+
+    def test_applied_layout_stays_pending_until_reported(self):
+        assert self._plan(mig_state="pending").pending
+        assert self._plan(mig_state="failed").pending
+
+    def test_other_pools_converge_by_plain_labels(self):
+        assert self._plan(observed_pool="hami", wanted_pool="hami", mig_config="").labels == {}
+        moved = self._plan(observed_pool=None, wanted_pool="cpu", mig_config="")
+        assert moved.labels == pool_node_labels("cpu")

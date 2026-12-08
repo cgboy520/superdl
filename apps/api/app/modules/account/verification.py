@@ -22,7 +22,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.handles import Handle, ratelimit_key
 from app.core.locale import DEFAULT_LOCALE, Locale
 from app.core.logging import get_logger, mask_handle
-from app.core.metrics import VERIFICATION_SENT_TOTAL
+from app.core.metrics import VERIFICATION_SEND_FAILED_TOTAL, VERIFICATION_SENT_TOTAL
 from app.core.platform_config import get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.sms import SmsError, ensure_sms_platform_quota, get_sms_channel
@@ -169,6 +169,7 @@ async def send_code(
         await _deliver(session, handle, purpose, code, locale)
         VERIFICATION_SENT_TOTAL.labels(channel=channel, purpose=purpose).inc()
     except (SmsError, EmailError) as exc:
+        VERIFICATION_SEND_FAILED_TOTAL.labels(channel=channel).inc()
         row.used_at = now_utc()
         await session.commit()
         logger.error(

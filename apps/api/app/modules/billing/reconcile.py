@@ -328,13 +328,13 @@ async def _raise_admin_alert(
     if counts["bill_mismatch"]:
         parts.append(server_copy("billing.reconcile.bill_part", billed=billed, consumed=consumed))
     async with sm() as session:
-        await notify_service.notify(
+        await notify_service.admin_notice(
             session,
-            None,
-            type_="admin_alert",
-            title=server_copy("billing.reconcile.title"),
-            content=server_copy("billing.reconcile.content", parts="; ".join(parts)),
+            "fund.reconcile_mismatch",
             severity="critical",
+            title=server_copy("billing.reconcile.title"),
+            summary=server_copy("billing.reconcile.content", parts="; ".join(parts)),
+            params={"day": str(day.date())},
             dedup_key=f"fund_reconcile:{day.date()}",
         )
         await session.commit()

@@ -10,6 +10,7 @@ from app.core.logging import get_logger
 from app.core.money import money_str
 from app.modules.account import service as account_service
 from app.modules.billing import service as billing_service
+from app.modules.health import service as health_service
 from app.modules.nodes import service as nodes_service
 from app.modules.orchestrator import queries as orchestrator_queries
 from app.modules.orchestrator.schemas import NON_TERMINAL_STATUSES
@@ -22,6 +23,7 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
     covered subscription instances.
 
     Nodes / GPUs include non-Ready inventory; spot occupancy is capped by the inventory gpu_used.
+    tiers carries the same inventory per node type with its sale state.
     """
     counted = await orchestrator_queries.count_instances_by_status(session)
     status_counts: dict[str, int] = {st: counted.get(st, 0) for st in NON_TERMINAL_STATUSES}
@@ -64,6 +66,7 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
             }
             for name, p in sorted(pools.items())
         ],
+        "tiers": await health_service.tier_overview(session),
     }
 
 

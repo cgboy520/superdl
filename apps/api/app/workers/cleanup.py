@@ -1,5 +1,5 @@
 """Retention cleanup of verification codes, refresh records, done/discarded outbox tasks, audit
-rows and rate-limit counters."""
+rows, rate-limit counters, heartbeats of gone processes, closed alerts and health history."""
 
 from typing import Any, cast
 
@@ -18,6 +18,7 @@ async def cleanup_expired_rows(sm: async_sessionmaker[AsyncSession]) -> dict[str
     and deleted through the SECURITY DEFINER function audit_log_prune (the application role has no
     DELETE on audit_log)."""
     retention = get_settings().audit_retention_days
+    history_days = int(get_settings().health_history_retention_days)
     stmts = {
         "verification_codes": (
             "DELETE FROM verification_codes WHERE expires_at < now() - interval '7 days'"
@@ -29,6 +30,16 @@ async def cleanup_expired_rows(sm: async_sessionmaker[AsyncSession]) -> dict[str
         ),
         "rate_limit_counters": (
             "DELETE FROM rate_limit_counters WHERE updated_at < now() - interval '2 days'"
+        ),
+        "service_heartbeats": (
+            "DELETE FROM service_heartbeats WHERE last_seen_at < now() - interval '24 hours'"
+        ),
+        "admin_alerts": (
+            "DELETE FROM admin_alerts WHERE state = 'resolved' "
+            "AND resolved_at < now() - interval '90 days'"
+        ),
+        "health_transitions": (
+            f"DELETE FROM health_transitions WHERE at < now() - interval '{history_days} days'"
         ),
     }
     counts: dict[str, int] = {}

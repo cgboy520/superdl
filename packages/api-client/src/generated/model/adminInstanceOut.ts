@@ -8,7 +8,8 @@ import type { AdminInstanceOutSpec } from './adminInstanceOutSpec';
 import type { InstanceSubscriptionOut } from './instanceSubscriptionOut';
 
 /**
- * Admin global instance view: with tenant and node (not exposed to the user console).
+ * Admin global instance view: with tenant, node and the full snapshot (not exposed to the
+ * user console).
  */
 export interface AdminInstanceOut {
   created_at: string;

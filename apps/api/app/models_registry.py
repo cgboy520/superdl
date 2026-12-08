@@ -1,7 +1,7 @@
 """Aggregate every SQLAlchemy model (alembic autogenerate and test create_all).
 The models.py of a new module must be imported here."""
 
-from app.core import audit, outbox, platform_config, ratelimit
+from app.core import audit, outbox, platform_config, ratelimit, workerstate
 from app.core.ceph import status as ceph_status
 from app.core.db import Base
 from app.modules.account import models as account_models
@@ -9,6 +9,7 @@ from app.modules.adminapi import models as adminapi_models
 from app.modules.billing import models as billing_models
 from app.modules.catalog import models as catalog_models
 from app.modules.customimages import models as customimages_models
+from app.modules.health import models as health_models
 from app.modules.legal import models as legal_models
 from app.modules.metering import models as metering_models
 from app.modules.netgw import models as netgw_models
@@ -28,6 +29,7 @@ __all__ = [
     "catalog_models",
     "ceph_status",
     "customimages_models",
+    "health_models",
     "legal_models",
     "metering_models",
     "netgw_models",
@@ -40,4 +42,5 @@ __all__ = [
     "ratelimit",
     "services_models",
     "tickets_models",
+    "workerstate",
 ]

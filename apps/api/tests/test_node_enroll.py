@@ -18,6 +18,8 @@ from app.modules.nodes.models import NodeEnrollment
 from app.modules.nodes.schemas import EnrollmentCreate
 from tests.helpers import CREATE_BODY, admin_headers, drain, drain_strict
 
+GPU = [{"name": "NVIDIA GeForce RTX 4090", "memory_mib": 24564}]
+
 
 async def set_cluster_config(sm: async_sessionmaker[AsyncSession]) -> None:
     """Write the cluster configuration nodes join with (server_url + join_token)."""
@@ -92,7 +94,7 @@ class TestAdminEnrollments:
         token = r1.json()["token"]
         resp = await client.post(
             "/api/v1/node-enroll/bootstrap",
-            json={"hostname": "gpu-node-7"},
+            json={"hostname": "gpu-node-7", "gpu_details": GPU},
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
@@ -114,18 +116,10 @@ class TestAdminEnrollments:
         assert regen.status_code == 200
         assert regen.json()["token"] != created["token"]
 
-        resp = await client.post(
-            f"/api/admin/v1/node-enrollments/{eid}/revoke",
-            json={"reason": "issued by mistake"},
-            headers=ah,
-        )
+        resp = await client.post(f"/api/admin/v1/node-enrollments/{eid}/revoke", headers=ah)
         assert resp.status_code == 200 and resp.json()["status"] == "revoked"
         assert (
-            await client.post(
-                f"/api/admin/v1/node-enrollments/{eid}/revoke",
-                json={"reason": "revoke again"},
-                headers=ah,
-            )
+            await client.post(f"/api/admin/v1/node-enrollments/{eid}/revoke", headers=ah)
         ).status_code == 409
         assert (
             await client.post(
@@ -133,8 +127,8 @@ class TestAdminEnrollments:
             )
         ).status_code == 409
 
-    async def test_regenerate_reason_in_audit(self, client, sm) -> None:
-        """Regenerate with a reason: the audit detail carries the reason (never the token)."""
+    async def test_regenerate_audited_without_token(self, client, sm) -> None:
+        """Regenerating writes one audit row that never carries the token."""
         await set_cluster_config(sm)
         ah = await admin_headers(sm, client, role="ops")
         created = (
@@ -142,9 +136,7 @@ class TestAdminEnrollments:
         ).json()
         eid = created["enrollment"]["id"]
         resp = await client.post(
-            f"/api/admin/v1/node-enrollments/{eid}/regenerate",
-            json={"reason": "install command leaked, rotating"},
-            headers=ah,
+            f"/api/admin/v1/node-enrollments/{eid}/regenerate", json={}, headers=ah
         )
         assert resp.status_code == 200, resp.text
         token = resp.json()["token"]
@@ -158,7 +150,6 @@ class TestAdminEnrollments:
             )
         regen = [log for log in logs if log.detail and log.detail.get("action") == "regenerate"]
         assert len(regen) == 1
-        assert regen[0].detail["reason"] == "install command leaked, rotating"
         assert token not in str(regen[0].detail)
 
 
@@ -168,7 +159,7 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             enrollment, _token = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="kata", hostname="kata-node-1"),
+                EnrollmentCreate(tier="dedicated", hostname="kata-node-1"),
                 created_by=1,
                 idempotency_key=None,
             )
@@ -181,7 +172,7 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             _e, token = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="hami", hostname="gpu-node-7"),
+                EnrollmentCreate(tier="shared", hostname="gpu-node-7"),
                 created_by=1,
                 idempotency_key=None,
             )
@@ -201,7 +192,7 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             _e2, token2 = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="hami", hostname="expected-host"),
+                EnrollmentCreate(tier="shared", hostname="expected-host"),
                 created_by=1,
                 idempotency_key=None,
             )
@@ -212,7 +203,7 @@ class TestEnrollmentStateMachine:
                     token2,
                     hostname="other-host",
                     os_info={},
-                    gpu_details=[],
+                    gpu_details=GPU,
                     client_ip=None,
                 )
             assert exc.value.http_status == 409
@@ -223,7 +214,7 @@ class TestEnrollmentStateMachine:
                     token2,
                     hostname="expected-host",
                     os_info={},
-                    gpu_details=[],
+                    gpu_details=GPU,
                     client_ip=None,
                 )
             assert exc.value.http_status == 404
@@ -235,7 +226,7 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             _e, token = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="hami", hostname="gpu-race-1"),
+                EnrollmentCreate(tier="shared", hostname="gpu-race-1"),
                 created_by=1,
                 idempotency_key=None,
             )
@@ -247,7 +238,7 @@ class TestEnrollmentStateMachine:
                     token,
                     hostname="gpu-race-1",
                     os_info={},
-                    gpu_details=[],
+                    gpu_details=GPU,
                     client_ip=None,
                 )
 
@@ -265,13 +256,13 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             _e, token = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="hami", hostname="gpu-ttl-1"),
+                EnrollmentCreate(tier="shared", hostname="gpu-ttl-1"),
                 created_by=1,
                 idempotency_key=None,
             )
         async with sm() as session:
             _row, _cfg, progress = await nodes_service.bootstrap(
-                session, token, hostname="gpu-ttl-1", os_info={}, gpu_details=[], client_ip=None
+                session, token, hostname="gpu-ttl-1", os_info={}, gpu_details=GPU, client_ip=None
             )
             assert progress is not None
         async with sm() as session:
@@ -293,13 +284,13 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             _e, token = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="mig", hostname="mig-node-1"),
+                EnrollmentCreate(tier="shared", hostname="mig-node-1"),
                 created_by=1,
                 idempotency_key=None,
             )
         async with sm() as session:
             _r, _c, progress = await nodes_service.bootstrap(
-                session, token, hostname="mig-node-1", os_info={}, gpu_details=[], client_ip=None
+                session, token, hostname="mig-node-1", os_info={}, gpu_details=GPU, client_ip=None
             )
             assert progress is not None
         async with sm() as session:
@@ -315,13 +306,13 @@ class TestEnrollmentStateMachine:
         async with sm() as session:
             _e2, token2 = await nodes_service.create_enrollment(
                 session,
-                EnrollmentCreate(pool="hami", hostname="hami-node-9"),
+                EnrollmentCreate(tier="shared", hostname="hami-node-9"),
                 created_by=1,
                 idempotency_key=None,
             )
         async with sm() as session:
             _r2, _c2, progress2 = await nodes_service.bootstrap(
-                session, token2, hostname="hami-node-9", os_info={}, gpu_details=[], client_ip=None
+                session, token2, hostname="hami-node-9", os_info={}, gpu_details=GPU, client_ip=None
             )
             assert progress2 is not None
         async with sm() as session:
@@ -336,6 +327,74 @@ class TestEnrollmentStateMachine:
                     session, progress2, phase="driver", state="ok", message=None
                 )
             assert exc.value.http_status == 404
+
+
+class TestEnrollmentPool:
+    """The operator picks the type; the pool is fixed when the node reports its cards."""
+
+    @staticmethod
+    async def _bootstrap(sm, tier: str, gpu_details: list[dict]) -> NodeEnrollment:
+        await set_cluster_config(sm)
+        async with sm() as session:
+            enrollment, token = await nodes_service.create_enrollment(
+                session,
+                EnrollmentCreate(tier=tier, hostname="pool-node"),  # type: ignore[arg-type]
+                created_by=1,
+                idempotency_key=None,
+            )
+            assert (enrollment.tier, enrollment.pool) == (tier, None)
+        async with sm() as session:
+            row, _cfg, _progress = await nodes_service.bootstrap(
+                session,
+                token,
+                hostname="pool-node",
+                os_info={},
+                gpu_details=gpu_details,
+                client_ip=None,
+            )
+            return row
+
+    @pytest.mark.parametrize(
+        ("tier", "gpu_details", "pool"),
+        [
+            ("shared", [{"name": "NVIDIA A100-SXM4-80GB", "memory_mib": 81920}] * 8, "mig"),
+            ("shared", [{"name": "NVIDIA A100", "memory_mib": 40960}], "mig"),
+            ("shared", [{"name": "GA100-PCIE-64GB", "memory_mib": 65536}] * 8, "hami"),
+            ("shared", [{"name": "Mystery-9000"}], "hami"),
+            ("dedicated", [{"name": "NVIDIA A100-SXM4-80GB", "memory_mib": 81920}], "kata"),
+            ("dedicated", [{"name": "Tesla V100-SXM2-32GB"}, {"name": "Matrox G200"}], "kata"),
+            ("cpu", [], "cpu"),
+        ],
+    )
+    async def test_pool_follows_type_and_reported_model(self, sm, tier, gpu_details, pool) -> None:
+        row = await self._bootstrap(sm, tier, gpu_details)
+        assert (row.status, row.tier, row.pool) == ("installing", tier, pool)
+
+    @pytest.mark.parametrize(
+        ("tier", "gpu_details", "key"),
+        [
+            ("shared", [], "nodes.enrollNoGpu"),
+            ("dedicated", [], "nodes.enrollNoGpu"),
+            (
+                "shared",
+                [{"name": "NVIDIA GeForce RTX 4090"}, {"name": "Tesla V100-SXM2-32GB"}],
+                "nodes.enrollMixedModels",
+            ),
+            ("dedicated", [{"name": "Mystery-9000"}], "nodes.enrollModelUnknown"),
+            ("dedicated", [{"name": "GA100-PCIE-64GB"}], "nodes.enrollPassthroughUnsupported"),
+        ],
+    )
+    async def test_cards_that_cannot_serve_the_type_fail_the_join(
+        self, sm, tier, gpu_details, key
+    ) -> None:
+        """The join fails with the reason stored on the enrollment, and the token is spent."""
+        with pytest.raises(AppError) as exc:
+            await self._bootstrap(sm, tier, gpu_details)
+        assert (exc.value.http_status, exc.value.message_key) == (409, key)
+        async with sm() as session:
+            row = (await session.execute(select(NodeEnrollment))).scalar_one()
+        assert (row.status, row.pool) == ("failed", None)
+        assert row.error == exc.value.message
 
 
 class TestEnrollRouterAnonymous:
@@ -355,7 +414,7 @@ class TestEnrollRouterAnonymous:
         created = (
             await client.post(
                 "/api/admin/v1/node-enrollments",
-                json={"pool": "hami", "hostname": "gpu-a3-01"},
+                json={"tier": "shared", "hostname": "gpu-a3-01"},
                 headers=ah,
             )
         ).json()
@@ -363,12 +422,14 @@ class TestEnrollRouterAnonymous:
         bearer = {"Authorization": f"Bearer {token}"}
 
         assert (
-            await client.post("/api/v1/node-enroll/bootstrap", json={"hostname": "n1"})
+            await client.post(
+                "/api/v1/node-enroll/bootstrap", json={"hostname": "n1", "gpu_details": GPU}
+            )
         ).status_code == 401
         assert (
             await client.post(
                 "/api/v1/node-enroll/bootstrap",
-                json={"hostname": "n1"},
+                json={"hostname": "n1", "gpu_details": GPU},
                 headers={"Authorization": "Bearer sdln_forged"},
             )
         ).status_code == 404
@@ -393,7 +454,9 @@ class TestEnrollRouterAnonymous:
 
         assert (
             await client.post(
-                "/api/v1/node-enroll/bootstrap", json={"hostname": "gpu-a3-01"}, headers=bearer
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "gpu-a3-01", "gpu_details": GPU},
+                headers=bearer,
             )
         ).status_code == 404
         assert (
@@ -420,7 +483,7 @@ class TestEnrollRouterAnonymous:
         for _ in range(31):
             r = await client.post(
                 "/api/v1/node-enroll/bootstrap",
-                json={"hostname": "n3"},
+                json={"hostname": "n3", "gpu_details": GPU},
                 headers={"Authorization": "Bearer sdln_bogus"},
             )
             statuses.append(r.status_code)
@@ -445,14 +508,16 @@ class TestEnrollReconciler:
             created = (
                 await client.post(
                     "/api/admin/v1/node-enrollments",
-                    json={"pool": "hami", "hostname": "gpu-b1-02"},
+                    json={"tier": "shared", "hostname": "gpu-b1-02"},
                     headers=ah,
                 )
             ).json()
             token = created["token"]
             bearer = {"Authorization": f"Bearer {token}"}
             boot = await client.post(
-                "/api/v1/node-enroll/bootstrap", json={"hostname": "gpu-b1-02"}, headers=bearer
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "gpu-b1-02", "gpu_details": GPU},
+                headers=bearer,
             )
             progress_bearer = {"Authorization": f"Bearer {boot.json()['progress_token']}"}
             await client.post(
@@ -502,14 +567,14 @@ class TestEnrollReconciler:
             created = (
                 await client.post(
                     "/api/admin/v1/node-enrollments",
-                    json={"pool": "kata", "hostname": "wrong-pool-node"},
+                    json={"tier": "dedicated", "hostname": "wrong-pool-node"},
                     headers=ah,
                 )
             ).json()
             bearer = {"Authorization": f"Bearer {created['token']}"}
             await client.post(
                 "/api/v1/node-enroll/bootstrap",
-                json={"hostname": "wrong-pool-node"},
+                json={"hostname": "wrong-pool-node", "gpu_details": GPU},
                 headers=bearer,
             )
             fake.inject_node(
@@ -547,7 +612,7 @@ class TestEnrollReconciler:
             e1 = (
                 await client.post(
                     "/api/admin/v1/node-enrollments",
-                    json={"pool": "mig", "hostname": "mig-stale-1"},
+                    json={"tier": "shared", "hostname": "mig-stale-1"},
                     headers=ah,
                 )
             ).json()
@@ -561,13 +626,13 @@ class TestEnrollReconciler:
             e2 = (
                 await client.post(
                     "/api/admin/v1/node-enrollments",
-                    json={"pool": "hami", "hostname": "stale-node"},
+                    json={"tier": "shared", "hostname": "stale-node"},
                     headers=ah,
                 )
             ).json()
             await client.post(
                 "/api/v1/node-enroll/bootstrap",
-                json={"hostname": "stale-node"},
+                json={"hostname": "stale-node", "gpu_details": GPU},
                 headers={"Authorization": f"Bearer {e2['token']}"},
             )
             async with sm() as session:
@@ -597,14 +662,14 @@ class TestEnrollReconciler:
             created = (
                 await client.post(
                     "/api/admin/v1/node-enrollments",
-                    json={"pool": "hami", "hostname": "lock-node"},
+                    json={"tier": "shared", "hostname": "lock-node"},
                     headers=ah,
                 )
             ).json()
             eid = created["enrollment"]["id"]
             await client.post(
                 "/api/v1/node-enroll/bootstrap",
-                json={"hostname": "lock-node"},
+                json={"hostname": "lock-node", "gpu_details": GPU},
                 headers={"Authorization": f"Bearer {created['token']}"},
             )
             async with sm() as session:
@@ -648,14 +713,12 @@ class TestNodeCordon:
             assert (
                 await client.post(
                     "/api/admin/v1/nodes/no-such-node/cordon",
-                    json={"reason": "maintenance"},
                     headers=ah,
                 )
             ).status_code == 404
 
             resp = await client.post(
                 "/api/admin/v1/nodes/fake-hami-node-1/cordon",
-                json={"reason": "patrol maintenance"},
                 headers=ah,
             )
             assert resp.status_code == 200 and resp.json()["queued"] is True
@@ -670,14 +733,12 @@ class TestNodeCordon:
 
             await client.post(
                 "/api/admin/v1/nodes/fake-hami-node-1/cordon",
-                json={"reason": "again"},
                 headers=ah,
             )
             await drain(sm)
             assert "fake-hami-node-1" in fake.cordoned_nodes
             await client.post(
                 "/api/admin/v1/nodes/fake-hami-node-1/uncordon",
-                json={"reason": "maintenance done"},
                 headers=ah,
             )
             await drain(sm)
@@ -701,7 +762,6 @@ class TestNodeCordon:
             await node_spec_patrol(sm)
             await client.post(
                 "/api/admin/v1/nodes/fake-hami-node-1/cordon",
-                json={"reason": "maintenance"},
                 headers=ah,
             )
             async with sm() as session:
@@ -715,7 +775,6 @@ class TestNodeCordon:
                 cordon_id = cordon_task.id
             await client.post(
                 "/api/admin/v1/nodes/fake-hami-node-1/uncordon",
-                json={"reason": "done"},
                 headers=ah,
             )
             assert await drain(sm) == 1
@@ -755,13 +814,13 @@ class TestNodeDecommission:
         created = (
             await client.post(
                 "/api/admin/v1/node-enrollments",
-                json={"pool": pool, "hostname": hostname},
+                json={"tier": "shared", "hostname": hostname},
                 headers=ah,
             )
         ).json()
         boot = await client.post(
             "/api/v1/node-enroll/bootstrap",
-            json={"hostname": hostname},
+            json={"hostname": hostname, "gpu_details": GPU},
             headers={"Authorization": f"Bearer {created['token']}"},
         )
         get_orchestrator().inject_node(  # type: ignore[attr-defined]
@@ -795,7 +854,6 @@ class TestNodeDecommission:
 
             resp = await client.post(
                 "/api/admin/v1/nodes/sold-node-1/decommission",
-                json={"reason": "machine sold"},
                 headers=ah,
             )
             assert resp.status_code == 200
@@ -812,7 +870,6 @@ class TestNodeDecommission:
                     )
                 ).scalar_one()
                 assert enrollment.status == "revoked"
-                assert "machine sold" in (enrollment.error or "")
                 row = (
                     await session.execute(
                         select(NodeSpec).where(NodeSpec.node_name == "sold-node-1")
@@ -850,7 +907,6 @@ class TestNodeDecommission:
             await node_spec_patrol(sm)
             await client.post(
                 "/api/admin/v1/nodes/seized-node-1/decommission",
-                json={"reason": "hardware seized"},
                 headers=ctx["headers"],
             )
             assert await drain_strict(sm) == (1, 0)
@@ -871,7 +927,6 @@ class TestNodeDecommission:
             ah = await admin_headers(sm, client, role="ops")
             resp = await client.post(
                 "/api/admin/v1/nodes/no-such-node/decommission",
-                json={"reason": "operator mistake"},
                 headers=ah,
             )
             assert resp.status_code == 404
@@ -893,7 +948,6 @@ class TestNodeDecommission:
             rows = await enrollment_rows(sm)
             resp = await client.post(
                 f"/api/admin/v1/node-enrollments/{rows[0].id}/revoke",
-                json={"reason": "manual revoke"},
                 headers=ctx["headers"],
             )
             assert resp.status_code == 409

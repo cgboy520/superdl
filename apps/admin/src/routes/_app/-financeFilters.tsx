@@ -23,7 +23,6 @@ export interface FinanceSearch {
   r_channel?: string;
   i_status?: string;
   i_period?: string;
-  a_status?: string;
   a_day?: string;
   a_uid?: number;
   g_kind?: GapKind;

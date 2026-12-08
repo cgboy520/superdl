@@ -1,7 +1,7 @@
 /** Menu key set and role visibility matrix. */
 import { describe, expect, it } from "vitest";
 
-import { MENU, MENU_ROLES, canSeeMenu } from "./menu";
+import { MENU, MENU_GROUP_ORDER, MENU_ROLES, canSeeMenu } from "./menu";
 
 describe("menu single source of truth", () => {
   it("MENU and MENU_ROLES have the same key set (nothing unregistered / left over)", () => {
@@ -10,12 +10,18 @@ describe("menu single source of truth", () => {
     expect(menuKeys).toEqual(roleKeys);
   });
 
-  it("canSeeMenu: finance has no nodes/alerts access, the alerts page is visible to admin/ops/readonly", () => {
+  it("every item sits in a rendered group", () => {
+    expect(MENU.filter((m) => !MENU_GROUP_ORDER.includes(m.group))).toEqual([]);
+  });
+
+  it("finance sees no node pages; status, alerts and logs are open to every role", () => {
     expect(canSeeMenu("/nodes", "finance")).toBe(false);
-    expect(canSeeMenu("/alerts", "finance")).toBe(false);
-    expect(canSeeMenu("/alerts", "ops")).toBe(true);
-    expect(canSeeMenu("/alerts", "admin")).toBe(true);
-    expect(canSeeMenu("/alerts", "readonly")).toBe(true);
-    expect(canSeeMenu("/platform", "ops")).toBe(false);
+    expect(canSeeMenu("/images", "finance")).toBe(false);
+    expect(canSeeMenu("/finance", "ops")).toBe(false);
+    for (const role of ["admin", "ops", "finance", "readonly"]) {
+      expect(canSeeMenu("/status", role)).toBe(true);
+      expect(canSeeMenu("/alerts", role)).toBe(true);
+      expect(canSeeMenu("/logs", role)).toBe(true);
+    }
   });
 });

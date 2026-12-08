@@ -4,7 +4,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
-from app.core.gpu_adapter import TIER_CPU, TIERS
+from app.core.gpu_adapter import (
+    POOL_MIG,
+    TIER_CPU,
+    TIER_SHARED,
+    TIERS,
+    resolve_pool,
+    tier_block,
+)
+from app.core.gpu_models import canonical_gpu_model, mig_family, mig_profile, mig_profiles
 from app.core.messages import render_message
 from app.core.money import MoneyOut
 from app.core.registry import is_valid_image_ref
@@ -46,15 +54,13 @@ class SiteConfigOut(BaseModel):
 
 class SkuMarketOut(BaseModel):
     """Market card view (user console); display_model is the model tenants see, gpu_model when the
-    SKU sets none; archs are the CPU architectures of the pool's Ready nodes (an uploaded image
-    must match one)."""
+    SKU sets none; archs are the CPU architectures of the Ready nodes the SKU lands on (an
+    uploaded image must match one). The mechanism behind the type is not exposed."""
 
     id: int
-    name: str
     gpu_model: str
     display_model: str
     tier: str
-    mig_profile: str | None
     gpu_cores_pct: int
     vram_gb: int
     vcpu: int
@@ -63,7 +69,6 @@ class SkuMarketOut(BaseModel):
     price_hourly: MoneyOut
     max_gpus_per_instance: int
     cuda_max: str | None
-    pool_label: str
     period_enabled: bool
     spot_enabled: bool
     available_count: int = 0
@@ -78,10 +83,11 @@ class SkuMarketOut(BaseModel):
 
 
 class SkuAdminOut(BaseModel):
-    """Admin full view (with oversell parameters and pool label)."""
+    """Admin full view. pool_label is the computed mechanism (diagnostics only);
+    mig_slices_per_gpu is set for MIG SKUs; sold_units / capacity_units count in the SKU's own
+    unit (shares of a card, MIG slices, CPU instances) over Ready nodes."""
 
     id: int
-    name: str
     gpu_model: str
     display_model: str | None
     tier: str
@@ -103,8 +109,88 @@ class SkuAdminOut(BaseModel):
     capacity_gpus: int = 0
     sold_share: str | None = None
     actual_oversell: str | None = None
+    mig_slices_per_gpu: int | None = None
+    sold_units: int = 0
+    capacity_units: int = 0
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="after")
+    def _mig_slices(self) -> "SkuAdminOut":
+        found = (
+            mig_profile(canonical_gpu_model(self.gpu_model), self.mig_profile)
+            if self.pool_label == POOL_MIG
+            else None
+        )
+        self.mig_slices_per_gpu = found.slices_per_gpu if found else None
+        return self
+
+
+SpecError = tuple[str, dict[str, Any] | None]
+
+
+def _mig_spec_error(
+    tier: str, model: str | None, raw_model: str, profile: str | None
+) -> SpecError | None:
+    """The slice rule: required and in the model's table exactly when the type shares through
+    MIG, null otherwise; a bare MIG family name must carry its VRAM first."""
+    if tier == TIER_SHARED and mig_family(model):
+        return "catalog.migModelNeedsVram", {"model": raw_model}
+    if resolve_pool(tier, model) != POOL_MIG:
+        if profile:
+            return "catalog.migProfileUnsupported", {"model": raw_model, "profile": profile}
+        return None
+    if not profile:
+        return "catalog.migProfileRequired", {"model": raw_model}
+    if mig_profile(model, profile) is None:
+        return "catalog.migProfileUnsupported", {"model": raw_model, "profile": profile}
+    return None
+
+
+def sku_spec_error(
+    *,
+    tier: str,
+    gpu_model: str,
+    gpu_cores_pct: int,
+    vram_gb: int,
+    max_gpus_per_instance: int,
+    mig_profile: str | None,
+    display_model: str | None,
+) -> SpecError | None:
+    """The single shape rule of a SKU, returning (error copy key, params) or None.
+
+    CPU requires model, display model, compute, VRAM, max cards and slice empty or zero; GPU
+    requires model, compute, VRAM and max cards non-empty and non-zero. Dedicated needs a
+    recognised model that passes through whole; the slice follows _mig_spec_error. The type and
+    slice rules are judged before the zero fields, which a missing slice leaves unset.
+    """
+    if tier != TIER_CPU and gpu_model.strip():
+        model = canonical_gpu_model(gpu_model)
+        if tier_block(tier, model) is not None:
+            return "catalog.dedicatedUnsupported", {"model": gpu_model}
+        mig_error = _mig_spec_error(tier, model, gpu_model, mig_profile)
+        if mig_error is not None:
+            return mig_error
+    key = cpu_spec_error(
+        tier=tier,
+        gpu_model=gpu_model,
+        gpu_cores_pct=gpu_cores_pct,
+        vram_gb=vram_gb,
+        max_gpus_per_instance=max_gpus_per_instance,
+        mig_profile=mig_profile,
+        display_model=display_model,
+    )
+    return (key, None) if key is not None else None
+
+
+def mig_share(gpu_model: str, tier: str, profile: str | None) -> tuple[int, int] | None:
+    """(VRAM GB, compute percent) of a MIG SKU's slice from the profile table; None when the SKU
+    does not share through MIG or the slice is not in the table."""
+    model = canonical_gpu_model(gpu_model)
+    if tier != TIER_SHARED or not mig_profiles(model):
+        return None
+    found = mig_profile(model, profile)
+    return (found.vram_gb, found.compute_pct) if found else None
 
 
 def cpu_spec_error(
@@ -144,15 +230,16 @@ def _blank_to_none(v: str | None) -> str | None:
 
 
 class SkuCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=64)
+    """tier is the type; the mechanism is derived from it and the model. A shared SKU on a MIG
+    model names its slice (mig_profile) and takes VRAM and compute from the profile table."""
+
     gpu_model: str = Field(max_length=32)
     display_model: str | None = Field(default=None, max_length=32)
     tier: str = Field(pattern=_TIER_PATTERN)
     mig_profile: str | None = None
     gpu_cores_pct: int = Field(default=100, ge=0, le=100)
-    vram_gb: int = Field(ge=0)
+    vram_gb: int = Field(default=0, ge=0)
     oversell_cores: Decimal = Field(default=Decimal("1.00"), ge=Decimal("1.00"), le=Decimal("9.99"))
-    pool_label: str = Field(min_length=1, max_length=32)
     vcpu: int = Field(ge=1)
     mem_gb: int = Field(ge=1)
     disk_gb: int = Field(default=100, ge=10)
@@ -163,8 +250,12 @@ class SkuCreate(BaseModel):
     spot_enabled: bool = False
 
     @model_validator(mode="after")
-    def _tier_matches_gpu_fields(self) -> "SkuCreate":
-        key = cpu_spec_error(
+    def _shape(self) -> "SkuCreate":
+        share = mig_share(self.gpu_model, self.tier, self.mig_profile)
+        if share is not None:
+            self.vram_gb, self.gpu_cores_pct = share
+            self.oversell_cores = Decimal("1.00")
+        error = sku_spec_error(
             tier=self.tier,
             gpu_model=self.gpu_model,
             gpu_cores_pct=self.gpu_cores_pct,
@@ -173,8 +264,8 @@ class SkuCreate(BaseModel):
             mig_profile=self.mig_profile,
             display_model=self.display_model,
         )
-        if key is not None:
-            raise ValueError(render_message(key, None))
+        if error is not None:
+            raise ValueError(render_message(*error))
         return self
 
     @field_validator("display_model", mode="before")
@@ -184,13 +275,11 @@ class SkuCreate(BaseModel):
 
 
 class SkuUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=64)
     display_model: str | None = Field(default=None, max_length=32)
     mig_profile: str | None = None
     gpu_cores_pct: int | None = Field(default=None, ge=0, le=100)
     vram_gb: int | None = Field(default=None, ge=0)
     oversell_cores: Decimal | None = Field(default=None, ge=Decimal("1.00"), le=Decimal("9.99"))
-    pool_label: str | None = None
     vcpu: int | None = Field(default=None, ge=1)
     mem_gb: int | None = Field(default=None, ge=1)
     disk_gb: int | None = Field(default=None, ge=10)
@@ -200,7 +289,6 @@ class SkuUpdate(BaseModel):
     period_enabled: bool | None = None
     spot_enabled: bool | None = None
     status: str | None = Field(default=None, pattern="^(on|off)$")
-    reason: str = Field(min_length=2, max_length=200)
 
     @field_validator("display_model", mode="before")
     @classmethod
@@ -321,8 +409,45 @@ class PrewarmEnqueuedOut(BaseModel):
 class CapacityWarningOut(BaseModel):
     """Structured warning (the frontend maps copy by code, params are for interpolation)."""
 
-    code: Literal["unrecognized_model", "no_ready_node", "vram_exceeds_node"]
+    code: Literal[
+        "unrecognized_model",
+        "no_ready_node",
+        "vram_exceeds_node",
+        "tier_blocked",
+        "mig_layout_pending",
+        "mig_layout_conflict",
+    ]
     params: dict[str, Any] = {}
+
+
+class MigOptionOut(BaseModel):
+    """One slice a shared SKU of the model can sell."""
+
+    profile: str
+    slices_per_gpu: int
+    vram_gb: int
+    gpu_cores_pct: int
+
+
+class MigPlacementOut(BaseModel):
+    """layout_profile is the model's current layout (null = none claimed yet); layout_locked =
+    another listed SKU or an unreleased instance holds it, so only that slice can be listed."""
+
+    layout_profile: str | None
+    layout_locked: bool
+    options: list[MigOptionOut]
+
+
+class SkuPlacementOut(BaseModel):
+    """How a type lands on a model: the mechanism (diagnostics), why it cannot (blocked), and the
+    MIG slices to choose from when it shares through MIG. gpu_model is the canonical name, null
+    when unrecognised."""
+
+    tier: str
+    gpu_model: str | None
+    pool: str
+    blocked: Literal["model_unknown", "passthrough_unsupported", "needs_vram"] | None = None
+    mig: MigPlacementOut | None = None
 
 
 class CapacityPreviewOut(BaseModel):

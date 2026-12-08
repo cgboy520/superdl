@@ -4,10 +4,12 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetTier } from './skuCapacityPreviewApiAdminV1SkusCapacityPreviewGetTier';
 
 export type SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams = {
-  pool_label: string;
+  tier: SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetTier;
   gpu_model?: string;
+  mig_profile?: string | null;
   gpu_cores_pct?: number;
   oversell_cores?: number | string;
   vram_gb?: number | null;

@@ -254,7 +254,7 @@ spec:
         (!has(object.spec.providerID) && !has(oldObject.spec.providerID)) ||
         (has(object.spec.providerID) && has(oldObject.spec.providerID) && object.spec.providerID == oldObject.spec.providerID)
     - name: gpuOperandKeys
-      expression: "['nvidia.com/gpu.workload.config', 'nvidia.com/gpu.deploy.device-plugin']"
+      expression: "['nvidia.com/gpu.workload.config', 'nvidia.com/gpu.deploy.device-plugin', 'nvidia.com/mig.config']"
     - name: poolKey
       expression: "'node-restriction.kubernetes.io/superdl-pool'"
     - name: annotationsSame
@@ -276,7 +276,7 @@ spec:
           (k in oldObject.metadata.labels && object.metadata.labels[k] == oldObject.metadata.labels[k])) &&
         oldObject.metadata.labels.all(k, k.startsWith('superdl.io/') || k == variables.poolKey || k in variables.gpuOperandKeys ||
           (k in object.metadata.labels && oldObject.metadata.labels[k] == object.metadata.labels[k]))
-      message: "platform SAs may only change superdl.io/*, the pool label node-restriction.kubernetes.io/superdl-pool and the GPU operand placement keys on Node labels (the superdl-infra placement key is not among them)"
+      message: "platform SAs may only change superdl.io/*, the pool label node-restriction.kubernetes.io/superdl-pool, the GPU operand placement keys and the MIG layout nvidia.com/mig.config on Node labels (the superdl-infra placement key and nvidia.com/mig.config.state are not among them)"
     - expression: "variables.annotationsSame && variables.finalizersSame"
       message: "platform SAs may not change Node annotations/finalizers"
 ---

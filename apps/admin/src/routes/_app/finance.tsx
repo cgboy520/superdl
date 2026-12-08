@@ -1,20 +1,13 @@
-/** Finance page: reconciliation card (?day=) + tabs (recharge orders / refunds / invoices / adjustments / settlement gaps / payment anomalies), each tab in a sibling -Xxx.tsx; filter state in the URL (-financeFilters). Audit is its own page. */
+/** Finance page: daily reconciliation card (?day=) and the tabs (orders / refunds / invoices / adjustments / missed periods / payment issues), each in a sibling -Xxx.tsx; filter state in the URL (-financeFilters); the header refresh reloads every finance list on screen. */
 
 import { WarningOutlined } from "@ant-design/icons";
+import { type Query, useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Alert, Card, Space, Tabs, Tag, Tooltip } from "antd";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 
-import {
-  adjustmentStatusMap,
-  adminColors,
-  invoiceStatusMap,
-  orderStatusMap,
-  payoutChannelMap,
-  refundStatusMap,
-  space,
-} from "@superdl/ui";
+import { adminColors, invoiceStatusMap, orderStatusMap, payoutChannelMap, refundStatusMap, space } from "@superdl/ui";
 import { PageContainer } from "@superdl/ui/components";
 
 import { useAnomalies } from "../../api";
@@ -27,6 +20,17 @@ import { AdjustmentsTab } from "./-AdjustmentsTab";
 import { AnomaliesTab } from "./-AnomaliesTab";
 import { RefundsTab } from "./-RefundsTab";
 import { InvoicesTab } from "./-InvoicesTab";
+
+const FINANCE_QUERIES = [
+  "orders",
+  "refunds",
+  "invoices",
+  "adjustments",
+  "settlement-gaps",
+  "anomalies",
+  "reconciliation",
+];
+const isFinanceQuery = (q: Query) => q.queryKey[0] === "admin" && FINANCE_QUERIES.includes(String(q.queryKey[1]));
 
 export const Route = createFileRoute("/_app/finance")({
   validateSearch: (search: Record<string, unknown>): FinanceSearch => ({
@@ -41,8 +45,6 @@ export const Route = createFileRoute("/_app/finance")({
       typeof search.r_channel === "string" && search.r_channel in payoutChannelMap ? search.r_channel : undefined,
     i_status: typeof search.i_status === "string" && search.i_status in invoiceStatusMap ? search.i_status : undefined,
     i_period: typeof search.i_period === "string" && PERIOD_RE.test(search.i_period) ? search.i_period : undefined,
-    a_status:
-      typeof search.a_status === "string" && search.a_status in adjustmentStatusMap ? search.a_status : undefined,
     a_day: typeof search.a_day === "string" && DAY_RE.test(search.a_day) ? search.a_day : undefined,
     a_uid:
       typeof search.a_uid === "number" && Number.isInteger(search.a_uid) && search.a_uid > 0
@@ -62,6 +64,12 @@ function FinancePage() {
   const tab = Route.useSearch({ select: (s) => s.tab });
   const day = Route.useSearch({ select: (s) => s.day });
   const role = useAdminRole();
+  const qc = useQueryClient();
+  const fetching = useIsFetching({ predicate: isFinanceQuery });
+  const updatedAt = qc
+    .getQueryCache()
+    .findAll({ predicate: isFinanceQuery, type: "active" })
+    .reduce((at, q) => Math.max(at, q.state.dataUpdatedAt), 0);
   const anomaliesQ = useAnomalies();
   const { data: anomalies, isError: anomaliesError } = anomaliesQ;
   const anomalyCount = anomalies?.length ?? 0;
@@ -69,7 +77,16 @@ function FinancePage() {
   const activeTab = tab ?? "orders";
   const invoicesDenied = activeTab === "invoices" && !showInvoices;
   return (
-    <PageContainer width="full" title={t("menu.finance")}>
+    <PageContainer
+      width="full"
+      title={t("menu.finance")}
+      freshness={{
+        updatedAt,
+        intervalMs: false,
+        onRefresh: () => void qc.invalidateQueries({ predicate: isFinanceQuery }),
+        refreshing: fetching > 0,
+      }}
+    >
       <ReconciliationCard
         day={day}
         onDayChange={(d) =>
@@ -82,7 +99,7 @@ function FinancePage() {
       />
       <Card style={{ marginTop: 16 }}>
         {invoicesDenied && (
-          <Alert type="warning" showIcon style={{ marginBottom: 12 }} title={t("finance.tabInvoicesDenied")} />
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }} title={t("finance.invoicesDenied")} />
         )}
         <Tabs
           activeKey={invoicesDenied ? "orders" : activeTab}
@@ -98,7 +115,7 @@ function FinancePage() {
             { key: "refunds", label: t("finance.tabRefunds"), children: <RefundsTab /> },
             ...(showInvoices ? [{ key: "invoices", label: t("finance.tabInvoices"), children: <InvoicesTab /> }] : []),
             { key: "adjustments", label: t("finance.tabAdjustments"), children: <AdjustmentsTab /> },
-            { key: "gaps", label: t("finance.tabSettlementGaps"), children: <SettlementGapsTab /> },
+            { key: "gaps", label: t("finance.tabGaps"), children: <SettlementGapsTab /> },
             {
               key: "anomalies",
               label: (

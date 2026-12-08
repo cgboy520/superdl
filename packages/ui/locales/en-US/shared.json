@@ -52,6 +52,12 @@
     "partialFailedDesc": "Amounts and lists on this page may be incomplete. Trust the results only after a successful retry."
   },
   "format": {
+    "ago": {
+      "now": "just now",
+      "minutes": "{{count}} min ago",
+      "hours": "{{count}} hr ago",
+      "days": "{{count}} d ago"
+    },
     "countdown": {
       "expired": "Expired",
       "hours": "{{count}}h left",
@@ -209,20 +215,9 @@
       "shared": "Shared"
     },
     "tier": {
-      "cpu": "CPU instance",
-      "dedicated": "Dedicated GPU",
-      "shared_hami": "Shared · Economy",
-      "shared_mig": "Shared · Standard"
-    },
-    "tierHint": {
-      "cpu": "No GPU attached",
-      "shared_hami": "Software quota sharing, not security-isolated",
-      "shared_mig": "Hardware-isolated memory and compute"
-    },
-    "adjustment": {
-      "pending": "Pending review",
-      "approved": "Effective",
-      "rejected": "Rejected"
+      "dedicated": "Dedicated",
+      "shared": "Shared",
+      "cpu": "CPU"
     },
     "legalDoc": {
       "draft": "Draft",
@@ -293,27 +288,22 @@
       "user_stop": "Stopped by you"
     },
     "node": {
-      "Ready": "Ready",
-      "NotReady": "Not ready",
-      "Cordoned": "Cordoned",
+      "Ready": "Online",
+      "NotReady": "Offline",
+      "Cordoned": "Not for sale",
       "Missing": "Missing"
     },
     "nodeHint": {
-      "NotReady": "kubelet has not reported ready; new instances will not be scheduled here",
-      "Cordoned": "Cordoned: no new instances are scheduled; running instances are unaffected",
-      "Missing": "Recorded in the ledger but not found in the cluster"
+      "NotReady": "The node is not reporting; no new instance lands here",
+      "Cordoned": "Takes no new instances; running ones are unaffected",
+      "Missing": "On record, but not found in the cluster"
     },
-    "component": {
+    "health": {
       "ok": "Healthy",
-      "degraded": "Degraded",
-      "down": "Down",
+      "degraded": "Needs attention",
+      "down": "Unavailable",
       "disabled": "Not enabled",
       "unknown": "Unknown"
-    },
-    "componentHint": {
-      "degraded": "Partially ready; the capability works with reduced redundancy",
-      "disabled": "Component present, capability not turned on",
-      "unknown": "Snapshot expired; showing the last probe result"
     },
     "severity": {
       "info": "Info",
@@ -353,5 +343,20 @@
   "disk": {
     "sizeEstimate": "{{size}} · about {{daily}}/day",
     "expandEstimate": "Expand to {{size}} (+{{extra}}); the added part costs about {{daily}}/day"
+  },
+  "help": {
+    "title": "Help",
+    "close": "Close help",
+    "search": "Search help",
+    "thisPage": "This page",
+    "results": "Search results",
+    "empty": "No matching help",
+    "pageEmpty": "No help for this page",
+    "back": "Back",
+    "all": "All help",
+    "openInCentre": "Open in the help centre",
+    "centre": "Help centre",
+    "contents": "Help contents",
+    "related": "In the same topic"
   }
 }

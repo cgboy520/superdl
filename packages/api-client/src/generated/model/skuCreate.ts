@@ -5,6 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * tier is the type; the mechanism is derived from it and the model. A shared SKU on a MIG
+ * model names its slice (mig_profile) and takes VRAM and compute from the profile table.
+ */
 export interface SkuCreate {
   cuda_max?: string | null;
   /** @minimum 10 */
@@ -25,18 +29,8 @@ export interface SkuCreate {
   /** @minimum 1 */
   mem_gb: number;
   mig_profile?: string | null;
-  /**
-     * @minLength 1
-     * @maxLength 64
-     */
-  name: string;
   oversell_cores?: number | string;
   period_enabled?: boolean;
-  /**
-     * @minLength 1
-     * @maxLength 32
-     */
-  pool_label: string;
   price_hourly: number | string;
   spot_enabled?: boolean;
   /** @pattern ^(dedicated|shared|cpu)$ */
@@ -44,5 +38,5 @@ export interface SkuCreate {
   /** @minimum 1 */
   vcpu: number;
   /** @minimum 0 */
-  vram_gb: number;
+  vram_gb?: number;
 }

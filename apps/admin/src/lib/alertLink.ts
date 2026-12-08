@@ -1,4 +1,4 @@
-/** Alert navigation target (backend-derived target_kind/target_id): no target = not clickable; node/ticket deep links carry the target id. */
+/** Alert rows in words: translated title, the object it names, and where it is handled. */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
@@ -6,36 +6,77 @@ import { useTranslation } from "react-i18next";
 
 import { useApiErrorText } from "@superdl/ui";
 
-import { adminKeys, type AlertRow, useAckAlert } from "../api";
+import { adminKeys, type AlertRow, useAckAlert, useAckAlerts } from "../api";
+import { type AppLink, targetLink } from "./links";
+import { useOps } from "./ops";
 
-/** Alert acknowledgement loop: success copy + invalidate the adminKeys.alerts prefix; error copy follows the backend message_key. */
+/** Refreshes everything an acknowledgement changes: lists, groups, counts and the health verdict. */
+function useAlertsChanged() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: adminKeys.alerts });
+    void qc.invalidateQueries({ queryKey: adminKeys.health });
+  };
+}
+
+/** Acknowledge one alert, with the result message. */
 export function useAckAlertWithFeedback() {
   const { t } = useTranslation();
   const errText = useApiErrorText();
   const { message } = App.useApp();
-  const qc = useQueryClient();
+  const changed = useAlertsChanged();
   return useAckAlert({
     mutation: {
       onSuccess: () => {
-        message.success(t("overview.ackDone"));
-        void qc.invalidateQueries({ queryKey: adminKeys.alerts });
+        message.success(t("alerts.ackDone"));
+        changed();
       },
-      onError: (e) => message.error(errText(e, t("overview.ackFailed"))),
+      onError: (e) => message.error(errText(e, t("alerts.ackFailed"))),
     },
   });
 }
 
-export function alertLink(a: AlertRow): { to: string; search?: Record<string, string | number> } | null {
-  if (a.target_kind === "tenant" && a.target_id) {
-    const id = Number(a.target_id);
-    return {
-      to: "/tenants",
-      search: Number.isInteger(id) && id > 0 ? { q: a.target_id, tenant: id } : { q: a.target_id },
-    };
-  }
-  if (a.target_kind === "node" && a.target_id) return { to: "/nodes", search: { node: a.target_id } };
-  if (a.target_kind === "ticket" && a.target_id) {
-    return { to: "/tickets", search: { id: a.target_id } };
-  }
-  return null;
+/** Acknowledge by ids, rule or severity, with the result message. */
+export function useAckAlertsWithFeedback() {
+  const { t } = useTranslation();
+  const errText = useApiErrorText();
+  const { message } = App.useApp();
+  const changed = useAlertsChanged();
+  return useAckAlerts({
+    mutation: {
+      onSuccess: (out) => {
+        message.success(t("alerts.ackManyDone", { count: out.acked }));
+        changed();
+      },
+      onError: (e) => message.error(errText(e, t("alerts.ackFailed"))),
+    },
+  });
+}
+
+export function alertLink(a: Pick<AlertRow, "target_kind" | "target_id">): AppLink | null {
+  return targetLink(a.target_kind, a.target_id);
+}
+
+/** Title and object of an alert row. */
+export function useAlertText() {
+  const { t } = useTranslation();
+  const ops = useOps();
+  const title = (a: Pick<AlertRow, "rule" | "title">) => ops.alertTitle(a.rule, a.title || a.rule);
+  const object = (a: Pick<AlertRow, "labels" | "target_kind" | "target_id">): string => {
+    const labels = a.labels ?? {};
+    const pick = (key: string) => (typeof labels[key] === "string" && labels[key] ? labels[key] : null);
+    if ((a.target_kind === "node" || a.target_kind === "admin") && a.target_id) return a.target_id;
+    if (a.target_kind === "ticket" && a.target_id) return t("alerts.objTicket", { id: a.target_id });
+    if ((a.target_kind === "tenant" || a.target_kind === "user") && a.target_id) {
+      return t("alerts.objUser", { id: a.target_id });
+    }
+    const taskType = pick("task_type");
+    if (taskType) return ops.label("task", taskType);
+    const component = pick("component");
+    if (component) return ops.label("process", component, ops.label("component", component));
+    const job = pick("job_id");
+    if (job) return ops.label("job", job);
+    return pick("daemonset") ?? pick("deployment") ?? pick("pod") ?? pick("namespace") ?? "";
+  };
+  return { title, object, action: ops.alertAction };
 }

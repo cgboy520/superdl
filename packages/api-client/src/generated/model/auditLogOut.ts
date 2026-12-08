@@ -4,16 +4,26 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AuditLogOutCategory } from './auditLogOutCategory';
 import type { AuditLogOutDetail } from './auditLogOutDetail';
 
+/**
+ * One audited request. action_key names the operation for the consoles' copy (None on rows
+ * written before it existed: show action); actor_label is the admin username or the user's
+ * masked contact.
+ */
 export interface AuditLogOut {
   action: string;
+  action_key?: string | null;
   actor_id: string | null;
+  actor_label?: string | null;
   actor_type: string;
+  category: AuditLogOutCategory;
   created_at: string;
   detail?: AuditLogOutDetail;
   id: number;
   ip: string | null;
+  request_id?: string | null;
   result: number;
   target: string | null;
 }

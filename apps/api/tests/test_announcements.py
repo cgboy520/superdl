@@ -74,11 +74,7 @@ class TestAnnouncementAdmin:
         assert len([n for n in notes if n["type"] == "announcement"]) == 1
 
         (ann_id,) = await _announcement_ids(client, ops)
-        resp = await client.post(
-            f"/api/admin/v1/announcements/{ann_id}/revoke",
-            json={"reason": "wrong publication time"},
-            headers=ops,
-        )
+        resp = await client.post(f"/api/admin/v1/announcements/{ann_id}/revoke", headers=ops)
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "revoked"
 
@@ -92,7 +88,6 @@ class TestAnnouncementAdmin:
         row = (await client.get("/api/admin/v1/announcements", headers=ops)).json()[0]
         assert row["status"] == "revoked"
         assert row["revoked_at"] is not None
-        assert row["revoke_reason"] == "wrong publication time"
 
     async def test_revoke_repeat_409(self, client: AsyncClient, sm):
         ops = await admin_headers(sm, client, role="ops")

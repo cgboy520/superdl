@@ -22,15 +22,14 @@ from app.core.logging import setup_logging
 from app.modules.adminapi.auth_service import ensure_bootstrap_admin
 from app.modules.adminapi.models import AdminUser
 from app.modules.catalog.models import PlatformImage, Sku
+from app.modules.nodes.models import MigLayout
 
 SKUS = [
     {
-        "name": "RTX4090-FULL",
         "gpu_model": "RTX4090",
         "tier": "dedicated",
         "gpu_cores_pct": 100,
         "vram_gb": 24,
-        "pool_label": "kata",
         "vcpu": 16,
         "mem_gb": 64,
         "price_hourly": Decimal("3.9900"),
@@ -40,13 +39,11 @@ SKUS = [
         "status": "on",
     },
     {
-        "name": "H100-MIG-1g.10gb",
-        "gpu_model": "H100",
+        "gpu_model": "H100-80G",
         "tier": "shared",
         "mig_profile": "1g.10gb",
-        "gpu_cores_pct": 100,
+        "gpu_cores_pct": 14,
         "vram_gb": 10,
-        "pool_label": "mig",
         "vcpu": 8,
         "mem_gb": 32,
         "price_hourly": Decimal("2.5000"),
@@ -56,13 +53,11 @@ SKUS = [
         "status": "on",
     },
     {
-        "name": "RTX4090-SHARED50",
         "gpu_model": "RTX4090",
         "tier": "shared",
         "gpu_cores_pct": 50,
         "vram_gb": 8,
         "oversell_cores": Decimal("1.50"),
-        "pool_label": "hami",
         "vcpu": 8,
         "mem_gb": 32,
         "price_hourly": Decimal("1.6800"),
@@ -72,12 +67,10 @@ SKUS = [
         "status": "on",
     },
     {
-        "name": "CPU-8C16G",
         "gpu_model": "",
         "tier": "cpu",
         "gpu_cores_pct": 0,
         "vram_gb": 0,
-        "pool_label": "cpu",
         "vcpu": 8,
         "mem_gb": 16,
         "price_hourly": Decimal("0.4900"),
@@ -87,13 +80,11 @@ SKUS = [
         "status": "on",
     },
     {
-        "name": "RTX4090-SHARED30",
         "gpu_model": "RTX4090",
         "tier": "shared",
         "gpu_cores_pct": 30,
         "vram_gb": 7,
         "oversell_cores": Decimal("2.00"),
-        "pool_label": "hami",
         "vcpu": 6,
         "mem_gb": 24,
         "price_hourly": Decimal("0.9900"),
@@ -211,10 +202,20 @@ async def main() -> None:
     async with sm() as session:
         for data in SKUS:
             exists = (
-                await session.execute(select(Sku).where(Sku.name == data["name"]))
+                await session.execute(
+                    select(Sku).where(
+                        Sku.gpu_model == data["gpu_model"],
+                        Sku.tier == data["tier"],
+                        Sku.gpu_cores_pct == data["gpu_cores_pct"],
+                        Sku.vcpu == data["vcpu"],
+                        Sku.mem_gb == data["mem_gb"],
+                    )
+                )
             ).scalar_one_or_none()
             if exists is None:
                 session.add(Sku(**data))
+        if await session.get(MigLayout, "H100-80G") is None:
+            session.add(MigLayout(gpu_model="H100-80G", profile="1g.10gb"))
         for fw, ver, py, cuda, ref, sort in IMAGES:
             exists = (
                 await session.execute(select(PlatformImage).where(PlatformImage.image_ref == ref))

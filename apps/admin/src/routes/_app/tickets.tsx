@@ -1,4 +1,4 @@
-/** Tickets: FilterBar (awaiting-reply Segmented / status / category / user_id / ticket no, in the URL; cursor pagination) + detail drawer. Read: every role; write: ops/admin. */
+/** Tickets: filters (needs reply / status / category / user id / ticket no, in the URL; cursor pagination) and the conversation drawer with reply, mark resolved and close. Read: every role; write: ops and super admins. */
 
 import {
   controlWidth,
@@ -10,6 +10,8 @@ import {
   space,
   ticketCategoryMap,
   ticketStatusMap,
+  useApiErrorText,
+  useUrlCommittedInput,
   useUrlFilters,
 } from "@superdl/ui";
 import {
@@ -20,13 +22,12 @@ import {
   HexTag,
   Mono,
   PageContainer,
-  RowActions,
+  StatusTag,
   TableErrorEmpty,
   TicketBubble,
-  useConfirm,
 } from "@superdl/ui/components";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   Alert,
   App,
@@ -55,9 +56,8 @@ import {
   useTickets,
   useUpdateTicketStatus,
 } from "../../api";
-import { StatusTag } from "@superdl/ui/components";
+import { ActionButton } from "../../components/ActionButton";
 import { TenantLink } from "../../components/TenantLink";
-import { useApiErrorText, useUrlCommittedInput } from "@superdl/ui";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 
 const TICKET_STATUSES = Object.keys(ticketStatusMap);
@@ -111,7 +111,6 @@ function TicketDrawer({
   const [draft, setDraft] = useState("");
   const reply = useReplyTicket();
   const updateStatus = useUpdateTicketStatus();
-  const confirm = useConfirm();
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: adminKeys.tickets.all });
     void qc.invalidateQueries({ queryKey: adminKeys.tickets.detail(ticketId) });
@@ -121,7 +120,7 @@ function TicketDrawer({
   const sm = ticket ? metaOf(ticketStatusMap, ticket.status) : undefined;
   const cm = ticket ? metaOf(ticketCategoryMap, ticket.category) : undefined;
   const repliable = ticket != null && isTicketRepliable(ticket.status);
-  const noPerm = t("tickets.opsOnly");
+  const gate = writable ? undefined : t("common.opsOnly");
 
   const sendReply = () => {
     if (ticketId === null || draft.trim().length < 2) return;
@@ -134,25 +133,16 @@ function TicketDrawer({
           refresh();
         },
         onError: (e) => {
-          message.error(errText(e, t("tickets.replyFailed")));
+          message.error(errText(e, t("common.actionFailed", { action: t("tickets.reply") })));
         },
       },
     );
   };
-  const setStatus = (action: "resolve" | "close") => {
-    if (ticketId === null) return;
-    updateStatus.mutate(
-      { ticketId, data: { action } },
-      {
-        onSuccess: () => {
-          message.success(t(action === "resolve" ? "tickets.resolvedOk" : "tickets.closedOk"));
-          refresh();
-        },
-        onError: (e) => {
-          message.error(errText(e, t("tickets.statusFailed")));
-        },
-      },
-    );
+  const setStatus = async (action: "resolve" | "close") => {
+    if (ticketId === null) return undefined;
+    await updateStatus.mutateAsync({ ticketId, data: { action } });
+    refresh();
+    return action === "resolve" ? t("tickets.resolved") : t("tickets.closed");
   };
 
   return (
@@ -172,42 +162,27 @@ function TicketDrawer({
         )
       }
       footer={
-        ticket ? (
-          <Space wrap style={{ display: "flex", justifyContent: "flex-end" }}>
-            {ticket.status !== "resolved" && ticket.status !== "closed" && (
-              <GatedButton
+        ticket && ticket.status !== "closed" ? (
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            {ticket.status === "resolved" ? (
+              <ActionButton
+                size="middle"
+                label={t("tickets.close")}
+                title={t("tickets.close")}
+                disabledReason={gate}
+                onSubmit={() => setStatus("close")}
+              />
+            ) : (
+              <ActionButton
+                size="middle"
                 type="primary"
-                reason={writable ? undefined : noPerm}
-                loading={updateStatus.isPending}
-                onClick={() =>
-                  confirm({
-                    title: t("tickets.resolveConfirm", { no: ticket.ticket_no }),
-                    consequences: [t("tickets.resolveBody")],
-                    okText: t("tickets.resolve"),
-                    onOk: () => setStatus("resolve"),
-                  })
-                }
-              >
-                {t("tickets.resolve")}
-              </GatedButton>
+                label={t("tickets.resolve")}
+                title={t("tickets.resolve")}
+                disabledReason={gate}
+                onSubmit={() => setStatus("resolve")}
+              />
             )}
-            {ticket.status === "resolved" && (
-              <GatedButton
-                reason={writable ? undefined : noPerm}
-                loading={updateStatus.isPending}
-                onClick={() =>
-                  confirm({
-                    title: t("tickets.closeConfirm", { no: ticket.ticket_no }),
-                    consequences: [t("tickets.closeBody")],
-                    okText: t("tickets.close"),
-                    onOk: () => setStatus("close"),
-                  })
-                }
-              >
-                {t("tickets.close")}
-              </GatedButton>
-            )}
-          </Space>
+          </div>
         ) : null
       }
     >
@@ -227,11 +202,14 @@ function TicketDrawer({
               <Space size={space.lg} wrap>
                 <TenantLink id={ticket.user_id} />
                 <Typography.Text type="secondary">
-                  {t("tickets.colCreatedAt")}: {formatDateTime(ticket.created_at)}
+                  {t("tickets.createdAt", { time: formatDateTime(ticket.created_at) })}
                 </Typography.Text>
                 {ticket.instance_uuid && (
                   <Typography.Text type="secondary">
-                    {t("tickets.instanceUuid")}: <Mono>{ticket.instance_uuid}</Mono>
+                    {t("tickets.instance")}{" "}
+                    <Link to="/instances" search={{ q: ticket.instance_uuid }}>
+                      <Mono>{ticket.instance_uuid.slice(0, 8)}</Mono>
+                    </Link>
                   </Typography.Text>
                 )}
               </Space>
@@ -265,14 +243,14 @@ function TicketDrawer({
                   onChange={(e) => setDraft(e.target.value)}
                   maxLength={4000}
                   placeholder={t("tickets.replyPlaceholder")}
-                  aria-label={t("tickets.replyLabel")}
+                  aria-label={t("tickets.reply")}
                   disabled={!writable}
                 />
                 <GatedButton
                   type="primary"
                   style={{ height: "auto" }}
                   loading={reply.isPending}
-                  reason={writable ? undefined : noPerm}
+                  reason={gate}
                   disabled={draft.trim().length < 2}
                   onClick={sendReply}
                 >
@@ -280,7 +258,7 @@ function TicketDrawer({
                 </GatedButton>
               </Space.Compact>
             ) : (
-              <Alert type="info" showIcon title={t("tickets.terminalHint")} />
+              <Alert type="info" showIcon title={t("tickets.ended")} />
             )}
           </div>
         </div>
@@ -342,14 +320,17 @@ function TicketsPage() {
     pendingQ.data != null ? t("tickets.pendingStaffCount", { count: pendingQ.data.count }) : t("tickets.pendingStaff");
 
   return (
-    <PageContainer title={t("tickets.title")}>
+    <PageContainer
+      title={t("menu.tickets")}
+      freshness={{
+        updatedAt: ticketsQ.dataUpdatedAt,
+        intervalMs: false,
+        onRefresh: () => void qc.resetQueries({ queryKey }),
+        refreshing: ticketsQ.isRefetching,
+      }}
+    >
       <Card>
-        <FilterBar
-          hasFilter={filters.hasFilter}
-          onClear={filters.clear}
-          count={total}
-          extra={<Button onClick={() => void qc.resetQueries({ queryKey })}>{t("common.refresh")}</Button>}
-        >
+        <FilterBar hasFilter={filters.hasFilter} onClear={filters.clear} count={total}>
           <Segmented
             value={status === "pending_staff" ? "pending_staff" : "all"}
             onChange={(v) => setFilters({ status: v === "pending_staff" ? "pending_staff" : undefined })}
@@ -360,28 +341,22 @@ function TicketsPage() {
           />
           <Select
             allowClear
-            placeholder={t("tickets.filterStatus")}
+            placeholder={t("tickets.colStatus")}
             style={{ width: controlWidth.sm }}
             value={status}
             onChange={(v) => setFilters({ status: v })}
-            options={Object.entries(ticketStatusMap).map(([v, m]) => ({
-              value: v,
-              label: t(m.labelKey),
-            }))}
+            options={Object.entries(ticketStatusMap).map(([v, m]) => ({ value: v, label: t(m.labelKey) }))}
           />
           <Select
             allowClear
-            placeholder={t("tickets.filterCategory")}
+            placeholder={t("tickets.colCategory")}
             style={{ width: controlWidth.sm }}
             value={category}
             onChange={(v) => setFilters({ category: v })}
-            options={Object.entries(ticketCategoryMap).map(([v, m]) => ({
-              value: v,
-              label: t(m.labelKey),
-            }))}
+            options={Object.entries(ticketCategoryMap).map(([v, m]) => ({ value: v, label: t(m.labelKey) }))}
           />
           <InputNumber
-            placeholder={t("tickets.filterUserId")}
+            placeholder={t("tickets.userId")}
             style={{ width: controlWidth.sm }}
             value={userIdInput}
             onChange={(v) => setUserIdInput(v)}
@@ -393,7 +368,7 @@ function TicketsPage() {
           />
           <Input.Search
             allowClear
-            placeholder={t("tickets.filterTicketNo")}
+            placeholder={t("tickets.colTicketNo")}
             style={{ width: controlWidth.sm }}
             value={ticketNoInput}
             onChange={(e) => setTicketNoInput(e.target.value)}
@@ -417,26 +392,38 @@ function TicketsPage() {
               }
             />
           }
-          scroll={{ x: 960 }}
+          scroll={{ x: 860 }}
           rowKey="id"
           onRow={(r) => ({ onClick: () => setOpenId(r.id), style: { cursor: "pointer" } })}
           columns={[
             {
               title: t("tickets.colTicketNo"),
               dataIndex: "ticket_no",
-              width: 140,
-              render: (v: string) => <Mono>{v}</Mono>,
+              width: 150,
+              render: (v: string, r) => (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 0 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenId(r.id);
+                  }}
+                >
+                  <Mono>{v}</Mono>
+                </Button>
+              ),
             },
             {
-              title: t("tickets.colTenant"),
+              title: t("tickets.colUser"),
               dataIndex: "user_id",
-              width: 80,
+              width: 90,
               render: (v: number) => <TenantLink id={v} />,
             },
             {
               title: t("tickets.colCategory"),
               dataIndex: "category",
-              width: 110,
+              width: 120,
               render: (v: string) => {
                 const m = metaOf(ticketCategoryMap, v);
                 return m ? t(m.labelKey) : v;
@@ -446,33 +433,10 @@ function TicketsPage() {
             {
               title: t("tickets.colStatus"),
               dataIndex: "status",
-              width: 110,
-              render: (v: string) => {
-                return <StatusTag map={ticketStatusMap} value={v} variant="badge" />;
-              },
+              width: 130,
+              render: (v: string) => <StatusTag map={ticketStatusMap} value={v} variant="badge" />,
             },
-            { title: t("tickets.colUpdatedAt"), dataIndex: "updated_at", width: 150, render: formatDateTime },
-            { title: t("tickets.colCreatedAt"), dataIndex: "created_at", width: 150, render: formatDateTime },
-            {
-              title: t("tickets.colActions"),
-              width: 80,
-              render: (_, r) => (
-                <RowActions
-                  primary={
-                    <Button
-                      type="link"
-                      size="small"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setOpenId(r.id);
-                      }}
-                    >
-                      {t("tickets.detail")}
-                    </Button>
-                  }
-                />
-              ),
-            },
+            { title: t("tickets.colUpdatedAt"), dataIndex: "updated_at", width: 170, render: formatDateTime },
           ]}
         />
       </Card>

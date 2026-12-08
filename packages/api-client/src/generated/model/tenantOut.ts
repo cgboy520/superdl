@@ -16,8 +16,11 @@ export interface TenantOut {
   email_masked: string | null;
   id: number;
   instances: number;
+  kyc_identity_masked?: string | null;
   kyc_name?: string | null;
+  kyc_provider?: string | null;
   kyc_status?: string;
+  kyc_verified_at?: string | null;
   org?: OrgRefOut | null;
   phone_masked: string | null;
   status: string;

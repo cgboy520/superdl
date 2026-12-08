@@ -1,4 +1,4 @@
-/** Refunds tab: FilterBar (status / channel / creation day, in the URL) + inline approve / reject / payout registration, cancel folded into more. */
+/** Refunds tab: filters (status / payout method / day, in the URL), review, payout registration and cancel per row; order, review and payout facts in the expanded row. */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, DatePicker, Form, Input, Select, Typography } from "antd";
@@ -7,19 +7,28 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  adminColors,
   controlWidth,
   flattenPages,
-  fontSize,
   formatDateTime,
   layout,
   metaOf,
   payoutChannelMap,
   refundStatusMap,
+  useCsvExport,
+  useFormat,
+  useUrlFilters,
 } from "@superdl/ui";
-import { CursorTable, EmptyState, FilterBar, GatedButton, Mono, RowActions, RowMoreMenu } from "@superdl/ui/components";
-import { useCsvExport, useUrlFilters } from "@superdl/ui";
-import { useFormat } from "@superdl/ui";
+import {
+  CursorTable,
+  EmptyState,
+  FilterBar,
+  GatedButton,
+  KeyValue,
+  Mono,
+  RowActions,
+  RowMoreMenu,
+  StatusTag,
+} from "@superdl/ui/components";
 
 import {
   type RefundPayout,
@@ -30,15 +39,14 @@ import {
   useRefunds,
   useReviewRefund,
 } from "../../api";
-import { ReasonAction } from "../../components/ReasonAction";
-import { StatusTag } from "@superdl/ui/components";
+import { ActionButton } from "../../components/ActionButton";
 import { RowActionModal } from "../../components/RowActionModal";
 import { tenantColumn } from "../../components/TenantLink";
 import { canWriteFinance, useAdminRole, useAuth } from "../../stores/auth";
 import { useFinanceFilters } from "./-financeFilters";
 
-/** Payout registration modal: channel + voucher number; money leaves only here. */
-export function PayoutModal({
+/** Payout registration: method and transaction number; this step deducts the balance. */
+function PayoutModal({
   target,
   onClose,
   onDone,
@@ -56,34 +64,32 @@ export function PayoutModal({
     setIdemFor({ id: target.id, key: crypto.randomUUID() });
   }
   if (!target) return null;
+  const methods = Object.entries(payoutChannelMap)
+    .filter(([v]) => v === "offline" || v === target.order_payout_channel)
+    .map(([v, m]) => ({ value: v, label: t(m.labelKey) }));
   return (
     <RowActionModal
-      title={t("finance.payoutTitle", { no: target.refund_no })}
-      okText={t("finance.payoutOk")}
-      note={t("finance.payoutNote", {
-        amount: formatMoney(target.amount),
-        reviewer: `#${target.review_by ?? "-"}`,
-      })}
+      title={`${t("finance.payout")} · ${target.refund_no}`}
+      okText={t("finance.payout")}
+      note={t("finance.payoutNote", { amount: formatMoney(target.amount) })}
       form={form}
       submit={(values) => payout.mutateAsync({ refundId: target.id, data: values, idempotencyKey: idemFor?.key })}
-      successText={t("finance.payoutDone")}
-      failText={t("finance.payoutFailed")}
+      successText={t("common.actionDone", { action: t("finance.payout") })}
+      failText={t("common.actionFailed", { action: t("finance.payout") })}
       onClose={onClose}
       onDone={onDone}
     >
-      <Form.Item name="channel" label={t("finance.payoutChannelLabel")} rules={[{ required: true }]}>
-        <Select
-          options={Object.entries(payoutChannelMap)
-            .filter(([v]) => v === "offline" || v === target.order_payout_channel)
-            .map(([v, m]) => ({
-              value: v,
-              label: t(m.labelKey),
-            }))}
-        />
+      <Form.Item
+        name="channel"
+        label={t("finance.payoutMethod")}
+        initialValue={methods.length === 1 ? methods[0]?.value : undefined}
+        rules={[{ required: true }]}
+      >
+        <Select options={methods} />
       </Form.Item>
       <Form.Item
         name="ref"
-        label={t("finance.payoutRefLabel")}
+        label={t("finance.payoutRef")}
         rules={[{ required: true, min: 2, message: t("finance.payoutRefRule") }]}
       >
         <Input placeholder={t("finance.payoutRefPlaceholder")} />
@@ -97,7 +103,7 @@ export function RefundsTab() {
   const { formatMoney } = useFormat();
   const role = useAdminRole();
   const { admin } = useAuth();
-  const writable = canWriteFinance(role);
+  const gate = canWriteFinance(role) ? undefined : t("finance.financeOnly");
   const qc = useQueryClient();
   const { search, setFilters } = useFinanceFilters();
   const status = search.r_status;
@@ -122,7 +128,29 @@ export function RefundsTab() {
   const review = useReviewRefund();
   const cancel = useCancelRefund();
   const refresh = () => void qc.invalidateQueries({ queryKey });
-  const noPerm = t("finance.financeOnlyRefund");
+  const payoutMethod = (v: string | null) => {
+    const m = v ? metaOf(payoutChannelMap, v) : undefined;
+    return m ? t(m.labelKey) : v;
+  };
+  const joined = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+
+  const reviewButton = (r: RefundRow, approve: boolean) => (
+    <ActionButton
+      label={approve ? t("finance.refundApprove") : t("finance.refundReject")}
+      title={approve ? t("finance.refundApproveTitle") : t("finance.refundRejectTitle")}
+      mode="reason"
+      type={approve ? "primary" : undefined}
+      danger={!approve}
+      fieldLabel={t("finance.reviewComment")}
+      target={`${r.refund_no} · ${formatMoney(r.amount)}`}
+      consequence={approve ? t("finance.refundApproveNote") : undefined}
+      disabledReason={gate}
+      onSubmit={async (comment) => {
+        await review.mutateAsync({ refundId: r.id, data: { approve, comment: comment ?? "" } });
+        refresh();
+      }}
+    />
+  );
 
   return (
     <>
@@ -138,25 +166,19 @@ export function RefundsTab() {
       >
         <Select
           allowClear
-          placeholder={t("common.statusFilter")}
+          placeholder={t("finance.colStatus")}
           style={{ width: controlWidth.sm }}
           value={status}
           onChange={(v) => setFilters({ r_status: v })}
-          options={Object.entries(refundStatusMap).map(([v, m]) => ({
-            value: v,
-            label: t(m.labelKey),
-          }))}
+          options={Object.entries(refundStatusMap).map(([v, m]) => ({ value: v, label: t(m.labelKey) }))}
         />
         <Select
           allowClear
-          placeholder={t("finance.filterPayoutChannel")}
+          placeholder={t("finance.payoutMethod")}
           style={{ width: controlWidth.sm }}
           value={channel}
           onChange={(v) => setFilters({ r_channel: v })}
-          options={Object.entries(payoutChannelMap).map(([v, m]) => ({
-            value: v,
-            label: t(m.labelKey),
-          }))}
+          options={Object.entries(payoutChannelMap).map(([v, m]) => ({ value: v, label: t(m.labelKey) }))}
         />
         <DatePicker
           value={day}
@@ -180,146 +202,96 @@ export function RefundsTab() {
             }
           />
         }
-        scroll={{ x: 1100 }}
+        scroll={{ x: 980 }}
         sticky={{ offsetHeader: layout.topBarHeight }}
         rowKey="id"
+        expandable={{
+          expandedRowRender: (r) => (
+            <KeyValue
+              layout="inline"
+              columns={{ xs: 1, md: 3 }}
+              items={[
+                { label: t("finance.colOrderNo"), value: r.order_no, mono: true, copy: r.order_no },
+                {
+                  label: t("finance.refundReview"),
+                  value: r.review_by
+                    ? joined([`#${r.review_by}`, r.review_comment, r.review_at ? formatDateTime(r.review_at) : null])
+                    : null,
+                },
+                {
+                  label: t("finance.refundPayout"),
+                  value: r.payout_channel
+                    ? joined([
+                        payoutMethod(r.payout_channel),
+                        r.payout_ref,
+                        r.payout_by ? `#${r.payout_by}` : null,
+                        r.payout_at ? formatDateTime(r.payout_at) : null,
+                      ])
+                    : null,
+                },
+              ]}
+            />
+          ),
+        }}
         columns={[
           {
             title: t("finance.colRefundNo"),
             dataIndex: "refund_no",
-            width: 150,
-            fixed: "left",
+            width: 160,
             render: (v: string) => <Mono>{v}</Mono>,
           },
-          tenantColumn(t("finance.colTenant")),
-          {
-            title: t("finance.colOrderNo"),
-            dataIndex: "order_no",
-            width: 190,
-            render: (v: string) => <Mono>{v}</Mono>,
-          },
+          tenantColumn(t("finance.colUser")),
           {
             title: t("finance.colAmount"),
             dataIndex: "amount",
-            width: 100,
+            width: 110,
             align: "right",
             render: (v: string) => formatMoney(v),
           },
           {
             title: t("finance.colStatus"),
             dataIndex: "status",
-            width: 90,
-            render: (v: string) => {
-              return <StatusTag map={refundStatusMap} value={v} />;
-            },
+            width: 100,
+            render: (v: string) => <StatusTag map={refundStatusMap} value={v} />,
           },
           { title: t("finance.colReason"), dataIndex: "reason", ellipsis: true },
-          {
-            title: t("finance.colReviewInfo"),
-            width: 150,
-            render: (_, r) =>
-              r.review_by ? (
-                <span style={{ color: adminColors.textMuted }}>{`#${r.review_by} ${r.review_comment ?? ""}`}</span>
-              ) : (
-                "-"
-              ),
-          },
-          {
-            title: t("finance.colPayout"),
-            width: 190,
-            render: (_, r) => {
-              if (r.status !== "paid") return "-";
-              const m = r.payout_channel ? metaOf(payoutChannelMap, r.payout_channel) : undefined;
-              return (
-                <span>
-                  {m ? t(m.labelKey) : r.payout_channel} · {r.payout_ref}
-                  <div style={{ color: adminColors.textMuted, fontSize: fontSize.caption }}>
-                    #{r.payout_by} · {r.payout_at ? formatDateTime(r.payout_at) : ""}
-                  </div>
-                </span>
-              );
-            },
-          },
-          { title: t("finance.colCreatedAt"), dataIndex: "created_at", width: 150, render: formatDateTime },
+          { title: t("finance.colAppliedAt"), dataIndex: "created_at", width: 160, render: formatDateTime },
           {
             title: t("finance.colAction"),
             width: 230,
             fixed: "right",
             render: (_, r) => {
               if (r.status !== "pending" && r.status !== "approved") return null;
-              const isReviewer = admin?.id === r.review_by;
-              const target = `${r.refund_no} · ${formatMoney(r.amount)}`;
               return (
                 <RowActions
                   primary={
                     r.status === "pending" ? (
-                      <ReasonAction
-                        label={t("finance.refundApprove")}
-                        target={target}
-                        title={t("finance.refundApproveTitle")}
-                        confirmText={t("finance.refundApproveConfirm", {
-                          amount: formatMoney(r.amount),
-                        })}
-                        disabled={!writable}
-                        disabledReason={noPerm}
-                        onSubmit={async (comment) => {
-                          await review.mutateAsync({
-                            refundId: r.id,
-                            data: { approve: true, comment },
-                          });
-                          refresh();
-                        }}
-                      />
+                      reviewButton(r, true)
                     ) : (
                       <GatedButton
                         size="small"
                         type="primary"
-                        reason={!writable ? noPerm : isReviewer ? t("finance.refundNoSelfPayout") : undefined}
+                        reason={gate ?? (admin?.id === r.review_by ? t("finance.noSelfPayout") : undefined)}
                         onClick={() => setPayoutTarget(r)}
                       >
                         {t("finance.payout")}
                       </GatedButton>
                     )
                   }
-                  secondary={
-                    r.status === "pending" ? (
-                      <ReasonAction
-                        label={t("finance.refundReject")}
-                        target={target}
-                        title={t("finance.refundRejectTitle")}
-                        confirmText={t("finance.refundRejectConfirm", {
-                          no: r.refund_no,
-                          amount: formatMoney(r.amount),
-                        })}
-                        danger
-                        disabled={!writable}
-                        disabledReason={noPerm}
-                        onSubmit={async (comment) => {
-                          await review.mutateAsync({
-                            refundId: r.id,
-                            data: { approve: false, comment },
-                          });
-                          refresh();
-                        }}
-                      />
-                    ) : undefined
-                  }
+                  secondary={r.status === "pending" ? reviewButton(r, false) : undefined}
                   more={
                     <RowMoreMenu>
-                      <ReasonAction
-                        label={t("finance.cancelRefund")}
+                      <ActionButton
+                        label={t("finance.refundCancel")}
+                        title={t("finance.refundCancel")}
+                        mode="reason"
                         type="text"
-                        target={target}
-                        title={t("finance.cancelRefundTitle")}
-                        confirmText={t("finance.cancelRefundConfirm", {
-                          no: r.refund_no,
-                          amount: formatMoney(r.amount),
-                        })}
                         danger
-                        disabled={!writable}
-                        disabledReason={noPerm}
+                        target={`${r.refund_no} · ${formatMoney(r.amount)}`}
+                        consequence={t("finance.refundCancelNote")}
+                        disabledReason={gate}
                         onSubmit={async (reason) => {
-                          await cancel.mutateAsync({ refundId: r.id, data: { reason } });
+                          await cancel.mutateAsync({ refundId: r.id, data: { reason: reason ?? "" } });
                           refresh();
                         }}
                       />
@@ -333,7 +305,7 @@ export function RefundsTab() {
       />
       {channel && !hasNextPage && !isFetchNextPageError && all.length > 0 && (
         <Typography.Text type="secondary" style={{ display: "block", textAlign: "center", padding: "8px 0" }}>
-          {t("finance.loadedFilteredNote", { loaded: all.length, shown: rows.length })}
+          {t("finance.loadedFiltered", { loaded: all.length, shown: rows.length })}
         </Typography.Text>
       )}
       <PayoutModal target={payoutTarget} onClose={() => setPayoutTarget(null)} onDone={refresh} />

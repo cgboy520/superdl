@@ -51,24 +51,6 @@ async def list_stale_pending_staff(session: AsyncSession, *, older_than: datetim
     )
 
 
-async def _admin_alert(
-    session: AsyncSession, *, title: str, content: str, dedup_key: str, ticket_id: int
-) -> None:
-    """Write one info row into the admin alert feed (notify table type='admin_alert',
-    user_id=NULL), deep-linked to the ticket."""
-    await notify_service.notify(
-        session,
-        None,
-        type_="admin_alert",
-        title=title,
-        content=content,
-        severity="info",
-        dedup_key=dedup_key,
-        target_id=str(ticket_id),
-        target_kind="ticket",
-    )
-
-
 async def create_ticket(
     session: AsyncSession,
     user_id: int,
@@ -79,7 +61,7 @@ async def create_ticket(
     instance_uuid: str | None,
     idempotency_key: str | None,
 ) -> tuple[Ticket, bool]:
-    """Commit the ticket, first message and admin alert together. Returns (ticket, created);
+    """Commit the ticket and its first message together. Returns (ticket, created);
     created=False means idempotent replay."""
     if idempotency_key:
         existing = await find_replay(
@@ -133,13 +115,6 @@ async def create_ticket(
     else:
         raise AppError(ErrorCode.INTERNAL, key="common.internal", http_status=500)
 
-    await _admin_alert(
-        session,
-        title=server_copy("tickets.created.title"),
-        content=f"{ticket.ticket_no} [{category}] {subject}",
-        dedup_key=f"ticket:created:{ticket.id}",
-        ticket_id=ticket.id,
-    )
     await session.commit()
     logger.info("ticket_created", ticket_no=ticket.ticket_no, user_id=user_id, category=category)
     return ticket, True
@@ -209,8 +184,7 @@ def _ensure_repliable(ticket: Ticket) -> None:
 async def append_message(
     session: AsyncSession, user_id: int, ticket_id: int, *, body: str
 ) -> TicketMessage:
-    """User reply (status transition under the row lock → pending_staff); an admin_alerts info row
-    tells the on-call."""
+    """User reply (status transition under the row lock → pending_staff)."""
     await check_rate_limit(f"ticket-reply:{user_id}", max_attempts=30, window_seconds=600.0)
     ticket = await _get_my_for_update(session, user_id, ticket_id)
     _ensure_repliable(ticket)
@@ -223,13 +197,6 @@ async def append_message(
     session.add(msg)
     ticket.status = "pending_staff"
     await session.flush()
-    await _admin_alert(
-        session,
-        title=server_copy("tickets.reply.title"),
-        content=f"{ticket.ticket_no} {ticket.subject}",
-        dedup_key=f"ticket:user-reply:{msg.id}",
-        ticket_id=ticket.id,
-    )
     await session.commit()
     logger.info("ticket_user_reply", ticket_no=ticket.ticket_no, message_id=msg.id)
     return msg

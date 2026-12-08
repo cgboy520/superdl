@@ -29,18 +29,18 @@ async def stale_ticket_patrol(sm: async_sessionmaker[AsyncSession]) -> int:
                 session, older_than=now_utc() - STALE_AFTER
             )
             for ticket in stale:
-                ok = await notify_service.notify(
+                ok = await notify_service.admin_notice(
                     session,
-                    None,
-                    type_="admin_alert",
+                    "ticket.stale",
+                    severity="warning",
                     title=server_copy("tickets.stale.title"),
-                    content=server_copy(
+                    summary=server_copy(
                         "tickets.stale.content",
                         ticket_no=ticket.ticket_no,
                         category=ticket.category,
                         subject=ticket.subject,
                     ),
-                    severity="warning",
+                    params={"ticket_no": ticket.ticket_no, "subject": ticket.subject},
                     dedup_key=f"ticket-stale:{ticket.id}",
                     target_id=str(ticket.id),
                     target_kind="ticket",

@@ -76,7 +76,7 @@ async def enroll_bootstrap(
         client_ip=client_ip(request),
     )
     return BootstrapOut(
-        pool=enrollment.pool,
+        pool=enrollment.pool or "",
         k8s_distro=await service.derive_node_distro(session, cfg),
         cluster_agent_version=cfg.cluster_agent_version,
         cluster_server_url=cfg.cluster_server_url,

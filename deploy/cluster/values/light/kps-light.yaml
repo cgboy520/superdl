@@ -1,3 +1,13 @@
+# k3s runs the scheduler, the controller manager and etcd inside its server process and kube-proxy is
+# switched off: there is nothing to scrape, and the matching "...Down" rules would fire for ever.
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
 prometheus:
   prometheusSpec:
     # retentionSize takes effect before retention: at 4GB the oldest blocks are evicted, 15d is only the upper bound

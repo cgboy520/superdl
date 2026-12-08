@@ -97,6 +97,16 @@ export const chartSeriesColors = {
   dark: { green: "#4ADE80", orange: "#FB923C", neutral: "#94A3B8" },
 } as const;
 
+/** Categorical series colours of the admin charts, in assignment order; a sixth series takes the neutral. */
+export const adminSeriesColors = ["#338CED", "#E76624", "#00A888", "#C264D6", "#9C8F2F"] as const;
+
+/** Fixed colour of each node type in admin charts. */
+export const tierSeriesColors = {
+  dedicated: adminSeriesColors[0],
+  shared: adminSeriesColors[1],
+  cpu: adminSeriesColors[2],
+} as const;
+
 /** GPU heat cell backgrounds on the nodes page */
 export const heatColors = {
   /** Metrics present, low load */
@@ -261,6 +271,8 @@ export const zIndex = {
   stickyBar: 50,
   topBar: 100,
   skipLink: 200,
+  /** Above antd modals and drawers, below messages and notifications */
+  quickHelp: 1500,
 } as const;
 
 /** Web dark palette: deep indigo-grey base, brand indigo primary; contrast ≥4.5:1, regressed by tokens.test.ts. */

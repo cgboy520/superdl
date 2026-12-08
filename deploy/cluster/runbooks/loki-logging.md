@@ -1,11 +1,11 @@
 # Logs and audit retention (Loki)
 
-Components: the helmfile releases `loki` (grafana-community/loki, single-replica Monolithic) + `alloy` (grafana/alloy).
-Collection surface: container logs of every namespace (discovery.kubernetes) + the apiserver audit file on control-plane nodes (`/var/lib/rancher/{rke2,k3s}/server/logs/audit.log`).
+Components: the helmfile releases `loki` (grafana-community/loki, single-replica Monolithic) + `alloy` (grafana/alloy, DaemonSet) + `alloy-events` (grafana/alloy, one-replica Deployment on the infra nodes).
+Collection surface: container logs of every namespace (discovery.kubernetes) + the apiserver audit file on control-plane nodes (`/var/lib/rancher/{rke2,k3s}/server/logs/audit.log`) + Kubernetes events (`alloy-events`, `loki.source.kubernetes_events`, `job="kubernetes-events"`, tenant `platform`).
 
-Multi-tenancy (`auth_enabled: true`): Alloy assigns the tenant by namespace, platform components and the apiserver audit go to `platform`, `tenant-*` workloads to `tenant`; ingestion limits count per tenant. Two `stage.replace` steps run before ingestion: the value after `token=` in log lines, and the `value` of `"name":"JUPYTER_TOKEN"` / `"name":"AUTHORIZED_KEYS"` in Pod templates inside apiserver audit lines, are both replaced with `<redacted>`. The tenant header is self-declared; the network boundary is `../monitoring-netpol.yaml` (only alloy/grafana/prometheus can reach loki:3100).
+Multi-tenancy (`auth_enabled: true`): Alloy assigns the tenant by namespace, platform components and the apiserver audit go to `platform`, `tenant-*` workloads to `tenant`; ingestion limits count per tenant. Two `stage.replace` steps run before ingestion: the value after `token=` in log lines, and the `value` of `"name":"JUPYTER_TOKEN"` / `"name":"AUTHORIZED_KEYS"` in Pod templates inside apiserver audit lines, are both replaced with `<redacted>`. The tenant header is self-declared; the network boundary is `../monitoring-netpol.yaml` (`loki-access`: only alloy / grafana / prometheus in `monitoring` and the `superdl-api` Pods of the `superdl` namespace can reach loki:3100).
 
-RBAC: Alloy's ClusterRole has only read on pods / pods/log / namespaces / services / endpoints / endpointslices / nodes (`rbac.rules` / `rbac.clusterRules` in `values/alloy.yaml`), no secrets / configmaps; Loki turns the ruler sidecar off (`sidecar.rules.enabled: false`) and neither the SA nor the Pod mounts a token. Both are guarded by the helm render assertion in the CI `monitoring-rbac` job and by `../preflight.sh`.
+RBAC: Alloy's ClusterRole has only read on pods / pods/log / namespaces / services / endpoints / endpointslices / nodes (`rbac.rules` / `rbac.clusterRules` in `values/alloy.yaml`), no secrets / configmaps; `alloy-events` has get / list / watch on events only (`values/alloy-events.yaml`); Loki turns the ruler sidecar off (`sidecar.rules.enabled: false`) and neither the SA nor the Pod mounts a token. Both are guarded by the helm render assertion in the CI `monitoring-rbac` job and by `../preflight.sh`.
 
 ## Retention (compliance baseline)
 
@@ -33,6 +33,17 @@ The six queries below are, in order: full chain by request ID, API unhandled exc
 
 Platform logs in prod are JSON lines (structlog; `request_id` / `level` / `event` are keys); filter by key after `| json`, e.g. `{namespace="superdl"} | json | level="error"`.
 
+## Admin console read-through
+
+The admin console's runtime-log page and the instance output view read Loki through the API (`SUPERDL_LOKI_URL` in `../../app/k8s/00-namespace-config.yaml`, default `http://loki.monitoring.svc:3100`; empty switches both off). The API builds the LogQL itself from fixed selectors; sources, filters, limits and masking are in `docs/reference/observability.md`. The path needs both policies: egress `api-egress` (`../../app/k8s/09-networkpolicy.yaml`, TCP 3100 to `monitoring`) and ingress `loki-access` (`../monitoring-netpol.yaml`).
+
+The page answers "unreachable" when either policy is missing or Loki is down:
+
+```bash
+kubectl -n monitoring get networkpolicy loki-access -o yaml | grep -A3 superdl-api
+kubectl -n superdl exec deploy/superdl-api -- python -c "import urllib.request; print(urllib.request.urlopen('http://loki.monitoring.svc:3100/ready', timeout=5).read())"
+```
+
 ## Alerting
 
 Unhandled exceptions, outbox dead letters and the like already alert through Prometheus metrics (the `superdl.platform` rule group in the kps values: `ApiHighErrorRate` / `OutboxTaskDead` etc.). To alert on log content, build `count_over_time(...) > 0` rules in the Loki ruler over the API exception and outbox dead-letter / retry queries above and route them to the same Alertmanager.
@@ -41,7 +52,10 @@ Unhandled exceptions, outbox dead letters and the like already alert through Pro
 
 Alloy should run one Pod per node, control-plane nodes included; when the apiserver audit stream is missing, first confirm the Alloy Pod on the server is ready, then check the tolerations and the audit file mount in `values/alloy.yaml`.
 
+The cluster-events source is empty when `alloy-events` is not running; it holds one replica so that each event is stored once.
+
 ```bash
 kubectl -n monitoring get pods -l app.kubernetes.io/name=alloy
+kubectl -n monitoring get deploy alloy-events
 kubectl -n monitoring logs deploy/loki --tail=5
 ```

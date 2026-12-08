@@ -7,10 +7,5 @@
 import type { PlatformConfigUpdateRequestUpdates } from './platformConfigUpdateRequestUpdates';
 
 export interface PlatformConfigUpdateRequest {
-  /**
-     * @minLength 2
-     * @maxLength 200
-     */
-  reason: string;
   updates: PlatformConfigUpdateRequestUpdates;
 }

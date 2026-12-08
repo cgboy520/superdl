@@ -4,6 +4,8 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { NodeMigOut } from './nodeMigOut';
+import type { NodeTypeOptionOut } from './nodeTypeOptionOut';
 
 export interface NodeOut {
   active_instances?: number;
@@ -11,6 +13,7 @@ export interface NodeOut {
   desired_pool?: string;
   disk_gb: number;
   driver_version?: string;
+  expected_pool?: string;
   gpu_model: string;
   gpu_model_raw?: string;
   gpu_total: number;
@@ -18,11 +21,12 @@ export interface NodeOut {
   label_synced?: boolean;
   last_seen?: string;
   mem_gb: number;
+  mig?: NodeMigOut | null;
   name: string;
   pool_label: string;
   status: string;
-  supports_mig?: boolean;
-  supports_passthrough?: boolean;
+  tier?: string;
+  type_options?: NodeTypeOptionOut[];
   unlabeled?: boolean;
   vcpu: number;
   vram_gb?: number;

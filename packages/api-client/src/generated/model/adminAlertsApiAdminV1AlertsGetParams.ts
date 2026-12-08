@@ -4,11 +4,15 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
-import type { AdminAlertsApiAdminV1AlertsGetType } from './adminAlertsApiAdminV1AlertsGetType';
+import type { AdminAlertsApiAdminV1AlertsGetSeverity } from './adminAlertsApiAdminV1AlertsGetSeverity';
+import type { AdminAlertsApiAdminV1AlertsGetSource } from './adminAlertsApiAdminV1AlertsGetSource';
+import type { AdminAlertsApiAdminV1AlertsGetState } from './adminAlertsApiAdminV1AlertsGetState';
 
 export type AdminAlertsApiAdminV1AlertsGetParams = {
-  severity?: string | null;
-  type?: AdminAlertsApiAdminV1AlertsGetType;
+  state?: AdminAlertsApiAdminV1AlertsGetState;
+  severity?: AdminAlertsApiAdminV1AlertsGetSeverity;
+  rule?: string | null;
+  source?: AdminAlertsApiAdminV1AlertsGetSource;
   acked?: boolean | null;
   cursor?: string | null;
   limit?: number | null;

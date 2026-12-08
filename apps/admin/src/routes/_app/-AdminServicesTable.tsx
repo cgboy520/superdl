@@ -1,7 +1,7 @@
-/** Global online service table (shared by the services page and the tenant drawer); the only disposal "force stop" delegates to the current revision instance's force-stop. */
+/** Online service table, shared by the services tab of the instances page and the user drawer; force stop acts on the service's current instance. */
 
-import { flattenPages, fontSize, formatDateTime, layout, metaOf, serviceStatusMap } from "@superdl/ui";
-import { CopyField, CursorTable, EmptyState, HexTag, Mono, RowActions, TableErrorEmpty } from "@superdl/ui/components";
+import { flattenPages, fontSize, formatDateTime, layout, metaOf, serviceStatusMap, space } from "@superdl/ui";
+import { CopyField, CursorTable, EmptyState, HexTag, Mono, TableErrorEmpty } from "@superdl/ui/components";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button, Space, Table, Typography } from "antd";
@@ -9,7 +9,7 @@ import type { TableColumnsType } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { type AdminServiceOut, isApiError, useAdminServices, useForceStop } from "../../api";
-import { ReasonAction } from "../../components/ReasonAction";
+import { ActionButton } from "../../components/ActionButton";
 import { tenantColumn } from "../../components/TenantLink";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 
@@ -28,7 +28,7 @@ export function AdminServicesTable({
   userId?: number;
   q?: string;
   includeReleased?: boolean;
-  /** Inside the drawer: small table + explicit first-100 truncation, no owner column */
+  /** Inside the user drawer: small table, first 100 with a note when there are more, no user column */
   compact?: boolean;
   /** Page filter state is non-empty (empty state switches to "no match") */
   hasFilter?: boolean;
@@ -68,7 +68,7 @@ export function AdminServicesTable({
         </Space>
       ),
     },
-    ...(compact ? [] : [tenantColumn<AdminServiceOut>(t("tenants.colOwner"), 90)]),
+    ...(compact ? [] : [tenantColumn<AdminServiceOut>(t("instances.colUser"), 90)]),
     {
       title: t("services.colEndpoint"),
       render: (_, r) => <CopyField value={r.url} display={hostOf(r.url)} />,
@@ -92,19 +92,23 @@ export function AdminServicesTable({
     },
     {
       title: t("services.colInstance"),
-      width: 120,
+      width: 130,
       render: (_, r) => {
         const inst = r.current_instance ?? r.rollout_instance;
         return inst ? (
-          <Link to="/tenants" search={{ tab: "instances", iq: inst.uuid }}>
-            <Mono truncate={8}>{inst.uuid}</Mono>
-          </Link>
+          <Space size={space.xs}>
+            <Link to="/instances" search={{ q: inst.uuid, instance: inst.uuid }}>
+              <Mono truncate={8}>{inst.uuid}</Mono>
+            </Link>
+            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+              v{r.revision}
+            </Typography.Text>
+          </Space>
         ) : (
           "—"
         );
       },
     },
-    { title: t("services.colRevision"), width: 70, align: "right", render: (_, r) => `v${r.revision}` },
     {
       title: t("services.colNode"),
       dataIndex: "node_name",
@@ -113,30 +117,29 @@ export function AdminServicesTable({
     },
     { title: t("services.colCreatedAt"), dataIndex: "created_at", width: 170, render: formatDateTime },
     {
-      title: t("services.colActions"),
+      title: t("instances.colActions"),
       width: 110,
       fixed: compact ? undefined : "right",
       render: (_, r) => {
         const inst = r.current_instance;
         const stoppable = inst != null && (r.status === "running" || r.status === "unready");
         return (
-          <RowActions
-            primary={
-              <ReasonAction
-                label={t("tenants.forceStop")}
-                target={`${r.name} · ${r.slug}`}
-                danger
-                title={t("services.forceStopTitle")}
-                confirmText={t("services.forceStopConfirm", { name: r.name, slug: r.slug })}
-                disabled={!writable || !stoppable}
-                disabledReason={!writable ? t("tenants.noPermission") : t("services.forceStopNeedsRunning")}
-                onSubmit={async (reason) => {
-                  if (!inst) return;
-                  await forceStop.mutateAsync({ uuid: inst.uuid, data: { reason } });
-                  refresh();
-                }}
-              />
+          <ActionButton
+            label={t("instances.forceStop")}
+            title={t("services.forceStopTitle")}
+            mode="note"
+            fieldLabel={t("common.noteToUserLabel")}
+            danger
+            target={`${r.name} · ${r.slug}`}
+            consequence={t("services.forceStopConsequence")}
+            disabledReason={
+              !writable ? t("common.opsOnly") : stoppable ? undefined : t("services.forceStopNeedsRunning")
             }
+            onSubmit={async (reason) => {
+              if (!inst) return;
+              await forceStop.mutateAsync({ uuid: inst.uuid, data: { reason } });
+              refresh();
+            }}
           />
         );
       },
@@ -148,8 +151,8 @@ export function AdminServicesTable({
       {compact && total !== null && total > rows.length && (
         <Typography.Text type="warning" style={{ display: "block", marginBottom: 8, fontSize: fontSize.caption }}>
           {t("services.capped", { shown: rows.length, total })}{" "}
-          <Link to="/services" search={{ user_id: userId }}>
-            {t("services.viewAll")}
+          <Link to="/instances" search={{ tab: "services", suser: userId }}>
+            {t("common.viewAll")}
           </Link>
         </Typography.Text>
       )}

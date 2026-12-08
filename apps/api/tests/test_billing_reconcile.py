@@ -9,7 +9,7 @@ from app.core.timeutil import billing_day_floor, now_utc
 from app.modules.billing import wallet
 from app.modules.billing.models import BalanceLedger, BillHourly, Wallet
 from app.modules.billing.reconcile import reconcile_funds
-from app.modules.notify.models import Notification
+from app.modules.notify.models import AdminAlert
 from tests.helpers import fund_wallet
 
 
@@ -23,18 +23,12 @@ class TestWalletLedgerInvariant:
         counts = await reconcile_funds(sm)
         assert counts["wallet_mismatch"] == 1
         async with sm() as session:
-            alerts = (
-                (
-                    await session.execute(
-                        select(Notification).where(Notification.type == "admin_alert")
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            alerts = (await session.execute(select(AdminAlert))).scalars().all()
             w = (await session.execute(select(Wallet))).scalar_one()
             entries = (await session.execute(select(BalanceLedger))).scalars().all()
-        assert any("reconciliation" in a.title.lower() for a in alerts)
+        assert [(a.rule, a.severity, a.state) for a in alerts] == [
+            ("fund.reconcile_mismatch", "critical", "firing")
+        ]
         assert w.balance == Decimal("999.00")
         assert len(entries) == 1
 

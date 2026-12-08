@@ -46,10 +46,14 @@ export function initAppI18n(opts: {
   /** Default ns of the console ("web" / "admin") */
   appNs: string;
   appResources: { "zh-CN": unknown; "en-US": unknown };
+  /** Further namespaces of the console, by name. */
+  extraNs?: Record<string, { "zh-CN": unknown; "en-US": unknown }>;
 }): I18nInstance {
+  const extra = (lang: AppLang) =>
+    Object.fromEntries(Object.entries(opts.extraNs ?? {}).map(([ns, bundles]) => [ns, bundles[lang]]));
   const resources = {
-    "zh-CN": { [opts.appNs]: opts.appResources["zh-CN"], shared: sharedZh, errors: errorsZh },
-    "en-US": { [opts.appNs]: opts.appResources["en-US"], shared: sharedEn, errors: errorsEn },
+    "zh-CN": { [opts.appNs]: opts.appResources["zh-CN"], ...extra("zh-CN"), shared: sharedZh, errors: errorsZh },
+    "en-US": { [opts.appNs]: opts.appResources["en-US"], ...extra("en-US"), shared: sharedEn, errors: errorsEn },
   } as Resource;
   awaitingDeploymentLocale = undecidedByUserOrBrowser();
   void i18n

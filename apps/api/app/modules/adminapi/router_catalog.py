@@ -1,7 +1,7 @@
 """Admin routes (SKUs and images / prewarming, uploaded custom images)."""
 
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 
@@ -10,7 +10,8 @@ from app.core.db import DbSession
 from app.core.ratelimit import check_rate_limit
 from app.modules.adminapi import overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
-from app.modules.adminapi.schemas import ReasonBody
+from app.modules.adminapi.router_shared import note_detail
+from app.modules.adminapi.schemas import NoteBody
 from app.modules.catalog import service as catalog_service
 from app.modules.catalog.schemas import (
     AdminImageOut,
@@ -22,6 +23,7 @@ from app.modules.catalog.schemas import (
     SkuAdminOut,
     SkuCreate,
     SkuImpactOut,
+    SkuPlacementOut,
     SkuUpdate,
 )
 from app.modules.customimages import service as customimages_service
@@ -33,6 +35,8 @@ from app.modules.customimages.schemas import (
 
 router = APIRouter(tags=["admin"])
 
+SkuTier = Literal["dedicated", "shared", "cpu"]
+
 
 @router.get("/skus", dependencies=[require_roles("ops", "finance", "readonly")])
 async def admin_list_skus(session: DbSession) -> list[SkuAdminOut]:
@@ -43,25 +47,34 @@ async def admin_list_skus(session: DbSession) -> list[SkuAdminOut]:
 @router.get("/skus/capacity-preview", dependencies=[require_roles("ops", "readonly")])
 async def sku_capacity_preview(
     session: DbSession,
-    pool_label: str,
+    tier: SkuTier,
     gpu_model: str = "",
+    mig_profile: str | None = None,
     gpu_cores_pct: int = 100,
     oversell_cores: Decimal = Decimal("1.00"),
     vram_gb: int | None = None,
     vcpu: int | None = None,
     mem_gb: int | None = None,
 ) -> CapacityPreviewOut:
-    """Live capacity preview of the SKU form (pure inventory). Empty gpu_model = CPU SKU preview."""
+    """Live capacity preview of the SKU form by type (pure inventory)."""
     return await catalog_service.capacity_preview(
         session,
-        pool_label=pool_label,
+        tier=tier,
         gpu_model=gpu_model,
+        mig_profile_name=mig_profile,
         gpu_cores_pct=gpu_cores_pct,
         oversell_cores=oversell_cores,
         vram_gb=vram_gb,
         vcpu=vcpu,
         mem_gb=mem_gb,
     )
+
+
+@router.get("/skus/placement", dependencies=[require_roles("ops", "readonly")])
+async def sku_placement(session: DbSession, tier: SkuTier, gpu_model: str = "") -> SkuPlacementOut:
+    """How a type lands on a model: whether it can be sold, and for MIG models the slices and the
+    layout the model holds. Drives the SKU form."""
+    return await catalog_service.sku_placement(session, tier=tier, gpu_model=gpu_model)
 
 
 @router.get("/skus/{sku_id}/impact", dependencies=[require_roles("ops", "finance", "readonly")])
@@ -112,17 +125,9 @@ async def admin_update_sku(
     set_audit_target(
         request,
         f"sku:{sku.id}",
-        detail={
-            "before": before,
-            "after": body.model_dump(exclude_unset=True, exclude={"reason"}, mode="json"),
-            "reason": body.reason,
-        },
+        detail={"before": before, "after": body.model_dump(exclude_unset=True, mode="json")},
     )
     return SkuAdminOut.model_validate(sku)
-
-
-class ImageDeleteRequest(ReasonBody):
-    pass
 
 
 @router.get("/images", dependencies=[require_roles("ops", "readonly")])
@@ -152,15 +157,11 @@ async def admin_update_image(
 
 
 @router.delete("/images/{image_id}", dependencies=[require_roles("ops")], status_code=204)
-async def admin_delete_image(
-    image_id: int, body: ImageDeleteRequest, session: DbSession, request: Request
-) -> None:
+async def admin_delete_image(image_id: int, session: DbSession, request: Request) -> None:
     """Delete the catalog entry (cache rows CASCADE; the image_ref snapshot of running instances is
-    unaffected). reason required."""
+    unaffected)."""
     img = await catalog_service.get_image(session, image_id)
-    set_audit_target(
-        request, f"image:{image_id}", detail={"image_ref": img.image_ref, "reason": body.reason}
-    )
+    set_audit_target(request, f"image:{image_id}", detail={"image_ref": img.image_ref})
     await catalog_service.admin_delete_image(session, image_id)
 
 
@@ -202,9 +203,9 @@ async def admin_custom_image_usage(session: DbSession) -> CustomImageUsageListOu
 
 @router.delete("/custom-images/{uuid}", dependencies=[require_roles("ops")], status_code=204)
 async def admin_delete_custom_image(
-    uuid: str, body: ImageDeleteRequest, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: NoteBody | None = None
 ) -> None:
     """Remove an uploaded image (abuse, policy): its registry artifact is deleted even while
-    instances use it; their next start cannot pull it. reason required."""
-    set_audit_target(request, f"custom-image:{uuid}", detail={"reason": body.reason})
+    instances use it; their next start cannot pull it. An optional note goes to the record."""
+    set_audit_target(request, f"custom-image:{uuid}", detail=note_detail(body))
     await customimages_service.admin_delete(session, uuid)

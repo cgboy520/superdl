@@ -542,6 +542,38 @@ async def _refresh_gap_gauge(session: AsyncSession) -> None:
         SETTLEMENT_GAP_UNRESOLVED.labels(kind=kind).set(counts.get(kind, 0))
 
 
+#: Watermark age above which settlement counts as behind: hourly settles a closed hour two
+#: minutes into the next, daily_disk a closed billing day ten minutes into the next.
+SETTLEMENT_BEHIND_AFTER: dict[str, timedelta] = {
+    "hourly": timedelta(hours=3),
+    "daily_disk": timedelta(days=3),
+}
+
+
+async def settlement_health(session: AsyncSession) -> dict[str, dict[str, Any]]:
+    """Per settlement kind: watermark, whether it is behind, and the unresolved gap count. A
+    kind that never settled is not behind."""
+    gaps = dict(
+        (
+            await session.execute(
+                select(SettlementGap.kind, func.count())
+                .where(SettlementGap.resolved_at.is_(None))
+                .group_by(SettlementGap.kind)
+            )
+        ).all()
+    )
+    now = now_utc()
+    out: dict[str, dict[str, Any]] = {}
+    for kind, limit in SETTLEMENT_BEHIND_AFTER.items():
+        watermark = await get_watermark(session, kind)
+        out[kind] = {
+            "watermark_at": watermark,
+            "behind": watermark is not None and now - watermark > limit,
+            "unresolved_gaps": int(gaps.get(kind, 0)),
+        }
+    return out
+
+
 SettleAttempt = Callable[[AsyncSession], Awaitable[Decimal]]
 
 

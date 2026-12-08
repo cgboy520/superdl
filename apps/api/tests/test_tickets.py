@@ -11,7 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, update
 
 from app.core.timeutil import now_utc
-from app.modules.notify.models import Notification
+from app.modules.notify.models import AdminAlert
 from app.modules.tickets.models import Ticket
 from app.modules.tickets.patrol import stale_ticket_patrol
 from tests.helpers import admin_headers, user_headers, user_headers_with_id
@@ -30,15 +30,9 @@ async def create_ticket(
     return await client.post("/api/v1/tickets", json=body, headers=h)
 
 
-async def admin_alerts(sm) -> list[Notification]:
+async def admin_alerts(sm) -> list[AdminAlert]:
     async with sm() as session:
-        return list(
-            (
-                await session.execute(
-                    select(Notification).where(Notification.type == "admin_alert")
-                )
-            ).scalars()
-        )
+        return list((await session.execute(select(AdminAlert))).scalars())
 
 
 class TestCreate:
@@ -96,18 +90,12 @@ class TestCreate:
         assert resp.status_code == 429
         assert resp.json()["code"] == "RATE_LIMITED"
 
-    async def test_new_ticket_triggers_admin_alert(self, client: AsyncClient, sm):
-        """New ticket → admin_alerts info-level alert."""
+    async def test_new_ticket_raises_no_admin_alert(self, client: AsyncClient, sm):
+        """A new ticket shows in the ticket queue only; an alert row here floods the alert page."""
         headers = await user_headers(client, "u13700000305@test.local")
         resp = await create_ticket(client, headers)
         assert resp.status_code == 201
-        ticket_no = resp.json()["ticket_no"]
-        alerts = await admin_alerts(sm)
-        created = [a for a in alerts if a.dedup_key == f"ticket:created:{resp.json()['id']}"]
-        assert len(created) == 1
-        assert created[0].severity == "info"
-        assert ticket_no in created[0].content
-        assert created[0].user_id is None
+        assert await admin_alerts(sm) == []
 
 
 class TestConversation:
@@ -206,8 +194,8 @@ class TestConversation:
         assert len(ticket_notes) == 1
         assert ticket["ticket_no"] in ticket_notes[0]["content"]
 
-    async def test_user_reply_triggers_admin_alert(self, client: AsyncClient, sm):
-        """User reply → admin_alerts info."""
+    async def test_user_reply_raises_no_admin_alert(self, client: AsyncClient, sm):
+        """A user reply moves the ticket to pending_staff and raises no alert row."""
         headers, ticket = await self._open_ticket(client, "u13700000314@test.local")
         resp = await client.post(
             f"/api/v1/tickets/{ticket['id']}/messages",
@@ -215,13 +203,7 @@ class TestConversation:
             headers=headers,
         )
         assert resp.status_code == 201
-        alerts = await admin_alerts(sm)
-        reply_alerts = [
-            a for a in alerts if a.dedup_key and a.dedup_key.startswith("ticket:user-reply:")
-        ]
-        assert len(reply_alerts) == 1
-        assert reply_alerts[0].severity == "info"
-        assert ticket["ticket_no"] in reply_alerts[0].content
+        assert await admin_alerts(sm) == []
 
 
 class TestIdor:
@@ -339,86 +321,6 @@ class TestAdmin:
         assert [r["id"] for r in rows] == [t2["id"]]
 
 
-class TestAtomicAlerts:
-    async def test_failed_create_alert_rolls_back_and_retry_is_complete(
-        self, client, sm, monkeypatch
-    ):
-        """A failed alert cannot leave a ticket that makes the retry skip the missing alert."""
-        from app.modules.tickets import service
-        from app.modules.tickets.models import TicketMessage
-
-        _, user_id = await user_headers_with_id(client, "review-ticket-atomic@test.local")
-        original_alert = service._admin_alert
-
-        async def fail_after_alert(*args, **kwargs):
-            await original_alert(*args, **kwargs)
-            raise RuntimeError("alert transaction failed")
-
-        kwargs: dict = {
-            "category": "other",
-            "subject": "atomic creation",
-            "body": "first message",
-            "instance_uuid": None,
-            "idempotency_key": "atomic-ticket",
-        }
-        with monkeypatch.context() as patch:
-            patch.setattr(service, "_admin_alert", fail_after_alert)
-            with pytest.raises(RuntimeError, match="alert transaction failed"):
-                async with sm() as session:
-                    await service.create_ticket(session, user_id, **kwargs)
-        async with sm() as session:
-            assert (
-                await session.execute(select(func.count()).select_from(Ticket))
-            ).scalar_one() == 0
-            assert (
-                await session.execute(select(func.count()).select_from(TicketMessage))
-            ).scalar_one() == 0
-        assert await admin_alerts(sm) == []
-
-        async with sm() as session:
-            ticket, created = await service.create_ticket(session, user_id, **kwargs)
-            assert created
-            ticket_id = ticket.id
-        async with sm() as session:
-            replay, created = await service.create_ticket(session, user_id, **kwargs)
-            assert not created and replay.id == ticket_id
-            assert (
-                await session.execute(select(func.count()).select_from(TicketMessage))
-            ).scalar_one() == 1
-        alerts = await admin_alerts(sm)
-        assert [a.dedup_key for a in alerts] == [f"ticket:created:{ticket_id}"]
-
-    async def test_failed_reply_alert_rolls_back_message_and_status(self, client, sm, monkeypatch):
-        from app.modules.tickets import service
-        from app.modules.tickets.models import TicketMessage
-
-        headers, user_id = await user_headers_with_id(client, "review-reply-atomic@test.local")
-        ticket_id = (await create_ticket(client, headers)).json()["id"]
-        original_alert = service._admin_alert
-
-        async def fail_after_alert(*args, **kwargs):
-            await original_alert(*args, **kwargs)
-            raise RuntimeError("alert transaction failed")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(service, "_admin_alert", fail_after_alert)
-            with pytest.raises(RuntimeError, match="alert transaction failed"):
-                async with sm() as session:
-                    await service.append_message(session, user_id, ticket_id, body="retry me")
-        async with sm() as session:
-            ticket = await session.get(Ticket, ticket_id)
-            assert ticket is not None and ticket.status == "open"
-            assert (
-                await session.execute(select(func.count()).select_from(TicketMessage))
-            ).scalar_one() == 1
-        assert len(await admin_alerts(sm)) == 1
-
-        async with sm() as session:
-            message = await service.append_message(session, user_id, ticket_id, body="retry me")
-            message_id = message.id
-        assert any(a.dedup_key == f"ticket:user-reply:{message_id}" for a in await admin_alerts(sm))
-
-
 class TestStaleTicketPatrol:
     """Stale ticket patrol: pending_staff for more than 24 h → admin_alerts warning, dedup prevents
     repeats."""
@@ -447,8 +349,12 @@ class TestStaleTicketPatrol:
         assert await stale_ticket_patrol(sm) == 1
         stale = [a for a in await admin_alerts(sm) if a.dedup_key == f"ticket-stale:{ticket_id}"]
         assert len(stale) == 1
-        assert stale[0].severity == "warning"
-        assert stale[0].user_id is None
+        assert (stale[0].severity, stale[0].rule, stale[0].kind) == (
+            "warning",
+            "ticket.stale",
+            "notice",
+        )
+        assert stale[0].state == "firing"
         assert await stale_ticket_patrol(sm) == 0
 
     async def test_fresh_pending_staff_not_alerted(self, client: AsyncClient, sm):

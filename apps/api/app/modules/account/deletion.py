@@ -1,6 +1,6 @@
-"""Account deletion requests: apply, cancel, admin execution and rejection."""
+"""Account deletion requests: apply, cancel, the decision once the cooling-off is over, and
+admin rejection."""
 
-import math
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -13,7 +13,7 @@ from app.core.logging import get_logger
 from app.core.money import money_label, money_str
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import now_utc
-from app.modules.account.models import AccountDeletionRequest, User
+from app.modules.account.models import DELETION_COOLDOWN, AccountDeletionRequest, User
 from app.modules.account.schemas import AdminDeletionRequestOut
 from app.modules.account.service import get_user, scrub_deleted_account
 from app.modules.billing import service as billing_service
@@ -180,88 +180,66 @@ async def _get_deletion_for_update(
     return req
 
 
-def _auto_reject_deletion(req: AccountDeletionRequest, *, admin_id: int, note: str) -> None:
-    """Auto-rejection when the pre-execution checks fail: leftovers / balance go into note."""
-    req.status = "rejected"
-    req.processed_by = admin_id
-    req.processed_at = now_utc()
-    req.note = note
-
-
-async def approve_deletion(
-    session: AsyncSession, request_id: int, *, admin_id: int, note: str
-) -> AccountDeletionRequest:
-    """Lock the request and the user, then execute the deletion; the caller handles admin
-    authorisation and note validation.
-
-    Cooling-off not over → 409; leftover resources, a non-zero balance or owning an organization
-    with other members commit a rejection and return 409.
-    On approval, the same transaction leaves the organization (a sole owner's dissolves), clears
-    both handles and the KYC name / masked identity, revokes sessions and marks the account
-    deleted; the identity digest and bills are kept.
-    """
-    req = await _get_deletion_for_update(session, request_id)
-    if req.status != "pending":
-        raise conflict(key="account.deletionNotPending", params={"status": req.status})
-    remaining = req.cooldown_ends_at - now_utc()
-    if remaining.total_seconds() > 0:
-        raise conflict(
-            key="account.deletionCooldown",
-            params={"hours": math.ceil(remaining.total_seconds() / 3600)},
-        )
-    user = await session.get(User, req.user_id, with_for_update=True)
-    if user is None:
-        raise not_found()
+async def _deletion_blocker(session: AsyncSession, user: User) -> str | None:
+    """Why the account cannot be deleted yet, as the note the user reads: unreleased instances or
+    disks, a non-zero balance, or an owned organization with other members. None when clear."""
     leftovers = await orchestrator_queries.deletion_leftovers(session, user.id)
     if leftovers["instances"] or leftovers["disks"]:
-        _auto_reject_deletion(
-            req,
-            admin_id=admin_id,
-            note=server_copy(
-                "account.deletion_reject.leftovers",
-                instances=len(leftovers["instances"]),
-                instance_list=", ".join(leftovers["instances"]),
-                disks=len(leftovers["disks"]),
-                disk_list=", ".join(leftovers["disks"]),
-            ),
-        )
-        await session.commit()
-        raise conflict(
-            key="account.deletionLeftovers",
-            params={
-                "instances": len(leftovers["instances"]),
-                "disks": len(leftovers["disks"]),
-            },
-            detail=leftovers,
+        return server_copy(
+            "account.deletion_reject.leftovers",
+            instances=len(leftovers["instances"]),
+            instance_list=", ".join(leftovers["instances"]),
+            disks=len(leftovers["disks"]),
+            disk_list=", ".join(leftovers["disks"]),
         )
     balance = await billing_service.get_balance(session, user.id)
     if balance != 0:
-        _auto_reject_deletion(
-            req,
-            admin_id=admin_id,
-            note=server_copy("account.deletion_reject.balance", balance=money_label(balance)),
-        )
-        await session.commit()
-        raise conflict(
-            key="account.deletionBalanceRemaining",
-            params={"balance": money_label(balance)},
-            detail={"balance": money_str(balance)},
-        )
+        return server_copy("account.deletion_reject.balance", balance=money_label(balance))
     others = await orgs_service.owned_org_other_members(session, user.id)
     if others:
-        _auto_reject_deletion(
-            req,
-            admin_id=admin_id,
-            note=server_copy("account.deletion_reject.org_owner", members=others),
+        return server_copy("account.deletion_reject.org_owner", members=others)
+    return None
+
+
+async def list_due_deletion_ids(session: AsyncSession) -> list[int]:
+    """Pending requests whose cooling-off is over, oldest first."""
+    rows = await session.execute(
+        select(AccountDeletionRequest.id)
+        .where(
+            AccountDeletionRequest.status == "pending",
+            AccountDeletionRequest.requested_at <= now_utc() - DELETION_COOLDOWN,
         )
+        .order_by(AccountDeletionRequest.id)
+        .limit(ADMIN_LIST_CAP)
+    )
+    return list(rows.scalars())
+
+
+async def decide_due_deletion(
+    session: AsyncSession, request_id: int
+) -> AccountDeletionRequest | None:
+    """Decide one request whose cooling-off is over, under the request and user row locks, and
+    commit. Nothing in the way → the account is deleted: it leaves its organization (a sole
+    owner's dissolves), both handles and the KYC name / masked identity are cleared, sessions are
+    revoked; the identity digest and bills are kept. Otherwise the request is rejected with the
+    blocker in note. Returns None when the request is no longer pending or still cooling off."""
+    req = await session.get(AccountDeletionRequest, request_id, with_for_update=True)
+    if req is None or req.status != "pending" or req.cooldown_ends_at > now_utc():
+        return None
+    user = await session.get(User, req.user_id, with_for_update=True)
+    if user is None:
+        return None
+    blocker = await _deletion_blocker(session, user)
+    req.processed_at = now_utc()
+    if blocker is not None:
+        req.status = "rejected"
+        req.note = blocker
         await session.commit()
-        raise conflict(key="account.deletionOrgOwner", params={"members": others})
+        logger.info("deletion_auto_rejected", request_id=req.id, user_id=user.id)
+        return req
     await orgs_service.drop_deleted_user(session, user.id)
     scrub_deleted_account(user)
     req.status = "completed"
-    req.processed_by = admin_id
-    req.processed_at = now_utc()
-    req.note = note
     await session.commit()
     logger.info("account_deleted", user_id=user.id)
     return req

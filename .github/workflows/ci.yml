@@ -41,9 +41,9 @@ jobs:
           git diff --name-only HEAD^1 HEAD > /tmp/changed
           hit() { if grep -qE "$1" /tmp/changed; then echo true; else echo false; fi }
           {
-            echo "api=$(hit '^(apps/api/|packages/api-client/openapi\.json$|pyrightconfig\.json$|\.python-version$|\.github/workflows/ci\.yml$)')"
+            echo "api=$(hit '^(apps/api/|packages/api-client/openapi\.json$|deploy/cluster/values/(kps\.yaml|light/kps-light\.yaml)$|pyrightconfig\.json$|\.python-version$|\.github/workflows/ci\.yml$)')"
             echo "frontend=$(hit '^(apps/web/|apps/admin/|packages/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|turbo\.json$|eslint\.config\.mjs$|\.prettierrc$|\.prettierignore$|scripts/check-cjk\.sh$|scripts/check-copy-banned\.sh$|scripts/check-csp-hash\.sh$|scripts/check-page-skeleton\.py$|deploy/app/security-headers-web-csp\.conf$|\.github/workflows/ci\.yml$)')"
-            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_orchestrator_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/k8s/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
+            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_orchestrator_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/k8s/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
             echo "manifest=$(hit '^(deploy/app/k8s/|scripts/check-gateway-manifests\.py$|\.github/workflows/ci\.yml$)')"
             echo "cluster=$(hit '^(deploy/cluster/|\.github/workflows/ci\.yml$)')"
             echo "pylock=$(hit '^apps/api/uv\.lock$')"
@@ -211,7 +211,7 @@ jobs:
               exit 1
             fi
           }
-          for sa in alloy loki kube-prometheus-stack-operator kube-prometheus-stack-prometheus; do
+          for sa in alloy alloy-events loki kube-prometheus-stack-operator kube-prometheus-stack-prometheus; do
             deny_subject "system:serviceaccount:monitoring:$sa" get secrets -n superdl
             deny_subject "system:serviceaccount:monitoring:$sa" list secrets --all-namespaces
           done
@@ -466,6 +466,19 @@ jobs:
             exit 1
           fi
           echo "  ✓ allowed: node-mgr decommissions a GPU worker node"
+          if ! out=$(kubectl --as="$NODE_MGR" label node vap-probe-gpu nvidia.com/mig.config=all-1g.10gb --dry-run=server 2>&1); then
+            echo "::error::node-mgr writing the MIG layout label was wrongly refused: ${out}"
+            exit 1
+          fi
+          echo "  ✓ allowed: node-mgr writes nvidia.com/mig.config"
+          if out=$(kubectl --as="$NODE_MGR" label node vap-probe-gpu nvidia.com/mig.config.state=success --dry-run=server 2>&1); then
+            echo "::error::node-mgr writing nvidia.com/mig.config.state was allowed: ${out}"
+            exit 1
+          fi
+          case "$out" in
+            *ValidatingAdmissionPolicy*) echo "  ✓ denied: node-mgr writes nvidia.com/mig.config.state" ;;
+            *) echo "::error::nvidia.com/mig.config.state was refused but not by the admission policy: ${out}"; exit 1 ;;
+          esac
           kubectl delete node vap-probe-infra vap-probe-gpu
       - name: "Admission policies: every platform-generated object is admitted, every deny-* variant refused (dry-run)"
         working-directory: apps/api
@@ -484,7 +497,7 @@ jobs:
           ---
           apiVersion: node.k8s.io/v1
           kind: RuntimeClass
-          metadata: {name: kata-qemu}
+          metadata: {name: kata-qemu-nvidia-gpu}
           handler: runc
           EOF
           uv run python scripts/render_admission_probes.py /tmp/admission-probes
@@ -539,7 +552,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           python-version: "3.13"
-      - name: helm-render the monitoring stack (alloy / loki / kube-prometheus-stack, once for full and once for light)
+      - name: helm-render the monitoring stack (alloy / alloy-events / loki / kube-prometheus-stack, once for full and once for light)
         run: |
           set -euo pipefail
           helm repo add grafana https://grafana.github.io/helm-charts
@@ -550,6 +563,8 @@ jobs:
           mkdir -p /tmp/render
           helm template alloy grafana/alloy --version "$(ver alloy)" -n monitoring \
             -f values/alloy.yaml > /tmp/render/alloy.yaml
+          helm template alloy-events grafana/alloy --version "$(ver alloy-events)" -n monitoring \
+            -f values/alloy-events.yaml > /tmp/render/alloy-events.yaml
           helm template loki grafana-community/loki --version "$(ver loki)" -n monitoring \
             -f values/loki.yaml > /tmp/render/loki-full.yaml
           helm template loki grafana-community/loki --version "$(ver loki)" -n monitoring \

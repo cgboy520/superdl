@@ -125,6 +125,9 @@ class InstanceCreate(BaseModel):
         return self
 
 
+MECHANISM_SPEC_KEYS = frozenset({"pool_label", "mig_profile", "gpu_model_selector"})
+
+
 class InstanceOut(BaseModel):
     id: int
     uuid: str
@@ -157,12 +160,24 @@ class InstanceOut(BaseModel):
 
     model_config = {"from_attributes": True}
 
+    @field_validator("spec", mode="after")
+    @classmethod
+    def _visible_spec(cls, v: dict[str, Any]) -> dict[str, Any]:
+        """Tenant view: the SKU snapshot without the mechanism behind the type."""
+        return {k: val for k, val in v.items() if k not in MECHANISM_SPEC_KEYS}
+
 
 class AdminInstanceOut(InstanceOut):
-    """Admin global instance view: with tenant and node (not exposed to the user console)."""
+    """Admin global instance view: with tenant, node and the full snapshot (not exposed to the
+    user console)."""
 
     user_id: int
     node_name: str | None
+
+    @field_validator("spec", mode="after")
+    @classmethod
+    def _visible_spec(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return v
 
 
 class InstanceEventOut(BaseModel):
@@ -202,7 +217,9 @@ class InstanceRename(BaseModel):
 
 
 class AdminForceStopRequest(BaseModel):
-    reason: str = Field(min_length=2, max_length=256)
+    """Optional reason of an admin stop or reclaim, shown to the user."""
+
+    reason: str | None = Field(default=None, max_length=256)
 
 
 class PortPoolStatsOut(BaseModel):

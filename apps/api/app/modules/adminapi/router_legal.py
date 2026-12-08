@@ -8,7 +8,6 @@ from app.core.audit import set_audit_target
 from app.core.db import DbSession
 from app.modules.adminapi.deps import require_roles
 from app.modules.adminapi.models import AdminUser
-from app.modules.adminapi.schemas import ReasonBody
 from app.modules.legal import service as legal_service
 from app.modules.legal.schemas import (
     LegalDocCellOut,
@@ -19,10 +18,6 @@ from app.modules.legal.schemas import (
 )
 
 router = APIRouter(tags=["admin"])
-
-
-class LegalDocVersionArchive(ReasonBody):
-    """Request body for archiving a draft: reason required."""
 
 
 @router.get("/legal-docs", dependencies=[require_roles("ops", "finance", "readonly")])
@@ -106,16 +101,14 @@ async def admin_publish_legal_doc_version(
 @router.post("/legal-docs/versions/{version_id}/archive", dependencies=[require_roles()])
 async def admin_archive_legal_doc_version(
     version_id: int,
-    body: LegalDocVersionArchive,
     session: DbSession,
     request: Request,
 ) -> LegalDocVersionOut:
-    """Archive a draft (draft → archived, reason required); published cannot be archived directly
-    (409)."""
+    """Archive a draft (draft → archived); published cannot be archived directly (409)."""
     row = await legal_service.admin_archive(session, version_id)
     set_audit_target(
         request,
         f"legal:{row.doc_key}:{row.locale}",
-        detail={"action": "archive", "version": row.version, "reason": body.reason},
+        detail={"action": "archive", "version": row.version},
     )
     return LegalDocVersionOut.model_validate(row)

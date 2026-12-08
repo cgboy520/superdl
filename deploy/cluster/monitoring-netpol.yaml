@@ -17,5 +17,10 @@ spec:
         - podSelector:
             matchExpressions:
               - {key: app.kubernetes.io/name, operator: In, values: [alloy, grafana, prometheus]}
+        # The API reads logs for the admin console (queries are built server-side).
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: superdl}
+          podSelector:
+            matchLabels: {app: superdl-api}
       ports:
         - {protocol: TCP, port: 3100}

@@ -1,21 +1,26 @@
-/** Nodes page: enrollments, ledger filters, node actions and the ?node= detail drawer. */
+/** Nodes page: status summary and filters, the six-column list, nodes being added, and the ?node= detail drawer. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Alert, App, Button, Card, Input, Select, Space, Table, Tag, Tooltip, theme } from "antd";
-import dayjs from "dayjs";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Alert, Button, Card, Input, Select, Table, theme } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   controlWidth,
+  isNodeStatus,
+  isTier,
   layout,
   nodeStatusMap,
   POLL,
   space,
+  tierMap,
+  TIERS,
   useAutoRefresh,
   useUrlCommittedInput,
   useUrlFilters,
+  type NodeStatus,
+  type Tier,
 } from "@superdl/ui";
 import {
   EmptyState,
@@ -23,204 +28,154 @@ import {
   GatedButton,
   Mono,
   PageContainer,
+  StatusSummaryBar,
   TableErrorEmpty,
-  StatusTag,
-  TypeConfirmModal,
+  type StatusSummaryItem,
 } from "@superdl/ui/components";
-import { useApiErrorText } from "@superdl/ui";
 
-import {
-  adminKeys,
-  type NodeRow,
-  isApiError,
-  useCordonNode,
-  useDecommissionNode,
-  useNodes,
-  usePortPool,
-} from "../../api";
-import { BulkBar, runBulk } from "../../components/BulkBar";
-import { ReasonAction } from "../../components/ReasonAction";
+import { adminKeys, type NodeRow, isApiError, useCordonNode, useDecommissionNode, useNodes } from "../../api";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 import { AddNodeModal } from "./-AddNodeModal";
 import { EnrollmentsCard } from "./-EnrollmentsCard";
-import {
-  activeInstances,
-  type CordonFn,
-  GpuModelCell,
-  InstancesCell,
-  isUnlabeled,
-  LastSeenCell,
-  NodeActions,
-  NodeDrawer,
-  PoolTag,
-} from "./-NodeDrawer";
-import { SwitchPoolModal } from "./-SwitchPoolModal";
+import { NodeActions, type NodeActionHandlers, NodeStatusCell } from "./-NodeActions";
+import { NodeDrawer, NodeTypeTag } from "./-NodeDrawer";
+import { gpuText, rentedOf, tierOf } from "./-nodeFacts";
+import { SwitchTypeModal } from "./-SwitchTypeModal";
 
-const NODE_STATUSES = ["Ready", "NotReady", "Cordoned", "Missing"] as const;
-type NodeStatus = (typeof NODE_STATUSES)[number];
-/** URL value of "unlabelled" in the pool filter (does not collide with real pool labels) */
-const POOL_UNLABELED = "unlabeled";
+interface NodesSearch {
+  node?: string;
+  q?: string;
+  tier?: Tier;
+  status?: NodeStatus;
+}
+
+const FILTER_KEYS = ["q", "tier", "status"] as const;
+/** Statuses always shown as summary chips; Missing joins them only when a node is in it. */
+const SUMMARY_STATUSES: readonly NodeStatus[] = ["Ready", "NotReady", "Cordoned"];
+const ALL = "all";
 
 export const Route = createFileRoute("/_app/nodes")({
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { node?: string; q?: string; pool?: string; status?: NodeStatus } => ({
+  validateSearch: (search: Record<string, unknown>): NodesSearch => ({
     node: typeof search.node === "string" && search.node ? search.node : undefined,
     q: typeof search.q === "string" && search.q.trim() ? search.q : undefined,
-    pool: typeof search.pool === "string" && search.pool ? search.pool : undefined,
-    status: NODE_STATUSES.includes(search.status as NodeStatus) ? (search.status as NodeStatus) : undefined,
+    tier: isTier(search.tier) ? search.tier : undefined,
+    status: isNodeStatus(search.status) ? search.status : undefined,
   }),
   component: NodesPage,
 });
 
-/** Inline links / buttons / checkboxes handle their own clicks and no longer bubble into "open drawer" */
+/** Links, buttons and inputs inside a row handle their own clicks; the rest of the row opens the drawer. */
 function fromInteractive(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("a, button, input, label") !== null;
 }
 
+function RentedCell({ node }: { node: NodeRow }) {
+  const { t } = useTranslation();
+  const rented = rentedOf(node);
+  if (!rented) return "—";
+  return rented.unit === "slice"
+    ? t("nodes.rentedSlices", { used: rented.used, total: rented.total })
+    : `${rented.used} / ${rented.total}`;
+}
+
 function NodesPage() {
   const { t } = useTranslation(["admin", "shared"]);
-  const errText = useApiErrorText();
-  const { message } = App.useApp();
   const { token } = theme.useToken();
-  const role = useAdminRole();
-  const writable = canWriteOps(role);
+  const writable = canWriteOps(useAdminRole());
   const qc = useQueryClient();
   const navigate = useNavigate({ from: "/nodes" });
   const autoRefresh = useAutoRefresh(POLL.steady);
-  const {
-    data,
-    dataUpdatedAt: nodesUpdatedAt,
-    isLoading,
-    isError,
-    isRefetching,
-    error,
-    refetch,
-  } = useNodes({ refetchInterval: autoRefresh.refetchInterval });
+  const { data, dataUpdatedAt, isLoading, isError, isRefetching, error, refetch } = useNodes({
+    refetchInterval: autoRefresh.refetchInterval,
+  });
   const nodes: NodeRow[] = useMemo(() => data ?? [], [data]);
-  const { data: portPool } = usePortPool();
-  const { node: nodeParam, q: urlQ, pool, status: statusFilter } = Route.useSearch();
+  const { node: nodeParam, q: urlQ, tier, status } = Route.useSearch();
   const [addOpen, setAddOpen] = useState(false);
+  const [switching, setSwitching] = useState<NodeRow | undefined>();
+
   const setUrl = useCallback(
-    (patch: { q?: string; pool?: string; status?: NodeStatus; node?: string }) =>
+    (patch: Partial<NodesSearch>) =>
       void navigate({ to: "/nodes", replace: true, search: (prev) => ({ ...prev, ...patch }) }),
     [navigate],
   );
   const commitQ = useCallback((next: string | undefined) => setUrl({ q: next }), [setUrl]);
   const { value: kwInput, setValue: setKwInput } = useUrlCommittedInput(urlQ, commitQ);
-  const filters = useUrlFilters({
-    search: { q: urlQ, pool, status: statusFilter },
-    keys: ["q", "pool", "status"],
-    commit: setUrl,
-  });
+  const filters = useUrlFilters({ search: { q: urlQ, tier, status }, keys: FILTER_KEYS, commit: setUrl });
+
   const kw = urlQ?.trim().toLowerCase();
   const filteredNodes = useMemo(
     () =>
-      nodes.filter((n) => {
-        if (kw && !n.name.toLowerCase().includes(kw)) return false;
-        if (pool && (pool === POOL_UNLABELED ? !isUnlabeled(n) : isUnlabeled(n) || n.pool_label !== pool)) return false;
-        if (statusFilter && n.status !== statusFilter) return false;
-        return true;
-      }),
-    [nodes, kw, pool, statusFilter],
+      nodes.filter(
+        (n) =>
+          (!kw || n.name.toLowerCase().includes(kw)) &&
+          (!tier || tierOf(n) === tier) &&
+          (!status || n.status === status),
+      ),
+    [nodes, kw, tier, status],
   );
-  const poolOptions = useMemo(() => {
-    const opts = [...new Set(nodes.filter((n) => !isUnlabeled(n)).map((n) => n.pool_label))].map((p) => ({
-      value: p,
-      label: p,
-    }));
-    if (nodes.some(isUnlabeled)) opts.push({ value: POOL_UNLABELED, label: t("nodes.unlabeledTag") });
-    return opts;
+  const summary = useMemo((): StatusSummaryItem[] => {
+    const count = (s: NodeStatus) => nodes.filter((n) => n.status === s).length;
+    const shown =
+      count("Missing") > 0 || status === "Missing" ? [...SUMMARY_STATUSES, "Missing" as const] : SUMMARY_STATUSES;
+    return [
+      { key: ALL, label: t("nodes.all"), count: nodes.length },
+      ...shown.map((s) => ({
+        key: s,
+        label: t(nodeStatusMap[s].labelKey),
+        count: count(s),
+        tone: s === "NotReady" && count(s) > 0 ? ("error" as const) : undefined,
+      })),
+    ];
+  }, [nodes, status, t]);
+  const tierOptions = useMemo(() => {
+    const present = TIERS.filter((x) => nodes.some((n) => tierOf(n) === x));
+    return present.map((x) => ({ value: x, label: t(tierMap[x].labelKey) }));
   }, [nodes, t]);
+
   const node = nodeParam === undefined ? undefined : nodes.find((n) => n.name === nodeParam);
   const deepLinkMissing = nodeParam !== undefined && data !== undefined && node === undefined;
   const openNode = useCallback((name: string) => setUrl({ node: name }), [setUrl]);
   const closeNode = useCallback(() => setUrl({ node: undefined }), [setUrl]);
   useEffect(() => {
     if (!nodeParam || nodes.length === 0) return;
-    const row = document.querySelector(`[data-row-key="${CSS.escape(nodeParam)}"]`);
-    row?.scrollIntoView({ block: "center" });
+    document.querySelector(`[data-row-key="${CSS.escape(nodeParam)}"]`)?.scrollIntoView({ block: "center" });
   }, [nodeParam, nodes.length]);
-  const cordonTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // node changes are applied a few seconds after they are accepted: reload now and once more shortly after
+  const lateRefresh = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
-      if (cordonTimer.current) clearTimeout(cordonTimer.current);
+      if (lateRefresh.current) clearTimeout(lateRefresh.current);
     },
     [],
   );
-  const cordon = useCordonNode({
-    mutation: {
-      onSuccess: (r, v) => {
-        message.success(
-          t("nodes.cordonSubmitted", {
-            action: v.on ? t("nodes.actionCordon") : t("nodes.actionUncordon"),
-          }),
-        );
-        void qc.invalidateQueries({ queryKey: adminKeys.nodes });
-        if (r.queued) {
-          cordonTimer.current = setTimeout(() => void qc.invalidateQueries({ queryKey: adminKeys.nodes }), 3_000);
-        }
-      },
-      onError: (e, v) =>
-        message.error(
-          errText(
-            e,
-            t("common.actionFailed", {
-              action: v.on ? t("nodes.actionCordon") : t("nodes.actionUncordon"),
-            }),
-          ),
-        ),
-    },
-  });
-  const cordonNode: CordonFn = async (nodeName, on, reason) => {
-    await cordon.mutateAsync({ nodeName, on, data: { reason } });
-  };
-  const [switching, setSwitching] = useState<NodeRow | undefined>();
   const refreshNodes = useCallback(() => {
     void qc.invalidateQueries({ queryKey: adminKeys.nodes });
     void qc.invalidateQueries({ queryKey: adminKeys.enrollments });
-    cordonTimer.current = setTimeout(() => void qc.invalidateQueries({ queryKey: adminKeys.nodes }), 3_000);
+    if (lateRefresh.current) clearTimeout(lateRefresh.current);
+    lateRefresh.current = setTimeout(() => void qc.invalidateQueries({ queryKey: adminKeys.nodes }), 3_000);
   }, [qc]);
-  const [retiring, setRetiring] = useState<NodeRow | undefined>();
-  const [retireReason, setRetireReason] = useState("");
-  const [retireForce, setRetireForce] = useState(false);
-  const decommission = useDecommissionNode({
-    mutation: {
-      onSuccess: (r) => {
-        message.success(t("nodes.decommissionSubmitted", { count: r.revoked_enrollments }));
-        setRetiring(undefined);
-        setRetireReason("");
-        setRetireForce(false);
-        refreshNodes();
-      },
-      onError: (e) => {
-        if (isApiError(e) && e.status === 409) setRetireForce(true);
-        message.error(errText(e, t("common.actionFailed", { action: t("nodes.decommissionTitle") })));
-      },
+  const cordon = useCordonNode();
+  const remove = useDecommissionNode();
+  const handlers: NodeActionHandlers = {
+    onCordon: async (n, on) => {
+      await cordon.mutateAsync({ nodeName: n.name, on });
+      refreshNodes();
     },
-  });
-  const openRetire = useCallback((n: NodeRow) => {
-    setRetiring(n);
-    setRetireReason("");
-    setRetireForce(false);
-  }, []);
-  const [bulkSelected, setBulkSelected] = useState<string[]>([]);
-  const bulkCordon = async (on: boolean, reason: string) => {
-    const { ok, failed } = await runBulk(bulkSelected, (name) =>
-      cordon.mutateAsync({ nodeName: name, on, data: { reason } }),
-    );
-    setBulkSelected([]);
-    void qc.invalidateQueries({ queryKey: adminKeys.nodes });
-    if (failed > 0) message.warning(t("bulk.partial", { ok, failed }));
-    return t("bulk.done", { count: ok });
+    onSwitchType: setSwitching,
+    onRemove: async (n, force) => {
+      await remove.mutateAsync({ nodeName: n.name, force });
+      if (n.name === nodeParam) closeNode();
+      refreshNodes();
+    },
   };
 
   return (
     <PageContainer
       width="full"
-      title={t("nodes.title")}
+      title={t("menu.nodes")}
       freshness={{
-        updatedAt: nodesUpdatedAt,
+        updatedAt: dataUpdatedAt,
         intervalMs: autoRefresh.intervalMs,
         paused: autoRefresh.paused,
         onTogglePause: autoRefresh.toggle,
@@ -228,26 +183,13 @@ function NodesPage() {
         refreshing: isRefetching,
       }}
       extra={
-        <Space size={space.md}>
-          {portPool && (
-            <Tooltip title={t("nodes.portPoolHint")}>
-              <Tag color={portPool.blocked > 0 ? "red" : "default"} style={{ marginInlineEnd: 0 }}>
-                {t("nodes.portPool", {
-                  assigned: portPool.assigned,
-                  total: portPool.total,
-                  blocked: portPool.blocked,
-                })}
-              </Tag>
-            </Tooltip>
-          )}
-          <GatedButton
-            type="primary"
-            reason={writable ? undefined : t("nodes.readonlyNoAdd")}
-            onClick={() => setAddOpen(true)}
-          >
-            {t("nodes.addNode")}
-          </GatedButton>
-        </Space>
+        <GatedButton
+          type="primary"
+          reason={writable ? undefined : t("common.opsOnly")}
+          onClick={() => setAddOpen(true)}
+        >
+          {t("nodes.addNode")}
+        </GatedButton>
       }
     >
       {deepLinkMissing && (
@@ -261,6 +203,12 @@ function NodesPage() {
       <EnrollmentsCard writable={writable} />
       <Card>
         <FilterBar hasFilter={filters.hasFilter} onClear={filters.clear}>
+          <StatusSummaryBar
+            ariaLabel={t("nodes.colStatus")}
+            items={summary}
+            value={status ?? ALL}
+            onChange={(key) => setUrl({ status: isNodeStatus(key) ? key : undefined })}
+          />
           <Input.Search
             allowClear
             placeholder={t("nodes.searchPlaceholder")}
@@ -269,54 +217,21 @@ function NodesPage() {
             onChange={(e) => setKwInput(e.target.value)}
             onSearch={(v) => commitQ(v.trim() || undefined)}
           />
-          <Select
-            allowClear
-            placeholder={t("nodes.filterPool")}
-            style={{ width: controlWidth.sm }}
-            value={pool}
-            onChange={(v: string | undefined) => setUrl({ pool: v })}
-            options={poolOptions}
-          />
-          <Select
-            allowClear
-            placeholder={t("common.statusFilter")}
-            style={{ width: controlWidth.sm }}
-            value={statusFilter}
-            onChange={(v: NodeStatus | undefined) => setUrl({ status: v })}
-            options={NODE_STATUSES.map((s) => ({ value: s, label: t(nodeStatusMap[s].labelKey) }))}
-          />
+          {(tierOptions.length > 1 || tier) && (
+            <Select
+              allowClear
+              placeholder={t("nodes.allTypes")}
+              style={{ width: controlWidth.sm }}
+              value={tier}
+              onChange={(v: Tier | undefined) => setUrl({ tier: v })}
+              options={tierOptions}
+            />
+          )}
         </FilterBar>
-        <BulkBar count={bulkSelected.length} onClear={() => setBulkSelected([])}>
-          <ReasonAction
-            label={t("nodes.cordonBtn")}
-            target={t("bulk.selected", { count: bulkSelected.length })}
-            title={t("nodes.cordonTitle")}
-            confirmText={t("bulk.cordonConfirm", { count: bulkSelected.length })}
-            disabled={!writable}
-            disabledReason={t("nodes.readonlyNoOp")}
-            onSubmit={(reason) => bulkCordon(true, reason)}
-          />
-          <ReasonAction
-            label={t("nodes.uncordonBtn")}
-            target={t("bulk.selected", { count: bulkSelected.length })}
-            title={t("nodes.uncordonTitle")}
-            confirmText={t("bulk.uncordonConfirm", { count: bulkSelected.length })}
-            confirm={false}
-            disabled={!writable}
-            disabledReason={t("nodes.readonlyNoOp")}
-            onSubmit={(reason) => bulkCordon(false, reason)}
-          />
-        </BulkBar>
         <Table<NodeRow>
-          scroll={{ x: 1200 }}
           sticky={{ offsetHeader: layout.topBarHeight }}
           rowKey="name"
           loading={isLoading}
-          rowSelection={
-            writable
-              ? { selectedRowKeys: bulkSelected, onChange: (keys) => setBulkSelected(keys.map(String)), fixed: true }
-              : undefined
-          }
           locale={{
             emptyText: isError ? (
               <TableErrorEmpty
@@ -365,148 +280,29 @@ function NodesPage() {
             {
               title: t("nodes.colNode"),
               dataIndex: "name",
-              fixed: "left",
-              width: 180,
               sorter: (a, b) => a.name.localeCompare(b.name),
               render: (v: string) => <Mono>{v}</Mono>,
             },
+            { title: t("nodes.colStatus"), width: 200, render: (_, r) => <NodeStatusCell node={r} /> },
+            { title: t("nodes.colType"), width: 110, render: (_, r) => <NodeTypeTag node={r} /> },
+            { title: t("nodes.colGpu"), render: (_, r) => gpuText(r) ?? "—" },
             {
-              title: t("nodes.colStatus"),
-              dataIndex: "status",
-              width: 110,
-              render: (v: string) => <StatusTag map={nodeStatusMap} value={v} variant="badge" icon />,
-            },
-            {
-              title: t("nodes.colPool"),
-              dataIndex: "pool_label",
-              render: (_, r) => <PoolTag node={r} />,
-            },
-            {
-              title: t("nodes.colGpu"),
-              render: (_, r) => <GpuModelCell node={r} />,
-            },
-            {
-              title: t("nodes.colVram"),
-              align: "right",
-              render: (_, r) => (r.vram_gb ? `${r.vram_gb} G` : "—"),
-            },
-            {
-              title: t("nodes.colUsed"),
-              dataIndex: "gpu_used",
-              align: "right",
-              sorter: (a, b) => a.gpu_used - b.gpu_used,
-              render: (v: number, r) =>
-                v > 0 ? (
-                  <Link to="/tenants" search={{ tab: "instances", inode: r.name }}>
-                    {v}
-                  </Link>
-                ) : (
-                  v
-                ),
-            },
-            {
-              title: t("nodes.colInstances"),
-              dataIndex: "active_instances",
-              align: "right",
-              sorter: (a, b) => activeInstances(a) - activeInstances(b),
-              render: (_, r) => <InstancesCell node={r} />,
-            },
-            { title: t("nodes.colDriver"), render: (_, r) => r.driver_version || "—" },
-            { title: "CUDA", render: (_, r) => r.cuda_version || "—" },
-            { title: t("nodes.colCpu"), align: "right", render: (_, r) => t("nodes.coreCount", { count: r.vcpu }) },
-            {
-              title: t("nodes.colMem"),
-              align: "right",
-              render: (_, r) => `${r.mem_gb} G`,
-              sorter: (a, b) => a.mem_gb - b.mem_gb,
-            },
-            {
-              title: t("nodes.colDisk"),
-              align: "right",
-              render: (_, r) => `${r.disk_gb} G`,
-              sorter: (a, b) => a.disk_gb - b.disk_gb,
-            },
-            {
-              title: t("nodes.colLastSeen"),
-              dataIndex: "last_seen",
+              title: t("nodes.colRented"),
               width: 130,
-              sorter: (a, b) => dayjs(a.last_seen || 0).valueOf() - dayjs(b.last_seen || 0).valueOf(),
-              render: (v: string) => <LastSeenCell value={v} />,
+              sorter: (a, b) => (rentedOf(a)?.used ?? -1) - (rentedOf(b)?.used ?? -1),
+              render: (_, r) => <RentedCell node={r} />,
             },
             {
               title: t("nodes.colActions"),
-              width: 230,
-              fixed: "right",
-              render: (_, r) => (
-                <NodeActions
-                  node={r}
-                  writable={writable}
-                  onCordon={cordonNode}
-                  onSwitchPool={setSwitching}
-                  onDecommission={openRetire}
-                />
-              ),
+              width: 220,
+              render: (_, r) => <NodeActions node={r} writable={writable} {...handlers} />,
             },
           ]}
         />
       </Card>
       <AddNodeModal open={addOpen} onClose={() => setAddOpen(false)} />
-      <SwitchPoolModal node={switching} onClose={() => setSwitching(undefined)} onDone={refreshNodes} />
-      {retiring && (
-        <TypeConfirmModal
-          open
-          title={t("nodes.decommissionTitle")}
-          targetName={retiring.name}
-          body={
-            <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-              <span>{t("nodes.decommissionBody", { name: retiring.name })}</span>
-              <span>{t("nodes.decommissionBoundary")}</span>
-              {activeInstances(retiring) > 0 && (
-                <Alert
-                  type="error"
-                  showIcon
-                  title={t("nodes.nodeBusy", { count: activeInstances(retiring) })}
-                  description={t("nodes.decommissionForceHint")}
-                />
-              )}
-              <Input.TextArea
-                rows={2}
-                maxLength={200}
-                showCount
-                value={retireReason}
-                onChange={(e) => setRetireReason(e.target.value)}
-                placeholder={t("common.reasonPlaceholder")}
-                aria-label={t("common.reasonLabel")}
-              />
-            </Space>
-          }
-          checkboxLabel={t("nodes.decommissionAck")}
-          confirmLabel={activeInstances(retiring) > 0 ? t("nodes.decommissionForce") : t("nodes.decommissionBtn")}
-          cancelLabel={t("common.cancel", { ns: "shared" })}
-          loading={decommission.isPending}
-          extraDisabled={retireReason.trim().length < 2}
-          onConfirm={() =>
-            decommission.mutate({
-              nodeName: retiring.name,
-              data: { reason: retireReason.trim() },
-              force: retireForce || activeInstances(retiring) > 0,
-            })
-          }
-          onCancel={() => {
-            setRetiring(undefined);
-            setRetireReason("");
-            setRetireForce(false);
-          }}
-        />
-      )}
-      <NodeDrawer
-        node={node}
-        onClose={closeNode}
-        writable={writable}
-        onCordon={cordonNode}
-        onSwitchPool={setSwitching}
-        onDecommission={openRetire}
-      />
+      <SwitchTypeModal node={switching} onClose={() => setSwitching(undefined)} onDone={refreshNodes} />
+      <NodeDrawer node={node} onClose={closeNode} writable={writable} {...handlers} />
     </PageContainer>
   );
 }

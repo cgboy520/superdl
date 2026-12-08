@@ -129,3 +129,13 @@ async def active_gpu_counts_by_sku(session: AsyncSession) -> dict[int, int]:
         .group_by(Instance.sku_id)
     )
     return {sku_id: int(total) for sku_id, total in rows.all()}
+
+
+async def active_instance_counts_by_sku(session: AsyncSession) -> dict[int, int]:
+    """Active instances (creating/starting/running) per SKU."""
+    rows = await session.execute(
+        select(Instance.sku_id, func.count())
+        .where(Instance.status.in_((sm_def.CREATING, sm_def.STARTING, sm_def.RUNNING)))
+        .group_by(Instance.sku_id)
+    )
+    return {sku_id: int(total) for sku_id, total in rows.all()}

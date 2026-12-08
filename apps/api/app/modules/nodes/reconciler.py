@@ -63,7 +63,8 @@ async def reconcile_enrollments_once(sm: async_sessionmaker[AsyncSession]) -> di
                 node = nodes.get(row.node_name or "")
                 if row.node_name and node is not None and node.status == "Ready":
                     pool = desired_pools.get(row.node_name) or row.pool
-                    to_label.append((row.id, row.node_name, pool))
+                    if pool:
+                        to_label.append((row.id, row.node_name, pool))
                     continue
                 if row.last_report_at is not None and row.last_report_at < now - STALE_HEARTBEAT:
                     transition_enrollment(

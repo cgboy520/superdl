@@ -4,14 +4,26 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { DeadTaskOutErrorKind } from './deadTaskOutErrorKind';
 import type { DeadTaskOutPayload } from './deadTaskOutPayload';
+import type { TaskSubjectOut } from './taskSubjectOut';
 
+/**
+ * A task that exhausted its retries. error_* summarise last_error; payload and last_error
+ * stay for the diagnostics view.
+ */
 export interface DeadTaskOut {
+  component?: string | null;
   created_at: string;
+  error_kind?: DeadTaskOutErrorKind;
+  error_summary?: string | null;
+  error_type?: string | null;
   id: number;
   last_error: string | null;
   payload: DeadTaskOutPayload;
+  request_id?: string | null;
   retries: number;
+  subject?: TaskSubjectOut | null;
   type: string;
   updated_at: string;
 }

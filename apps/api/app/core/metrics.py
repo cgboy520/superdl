@@ -80,6 +80,17 @@ NODE_POOL_LABEL_MISMATCH_TOTAL = Counter(
     "corrections of a node pool label that disagreed with the enrollment (node_enrollments.pool);"
     " non-zero is abnormal",
 )
+NODE_MIG_CONFIG_FAILED = Gauge(
+    "superdl_node_mig_config_failed",
+    "mig nodes whose MIG layout mig-manager failed to apply (nvidia.com/mig.config.state=failed);"
+    " such a node sells nothing",
+    ["node"],
+)
+NODE_POOL_DRIFT = Gauge(
+    "superdl_node_pool_drift",
+    "nodes whose type would resolve to another pool for their model today; re-applying the type"
+    " switches them",
+)
 NODE_UNENROLLED = Gauge(
     "superdl_node_unenrolled",
     "non-infra nodes without an enrollment row, desired pool or pool label; non-zero = an unknown"
@@ -170,13 +181,21 @@ WALLET_NEGATIVE_SUM = Gauge(
 )
 WORKER_HEARTBEAT_TS = Gauge(
     "superdl_worker_heartbeat_timestamp_seconds",
-    "Unix timestamp of the worker main loop's latest heartbeat",
+    "Unix timestamp of the worker main loop's latest heartbeat, per component it serves",
+    ["component"],
 )
 OUTBOX_PENDING_OLDEST_AGE = Gauge(
     "superdl_outbox_pending_oldest_age_seconds",
-    "age in seconds of the oldest pending outbox task. Sustained >600 = consumption stalled: the"
-    " worker is alive but cannot claim tasks (e.g. a locked_by overflow silently stops claims);"
-    " heartbeat / probes / OUTBOX_DEAD_TOTAL all look normal then, this metric is the only signal",
+    "age in seconds of the oldest pending outbox task per type. Sustained >600 = consumption"
+    " stalled: the worker is alive but cannot claim tasks (e.g. a locked_by overflow silently"
+    " stops claims); heartbeat / probes / OUTBOX_DEAD_TOTAL all look normal then, this metric is"
+    " the only signal",
+    ["task_type"],
+)
+OUTBOX_TASKS = Gauge(
+    "superdl_outbox_tasks",
+    "outbox tasks per type and status (pending / running / dead); 0 for types without rows",
+    ["task_type", "status"],
 )
 HTTP_REQUEST_DURATION = Histogram(
     "superdl_http_request_duration_seconds",
@@ -198,4 +217,26 @@ SCHEDULE_TIMEOUT_OCCUPIED_TOTAL = Counter(
     "superdl_schedule_timeout_occupied_total",
     "service instances failed on health_path timeout whose container had actually started (the"
     " occupied stretch is billed on demand)",
+)
+CAPACITY_SLOTS = Gauge(
+    "superdl_capacity_slots",
+    "cards per node type: total (inventory), ready (on Ready nodes), rented",
+    ["tier", "state"],
+)
+INSTANCES = Gauge("superdl_instances", "instances per non-terminal status", ["status"])
+INSTANCE_CREATE_TOTAL = Counter(
+    "superdl_instance_create_total",
+    "instance creations that left creating: outcome running / failed",
+    ["tier", "outcome"],
+)
+INSTANCE_CREATE_DURATION = Histogram(
+    "superdl_instance_create_duration_seconds",
+    "seconds from the create request to running",
+    ["tier"],
+    buckets=(10, 20, 30, 60, 120, 300, 600, 1200, 1800),
+)
+VERIFICATION_SEND_FAILED_TOTAL = Counter(
+    "superdl_verification_send_failed_total",
+    "verification codes the provider refused or failed to deliver",
+    ["channel"],
 )

@@ -4,14 +4,21 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminAuditExportApiAdminV1AuditExportGetActorType } from './adminAuditExportApiAdminV1AuditExportGetActorType';
 import type { AdminAuditExportApiAdminV1AuditExportGetLang } from './adminAuditExportApiAdminV1AuditExportGetLang';
+import type { AdminAuditExportApiAdminV1AuditExportGetResult } from './adminAuditExportApiAdminV1AuditExportGetResult';
 
 export type AdminAuditExportApiAdminV1AuditExportGetParams = {
-  actor_type?: string | null;
+  actor_type?: AdminAuditExportApiAdminV1AuditExportGetActorType;
   actor_id?: string | null;
+  actor?: string | null;
   q?: string | null;
   since?: string | null;
   until?: string | null;
+  category?: ('operator' | 'auth' | 'tenant' | 'system')[] | null;
+  action_key?: string | null;
+  result?: AdminAuditExportApiAdminV1AuditExportGetResult;
+  request_id?: string | null;
   /**
    * @minimum -720
    * @maximum 840

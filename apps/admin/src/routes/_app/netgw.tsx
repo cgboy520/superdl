@@ -1,15 +1,23 @@
-/** Private-network gateways (all tenants, personal and organization): one table, optionally narrowed to a tenant (?user_id=, owner or creator) or an organization (?org=); the only disposal is deletion with a reason. Secrets are never returned by the API. */
+/** Private-network gateways of every user and organization in one table, optionally narrowed to a user (?user_id=) or an organization (?org=); the only action is delete, with an optional note. Secrets are never returned by the API. */
 
-import { formatDateTime, metaOf, netgwStateMap, POLL, useAutoRefresh } from "@superdl/ui";
-import { EmptyState, HexTag, Mono, PageContainer, RowActions, TableErrorEmpty } from "@superdl/ui/components";
+import { formatDateTime, netgwStateMap, POLL, space, useAutoRefresh } from "@superdl/ui";
+import {
+  EmptyState,
+  KeyValue,
+  type KeyValueItem,
+  Mono,
+  PageContainer,
+  StatusTag,
+  TableErrorEmpty,
+} from "@superdl/ui/components";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Card, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { type AdminGatewayOut, useAdminDeleteGateway, useAdminGateways } from "../../api";
-import { ReasonAction } from "../../components/ReasonAction";
-import { tenantColumn } from "../../components/TenantLink";
+import { ActionButton } from "../../components/ActionButton";
+import { TenantLink } from "../../components/TenantLink";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 
 export interface NetgwSearch {
@@ -55,7 +63,6 @@ function NetgwPage() {
   const columns: TableColumnsType<AdminGatewayOut> = [
     {
       title: t("netgw.colGateway"),
-      fixed: "left",
       width: 200,
       render: (_, g) => (
         <Space orientation="vertical" size={0}>
@@ -67,88 +74,69 @@ function NetgwPage() {
       ),
     },
     {
-      title: t("netgw.colScope"),
-      width: 170,
+      title: t("netgw.colOwner"),
+      width: 190,
       render: (_, g) =>
         g.scope === "org" && g.org_uuid ? (
           <Space orientation="vertical" size={0}>
-            <Link to="/tenants" search={{ tab: "orgs", org: g.org_uuid }}>
+            <Link to="/users" search={{ tab: "orgs", org: g.org_uuid }}>
               {g.org_name}
             </Link>
-            <Typography.Text type="secondary">{t("netgw.createdBy", { id: g.user_id })}</Typography.Text>
-          </Space>
-        ) : (
-          <Typography.Text>{t("netgw.scopePersonal")}</Typography.Text>
-        ),
-    },
-    tenantColumn<AdminGatewayOut>(t("tenants.colOwner"), 90),
-    { title: t("netgw.colProtocol"), width: 110, render: (_, g) => t(`netgw.protocol.${g.protocol}`) },
-    {
-      title: t("netgw.colState"),
-      width: 130,
-      render: (_, g) => {
-        const m = metaOf(netgwStateMap, g.state);
-        return (
-          <Space orientation="vertical" size={0}>
-            <HexTag color={m?.color}>{m ? t(m.labelKey) : g.state}</HexTag>
-            <Typography.Text type="secondary">{g.pod_phase ?? "—"}</Typography.Text>
-          </Space>
-        );
-      },
-    },
-    { title: t("netgw.colPeer"), render: (_, g) => <Mono>{peerOf(g)}</Mono> },
-    { title: t("netgw.colRemote"), render: (_, g) => <Mono>{g.remote_cidrs.join(", ")}</Mono> },
-    {
-      title: t("netgw.colL3"),
-      width: 170,
-      render: (_, g) =>
-        g.l3 ? (
-          <Space orientation="vertical" size={0}>
-            <Mono>{g.l3.cidr}</Mono>
             <Typography.Text type="secondary">
-              {t("netgw.l3Summary", { mode: g.l3.nat ? "NAT" : t("netgw.l3Routed"), n: g.l3.attachments.length })}
+              {t("netgw.createdBy")} <TenantLink id={g.user_id} />
             </Typography.Text>
           </Space>
         ) : (
-          "—"
+          <TenantLink id={g.user_id} />
         ),
     },
+    { title: t("netgw.colProtocol"), width: 110, render: (_, g) => t(`netgw.protocol.${g.protocol}`) },
     {
-      title: t("netgw.colForwards"),
-      width: 80,
-      align: "right",
-      render: (_, g) => (g.scope === "org" ? "—" : g.forwards.length),
+      title: t("netgw.colState"),
+      width: 120,
+      render: (_, g) => <StatusTag map={netgwStateMap} value={g.state} variant="badge" />,
     },
-    {
-      title: t("netgw.colChecked"),
-      width: 170,
-      render: (_, g) => (g.checked_at ? formatDateTime(g.checked_at) : "—"),
-    },
-    { title: t("netgw.colCreated"), dataIndex: "created_at", width: 170, render: formatDateTime },
+    { title: t("netgw.colPeer"), render: (_, g) => <Mono>{peerOf(g)}</Mono> },
+    { title: t("netgw.colRemote"), render: (_, g) => <Mono>{g.remote_cidrs.join(", ")}</Mono> },
+    { title: t("netgw.colCreated"), dataIndex: "created_at", width: 190, render: formatDateTime },
     {
       title: t("netgw.colActions"),
-      width: 110,
-      fixed: "right",
+      width: 90,
       render: (_, g) => (
-        <RowActions
-          primary={
-            <ReasonAction
-              label={t("netgw.delete")}
-              target={`${g.name} · ${g.uuid}`}
-              danger
-              title={t("netgw.deleteTitle")}
-              confirmText={t("netgw.deleteConfirm", { name: g.name, user: g.user_id })}
-              disabled={!writable || g.state === "deleting"}
-              disabledReason={!writable ? t("tenants.noPermission") : t("netgw.alreadyDeleting")}
-              onSubmit={async (reason) => {
-                await del.mutateAsync({ uuid: g.uuid, data: { reason } });
-                void q.refetch();
-              }}
-            />
+        <ActionButton
+          label={t("netgw.delete")}
+          title={t("netgw.deleteTitle")}
+          mode="note"
+          danger
+          target={`${g.name} · ${g.uuid.slice(0, 8)}`}
+          consequence={t("netgw.deleteConsequence")}
+          disabledReason={
+            !writable ? t("common.opsOnly") : g.state === "deleting" ? t("netgw.alreadyDeleting") : undefined
           }
+          onSubmit={async (reason) => {
+            await del.mutateAsync({ uuid: g.uuid, data: { reason } });
+            void q.refetch();
+          }}
         />
       ),
     },
+  ];
+
+  /** Detail row: whole-subnet access, port forwards of a personal gateway, last check time. */
+  const details = (g: AdminGatewayOut): KeyValueItem[] => [
+    {
+      label: t("netgw.l3"),
+      value: g.l3 ? (
+        <Space size={space.sm}>
+          <Mono>{g.l3.cidr}</Mono>
+          <Typography.Text type="secondary">
+            {t("netgw.l3Summary", { mode: g.l3.nat ? "NAT" : t("netgw.l3Routed"), n: g.l3.attachments.length })}
+          </Typography.Text>
+        </Space>
+      ) : null,
+    },
+    ...(g.scope === "org" ? [] : [{ label: t("netgw.forwards"), value: g.forwards.length }]),
+    { label: t("netgw.checked"), value: g.checked_at ? formatDateTime(g.checked_at) : null },
   ];
 
   return (
@@ -160,7 +148,7 @@ function NetgwPage() {
           <Tag closable={false}>
             <Link to="/netgw" search={{}}>
               {userId
-                ? t("netgw.tenantFilter", { id: userId })
+                ? t("netgw.userFilter", { id: userId })
                 : t("netgw.orgFilter", { uuid: (orgUuid ?? "").slice(0, 8) })}
             </Link>
           </Tag>
@@ -185,9 +173,10 @@ function NetgwPage() {
             rowKey="uuid"
             loading={q.isLoading}
             pagination={false}
-            scroll={{ x: 1470 }}
+            scroll={{ x: 1100 }}
             dataSource={q.data ?? []}
             columns={columns}
+            expandable={{ expandedRowRender: (g) => <KeyValue items={details(g)} labelWidth={96} /> }}
           />
         )}
       </Card>

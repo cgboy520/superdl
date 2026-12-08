@@ -22,7 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_str, encrypt_str
 from app.core.errors import AppError, ErrorCode, conflict, not_found
-from app.core.gpu_adapter import POOL_HAMI, POOL_KATA, TIER_CPU, spec_to_gpu_request
+from app.core.gpu_adapter import (
+    CPU_HOST_POOLS,
+    TIER_CPU,
+    cpu_placement_pools,
+    spec_to_gpu_request,
+)
 from app.core.gpu_models import canonical_gpu_model
 from app.core.idempotency import (
     IDEMPOTENCY_WINDOW,
@@ -186,8 +191,9 @@ def service_endpoint_host(slug: str, settings: Settings | None = None) -> str:
 
 
 def _snapshot_spec(sku: "Sku") -> dict[str, Any]:
+    """SKU snapshot stored on the instance; pool_label pins the mechanism the instance was created
+    with (a CPU instance stores cpu and is placed by cpu_placement_pools)."""
     return {
-        "sku_name": sku.name,
         "base_price_hourly": money_str(sku.price_hourly),
         "gpu_model": sku.gpu_model,
         "display_model": sku.display_model or sku.gpu_model,
@@ -209,14 +215,11 @@ async def _require_cluster_for_pool(
 ) -> None:
     """Missing cluster capability → 409; gpu_count == 0 skips the pool check.
 
-    hami checks HAMi, kata the RuntimeClass; the CephFS storage (CSI node plugin + Ceph cluster)
-    is always checked, every instance mounts its system disk from it.
+    The pool's runtime gate is nodes_service.require_pool_runtime; the CephFS storage (CSI node
+    plugin + Ceph cluster) is always checked, every instance mounts its system disk from it.
     """
-    if gpu_count > 0:
-        if pool_label == POOL_HAMI:
-            await nodes_service.require_hami_ready(session)
-        elif pool_label == POOL_KATA:
-            await nodes_service.require_kata_runtimeclass(session)
+    if gpu_count > 0 and pool_label:
+        await nodes_service.require_pool_runtime(session, pool_label)
     await nodes_service.require_storage_ready(session)
 
 
@@ -355,14 +358,16 @@ def _sku_free_capacity(
 ) -> tuple[int | None, int]:
     """Approximate allocatable capacity of the SKU: (inventory sentinel, sellable instances);
     sentinel None = no inventory data, let the scheduler decide.
-    GPU tiers match Ready idle cards by (pool, canonical model); the CPU tier matches node rows by
-    pool only.
+    GPU tiers match Ready idle units (cards, or MIG slices of the SKU's profile) by (pool,
+    canonical model); the CPU tier counts the nodes of its placement pools, and has inventory data
+    as soon as any node could host CPU instances.
     """
     if sku.tier == TIER_CPU:
-        matching = nodes_service.pool_specs(specs, sku.pool_label)
-        if not matching:
+        hosts = nodes_service.pool_specs(specs, CPU_HOST_POOLS)
+        if not hosts:
             return None, 0
-        return len(matching), catalog_service.sellable_cpu_slots(
+        matching = nodes_service.pool_specs(hosts, cpu_placement_pools(sku.vcpu, gpu_node_vcpu_cap))
+        return len(hosts), catalog_service.sellable_cpu_slots(
             sku.vcpu, sku.mem_gb, matching, gpu_node_vcpu_cap=gpu_node_vcpu_cap
         )
     matching = nodes_service.matching_specs(
@@ -370,7 +375,7 @@ def _sku_free_capacity(
     )
     if not matching:
         return None, 0
-    free = sum(max(0, s.gpu_count - s.gpu_used) for s in matching if s.status == "Ready")
+    free = sum(nodes_service.free_units(s, sku.mig_profile) for s in matching)
     return free, free * catalog_service.sellable_per_gpu(
         sku.pool_label, sku.gpu_cores_pct, sku.oversell_cores
     )
@@ -542,13 +547,21 @@ async def _validate_request(
     if req.market == MARKET_SUBSCRIPTION and not sku.period_enabled:
         raise AppError(ErrorCode.VALIDATION_ERROR, key="orchestrator.periodNotEnabled")
     if arch:
-        archs = await nodes_service.pool_archs(session, sku.pool_label)
+        archs = await nodes_service.pool_archs(session, await _placement_pools(session, sku))
         if archs and arch not in archs:
             raise conflict(
                 key="customImages.archUnavailable",
                 params={"arch": arch, "archs": ", ".join(sorted(archs))},
             )
     return arch
+
+
+async def _placement_pools(session: AsyncSession, sku: "Sku") -> tuple[str, ...]:
+    """Pools the SKU's instances may land in: its computed pool, or the CPU placement pools."""
+    if sku.tier != TIER_CPU:
+        return (sku.pool_label,)
+    cfg = await get_runtime_config(session)
+    return cpu_placement_pools(sku.vcpu, cfg.gpu_node_cpu_instance_vcpu_cap)
 
 
 async def _admit(
@@ -1233,11 +1246,13 @@ def build_pod_spec(
     mounts: tuple[PodVolumeMount, ...] = (),
     image_pull_secret: str | None = None,
     netgw: NetgwAttach | None = None,
+    gpu_node_vcpu_cap: int = 0,
 ) -> InstancePodSpec:
     """Build the Pod spec. mounts (data disks, organization storage) are resolved by the caller;
     image_pull_secret is the pull-credential Secret name in that ns; the service form reads the
     snapshot columns of the instance row only. netgw (an L3 attachment) only lands on
-    user-namespaced dev Pods.
+    user-namespaced dev Pods. gpu_node_vcpu_cap decides whether a CPU instance may also land on
+    hami nodes (0 = GPU-less nodes only).
     """
     settings = get_settings()
     gpu_req = spec_to_gpu_request(
@@ -1245,6 +1260,7 @@ def build_pod_spec(
         instance.gpu_count,
         hami_use_gputype=settings.hami_use_gputype,
         distro=distro,
+        cpu_pools=cpu_placement_pools(int(instance.spec["vcpu"]), gpu_node_vcpu_cap),
     )
     is_service = instance.workload_type == WORKLOAD_SERVICE
     if is_service and (instance.service_slug is None or instance.service_port is None):
@@ -1284,6 +1300,7 @@ def build_pod_spec(
                 else {}
             ),
         },
+        node_pools=gpu_req.node_pools,
         extra_mounts=mounts,
         scheduler_name=gpu_req.scheduler_name,
         annotations={**gpu_req.annotations, **bandwidth_annotations(settings)},
@@ -1340,6 +1357,7 @@ async def build_pod_spec_with_cluster(
     """For outbox handlers: with the cluster distribution context, the data-disk mounts of the
     instance's snapshot and the instance's L3 attachment."""
     row = await nodes_service.get_cluster_status(session)
+    cfg = await get_runtime_config(session)
     return build_pod_spec(
         instance,
         distro=row.distro if row else None,
@@ -1347,6 +1365,7 @@ async def build_pod_spec_with_cluster(
         + await org_storage_mounts(session, instance),
         image_pull_secret=image_pull_secret,
         netgw=await netgw_service.instance_attach(session, instance),
+        gpu_node_vcpu_cap=cfg.gpu_node_cpu_instance_vcpu_cap,
     )
 
 
@@ -1495,7 +1514,11 @@ async def admin_get_instance(session: AsyncSession, instance_uuid: str) -> Insta
     return instance
 
 
-async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason: str) -> Instance:
+async def admin_force_stop(
+    session: AsyncSession, instance_uuid: str, *, reason: str | None = None
+) -> Instance:
+    """Stop a running instance and tell its user; the reason is added to the notice when given."""
+    reason = (reason or "").strip() or None
     instance = await admin_get_instance(session, instance_uuid)
     if instance.status != sm_def.RUNNING:
         raise AppError(
@@ -1507,7 +1530,7 @@ async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason:
         sm_def.STOPPING,
         reason="admin_force_stop",
         actor="admin",
-        metadata={"admin_reason": reason},
+        metadata={"admin_reason": reason} if reason else None,
     )
     enqueue(session, "instance.stop", {"instance_id": instance.id})
     await notify_service.notify(
@@ -1515,8 +1538,12 @@ async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason:
         instance.user_id,
         type_="instance",
         title=server_copy("orchestrator.admin_force_stop.title"),
-        content=server_copy(
-            "orchestrator.admin_force_stop.content", name=instance.name, reason=reason
+        content=(
+            server_copy(
+                "orchestrator.admin_force_stop.content_reason", name=instance.name, reason=reason
+            )
+            if reason
+            else server_copy("orchestrator.admin_force_stop.content", name=instance.name)
         ),
         severity="warning",
         target_id=instance.uuid,
@@ -1525,7 +1552,9 @@ async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason:
     return instance
 
 
-async def admin_preempt(session: AsyncSession, instance_uuid: str, *, reason: str) -> Instance:
+async def admin_preempt(
+    session: AsyncSession, instance_uuid: str, *, reason: str | None = None
+) -> Instance:
     """Admin force-reclaim of one spot instance, through the same reclamation path as automatic
     preemption (reason differs from admin_force_stop)."""
     instance = await admin_get_instance(session, instance_uuid)
@@ -1541,7 +1570,7 @@ async def admin_preempt(session: AsyncSession, instance_uuid: str, *, reason: st
         [instance],
         grace_seconds=policies.spot_grace_seconds,
         requested_by=0,
-        admin_reason=reason,
+        admin_reason=(reason or "").strip() or None,
     )
     await session.commit()
     return instance

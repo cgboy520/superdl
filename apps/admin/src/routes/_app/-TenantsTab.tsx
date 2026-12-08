@@ -1,102 +1,84 @@
-/** Tenants tab: FilterBar (search is audited / status, in the URL) + registration sort + inline bills · freeze · unfreeze + tenant drawer (?tenant=). */
+/** Users tab: search and status filter in the URL, registration sort, user drawer (?tenant=). */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, getRouteApi } from "@tanstack/react-router";
-import { Button, Input, Modal, Select, Space, Tag, Typography } from "antd";
-import { useCallback, useState } from "react";
+import { Button, Input, Select, Space, Tag, Typography } from "antd";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-import { adminColors, controlWidth, flattenPages, formatDateTime, layout, space } from "@superdl/ui";
-import { CursorTable, EmptyState, FilterBar, RowActions } from "@superdl/ui/components";
-import { useFormat, useUrlCommittedInput, useUrlFilters } from "@superdl/ui";
+import {
+  adminColors,
+  controlWidth,
+  flattenPages,
+  fontSize,
+  formatDateTime,
+  layout,
+  useFormat,
+  useUrlCommittedInput,
+  useUrlFilters,
+} from "@superdl/ui";
+import { CursorTable, EmptyState, FilterBar } from "@superdl/ui/components";
 
-import { type TenantRow, useTenants } from "../../api";
-import { TenantLink } from "../../components/TenantLink";
-import { REASON_MAX_LEN } from "../../lib/validators";
-import { canWriteOps, useAdminRole } from "../../stores/auth";
-import { type DrawerTab, TenantDrawer, TenantFreezeAction } from "./-TenantDrawer";
+import { type TenantRow, useSiteConfig, useTenants } from "../../api";
+import { type DrawerTab, TenantDrawer, tenantHandle } from "./-TenantDrawer";
 
-const routeApi = getRouteApi("/_app/tenants");
+const routeApi = getRouteApi("/_app/users");
 
 export function TenantsTab() {
-  const { t: tt } = useTranslation();
+  const { t } = useTranslation(["admin", "shared"]);
   const { formatMoney } = useFormat();
-  const navigate = useNavigate({ from: "/tenants" });
-  const urlTenant = routeApi.useSearch({ select: (s) => s.tenant });
-  const setDrilldown = (row: TenantRow | null) =>
-    void navigate({
-      to: "/tenants",
-      replace: true,
-      search: (prev) => ({ ...prev, tenant: row?.id, dtab: row ? prev.dtab : undefined }),
-    });
-  const role = useAdminRole();
-  const writable = canWriteOps(role);
+  const navigate = useNavigate({ from: "/users" });
   const qc = useQueryClient();
+  const kycOn = useSiteConfig().data?.kyc_form != null;
   const urlQ = routeApi.useSearch({ select: (s) => s.q });
-  const commitQ = useCallback(
-    (next: string | undefined) =>
-      void navigate({ to: "/tenants", replace: true, search: (prev) => ({ ...prev, q: next }) }),
-    [navigate],
-  );
-  const { value: input, setValue: setInput } = useUrlCommittedInput(urlQ, commitQ);
   const statusFilter = routeApi.useSearch({ select: (s) => s.tstatus });
   const order = routeApi.useSearch({ select: (s) => s.order });
+  const urlTenant = routeApi.useSearch({ select: (s) => s.tenant });
+  const dtab = routeApi.useSearch({ select: (s) => s.dtab });
   const commitFilters = useCallback(
-    (patch: { q?: string; tstatus?: string }) =>
-      void navigate({ to: "/tenants", replace: true, search: (prev) => ({ ...prev, ...patch }) }),
+    (patch: { q?: string; tstatus?: "active" | "frozen" }) =>
+      void navigate({ to: "/users", replace: true, search: (prev) => ({ ...prev, ...patch }) }),
     [navigate],
   );
+  const commitQ = useCallback((next: string | undefined) => commitFilters({ q: next }), [commitFilters]);
+  const { value: input, setValue: setInput } = useUrlCommittedInput(urlQ, commitQ);
   const filters = useUrlFilters({
     search: { q: urlQ, tstatus: statusFilter },
     keys: ["q", "tstatus"],
     commit: commitFilters,
   });
-  const dtab = routeApi.useSearch({ select: (s) => s.dtab });
+  const openDrawer = (row: TenantRow | null) =>
+    void navigate({
+      to: "/users",
+      replace: true,
+      search: (prev) => ({ ...prev, tenant: row?.id, dtab: row ? prev.dtab : undefined }),
+    });
   const onDrawerTabChange = (key: DrawerTab) =>
     void navigate({
-      to: "/tenants",
+      to: "/users",
       replace: true,
-      search: (prev) => ({ ...prev, dtab: key === "billing" ? undefined : key }),
+      search: (prev) => ({ ...prev, dtab: key === "profile" ? undefined : key }),
     });
-  const canReveal = role === "ops" || role === "finance" || role === "admin";
-  const [revealReason, setRevealReason] = useState<string | null>(null);
-  const [revealOpen, setRevealOpen] = useState(false);
-  const [reasonInput, setReasonInput] = useState("");
   const tenantsQ = useTenants({
     ...(urlQ ? { q: urlQ } : {}),
     ...(statusFilter ? { status: statusFilter } : {}),
     ...(order ? { order } : {}),
-    ...(revealReason !== null ? { reveal: true, reason: revealReason } : {}),
   });
-  const { data, queryKey } = tenantsQ;
-  const tenants = flattenPages(data);
-  const total = data?.pages[0]?.total ?? undefined;
-  const drilldown = urlTenant != null ? (tenants.find((r) => r.id === urlTenant) ?? null) : null;
-  const refresh = () => void qc.invalidateQueries({ queryKey });
+  const tenants = flattenPages(tenantsQ.data);
+  const opened = urlTenant != null ? (tenants.find((r) => r.id === urlTenant) ?? null) : null;
+  const refresh = () => void qc.invalidateQueries({ queryKey: tenantsQ.queryKey });
 
   return (
     <>
       <FilterBar
         hasFilter={filters.hasFilter}
         onClear={filters.clear}
-        count={total}
-        extra={
-          canReveal &&
-          (revealReason === null ? (
-            <Button size="small" onClick={() => setRevealOpen(true)}>
-              {tt("tenants.revealIdName")}
-            </Button>
-          ) : (
-            <Tag color="orange" closable onClose={() => setRevealReason(null)}>
-              {tt("tenants.revealActive", { reason: revealReason })}
-            </Tag>
-          ))
-        }
+        count={tenantsQ.data?.pages[0]?.total ?? undefined}
       >
         <Input.Search
           allowClear
-          placeholder={tt("tenants.searchAccountPlaceholder")}
-          style={{ width: controlWidth.md }}
+          placeholder={t("tenants.search")}
+          style={{ width: controlWidth.lg }}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onSearch={(v) => {
@@ -106,39 +88,16 @@ export function TenantsTab() {
         />
         <Select
           allowClear
-          placeholder={tt("common.statusFilter")}
+          placeholder={t("common.statusFilter")}
           style={{ width: controlWidth.sm }}
           value={statusFilter}
-          onChange={(v: string | undefined) => commitFilters({ tstatus: v })}
+          onChange={(v: "active" | "frozen" | undefined) => commitFilters({ tstatus: v })}
           options={[
-            { value: "active", label: tt("tenants.active") },
-            { value: "frozen", label: tt("tenants.frozen") },
+            { value: "active", label: t("tenants.active") },
+            { value: "frozen", label: t("tenants.frozen") },
           ]}
         />
       </FilterBar>
-      <Modal
-        title={tt("tenants.revealTitle")}
-        open={revealOpen}
-        onCancel={() => setRevealOpen(false)}
-        okText={tt("tenants.revealConfirm")}
-        okButtonProps={{ disabled: reasonInput.trim().length < 2 }}
-        onOk={() => {
-          setRevealReason(reasonInput.trim());
-          setRevealOpen(false);
-          setReasonInput("");
-        }}
-      >
-        <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-          <Typography.Text type="secondary">{tt("tenants.revealHint")}</Typography.Text>
-          <Input.TextArea
-            rows={2}
-            value={reasonInput}
-            onChange={(e) => setReasonInput(e.target.value)}
-            placeholder={tt("tenants.revealReasonPlaceholder")}
-            maxLength={REASON_MAX_LEN}
-          />
-        </Space>
-      </Modal>
       <CursorTable<TenantRow>
         query={tenantsQ}
         rows={tenants}
@@ -146,86 +105,87 @@ export function TenantsTab() {
           <EmptyState
             scene={filters.hasFilter ? "search" : "list"}
             compact
-            description={filters.hasFilter ? undefined : tt("tenants.empty")}
+            description={filters.hasFilter ? undefined : t("tenants.empty")}
             secondaryAction={
               filters.hasFilter ? (
                 <Button size="small" onClick={filters.clear}>
-                  {tt("filter.clear", { ns: "shared" })}
+                  {t("filter.clear", { ns: "shared" })}
                 </Button>
               ) : undefined
             }
           />
         }
-        scroll={{ x: 1000 }}
+        scroll={{ x: 960 }}
         sticky={{ offsetHeader: layout.topBarHeight }}
         rowKey="id"
-        onRow={(r) => ({ style: { cursor: "pointer" }, onClick: () => setDrilldown(r) })}
+        onRow={(r) => ({ style: { cursor: "pointer" }, onClick: () => openDrawer(r) })}
         onChange={(_p, _f, sorter) => {
           const s = Array.isArray(sorter) ? sorter[0] : sorter;
           if (s?.columnKey !== "created_at") return;
           void navigate({
-            to: "/tenants",
+            to: "/users",
             replace: true,
             search: (prev) => ({ ...prev, order: s.order === "ascend" ? ("asc" as const) : undefined }),
           });
         }}
         columns={[
           {
-            title: "ID",
-            dataIndex: "id",
-            width: 80,
+            title: t("tenants.colUser"),
             fixed: "left",
-            render: (v: number) => (
-              <span onClick={(e) => e.stopPropagation()}>
-                <TenantLink id={v} />
-              </span>
+            width: 200,
+            render: (_, r) => (
+              <Space orientation="vertical" size={0}>
+                <span>{tenantHandle(r)}</span>
+                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                  #{r.id}
+                </Typography.Text>
+              </Space>
             ),
           },
           {
-            title: tt("tenants.colAccount"),
-            fixed: "left",
-            width: 170,
-            render: (_, r) => r.email_masked ?? r.phone_masked ?? r.username ?? "-",
+            title: t("tenants.colStatus"),
+            dataIndex: "status",
+            width: 100,
+            render: (v: string) =>
+              v === "active" ? (
+                <Tag color="green">{t("tenants.active")}</Tag>
+              ) : (
+                <Tag color="red">{t("tenants.frozen")}</Tag>
+              ),
           },
+          ...(kycOn
+            ? [
+                {
+                  title: t("tenants.colKyc"),
+                  render: (_: unknown, r: TenantRow) =>
+                    r.kyc_status === "verified" ? (
+                      t("tenants.kyc.listVerified", {
+                        method:
+                          r.kyc_provider === "manual" ? t("tenants.kyc.methodManual") : t("tenants.kyc.methodProvider"),
+                      })
+                    ) : (
+                      <Typography.Text type="secondary">{t("tenants.kyc.unverified")}</Typography.Text>
+                    ),
+                },
+              ]
+            : []),
           {
-            title: tt("tenants.colBalance"),
+            title: t("tenants.colBalance"),
             dataIndex: "balance",
             align: "right",
             render: (v: string) => (
-              <span style={{ color: Number(v) <= 0 ? adminColors.negative : undefined }}>{formatMoney(v)}</span>
+              <span style={{ color: Number(v) < 0 ? adminColors.negative : undefined }}>{formatMoney(v)}</span>
             ),
           },
           {
-            title: tt("tenants.colTotalConsumed"),
+            title: t("tenants.colTotalConsumed"),
             dataIndex: "total_consumed",
             align: "right",
             render: (v: string) => formatMoney(v),
           },
+          { title: t("tenants.colInstances"), dataIndex: "instances", width: 80, align: "right" },
           {
-            title: tt("tenants.colInstances"),
-            dataIndex: "instances",
-            width: 70,
-            align: "right",
-          },
-          {
-            title: tt("tenants.colDisk"),
-            dataIndex: "disk_gb",
-            align: "right",
-            render: (v: number) => `${v} GB`,
-            width: 90,
-          },
-          {
-            title: tt("tenants.colStatus"),
-            dataIndex: "status",
-            render: (v: string) =>
-              v === "active" ? (
-                <Tag color="green">{tt("tenants.active")}</Tag>
-              ) : (
-                <Tag color="red">{tt("tenants.frozen")}</Tag>
-              ),
-          },
-          {
-            title: tt("tenants.colCreatedAt"),
+            title: t("tenants.colCreatedAt"),
             dataIndex: "created_at",
             key: "created_at",
             sorter: true,
@@ -233,29 +193,28 @@ export function TenantsTab() {
             render: formatDateTime,
           },
           {
-            title: tt("tenants.colActions"),
+            title: t("tenants.colActions"),
             fixed: "right",
-            width: 170,
-            render: (_, t) => (
-              <span onClick={(e) => e.stopPropagation()}>
-                <RowActions
-                  primary={
-                    <Button size="small" onClick={() => setDrilldown(t)}>
-                      {tt("tenants.viewBilling")}
-                    </Button>
-                  }
-                  secondary={<TenantFreezeAction tenant={t} writable={writable} onDone={refresh} />}
-                />
-              </span>
+            width: 90,
+            render: (_, r) => (
+              <Button
+                size="small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDrawer(r);
+                }}
+              >
+                {t("common.details")}
+              </Button>
             ),
           },
         ]}
       />
       <TenantDrawer
-        tenant={drilldown}
+        tenant={opened}
         dtab={dtab}
         onTabChange={onDrawerTabChange}
-        onClose={() => setDrilldown(null)}
+        onClose={() => openDrawer(null)}
         onChanged={refresh}
       />
     </>

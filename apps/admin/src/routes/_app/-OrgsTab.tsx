@@ -1,4 +1,4 @@
-/** Organizations tab: FilterBar (search by uuid / member user id / name, audited; status) in the URL + organization drawer (?org=). */
+/** Organizations tab: search by name, code, uuid or member id and status filter in the URL; a row opens the drawer (?org=). */
 
 import { useNavigate, getRouteApi } from "@tanstack/react-router";
 import { Button, Input, Select, Space, Tag, Typography } from "antd";
@@ -12,17 +12,17 @@ import { type AdminOrgOut, useAdminOrgs } from "../../api";
 import { TenantLink } from "../../components/TenantLink";
 import { OrgDrawer } from "./-OrgDrawer";
 
-const routeApi = getRouteApi("/_app/tenants");
+const routeApi = getRouteApi("/_app/users");
 
 export function OrgsTab() {
   const { t } = useTranslation(["admin", "shared"]);
-  const navigate = useNavigate({ from: "/tenants" });
+  const navigate = useNavigate({ from: "/users" });
   const urlQ = routeApi.useSearch({ select: (s) => s.oq });
   const status = routeApi.useSearch({ select: (s) => s.ostatus });
   const openUuid = routeApi.useSearch({ select: (s) => s.org });
   const commitFilters = useCallback(
     (patch: { oq?: string; ostatus?: "active" | "dissolved" }) =>
-      void navigate({ to: "/tenants", replace: true, search: (prev) => ({ ...prev, ...patch }) }),
+      void navigate({ to: "/users", replace: true, search: (prev) => ({ ...prev, ...patch }) }),
     [navigate],
   );
   const commitQ = useCallback((next: string | undefined) => commitFilters({ oq: next }), [commitFilters]);
@@ -35,15 +35,15 @@ export function OrgsTab() {
   const orgsQ = useAdminOrgs({ ...(urlQ ? { q: urlQ } : {}), ...(status ? { status } : {}) });
   const rows = flattenPages(orgsQ.data);
   const open = (uuid: string | undefined) =>
-    void navigate({ to: "/tenants", replace: true, search: (prev) => ({ ...prev, org: uuid }) });
+    void navigate({ to: "/users", replace: true, search: (prev) => ({ ...prev, org: uuid }) });
 
   return (
     <>
       <FilterBar hasFilter={filters.hasFilter} onClear={filters.clear}>
         <Input.Search
           allowClear
-          placeholder={t("orgs.searchPlaceholder")}
-          style={{ width: controlWidth.md }}
+          placeholder={t("orgs.search")}
+          style={{ width: controlWidth.lg }}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onSearch={(v) => {

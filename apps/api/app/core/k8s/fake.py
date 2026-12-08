@@ -4,9 +4,10 @@ injection.
 fail_next_volume and fail_next_logs reset once consumed; fail_probe stays until cleared explicitly.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
+from app.core.gpu_models import canonical_gpu_model, mig_profile
 from app.core.k8s import health
 from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
@@ -14,6 +15,8 @@ from app.core.k8s.base import (
     KATA_GPU_RESOURCE,
     KATA_RUNTIME_CLASS,
     MANAGED_LABEL,
+    MIG_CONFIG_LABEL,
+    MIG_RESOURCE_PREFIX,
     ORG_MOUNT_LABEL,
     ORG_MOUNT_REV_LABEL,
     POOL_NODE_LABEL,
@@ -65,6 +68,13 @@ _FAKE_LISTENERS = (
 
 def _fake_ds(name: str, ready: int, desired: int, image: str = "") -> WorkloadRow:
     return WorkloadRow(name, "gpu-operator", ready, desired, image)
+
+
+def _config_profile(config: str | None) -> str | None:
+    """MIG profile of an nvidia.com/mig.config value (all-<profile>); None for all-disabled."""
+    if not config or not config.startswith("all-") or config == "all-disabled":
+        return None
+    return config.removeprefix("all-")
 
 
 @dataclass
@@ -120,6 +130,14 @@ class FakeOrchestrator:
     netgw_logs: dict[str, str] = field(default_factory=dict)
     fail_next_netgw: bool = False
     node_arch: str = "amd64"
+    # MIG: a written nvidia.com/mig.config is pending until mig-manager settles it. auto_mig
+    # settles on the next node read (failed with fail_mig or a profile the model lacks);
+    # finish_mig settles by hand. mig_applied is the layout a node advertises; the synthesised mig
+    # node starts cut into 1g.10gb.
+    auto_mig: bool = True
+    fail_mig: bool = False
+    mig_states: dict[str, str] = field(default_factory=lambda: {"fake-mig-node-1": "success"})
+    mig_applied: dict[str, str] = field(default_factory=lambda: {"fake-mig-node-1": "all-1g.10gb"})
 
     async def ensure_namespace(self, namespace: str) -> None:
         self.namespaces.add(namespace)
@@ -345,13 +363,24 @@ class FakeOrchestrator:
             if existing.deleting:
                 raise RuntimeError(f"fake: pod {spec.name} is terminating, create must wait")
             return
+        ready = self.auto_ready and self._mig_schedulable(spec)
         self.pods[key] = _FakePod(
             spec=spec,
-            ready=self.auto_ready,
-            phase="Running" if self.auto_ready else "Pending",
-            started_at=now_utc() if self.auto_ready else None,
+            ready=ready,
+            phase="Running" if ready else "Pending",
+            started_at=now_utc() if ready else None,
         )
         self.endpoints.add(key)
+
+    def _mig_schedulable(self, spec: InstancePodSpec) -> bool:
+        """A Pod requesting MIG slices stays Pending until a node advertises its profile."""
+        wanted = {
+            k.removeprefix(MIG_RESOURCE_PREFIX)
+            for k in spec.gpu_resources
+            if k.startswith(MIG_RESOURCE_PREFIX)
+        }
+        advertised = {_config_profile(c) for c in self.mig_applied.values()}
+        return wanted <= advertised
 
     async def delete_instance(self, namespace: str, name: str, *, force: bool = False) -> None:
         if self.graceful_delete and not force:
@@ -503,8 +532,10 @@ class FakeOrchestrator:
         self, include_unlabeled: bool = False, *, gpu_usage: bool = True
     ) -> list[NodeInfo]:
         """Node view (Fake: nodes synthesised per pool; include_unlabeled adds unlabeled nodes;
-        gpu_usage=False reports gpu_used 0 like Real)."""
-        models = {"kata": "RTX4090", "hami": "RTX4090", "mig": "H100"}
+        gpu_usage=False reports gpu_used 0 like Real). A pool label written through
+        set_node_labels replaces the node's own; a mig node with an applied layout advertises
+        slices instead of whole cards."""
+        models = {"kata": "RTX4090", "hami": "RTX4090", "mig": "H100-80G"}
         nodes = []
         for pool, cap in self.pool_capacity.items():
             used = min(
@@ -516,10 +547,9 @@ class FakeOrchestrator:
                     if gpu_usage and p.spec.node_selector.get(POOL_NODE_LABEL) == pool
                 ),
             )
-            name = f"fake-{pool}-node-1"
             nodes.append(
                 NodeInfo(
-                    name=name,
+                    name=f"fake-{pool}-node-1",
                     pool_label=pool,
                     gpu_total=cap,
                     gpu_used=used,
@@ -528,36 +558,78 @@ class FakeOrchestrator:
                     mem_gb=512,
                     disk_gb=2048,
                     gpu_model_label=models.get(pool, ""),
-                    model_label_current=self.node_labels.get(name, {}).get(
-                        GPU_MODEL_NODE_LABEL, ""
-                    ),
                     arch=self.node_arch,
                 )
             )
         if include_unlabeled:
             nodes.extend(self.unlabeled_nodes)
         nodes.extend(self.extra_nodes)
-        return [
-            NodeInfo(
-                name=n.name,
-                pool_label=n.pool_label,
-                gpu_total=n.gpu_total,
-                gpu_used=n.gpu_used,
-                status="Cordoned" if n.name in self.cordoned_nodes else n.status,
-                vcpu=n.vcpu,
-                mem_gb=n.mem_gb,
-                disk_gb=n.disk_gb,
-                gpu_model_label=n.gpu_model_label,
-                model_label_current=n.model_label_current
-                or self.node_labels.get(n.name, {}).get(GPU_MODEL_NODE_LABEL, ""),
-                driver_version_label=n.driver_version_label,
-                cuda_version_label=n.cuda_version_label,
-                infra=n.infra,
-                arch=n.arch or self.node_arch,
-            )
-            for n in nodes
-            if n.name not in self.deleted_nodes
-        ]
+        demand = self._mig_demand() if gpu_usage else {}
+        return [self._observe(n, demand) for n in nodes if n.name not in self.deleted_nodes]
+
+    def _mig_demand(self) -> dict[tuple[str, str], int]:
+        """(pinned model or "", MIG profile) → slices requested by the Pods."""
+        demand: dict[tuple[str, str], int] = {}
+        for pod in self.pods.values():
+            model = pod.spec.node_selector.get(GPU_MODEL_NODE_LABEL, "")
+            for key, value in pod.spec.gpu_resources.items():
+                if key.startswith(MIG_RESOURCE_PREFIX):
+                    slot = (model, key.removeprefix(MIG_RESOURCE_PREFIX))
+                    demand[slot] = demand.get(slot, 0) + int(value)
+        return demand
+
+    def _observe(self, n: NodeInfo, demand: dict[tuple[str, str], int]) -> NodeInfo:
+        """The node as the cluster reports it: written labels, cordon and MIG layout applied;
+        demand is consumed by the slices this node serves (its own model, then unpinned Pods)."""
+        labels = self.node_labels.get(n.name, {})
+        pool = labels.get(POOL_NODE_LABEL) or n.pool_label
+        self._settle_mig(n.name, n.gpu_model_label)
+        model = canonical_gpu_model(n.gpu_model_label)
+        profile = _config_profile(self.mig_applied.get(n.name)) if pool == "mig" else None
+        found = mig_profile(model, profile) if profile else None
+        slices: dict[str, int] = {}
+        used: dict[str, int] = {}
+        if profile and found:
+            slices = {profile: n.gpu_total * found.slices_per_gpu}
+            taken = 0
+            for slot in dict.fromkeys(((model or "", profile), ("", profile))):
+                take = min(slices[profile] - taken, demand.get(slot, 0))
+                demand[slot] = demand.get(slot, 0) - take
+                taken += take
+            if taken:
+                used = {profile: taken}
+        return replace(
+            n,
+            pool_label=pool,
+            gpu_total=0 if slices else n.gpu_total,
+            gpu_used=0 if slices else n.gpu_used,
+            status="Cordoned" if n.name in self.cordoned_nodes else n.status,
+            model_label_current=n.model_label_current or labels.get(GPU_MODEL_NODE_LABEL, ""),
+            arch=n.arch or self.node_arch,
+            mig_config=labels.get(MIG_CONFIG_LABEL) or self.mig_applied.get(n.name, ""),
+            mig_state=self.mig_states.get(n.name, ""),
+            mig_slices=slices,
+            mig_slices_used=used,
+        )
+
+    def _settle_mig(self, node_name: str, model_label: str) -> None:
+        if not self.auto_mig or self.mig_states.get(node_name) != "pending":
+            return
+        profile = _config_profile(self.node_labels.get(node_name, {}).get(MIG_CONFIG_LABEL))
+        known = profile is None or (
+            mig_profile(canonical_gpu_model(model_label), profile) is not None
+        )
+        self.finish_mig(node_name, ok=known and not self.fail_mig)
+
+    def finish_mig(self, node_name: str, *, ok: bool = True) -> None:
+        """Settle a pending MIG layout as mig-manager would: success advertises it, failure
+        leaves the previous one."""
+        config = self.node_labels.get(node_name, {}).get(MIG_CONFIG_LABEL)
+        if config is None or self.mig_states.get(node_name) != "pending":
+            return
+        self.mig_states[node_name] = "success" if ok else "failed"
+        if ok:
+            self.mig_applied[node_name] = config
 
     def inject_node(self, node) -> None:
         """Simulate a new GPU node joining the cluster. Pass a NodeInfo."""
@@ -565,11 +637,14 @@ class FakeOrchestrator:
 
     async def set_node_labels(self, node_name: str, labels: dict[str, str | None]) -> None:
         current = self.node_labels.setdefault(node_name, {})
+        mig_before = current.get(MIG_CONFIG_LABEL)
         for key, value in labels.items():
             if value is None:
                 current.pop(key, None)
             else:
                 current[key] = value
+        if current.get(MIG_CONFIG_LABEL) not in (None, mig_before):
+            self.mig_states[node_name] = "pending"
 
     async def set_node_unschedulable(self, node_name: str, unschedulable: bool) -> None:
         if unschedulable:

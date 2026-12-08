@@ -27,7 +27,9 @@ async def test_patrol_converges_and_labels(sm, fake_auto_ready):
         rows = {r.node_name: r for r in (await session.execute(select(NodeSpec))).scalars()}
     assert rows["fake-hami-node-1"].gpu_model == "RTX4090"
     assert rows["fake-hami-node-1"].vram_gb == 24
-    assert rows["fake-mig-node-1"].gpu_model == "H100"
+    mig = rows["fake-mig-node-1"]
+    assert mig.gpu_model == "H100-80G"
+    assert (mig.mig_profile, mig.mig_slices, mig.gpu_count) == ("1g.10gb", 112, 16)
     assert rows["fake-cpu-node-1"].gpu_count == 0
     assert not rows["fake-cpu-node-1"].gpu_model
     assert fake_auto_ready.node_labels["fake-hami-node-1"]["superdl.io/gpu-model"] == "RTX4090"
@@ -105,7 +107,7 @@ async def test_node_mid_join_is_left_alone(sm, fake_auto_ready):
     async with sm() as session:
         _e, token = await service.create_enrollment(
             session,
-            EnrollmentCreate(pool="hami", hostname="joining-1"),
+            EnrollmentCreate(tier="shared", hostname="joining-1"),
             created_by=1,
             idempotency_key=None,
         )
@@ -115,7 +117,7 @@ async def test_node_mid_join_is_left_alone(sm, fake_auto_ready):
             token,
             hostname="joining-1",
             os_info={},
-            gpu_details=[],
+            gpu_details=[{"name": "NVIDIA GeForce RTX 4090"}],
             client_ip=None,
         )
         assert row.status == "installing"
@@ -204,7 +206,7 @@ async def test_enrollment_report_wins_over_gfd(sm, fake_auto_ready):
     async with sm() as session:
         _e, token = await service.create_enrollment(
             session,
-            EnrollmentCreate(pool="hami", hostname="fake-hami-node-1"),
+            EnrollmentCreate(tier="shared", hostname="fake-hami-node-1"),
             created_by=1,
             idempotency_key=None,
         )
@@ -239,7 +241,7 @@ async def test_enrollment_report_wins_over_gfd(sm, fake_auto_ready):
     assert row.driver_version == "580.65" and row.cuda_version == "12.8"
 
 
-async def _enroll_and_join_attempt(sm, *, hostname: str, pool: str) -> None:
+async def _enroll_and_join_attempt(sm, *, hostname: str, tier: str) -> None:
     """Run the "issue token → bootstrap → reconcile" enrollment chain."""
     from app.modules.nodes import service
     from app.modules.nodes.reconciler import reconcile_enrollments_once
@@ -250,7 +252,7 @@ async def _enroll_and_join_attempt(sm, *, hostname: str, pool: str) -> None:
     async with sm() as session:
         _e, token = await service.create_enrollment(
             session,
-            EnrollmentCreate(pool=pool, hostname=hostname),  # type: ignore[arg-type]
+            EnrollmentCreate(tier=tier, hostname=hostname),  # type: ignore[arg-type]
             created_by=1,
             idempotency_key=None,
         )
@@ -260,28 +262,21 @@ async def _enroll_and_join_attempt(sm, *, hostname: str, pool: str) -> None:
             token,
             hostname=hostname,
             os_info={"os_release": "Ubuntu 24.04"},
-            gpu_details=[],
+            gpu_details=[] if tier == "cpu" else [{"name": "NVIDIA GeForce RTX 4090"}],
             client_ip=None,
         )
     await reconcile_enrollments_once(sm)
 
 
 async def test_tampered_pool_label_is_corrected_and_cordoned(sm, fake_auto_ready):
-    """A drifted pool label is restored to the desired pool, cordoned and counted; the enrollment
-    stays joined."""
+    """A pool label changed behind the platform's back is restored to the enrolled pool, cordoned
+    and counted; the enrollment stays joined."""
     from app.modules.nodes.models import NodeEnrollment
 
     fake_auto_ready.inject_node(
-        NodeInfo(
-            name="tampered-1",
-            pool_label="kata",
-            gpu_model_label="RTX4090",
-            gpu_total=8,
-            gpu_used=0,
-            status="Ready",
-        )
+        NodeInfo(name="tampered-1", pool_label="", gpu_total=0, gpu_used=0, status="Ready")
     )
-    await _enroll_and_join_attempt(sm, hostname="tampered-1", pool="cpu")
+    await _enroll_and_join_attempt(sm, hostname="tampered-1", tier="cpu")
     async with sm() as session:
         enrollment = (
             await session.execute(
@@ -289,6 +284,7 @@ async def test_tampered_pool_label_is_corrected_and_cordoned(sm, fake_auto_ready
             )
         ).scalar_one()
         assert enrollment.status == "joined" and enrollment.pool == "cpu"
+    fake_auto_ready.node_labels["tampered-1"][POOL_NODE_LABEL] = "kata"
 
     counts = await node_spec_patrol(sm)
 
@@ -311,7 +307,7 @@ async def test_tampered_pool_label_is_corrected_and_cordoned(sm, fake_auto_ready
 
 
 async def test_switch_pool_converges_without_spoof_alarm(sm, fake_auto_ready):
-    """After an admin pool switch the patrol converges the labels without counting tampering or
+    """After an admin type switch the patrol converges the labels without counting tampering or
     cordoning again."""
     from app.core.k8s.base import GPU_WORKLOAD_CONFIG_LABEL
     from app.core.metrics import NODE_POOL_LABEL_MISMATCH_TOTAL
@@ -331,12 +327,7 @@ async def test_switch_pool_converges_without_spoof_alarm(sm, fake_auto_ready):
     await set_platform_setting(sm, "cluster_join_token", AGENT_TOKEN)
     await node_spec_patrol(sm)
     async with sm() as session:
-        await service.switch_node_pool(
-            session,
-            "switcher-1",
-            pool="kata",
-            reason="hardware validation",
-        )
+        await service.switch_node_tier(session, "switcher-1", tier="dedicated")
 
     before = NODE_POOL_LABEL_MISMATCH_TOTAL._value.get()
     counts = await node_spec_patrol(sm)
@@ -361,7 +352,7 @@ async def test_matching_pool_label_is_left_alone(sm, fake_auto_ready):
             status="Ready",
         )
     )
-    await _enroll_and_join_attempt(sm, hostname="honest-1", pool="hami")
+    await _enroll_and_join_attempt(sm, hostname="honest-1", tier="shared")
     counts = await node_spec_patrol(sm)
     assert counts["pool_label_corrected"] == 0 and counts["pool_mismatch_cordoned"] == 0
     async with sm() as session:

@@ -6,7 +6,7 @@
  */
 
 /**
- * Reject a deletion request (reason required, written to note).
+ * Reject a deletion request (reason required, written to note and sent to the user).
  */
 export interface AdminDeletionReject {
   /**

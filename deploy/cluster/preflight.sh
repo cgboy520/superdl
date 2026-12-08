@@ -250,14 +250,14 @@ legacy_pool=$(kubectl get nodes -l 'superdl.io/pool' -o name 2>/dev/null | grep 
 if [[ "$legacy_pool" -eq 0 ]]; then
   ok "no node carries the legacy pool label superdl.io/pool"
 else
-  miss "$legacy_pool node(s) still carry the legacy pool label superdl.io/pool (the pool label key is now node-restriction.kubernetes.io/superdl-pool, rewritten by the platform patrol; the hami/kata-deploy nodeSelectors accept only the new key; migration order in runbooks/node-pool-switch.md, Pool label key migration)"
+  miss "$legacy_pool node(s) still carry the legacy pool label superdl.io/pool (the pool label key is now node-restriction.kubernetes.io/superdl-pool, rewritten by the platform patrol; the hami/kata-deploy nodeSelectors accept only the new key; migration order in runbooks/node-type-switch.md, Pool label key migration)"
 fi
 if [[ "$infra_nodes" -lt 2 ]]; then
   say "  ⚠ only $infra_nodes infra placement node: the 2 replicas of api / worker / frontends / Envoy share one machine without redundancy; with a second node the replicas split by hostname DoNotSchedule, after which a Pending replacement replica while one infra node is lost is the expected signal (notice only, not blocking)"
 fi
 
 say "== Monitoring SAs must not read Secrets (narrowed by values + monitoring-rbac.yaml; the DaemonSets run on tenant GPU nodes, where node root can read their tokens) =="
-for sa in alloy loki kube-prometheus-stack-operator kube-prometheus-stack-prometheus kube-prometheus-stack-kube-state-metrics; do
+for sa in alloy alloy-events loki kube-prometheus-stack-operator kube-prometheus-stack-prometheus kube-prometheus-stack-kube-state-metrics; do
   subj="system:serviceaccount:monitoring:$sa"
   if kubectl auth can-i --as="$subj" get secrets -n superdl >/dev/null 2>&1; then
     miss "$subj can get secrets -n superdl (chart RBAC not turned off by values? compare monitoring-rbac.yaml)"

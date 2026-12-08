@@ -1,50 +1,16 @@
-/** Help articles: one Markdown file per topic and locale, loaded on demand. A line `## Title {#id}` starts a section; `{{token}}` is replaced with the deployment's live policy value. Links: `topic.md#id` to another article, `#id` inside one, `{{console}}/path` to a console page. */
+/** Help articles of the user console: one Markdown file per topic and locale, loaded on demand and parsed by the shared help module; `{{token}}` is replaced with the deployment's live policy value. */
 
 import type { PoliciesOut } from "@superdl/api-client";
+import { fillArticle, parseArticle, usesTokens, type HelpArticle as SharedHelpArticle } from "@superdl/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { usePolicies } from "../../api/queries";
 import { HELP_TOPICS, type HelpTopic } from "./topics";
 
-export interface HelpSection {
-  id: string;
-  title: string;
-  body: string;
-}
-
-export interface HelpArticle {
-  topic: HelpTopic;
-  sections: HelpSection[];
-}
+export type HelpArticle = SharedHelpArticle<HelpTopic>;
 
 const LOADERS = import.meta.glob<string>("../../locales/*/help/*.md", { query: "?raw", import: "default" });
-
-const SECTION_RE = /^## (.+?) \{#([a-z0-9-]+)\}\s*$/;
-/** Base path of the console in article links; the console and the help centre share one origin. */
-const CONSOLE_TOKEN = "{{console}}";
-const TOKEN_RE = /\{\{(\w+)\}\}/g;
-
-export function parseArticle(topic: HelpTopic, markdown: string): HelpArticle {
-  const sections: HelpSection[] = [];
-  let lines: string[] = [];
-  const close = () => {
-    const last = sections[sections.length - 1];
-    if (last) last.body = lines.join("\n").trim();
-    lines = [];
-  };
-  for (const line of markdown.replaceAll(CONSOLE_TOKEN, "").split("\n")) {
-    const heading = SECTION_RE.exec(line);
-    if (heading) {
-      close();
-      sections.push({ title: heading[1] ?? "", id: heading[2] ?? "", body: "" });
-    } else {
-      lines.push(line);
-    }
-  }
-  close();
-  return { topic, sections };
-}
 
 export async function loadArticle(lang: string, topic: HelpTopic): Promise<HelpArticle> {
   const load = LOADERS[`../../locales/${lang}/help/${topic}.md`];
@@ -74,8 +40,6 @@ export const ARTICLE_TOKENS = [
 
 export type ArticleToken = (typeof ARTICLE_TOKENS)[number];
 
-export type TokenValues = Partial<Record<string, number | string>>;
-
 export function policyValues(p: PoliciesOut): Record<ArticleToken, number | string> {
   return {
     periodPctDay: p.period_discount_day,
@@ -95,22 +59,6 @@ export function policyValues(p: PoliciesOut): Record<ArticleToken, number | stri
     imageMaxCount: p.custom_image_max_count,
     imageMaxTotalGb: p.custom_image_max_total_gb,
   };
-}
-
-function usesTokens(article: HelpArticle): boolean {
-  return article.sections.some((s) => s.body.search(TOKEN_RE) >= 0);
-}
-
-/** Token → value; a token without a value becomes `fallback`. */
-export function fillTokens(text: string, values: TokenValues, fallback = "—"): string {
-  return text.replace(TOKEN_RE, (_, name: string) => {
-    const value = values[name];
-    return value === undefined ? fallback : String(value);
-  });
-}
-
-function fillArticle(article: HelpArticle, values: TokenValues): HelpArticle {
-  return { ...article, sections: article.sections.map((s) => ({ ...s, body: fillTokens(s.body, values) })) };
 }
 
 function useLang(): string {
@@ -159,53 +107,4 @@ export function useHelpIndex(enabled: boolean) {
     isError: raw.isError,
     refetch: () => void raw.refetch(),
   };
-}
-
-/** Markdown source reduced to the text a reader sees, for search and snippets. */
-export function plainText(markdown: string): string {
-  return markdown
-    .replace(/```/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[*`]/g, "")
-    .replace(/^\s*(?:-|\d+\.)\s+/gm, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export interface HelpHit {
-  topic: HelpTopic;
-  sectionId: string;
-  sectionTitle: string;
-  snippet: string;
-}
-
-const SNIPPET_BEFORE = 24;
-const SNIPPET_LENGTH = 96;
-
-/** Sections whose title or text contains the query; a matching topic title brings all of its sections. */
-export function searchHelp(
-  articles: HelpArticle[],
-  topicTitle: (topic: HelpTopic) => string,
-  query: string,
-): HelpHit[] {
-  const needle = query.trim().toLowerCase();
-  if (needle === "") return [];
-  const hits: HelpHit[] = [];
-  for (const article of articles) {
-    const topicMatches = topicTitle(article.topic).toLowerCase().includes(needle);
-    for (const section of article.sections) {
-      const text = plainText(section.body);
-      const at = text.toLowerCase().indexOf(needle);
-      if (!topicMatches && at < 0 && !section.title.toLowerCase().includes(needle)) continue;
-      const start = at > SNIPPET_BEFORE ? at - SNIPPET_BEFORE : 0;
-      const end = start + SNIPPET_LENGTH;
-      hits.push({
-        topic: article.topic,
-        sectionId: section.id,
-        sectionTitle: section.title,
-        snippet: `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`,
-      });
-    }
-  }
-  return hits;
 }

@@ -3,24 +3,27 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-Pool = Literal["kata", "hami", "mig", "cpu"]
-SwitchablePool = Literal["kata", "hami", "mig"]
+Tier = Literal["dedicated", "shared", "cpu"]
+GpuTier = Literal["dedicated", "shared"]
 
 HOSTNAME_PATTERN = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
 
 
 class EnrollmentCreate(BaseModel):
-    pool: Pool
+    """tier is the node's type; the pool is derived when the node reports its cards."""
+
+    tier: Tier
     hostname: str = Field(min_length=1, max_length=253, pattern=HOSTNAME_PATTERN)
     note: str | None = Field(default=None, max_length=128)
     ttl_hours: int = Field(default=24, ge=1, le=168)
 
 
 class NodeEnrollmentOut(BaseModel):
-    """List / progress view, without the token."""
+    """List / progress view, without the token; pool is null until bootstrap."""
 
     id: int
-    pool: str
+    tier: str
+    pool: str | None
     hostname: str | None
     note: str | None
     status: str
@@ -43,10 +46,6 @@ class EnrollmentCommandOut(BaseModel):
     token: str
     curl_command: str
     wget_command: str
-
-
-class NodeDecommissionRequest(BaseModel):
-    reason: str = Field(min_length=2, max_length=256)
 
 
 class NodeDecommissionOut(BaseModel):
@@ -190,6 +189,26 @@ class ClusterStatusOut(BaseModel):
     error: str | None
 
 
+class NodeTypeOptionOut(BaseModel):
+    """One type the node could be switched to; blocked names why it cannot (`current` = already
+    there)."""
+
+    tier: str
+    pool: str
+    blocked: Literal["current", "model_unknown", "passthrough_unsupported", "no_gpu"] | None = None
+
+
+class NodeMigOut(BaseModel):
+    """MIG layout of a mig node: observed profile, the model's desired profile and how far
+    mig-manager got."""
+
+    profile: str | None
+    wanted_profile: str | None
+    state: Literal["disabled", "pending", "applied", "failed", "mismatch"]
+    slices_total: int
+    slices_used: int
+
+
 class NodeOut(BaseModel):
     name: str
     pool_label: str
@@ -209,18 +228,22 @@ class NodeOut(BaseModel):
     last_seen: str = ""
     desired_pool: str = ""
     active_instances: int = 0
-    #: Pool-switch capabilities of the canonical GPU model (`core/gpu_models`, fail-closed for
-    #: unrecognised models); the consoles read these instead of keeping their own tables.
-    supports_mig: bool = False
-    supports_passthrough: bool = False
+    #: The node's type (from its pinned pool); "" while unlabeled.
+    tier: str = ""
+    #: The pool the type resolves to for the model today; differs from the pinned pool on drift.
+    expected_pool: str = ""
+    type_options: list[NodeTypeOptionOut] = []
+    mig: NodeMigOut | None = None
 
 
 class GpuModelAggregateOut(BaseModel):
-    """Inventory aggregated by canonical × pool. gpu_model=None is the unrecognised bucket."""
+    """Inventory aggregated by canonical × pool. gpu_model=None is the unrecognised bucket; tier is
+    the type the pool serves."""
 
     gpu_model: str | None
     gpu_model_raw: str | None
     pool_label: str | None
+    tier: str | None = None
     node_count: int
     gpu_total: int
     ready_gpu_total: int

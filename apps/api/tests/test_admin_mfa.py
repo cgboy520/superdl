@@ -92,24 +92,18 @@ class TestSetupFlow:
         """A successful TOTP enrolment writes a platform alert."""
         from sqlalchemy import select
 
-        from app.modules.notify.models import Notification
+        from app.modules.notify.models import AdminAlert
 
         await _create(client, sm, "alert-admin", "admin")
         ticket = (await admin_login(client, "alert-admin")).json()["ticket"]
         await complete_mfa_setup(client, ticket)
         async with sm() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(Notification).where(Notification.type == "admin_alert")
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            rows = (await session.execute(select(AdminAlert))).scalars().all()
         assert len(rows) == 1
-        assert "alert-admin" in rows[0].content
-        assert rows[0].severity == "warning"
+        assert "alert-admin" in rows[0].summary
+        assert (rows[0].rule, rows[0].severity) == ("admin.mfa_bound", "warning")
+        assert rows[0].params == {"username": "alert-admin"}
+        assert (rows[0].target_kind, rows[0].target_id) == ("admin", "alert-admin")
 
     async def test_setup_ticket_dies_at_bind(self, client: AsyncClient, sm):
         """A successful enrolment voids the setup ticket (token_version+1)."""

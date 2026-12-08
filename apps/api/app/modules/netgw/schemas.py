@@ -273,4 +273,6 @@ class NetgwConfigOut(BaseModel):
 
 
 class AdminGatewayDelete(BaseModel):
-    reason: str = Field(min_length=2, max_length=500)
+    """Optional note of an admin gateway deletion."""
+
+    reason: str | None = Field(default=None, max_length=500)

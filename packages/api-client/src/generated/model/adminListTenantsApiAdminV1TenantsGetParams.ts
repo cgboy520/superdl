@@ -13,5 +13,4 @@ export type AdminListTenantsApiAdminV1TenantsGetParams = {
   limit?: number | null;
   order?: AdminListTenantsApiAdminV1TenantsGetOrder;
   reveal?: boolean;
-  reason?: string | null;
 };

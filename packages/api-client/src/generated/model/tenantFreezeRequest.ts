@@ -6,9 +6,5 @@
  */
 
 export interface TenantFreezeRequest {
-  /**
-     * @minLength 2
-     * @maxLength 256
-     */
-  reason: string;
+  reason?: string | null;
 }

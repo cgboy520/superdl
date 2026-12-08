@@ -7,7 +7,6 @@
 import type { AdminAdjustmentsExportApiAdminV1AdjustmentsExportGetLang } from './adminAdjustmentsExportApiAdminV1AdjustmentsExportGetLang';
 
 export type AdminAdjustmentsExportApiAdminV1AdjustmentsExportGetParams = {
-  status?: string | null;
   user_id?: number | null;
   day?: string | null;
   /**

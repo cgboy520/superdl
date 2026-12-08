@@ -182,6 +182,8 @@ def payment_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
             "error",
             f"{spec.name} settles only in {', '.join(sorted(spec.currencies))}; "
             f"the platform currency is {currency}, so every order on it will be refused",
+            "config.payment_currency",
+            {"channel": spec.name, "currency": currency},
         )
         for spec in enabled_payment_channels(cfg)
         if spec.enabled_key and spec.currencies is not None and currency not in spec.currencies
@@ -194,6 +196,7 @@ def payment_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                     "error",
                     "Stripe is enabled but the secret key or webhook secret is missing: every "
                     "Stripe order and callback will fail",
+                    "config.stripe_credentials",
                 )
             )
         elif environment == "prod" and "_test_" in cfg.stripe_secret_key:
@@ -202,6 +205,7 @@ def payment_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                     "stripe_secret_key",
                     "warning",
                     "Stripe test-mode key in prod: real customers cannot pay through it",
+                    "config.stripe_test_key",
                 )
             )
     return out

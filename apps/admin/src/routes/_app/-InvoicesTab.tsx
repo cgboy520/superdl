@@ -1,22 +1,33 @@
-/** Invoices tab: FilterBar (status / period, in the URL) + issue (primary action) / reject (more); the action column is fixed right and last. */
+/** Invoices tab: filters (status / period, in the URL), issue and reject per row, a switch between masked and unmasked title and email; email, tax ID and handling facts in the expanded row. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Button, Form, Input, Select, Table, Tooltip } from "antd";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { adminColors, controlWidth, fontSize, formatDateTime, invoiceStatusMap, layout, space } from "@superdl/ui";
+import {
+  adminColors,
+  controlWidth,
+  fontSize,
+  formatDateTime,
+  invoiceStatusMap,
+  layout,
+  useCsvExport,
+  useFormat,
+  useUrlCommittedInput,
+  useUrlFilters,
+} from "@superdl/ui";
 import {
   EmptyState,
   FilterBar,
   GatedButton,
+  KeyValue,
   Mono,
   RowActions,
   RowMoreMenu,
+  StatusTag,
   TableErrorEmpty,
 } from "@superdl/ui/components";
-import { useCsvExport, useUrlCommittedInput, useUrlFilters } from "@superdl/ui";
-import { useFormat } from "@superdl/ui";
 
 import {
   type InvoiceRow,
@@ -26,17 +37,15 @@ import {
   useIssueInvoice,
   useRejectInvoice,
 } from "../../api";
+import { ActionButton } from "../../components/ActionButton";
 import { LIST_CAPS, ListCapNote } from "../../components/ListCapNote";
-import { ReasonAction } from "../../components/ReasonAction";
-import { StatusTag } from "@superdl/ui/components";
-import { isValidReason, REASON_MAX_LEN } from "../../lib/validators";
 import { RowActionModal } from "../../components/RowActionModal";
 import { tenantColumn } from "../../components/TenantLink";
 import { canWriteFinance, useAdminRole } from "../../stores/auth";
 import { PERIOD_RE, useFinanceFilters } from "./-financeFilters";
 
-/** Issue modal: enter the invoice number; submitting sends an in-app notification. */
-export function IssueInvoiceModal({
+/** Issue dialog: what to invoice, and the number of the invoice issued for it. */
+function IssueInvoiceModal({
   target,
   onClose,
   onDone,
@@ -52,27 +61,32 @@ export function IssueInvoiceModal({
   if (!target) return null;
   return (
     <RowActionModal
-      title={t("finance.invoiceIssueTitle")}
+      title={t("finance.invoiceIssue")}
       okText={t("finance.invoiceIssue")}
-      note={t("finance.invoiceIssueNote", {
-        period: target.period,
-        amount: formatMoney(target.amount),
-        title: target.title,
-        email: target.email,
-      })}
+      note={
+        <KeyValue
+          items={[
+            { label: t("finance.colPeriod"), value: target.period },
+            { label: t("finance.colAmount"), value: formatMoney(target.amount) },
+            { label: t("finance.colTitle"), value: target.title },
+            { label: t("finance.invoiceTaxId"), value: target.tax_id },
+            { label: t("finance.invoiceEmail"), value: target.email },
+          ]}
+        />
+      }
       form={form}
       submit={(values) => issue.mutateAsync({ invoiceId: target.id, data: values })}
-      successText={t("finance.invoiceIssued")}
-      failText={t("finance.invoiceIssueFailed")}
+      successText={t("common.actionDone", { action: t("finance.invoiceIssue") })}
+      failText={t("common.actionFailed", { action: t("finance.invoiceIssue") })}
       onClose={onClose}
       onDone={onDone}
     >
       <Form.Item
         name="invoice_no"
-        label={t("finance.invoiceNoLabel")}
+        label={t("finance.colInvoiceNo")}
         rules={[{ required: true, min: 2, message: t("finance.invoiceNoRule") }]}
       >
-        <Input placeholder={t("finance.invoiceNoPlaceholder")} maxLength={64} />
+        <Input maxLength={64} />
       </Form.Item>
     </RowActionModal>
   );
@@ -82,7 +96,7 @@ export function InvoicesTab() {
   const { t } = useTranslation(["admin", "shared"]);
   const { formatMoney } = useFormat();
   const role = useAdminRole();
-  const writable = canWriteFinance(role);
+  const gate = canWriteFinance(role) ? undefined : t("finance.financeOnly");
   const qc = useQueryClient();
   const { search, setFilters } = useFinanceFilters();
   const status = search.i_status;
@@ -95,20 +109,11 @@ export function InvoicesTab() {
   const commitPeriod = useCallback((next: string | undefined) => setFilters({ i_period: next }), [setFilters]);
   const { value: periodInput, setValue: setPeriodInput } = useUrlCommittedInput(urlPeriod, commitPeriod);
   const periodBad = periodInput.trim() !== "" && !PERIOD_RE.test(periodInput.trim());
-  const filterKey = `${status ?? ""}|${urlPeriod}`;
-  const [reveal, setReveal] = useState<{ reason: string; filterKey: string } | null>(null);
-  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
-  if (filterKey !== prevFilterKey) {
-    setPrevFilterKey(filterKey);
-    setReveal(null);
-  }
-  const revealReason = reveal?.filterKey === filterKey ? reveal.reason : null;
-  const [revealOpen, setRevealOpen] = useState(false);
-  const [reasonInput, setReasonInput] = useState("");
+  const [reveal, setReveal] = useState(false);
   const params = {
     ...(status ? { status } : {}),
     ...(urlPeriod ? { period: urlPeriod } : {}),
-    ...(revealReason !== null ? { reveal: true, reason: revealReason } : {}),
+    ...(reveal ? { reveal: true } : {}),
   };
   const { data, queryKey, isLoading, isError, error, refetch } = useInvoices(params);
   const { doExport, exporting } = useCsvExport((tz, lang) => exportInvoicesCsv(params, tz, lang));
@@ -116,7 +121,6 @@ export function InvoicesTab() {
   const [issueTarget, setIssueTarget] = useState<InvoiceRow | null>(null);
   const reject = useRejectInvoice();
   const refresh = () => void qc.invalidateQueries({ queryKey });
-  const noPerm = t("finance.financeOnlyInvoice");
 
   return (
     <>
@@ -125,40 +129,33 @@ export function InvoicesTab() {
         onClear={filters.clear}
         extra={
           <>
-            <Tooltip title={revealReason !== null ? t("finance.exportRevealNote") : ""}>
+            <Button onClick={() => setReveal((on) => !on)}>
+              {reveal ? t("finance.revealOff") : t("finance.revealOn")}
+            </Button>
+            <Tooltip title={reveal ? t("finance.exportPlain") : ""}>
               <Button onClick={() => void doExport()} loading={exporting}>
                 {t("common.exportCsv")}
               </Button>
             </Tooltip>
-            {revealReason === null ? (
-              <Button onClick={() => setRevealOpen(true)}>{t("finance.revealIdentity")}</Button>
-            ) : (
-              <Tag color="orange" closable onClose={() => setReveal(null)}>
-                {t("finance.revealActive", { reason: revealReason })}
-              </Tag>
-            )}
           </>
         }
       >
         <Select
           allowClear
-          placeholder={t("common.statusFilter")}
+          placeholder={t("finance.colStatus")}
           style={{ width: controlWidth.sm }}
           value={status}
           onChange={(v) => setFilters({ i_status: v })}
-          options={Object.entries(invoiceStatusMap).map(([v, m]) => ({
-            value: v,
-            label: t(m.labelKey),
-          }))}
+          options={Object.entries(invoiceStatusMap).map(([v, m]) => ({ value: v, label: t(m.labelKey) }))}
         />
         <Form.Item
           style={{ marginBottom: 0 }}
           validateStatus={periodBad ? "error" : undefined}
-          help={periodBad ? t("finance.periodFormatHint") : undefined}
+          help={periodBad ? t("finance.periodRule") : undefined}
         >
           <Input.Search
             allowClear
-            placeholder={t("finance.filterPeriod")}
+            placeholder={t("finance.periodPlaceholder")}
             style={{ width: controlWidth.sm }}
             value={periodInput}
             onChange={(e) => setPeriodInput(e.target.value)}
@@ -166,32 +163,8 @@ export function InvoicesTab() {
           />
         </Form.Item>
       </FilterBar>
-      <Modal
-        title={t("finance.revealTitle")}
-        open={revealOpen}
-        onCancel={() => setRevealOpen(false)}
-        okText={t("finance.revealConfirm")}
-        okButtonProps={{ disabled: !isValidReason(reasonInput) }}
-        onOk={() => {
-          setReveal({ reason: reasonInput.trim(), filterKey });
-          setRevealOpen(false);
-          setReasonInput("");
-        }}
-      >
-        <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-          <Typography.Text type="secondary">{t("finance.revealHint")}</Typography.Text>
-          <Input.TextArea
-            rows={2}
-            value={reasonInput}
-            onChange={(e) => setReasonInput(e.target.value)}
-            placeholder={t("finance.revealReasonPlaceholder")}
-            maxLength={REASON_MAX_LEN}
-            showCount
-          />
-        </Space>
-      </Modal>
       <Table<InvoiceRow>
-        scroll={{ x: 1100 }}
+        scroll={{ x: 980 }}
         sticky={{ offsetHeader: layout.topBarHeight }}
         rowKey="id"
         loading={isLoading}
@@ -217,92 +190,87 @@ export function InvoicesTab() {
           ),
         }}
         dataSource={rows}
+        expandable={{
+          expandedRowRender: (r) => (
+            <KeyValue
+              layout="inline"
+              columns={{ xs: 1, md: 2, xl: 4 }}
+              items={[
+                { label: t("finance.invoiceEmail"), value: r.email },
+                { label: t("finance.invoiceTaxId"), value: r.tax_id, mono: true },
+                {
+                  label: t("finance.invoiceIssuedBy"),
+                  value: r.issued_by
+                    ? `#${r.issued_by}${r.issued_at ? ` · ${formatDateTime(r.issued_at)}` : ""}`
+                    : null,
+                },
+                { label: t("finance.invoiceRejectReason"), value: r.reject_reason },
+              ]}
+            />
+          ),
+        }}
         columns={[
-          { title: t("finance.colPeriod"), dataIndex: "period", width: 90, fixed: "left" },
-          tenantColumn(t("finance.colTenant")),
+          { title: t("finance.colPeriod"), dataIndex: "period", width: 100 },
+          tenantColumn(t("finance.colUser")),
           {
             title: t("finance.colAmount"),
             dataIndex: "amount",
-            width: 100,
+            width: 110,
             align: "right",
             render: (v: string) => formatMoney(v),
           },
           {
-            title: t("finance.colTitleInfo"),
+            title: t("finance.colTitle"),
             ellipsis: true,
             render: (_, r) => (
               <>
                 {r.title}
-                <div style={{ color: adminColors.textMuted, fontSize: fontSize.caption }}>
-                  {r.title_type === "company"
-                    ? t("finance.invoiceTitleTypeCompany")
-                    : t("finance.invoiceTitleTypePersonal")}
-                  {r.tax_id ? ` · ${r.tax_id}` : ""}
-                </div>
+                <span style={{ color: adminColors.textMuted, fontSize: fontSize.caption }}>
+                  {" · "}
+                  {r.title_type === "company" ? t("finance.invoiceCompany") : t("finance.invoicePersonal")}
+                </span>
               </>
             ),
           },
-          { title: t("finance.colEmail"), dataIndex: "email", width: 180, ellipsis: true },
           {
             title: t("finance.colStatus"),
             dataIndex: "status",
-            width: 90,
-            render: (v: string) => {
-              return <StatusTag map={invoiceStatusMap} value={v} />;
-            },
+            width: 100,
+            render: (v: string) => <StatusTag map={invoiceStatusMap} value={v} />,
           },
           {
-            title: t("finance.colInvoiceInfo"),
-            width: 190,
-            render: (_, r) => {
-              if (r.status === "issued") {
-                return (
-                  <span>
-                    {r.invoice_no ? <Mono>{r.invoice_no}</Mono> : "-"}
-                    <div style={{ color: adminColors.textMuted, fontSize: fontSize.caption }}>
-                      #{r.issued_by} · {r.issued_at ? formatDateTime(r.issued_at) : ""}
-                    </div>
-                  </span>
-                );
-              }
-              if (r.status === "rejected") {
-                return <span style={{ color: adminColors.textMuted }}>{r.reject_reason}</span>;
-              }
-              return "-";
-            },
+            title: t("finance.colInvoiceNo"),
+            dataIndex: "invoice_no",
+            width: 170,
+            render: (v: string | null) => (v ? <Mono>{v}</Mono> : "-"),
           },
-          { title: t("finance.colCreatedAt"), dataIndex: "created_at", width: 150, render: formatDateTime },
+          { title: t("finance.colAppliedAt"), dataIndex: "created_at", width: 160, render: formatDateTime },
           {
             title: t("finance.colAction"),
-            width: 130,
+            width: 140,
             fixed: "right",
             render: (_, r) => {
               if (r.status !== "submitted") return null;
               return (
                 <RowActions
                   primary={
-                    <GatedButton
-                      size="small"
-                      type="primary"
-                      reason={writable ? undefined : noPerm}
-                      onClick={() => setIssueTarget(r)}
-                    >
+                    <GatedButton size="small" type="primary" reason={gate} onClick={() => setIssueTarget(r)}>
                       {t("finance.invoiceIssue")}
                     </GatedButton>
                   }
                   more={
                     <RowMoreMenu>
-                      <ReasonAction
+                      <ActionButton
                         label={t("finance.invoiceReject")}
-                        type="text"
-                        target={`#${r.id} · ${formatMoney(r.amount)}`}
                         title={t("finance.invoiceRejectTitle")}
-                        confirmText={t("finance.invoiceRejectConfirm", { id: r.id, amount: formatMoney(r.amount) })}
+                        mode="reason"
+                        type="text"
                         danger
-                        disabled={!writable}
-                        disabledReason={noPerm}
+                        target={`${r.period} · ${formatMoney(r.amount)}`}
+                        consequence={t("finance.invoiceRejectNote")}
+                        disabledReason={gate}
                         onSubmit={async (reason) => {
-                          await reject.mutateAsync({ invoiceId: r.id, data: { reason } });
+                          await reject.mutateAsync({ invoiceId: r.id, data: { reason: reason ?? "" } });
                           refresh();
                         }}
                       />

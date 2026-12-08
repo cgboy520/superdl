@@ -13,19 +13,19 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAlertsRouteImport } from './routes/_app/alerts'
-import { Route as AppAuditRouteImport } from './routes/_app/audit'
-import { Route as AppClusterRouteImport } from './routes/_app/cluster'
 import { Route as AppFinanceRouteImport } from './routes/_app/finance'
+import { Route as AppHelpRouteImport } from './routes/_app/help'
 import { Route as AppImagesRouteImport } from './routes/_app/images'
+import { Route as AppInstancesRouteImport } from './routes/_app/instances'
+import { Route as AppLogsRouteImport } from './routes/_app/logs'
+import { Route as AppMonitoringRouteImport } from './routes/_app/monitoring'
 import { Route as AppNetgwRouteImport } from './routes/_app/netgw'
 import { Route as AppNodesRouteImport } from './routes/_app/nodes'
-import { Route as AppPlatformRouteImport } from './routes/_app/platform'
-import { Route as AppServicesRouteImport } from './routes/_app/services'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSkusRouteImport } from './routes/_app/skus'
-import { Route as AppTenantsRouteImport } from './routes/_app/tenants'
+import { Route as AppStatusRouteImport } from './routes/_app/status'
 import { Route as AppTicketsRouteImport } from './routes/_app/tickets'
-import { Route as AppClusterComponentRouteImport } from './routes/_app/cluster.$component'
+import { Route as AppUsersRouteImport } from './routes/_app/users'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -46,24 +46,34 @@ const AppAlertsRoute = AppAlertsRouteImport.update({
   path: '/alerts',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAuditRoute = AppAuditRouteImport.update({
-  id: '/audit',
-  path: '/audit',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppClusterRoute = AppClusterRouteImport.update({
-  id: '/cluster',
-  path: '/cluster',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppFinanceRoute = AppFinanceRouteImport.update({
   id: '/finance',
   path: '/finance',
   getParentRoute: () => AppRoute,
 } as any)
+const AppHelpRoute = AppHelpRouteImport.update({
+  id: '/help',
+  path: '/help',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppImagesRoute = AppImagesRouteImport.update({
   id: '/images',
   path: '/images',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInstancesRoute = AppInstancesRouteImport.update({
+  id: '/instances',
+  path: '/instances',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppLogsRoute = AppLogsRouteImport.update({
+  id: '/logs',
+  path: '/logs',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMonitoringRoute = AppMonitoringRouteImport.update({
+  id: '/monitoring',
+  path: '/monitoring',
   getParentRoute: () => AppRoute,
 } as any)
 const AppNetgwRoute = AppNetgwRouteImport.update({
@@ -76,16 +86,6 @@ const AppNodesRoute = AppNodesRouteImport.update({
   path: '/nodes',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPlatformRoute = AppPlatformRouteImport.update({
-  id: '/platform',
-  path: '/platform',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppServicesRoute = AppServicesRouteImport.update({
-  id: '/services',
-  path: '/services',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -96,9 +96,9 @@ const AppSkusRoute = AppSkusRouteImport.update({
   path: '/skus',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTenantsRoute = AppTenantsRouteImport.update({
-  id: '/tenants',
-  path: '/tenants',
+const AppStatusRoute = AppStatusRouteImport.update({
+  id: '/status',
+  path: '/status',
   getParentRoute: () => AppRoute,
 } as any)
 const AppTicketsRoute = AppTicketsRouteImport.update({
@@ -106,67 +106,67 @@ const AppTicketsRoute = AppTicketsRouteImport.update({
   path: '/tickets',
   getParentRoute: () => AppRoute,
 } as any)
-const AppClusterComponentRoute = AppClusterComponentRouteImport.update({
-  id: '/$component',
-  path: '/$component',
-  getParentRoute: () => AppClusterRoute,
+const AppUsersRoute = AppUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/alerts': typeof AppAlertsRoute
-  '/audit': typeof AppAuditRoute
-  '/cluster': typeof AppClusterRouteWithChildren
   '/finance': typeof AppFinanceRoute
+  '/help': typeof AppHelpRoute
   '/images': typeof AppImagesRoute
+  '/instances': typeof AppInstancesRoute
+  '/logs': typeof AppLogsRoute
+  '/monitoring': typeof AppMonitoringRoute
   '/netgw': typeof AppNetgwRoute
   '/nodes': typeof AppNodesRoute
-  '/platform': typeof AppPlatformRoute
-  '/services': typeof AppServicesRoute
   '/settings': typeof AppSettingsRoute
   '/skus': typeof AppSkusRoute
-  '/tenants': typeof AppTenantsRoute
+  '/status': typeof AppStatusRoute
   '/tickets': typeof AppTicketsRoute
-  '/cluster/$component': typeof AppClusterComponentRoute
+  '/users': typeof AppUsersRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/alerts': typeof AppAlertsRoute
-  '/audit': typeof AppAuditRoute
-  '/cluster': typeof AppClusterRouteWithChildren
   '/finance': typeof AppFinanceRoute
+  '/help': typeof AppHelpRoute
   '/images': typeof AppImagesRoute
+  '/instances': typeof AppInstancesRoute
+  '/logs': typeof AppLogsRoute
+  '/monitoring': typeof AppMonitoringRoute
   '/netgw': typeof AppNetgwRoute
   '/nodes': typeof AppNodesRoute
-  '/platform': typeof AppPlatformRoute
-  '/services': typeof AppServicesRoute
   '/settings': typeof AppSettingsRoute
   '/skus': typeof AppSkusRoute
-  '/tenants': typeof AppTenantsRoute
+  '/status': typeof AppStatusRoute
   '/tickets': typeof AppTicketsRoute
+  '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
-  '/cluster/$component': typeof AppClusterComponentRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/_app/alerts': typeof AppAlertsRoute
-  '/_app/audit': typeof AppAuditRoute
-  '/_app/cluster': typeof AppClusterRouteWithChildren
   '/_app/finance': typeof AppFinanceRoute
+  '/_app/help': typeof AppHelpRoute
   '/_app/images': typeof AppImagesRoute
+  '/_app/instances': typeof AppInstancesRoute
+  '/_app/logs': typeof AppLogsRoute
+  '/_app/monitoring': typeof AppMonitoringRoute
   '/_app/netgw': typeof AppNetgwRoute
   '/_app/nodes': typeof AppNodesRoute
-  '/_app/platform': typeof AppPlatformRoute
-  '/_app/services': typeof AppServicesRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/skus': typeof AppSkusRoute
-  '/_app/tenants': typeof AppTenantsRoute
+  '/_app/status': typeof AppStatusRoute
   '/_app/tickets': typeof AppTicketsRoute
+  '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
-  '/_app/cluster/$component': typeof AppClusterComponentRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -174,56 +174,56 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/alerts'
-    | '/audit'
-    | '/cluster'
     | '/finance'
+    | '/help'
     | '/images'
+    | '/instances'
+    | '/logs'
+    | '/monitoring'
     | '/netgw'
     | '/nodes'
-    | '/platform'
-    | '/services'
     | '/settings'
     | '/skus'
-    | '/tenants'
+    | '/status'
     | '/tickets'
-    | '/cluster/$component'
+    | '/users'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
     | '/alerts'
-    | '/audit'
-    | '/cluster'
     | '/finance'
+    | '/help'
     | '/images'
+    | '/instances'
+    | '/logs'
+    | '/monitoring'
     | '/netgw'
     | '/nodes'
-    | '/platform'
-    | '/services'
     | '/settings'
     | '/skus'
-    | '/tenants'
+    | '/status'
     | '/tickets'
+    | '/users'
     | '/'
-    | '/cluster/$component'
   id:
     | '__root__'
     | '/_app'
     | '/login'
     | '/_app/alerts'
-    | '/_app/audit'
-    | '/_app/cluster'
     | '/_app/finance'
+    | '/_app/help'
     | '/_app/images'
+    | '/_app/instances'
+    | '/_app/logs'
+    | '/_app/monitoring'
     | '/_app/netgw'
     | '/_app/nodes'
-    | '/_app/platform'
-    | '/_app/services'
     | '/_app/settings'
     | '/_app/skus'
-    | '/_app/tenants'
+    | '/_app/status'
     | '/_app/tickets'
+    | '/_app/users'
     | '/_app/'
-    | '/_app/cluster/$component'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -261,20 +261,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAlertsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/audit': {
-      id: '/_app/audit'
-      path: '/audit'
-      fullPath: '/audit'
-      preLoaderRoute: typeof AppAuditRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/cluster': {
-      id: '/_app/cluster'
-      path: '/cluster'
-      fullPath: '/cluster'
-      preLoaderRoute: typeof AppClusterRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/finance': {
       id: '/_app/finance'
       path: '/finance'
@@ -282,11 +268,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFinanceRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/help': {
+      id: '/_app/help'
+      path: '/help'
+      fullPath: '/help'
+      preLoaderRoute: typeof AppHelpRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/images': {
       id: '/_app/images'
       path: '/images'
       fullPath: '/images'
       preLoaderRoute: typeof AppImagesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/instances': {
+      id: '/_app/instances'
+      path: '/instances'
+      fullPath: '/instances'
+      preLoaderRoute: typeof AppInstancesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/logs': {
+      id: '/_app/logs'
+      path: '/logs'
+      fullPath: '/logs'
+      preLoaderRoute: typeof AppLogsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/monitoring': {
+      id: '/_app/monitoring'
+      path: '/monitoring'
+      fullPath: '/monitoring'
+      preLoaderRoute: typeof AppMonitoringRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/netgw': {
@@ -303,20 +317,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppNodesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/platform': {
-      id: '/_app/platform'
-      path: '/platform'
-      fullPath: '/platform'
-      preLoaderRoute: typeof AppPlatformRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/services': {
-      id: '/_app/services'
-      path: '/services'
-      fullPath: '/services'
-      preLoaderRoute: typeof AppServicesRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/settings': {
       id: '/_app/settings'
       path: '/settings'
@@ -331,11 +331,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSkusRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/tenants': {
-      id: '/_app/tenants'
-      path: '/tenants'
-      fullPath: '/tenants'
-      preLoaderRoute: typeof AppTenantsRouteImport
+    '/_app/status': {
+      id: '/_app/status'
+      path: '/status'
+      fullPath: '/status'
+      preLoaderRoute: typeof AppStatusRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/tickets': {
@@ -345,59 +345,49 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTicketsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/cluster/$component': {
-      id: '/_app/cluster/$component'
-      path: '/$component'
-      fullPath: '/cluster/$component'
-      preLoaderRoute: typeof AppClusterComponentRouteImport
-      parentRoute: typeof AppClusterRoute
+    '/_app/users': {
+      id: '/_app/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof AppUsersRouteImport
+      parentRoute: typeof AppRoute
     }
   }
 }
 
-interface AppClusterRouteChildren {
-  AppClusterComponentRoute: typeof AppClusterComponentRoute
-}
-
-const AppClusterRouteChildren: AppClusterRouteChildren = {
-  AppClusterComponentRoute: AppClusterComponentRoute,
-}
-
-const AppClusterRouteWithChildren = AppClusterRoute._addFileChildren(
-  AppClusterRouteChildren,
-)
-
 interface AppRouteChildren {
   AppAlertsRoute: typeof AppAlertsRoute
-  AppAuditRoute: typeof AppAuditRoute
-  AppClusterRoute: typeof AppClusterRouteWithChildren
   AppFinanceRoute: typeof AppFinanceRoute
+  AppHelpRoute: typeof AppHelpRoute
   AppImagesRoute: typeof AppImagesRoute
+  AppInstancesRoute: typeof AppInstancesRoute
+  AppLogsRoute: typeof AppLogsRoute
+  AppMonitoringRoute: typeof AppMonitoringRoute
   AppNetgwRoute: typeof AppNetgwRoute
   AppNodesRoute: typeof AppNodesRoute
-  AppPlatformRoute: typeof AppPlatformRoute
-  AppServicesRoute: typeof AppServicesRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppSkusRoute: typeof AppSkusRoute
-  AppTenantsRoute: typeof AppTenantsRoute
+  AppStatusRoute: typeof AppStatusRoute
   AppTicketsRoute: typeof AppTicketsRoute
+  AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppAlertsRoute: AppAlertsRoute,
-  AppAuditRoute: AppAuditRoute,
-  AppClusterRoute: AppClusterRouteWithChildren,
   AppFinanceRoute: AppFinanceRoute,
+  AppHelpRoute: AppHelpRoute,
   AppImagesRoute: AppImagesRoute,
+  AppInstancesRoute: AppInstancesRoute,
+  AppLogsRoute: AppLogsRoute,
+  AppMonitoringRoute: AppMonitoringRoute,
   AppNetgwRoute: AppNetgwRoute,
   AppNodesRoute: AppNodesRoute,
-  AppPlatformRoute: AppPlatformRoute,
-  AppServicesRoute: AppServicesRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppSkusRoute: AppSkusRoute,
-  AppTenantsRoute: AppTenantsRoute,
+  AppStatusRoute: AppStatusRoute,
   AppTicketsRoute: AppTicketsRoute,
+  AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
 }
 

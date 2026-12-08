@@ -850,6 +850,8 @@ class ConfigWarning:
     key: str
     level: Literal["error", "warning"]
     message: str
+    code: str = ""
+    params: dict[str, str] = field(default_factory=dict)
 
 
 def _active_profile() -> ComplianceProfile:
@@ -909,7 +911,11 @@ def _captcha_credentials_warning(cfg: RuntimeConfig) -> ConfigWarning | None:
             "CAPTCHA is on but the Aliyun CAPTCHA credentials / scene / prefix are incomplete,"
             " code sending will always be 502"
         )
-    return None if complete else ConfigWarning("captcha_enabled", "error", message)
+    return (
+        None
+        if complete
+        else ConfigWarning("captcha_enabled", "error", message, "config.captcha_credentials")
+    )
 
 
 def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[ConfigWarning]:
@@ -919,7 +925,12 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
     out: list[ConfigWarning] = []
     if prod:
         out.extend(
-            ConfigWarning(key, "error" if spec.prod_gate else "warning", spec.prod_hint)
+            ConfigWarning(
+                key,
+                "error" if spec.prod_gate else "warning",
+                spec.prod_hint,
+                f"config.prod_forbidden.{key}",
+            )
             for key, spec in _prod_violations(cfg)
         )
         if not cfg.captcha_enabled and not _spec_enforced(SETTING_SPECS["captcha_enabled"]):
@@ -929,6 +940,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                     "warning",
                     "CAPTCHA is off: the verification-code endpoint is protected only by "
                     "IP and account rate limits",
+                    "config.captcha_off",
                 )
             )
     captcha_warning = _captcha_credentials_warning(cfg)
@@ -944,6 +956,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "Identity verification is on but the Aliyun credentials are incomplete, user"
                 " submissions"
                 " will always be 502",
+                "config.real_name_credentials",
             )
         )
     if cfg.sms_provider == "twilio" and not (
@@ -954,6 +967,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "sms_provider",
                 "error",
                 "SMS provider is Twilio but its credentials are incomplete: every SMS will fail",
+                "config.sms_credentials",
             )
         )
     if cfg.email_provider == "smtp" and not (cfg.smtp_host and cfg.email_from):
@@ -963,6 +977,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "error",
                 "Email provider is SMTP but smtp_host / email_from are missing: "
                 "every email will fail",
+                "config.email_settings",
             )
         )
     if cfg.registry_host and cfg.registry_robot_name and not cfg.registry_robot_secret:
@@ -972,6 +987,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "error",
                 "The registry has a robot account but no secret: pulls from private projects will"
                 " fail",
+                "config.registry_secret",
             )
         )
     if prod and not cfg.image_allowlist():
@@ -982,6 +998,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "The production image source allow-list is empty and no Harbor address is set:"
                 " tenants"
                 " can pull images from any registry into the cluster",
+                "config.image_allowlist_empty",
             )
         )
     return out

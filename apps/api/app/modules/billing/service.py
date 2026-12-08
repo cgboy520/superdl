@@ -40,6 +40,7 @@ from app.modules.billing.settlement import (
     resolve_gap,
     settle_disk_pending_days,
     settle_on_demand_up_to,
+    settlement_health,
 )
 from app.modules.billing.subscriptions import (
     assert_active as assert_subscription_active,
@@ -126,6 +127,7 @@ __all__ = [
     "set_subscription_auto_renew",
     "settle_disk_pending_days",
     "settle_on_demand_up_to",
+    "settlement_health",
     "stream_admin_invoices_csv",
     "stream_admin_orders_csv",
     "stream_admin_refunds_csv",

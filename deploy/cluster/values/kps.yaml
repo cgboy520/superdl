@@ -3,6 +3,14 @@
 global:
   rbac:
     create: false
+defaultRules:
+  # Tenant workloads crash and pend by design: the default kubernetes rules watch every namespace but the tenants'.
+  appNamespacesOperator: "!~"
+  appNamespacesTarget: "tenant-.+"
+  disabled:
+    # Instances are pinned to their node: "cannot tolerate a node failure" always holds here.
+    KubeCPUOvercommit: true
+    KubeMemoryOvercommit: true
 crds:
   # helm never upgrades crds/: a pre-install / pre-upgrade hook Job applies this chart's CRDs server-side.
   upgradeJob:
@@ -244,6 +252,15 @@ alertmanager:
       group_by: [alertname, namespace]
       repeat_interval: 4h
       routes:
+        # Delivery heartbeat: the always-firing Watchdog reaches the API every 5 minutes; the
+        # platform status page reads its age as "alerts still arrive".
+        - matchers: ['alertname="Watchdog"']
+          receiver: superdl-api
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 5m
+        - matchers: ['severity=~"none|info"']
+          receiver: "null"
         - matchers: ['severity="critical"']
           receiver: superdl-oncall-mail
           continue: true
@@ -258,21 +275,25 @@ alertmanager:
         # - matchers: ['severity="critical"']
         #   receiver: superdl-dingtalk
         #   continue: true
-        - matchers: ['severity="none"']
-          receiver: "null"
         - matchers: ['severity=~".+"']
           receiver: superdl-api
     inhibit_rules:
-      - source_matchers: ['severity=~"warning|critical"']
-        target_matchers: ['alertname="Watchdog"']
       - source_matchers: ['severity="critical"']
         target_matchers: ['severity="warning"']
         equal: ['alertname', 'namespace']
+      # A node that is down takes its DaemonSet pods, kubelet and scrape targets with it: one
+      # alert per node instead of one per component. Alerts of the superdl namespace are never
+      # hidden.
+      - source_matchers: ['alertname=~"KubeNodeNotReady|KubeNodeUnreachable"']
+        target_matchers:
+          - 'alertname=~"KubeDaemonSetRolloutStuck|KubeDaemonSetNotScheduled|KubeDaemonSetMisScheduled|KubePodNotReady|KubeletInstanceUnreachable|TargetDown"'
+          - 'namespace!="superdl"'
     receivers:
       - name: "null"
       - name: superdl-api
         webhook_configs:
           - url: "http://superdl-api.superdl.svc:80/api/v1/webhooks/alertmanager"
+            send_resolved: true
             http_config:
               authorization:
                 type: Bearer
@@ -435,15 +456,38 @@ additionalPrometheusRulesMap:
             labels: {severity: warning}
             annotations: {summary: "An outbox task was interrupted by the execution timeout: the queue is globally serial, a stuck head queues every orchestration request", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/loki-logging.md"}
           - alert: WorkerDown
-            expr: (time() - max(superdl_worker_heartbeat_timestamp_seconds)) > 120 or absent(superdl_worker_heartbeat_timestamp_seconds)
+            expr: >-
+              (time() - max by (component) (superdl_worker_heartbeat_timestamp_seconds)) > 120
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="core"})
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="tenant-mgr"})
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="node-mgr"})
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="prewarm"})
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="image-ops"})
             for: 5m
             labels: {severity: critical}
-            annotations: {summary: "Worker heartbeat missing for over 2 minutes: outbox / settlement / patrol / order queries all stopped"}
+            annotations: {summary: "Worker component {{ $labels.component }} has no heartbeat for over 2 minutes: the tasks and patrols it serves are stopped"}
+          - alert: ApiDown
+            expr: absent(up{job="superdl-api"} == 1)
+            for: 2m
+            labels: {severity: critical}
+            annotations: {summary: "No API replica answers its metrics scrape: the consoles and the alert webhook are down, only the mail channel carries this alert"}
           - alert: OutboxBacklogStale
-            expr: superdl_outbox_pending_oldest_age_seconds > 600
+            expr: max by (task_type) (superdl_outbox_pending_oldest_age_seconds) > 600
             for: 10m
             labels: {severity: critical}
-            annotations: {summary: "The oldest pending outbox task has waited {{ $value }}s: the worker is alive but cannot claim tasks, check the outbox_loop_error log"}
+            annotations: {summary: "The oldest pending {{ $labels.task_type }} task has waited {{ $value }}s: its worker is alive but does not claim tasks, check the outbox_loop_error log"}
+          - alert: InstanceCreateFailureRateHigh
+            expr: >-
+              sum(increase(superdl_instance_create_total{outcome="failed"}[30m])) >= 3
+              and sum(increase(superdl_instance_create_total{outcome="failed"}[30m]))
+              / clamp_min(sum(increase(superdl_instance_create_total[30m])), 1) > 0.5
+            for: 5m
+            labels: {severity: warning}
+            annotations: {summary: "More than half of the instance creations of the last 30 minutes failed: see the failed instances' events and the platform status page"}
+          - alert: VerificationSendFailing
+            expr: sum by (channel) (increase(superdl_verification_send_failed_total[15m])) >= 5
+            labels: {severity: critical}
+            annotations: {summary: "{{ $value }} verification codes could not be sent over {{ $labels.channel }} in 15 minutes: sign-up and code sign-in are failing, check the provider credentials and balance"}
           - alert: PgBackupFailed
             expr: kube_job_status_failed{namespace="superdl", job_name=~"pg-backup-daily-.*"} > 0
             for: 5m
@@ -479,6 +523,11 @@ additionalPrometheusRulesMap:
             for: 5m
             labels: {severity: critical}
             annotations: {summary: "An unenrolled node joined the cluster and has been cordoned: check whether the agent token leaked", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/README.md#server-token-and-agent-token-rotation-and-snapshot-custody"}
+          - alert: NodeMigConfigFailed
+            expr: max by (node) (superdl_node_mig_config_failed) > 0
+            for: 10m
+            labels: {severity: warning}
+            annotations: {summary: "The MIG layout could not be applied on {{ $labels.node }}: the node sells nothing until mig-manager reports success", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/README.md#mig-layout"}
           - alert: SubscriptionUnpaidRunning
             expr: max(superdl_subscription_unpaid_running_instances) > 0
             for: 45m

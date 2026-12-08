@@ -6,7 +6,7 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 
 - [ ] `nvidia-smi` works, the driver version matches the GPU Operator compatibility matrix
 - [ ] `kubectl get node -o wide`: all Ready, K8s **v1.36.x**
-- [ ] `kubectl get node -L node-restriction.kubernetes.io/superdl-pool`: pool labels complete, **kata and hami disjoint**; the `-L superdl.io/pool` column all empty (the old key has been removed by the platform, migration in [node-pool-switch.md](./node-pool-switch.md) "Pool label key migration")
+- [ ] `kubectl get node -L node-restriction.kubernetes.io/superdl-pool`: pool labels complete, **kata and hami disjoint**; the `-L superdl.io/pool` column all empty (the old key has been removed by the platform, migration in [node-type-switch.md](./node-type-switch.md) "Pool label key migration")
 - [ ] `kubectl explain pod.spec.hostUsers` exists; run a `hostUsers: false` test Pod, `readlink /proc/self/ns/user` inside the container differs from the host
 - [ ] Kernel ≥6.3: `uname -r` (`preflight.sh` and the node-join precheck enforce it)
 - [ ] `kubectl -n kube-system exec ds/cilium -- cilium-dbg status` on every node: `BandwidthManager: EDT with BPF [BBR]`, `Routing: … Host: BPF`, `Masquerading: BPF`
@@ -37,6 +37,21 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 - [ ] HAMi on k3s: `kubeScheduler.image.tag` in `values/light/hami-light.yaml` matches the cluster version, `devices.nvidia.runtimeClassName=nvidia` is effective, the RuntimeClass `nvidia` exists; the rendered hami-device-plugin DaemonSet nodeSelector is only `node-restriction.kubernetes.io/superdl-pool: hami` (the chart default `gpu: "on"` removed with null)
 - [ ] Ordering the shared tier on k3s without HAMi installed: the error names the missing component, not a timeout or 500
 
+## C-2. MIG shared pool (first MIG-capable card)
+
+The MIG chain is verified on the fake cluster only; run this list when the first card with a MIG profile table (A30, A100, H100, H200, B200, GB200) joins. Rules in [`../README.md`](../README.md#mig-layout).
+
+- [ ] A shared join of the card lands in the `mig` pool; the node shows "not cut yet" in the admin console and sells nothing
+- [ ] Listing a shared SKU of the model writes `nvidia.com/mig.config=all-<profile>` on the node; record how long `nvidia.com/mig.config.state` takes to read `success`, and whether mig-manager needed a node reboot (host-installed driver)
+- [ ] mig-manager accepts every layout name of the model's table (`all-<profile>` for each row of `core/gpu_models.MIG_PROFILES`); a rejected name is removed from the table before the SKU form offers it
+- [ ] With `mig.strategy: mixed` the node's allocatable lists `nvidia.com/mig-<profile>` with cards × slices per card and no whole `nvidia.com/gpu`; the admin node row shows the same slice count
+- [ ] An instance requesting 2 slices starts in a user-namespaced runc container (`hostUsers: false`), `nvidia-smi` inside shows 2 MIG devices of the slice's size, and the stock drops by 2 after one patrol round
+- [ ] DCGM exports per-slice utilisation and memory for the instance (`GPU_I_PROFILE` / `GPU_I_ID` labels); the instance monitoring page shows data
+- [ ] On k3s the MIG Pod gets `runtimeClassName: nvidia` and sees its devices
+- [ ] Changing the slice: with instances on the node the layout stays and the log shows `node_mig_layout_blocked`; after releasing them and listing the other slice the layout changes and the old resource name disappears from allocatable
+- [ ] Shared → dedicated on the MIG node: `all-disabled` first, the pool labels only after `success`, the cards then bind to `vfio-pci`
+- [ ] Failure path: label an unsupported layout by hand as cluster-admin (`nvidia.com/mig.config=all-bogus`) → the state reads `failed`, the node sells nothing, `NodeMigConfigFailed` fires after 10 minutes; the platform rewrites the label to the model's layout and the alert clears
+
 ## D. Storage
 
 - [ ] External Ceph: Admin › Cluster › Storage green (CSI driver, node plugin on every node, Ceph reachable, group usage / quota shown); a new instance's `df -T /root /data` reports `ceph` with the instance disk size and the data disk size; two instances of the same user on different nodes (both `hostUsers: false`) read and write the same data disk consistently; fio sequential write baseline on `/data` recorded here: ____
@@ -48,8 +63,8 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 ## E. Monitoring and alerts
 
 - [ ] kube-prometheus-stack: DCGM metrics queryable; import the grafana.com dashboard **24450**
-- [ ] Fire each of the 7 alerts of the `superdl.gpu` rule group once (trigger GPUHighTemperature by hand or inject with amtool); stop dcgm-exporter for 30 minutes → `GpuTelemetryMissing` appears in the alert stream
-- [ ] **The monitoring stack cannot read platform Secrets**: `kubectl auth can-i --as=system:serviceaccount:monitoring:alloy get secrets -n superdl` and the same for operator / prometheus / loki all answer `no`; `kubectl -n superdl get servicemonitor,podmonitor` is empty, the two monitors live in the `monitoring` ns (`08-monitoring.yaml`), Prometheus `up{namespace="superdl"}` shows both scrape pools (Bearer from `monitoring/superdl-metrics-token`); the `preflight.sh` "monitoring SAs must not read Secrets" section all green
+- [ ] Fire each of the 8 alerts of the `superdl.gpu` rule group once (trigger GPUHighTemperature by hand or inject with amtool); stop dcgm-exporter for 30 minutes → `GpuTelemetryMissing` appears in the alert stream
+- [ ] **The monitoring stack cannot read platform Secrets**: `kubectl auth can-i --as=system:serviceaccount:monitoring:alloy get secrets -n superdl` and the same for alloy-events / operator / prometheus / loki all answer `no`; `kubectl -n superdl get servicemonitor,podmonitor` is empty, the two monitors live in the `monitoring` ns (`08-monitoring.yaml`), Prometheus `up{namespace="superdl"}` shows both scrape pools (Bearer from `monitoring/superdl-metrics-token`); the `preflight.sh` "monitoring SAs must not read Secrets" section all green
 - [ ] node-exporter targets all `up`: the `cpufreq` collector hangs scrape threads on GB10, so `values/kps.yaml` sets `--no-collector.cpufreq`. Recurrence signs: `promhttp_metric_handler_requests_in_flight` only rises, `curl <node>:9100/metrics` returns 503 `Limit of concurrent requests reached`, and every textfile metric (PG / k3s backups, certificate expiry) goes absent as a false alarm
 - [ ] Alertmanager → platform webhook: `POST /api/v1/webhooks/alertmanager` (with Bearer token) appears in the admin alert stream
 - [ ] Stop the HAMi scheduler → HamiSchedulerDown reaches the admin alert stream within 5 minutes
@@ -63,14 +78,15 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 
 ## F. One-shot node join
 
-- [ ] Run the full flow once for each of the kata / hami / mig pools; the node ends Ready with the right pool label
-- [ ] **Pool switch (no node-side action)**: move an empty node hami → kata and back through the admin console without logging in or rebooting; both times check that the pool label and the operand label set converge (leftover keys of the old pool deleted), the components land correctly, the cards bind to `vfio-pci` on the kata side and back to `nvidia` after the return, and an instance of the target tier really starts; steps and checklist in [node-pool-switch.md](./node-pool-switch.md)
+- [ ] Run the full flow once for each type (dedicated, shared, CPU); the node ends Ready in the pool the platform resolved for its card model (dedicated → kata; shared → mig on a model with a MIG table, hami otherwise)
+- [ ] A dedicated join on a card that cannot be passed through (or that the platform does not recognise) fails at the first step with the reason shown under the pending node
+- [ ] **Type switch (no node-side action)**: move an empty node shared → dedicated and back through the admin console without logging in or rebooting; both times check that the pool label and the operand label set converge (leftover keys of the old pool deleted), the components land correctly, the cards bind to `vfio-pci` on the kata side and back to `nvidia` after the return, and an instance of the target tier really starts; steps and checklist in [node-type-switch.md](./node-type-switch.md)
 - [ ] kata pool reboot checkpoint: after the reboot the systemd oneshot resumes automatically to completion
 - [ ] `registries.yaml` landed in `/etc/rancher/<rke2|k3s>/` and is effective (with a self-signed Harbor `harbor-ca.crt` in the same directory, 0644, `configs.tls.ca_file` pointing at it)
 - [ ] Admin cordon/uncordon reaches the real node (patch_node)
 - [ ] The bootstrap path of entering the server-side agent token (not node-token) into the admin console works
 - [ ] Install order: gpu-operator before the nodes join (re-apply the labels once when reversed)
-- [ ] GPU Operator workload labels in place (applied by the platform during join reconciliation, contract in [node-pool-switch.md](./node-pool-switch.md) "Verification"): kata pool `nvidia.com/gpu.workload.config=vm-passthrough`, hami pool `nvidia.com/gpu.deploy.device-plugin=false`; in the kata pool `nvidia.com/gpu` is registered by kata-sandbox-device-plugin
+- [ ] GPU Operator workload labels in place (applied by the platform during join reconciliation, contract in [node-type-switch.md](./node-type-switch.md) "Verification"): kata pool `nvidia.com/gpu.workload.config=vm-passthrough`, hami pool `nvidia.com/gpu.deploy.device-plugin=false`; in the kata pool `nvidia.com/gpu` is registered by kata-sandbox-device-plugin
 - [ ] **GPU visibility forgery defences**: ① application layer: creating a service instance through the admin / API with an explicit `NVIDIA_*` env must answer 422; ② admission layer: `kubectl -n tenant-<uuid> apply` of a Pod with `env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]` must be refused by `superdl-tenant-pod-baseline`; ③ runtime depth (production only after CDI injection is verified effective on a test cluster): add `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false` to the toolkit section of `values/gpu-operator.yaml`. Verification matrix: one instance in each of the kata / mig / hami pools, `nvidia-smi` inside the container sees only the allocated cards, the hami pool VRAM over-limit is still refused inside the container
 
 ## G. Image cache and prewarm

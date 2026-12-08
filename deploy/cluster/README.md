@@ -26,14 +26,26 @@ The full tier also needs `cert-manager/acme-dns-account` (the DNS01 account, see
 
 With cnpg enabled, also pre-create `cnpg-backup-s3` in the `superdl` namespace with the keys `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`, and replace the object storage placeholders in `values/cnpg-cluster.yaml`. Feed credentials from files with restricted permissions, not on the command line.
 
-The monitoring stack's RBAC is narrowed in two places: `values/` (alloy `rbac.rules` keeps only read on pods / pods/log / namespaces / services / endpoints / nodes; loki turns the ruler sidecar off and mounts no token; kps sets `global.rbac.create=false` and removes the secrets collector from kube-state-metrics) and `monitoring-rbac.yaml` (the hand-written RBAC of prometheus-operator / Prometheus / the admission Job; the operator's configmaps / secrets are a Role in the `monitoring` ns only; shipped by the kube-prometheus-stack release presync). ServiceMonitors / PodMonitors that reference credentials always live in the `monitoring` ns (`../app/k8s/08-monitoring.yaml`, Bearer from the `superdl-metrics-token` above). The invariant "no SA outside monitoring can read secrets" is guarded three times: the CI `monitoring-rbac` job (helm render assertion), the kind smoke's `auth can-i`, and `./preflight.sh`.
+The monitoring stack's RBAC is narrowed in two places: `values/` (alloy `rbac.rules` keeps only read on pods / pods/log / namespaces / services / endpoints / nodes; `alloy-events` reads events only; loki turns the ruler sidecar off and mounts no token; kps sets `global.rbac.create=false` and removes the secrets collector from kube-state-metrics) and `monitoring-rbac.yaml` (the hand-written RBAC of prometheus-operator / Prometheus / the admission Job; the operator's configmaps / secrets are a Role in the `monitoring` ns only; shipped by the kube-prometheus-stack release presync). ServiceMonitors / PodMonitors that reference credentials always live in the `monitoring` ns (`../app/k8s/08-monitoring.yaml`, Bearer from the `superdl-metrics-token` above). The invariant "no SA outside monitoring can read secrets" is guarded three times: the CI `monitoring-rbac` job (helm render assertion), the kind smoke's `auth can-i`, and `./preflight.sh`.
 
 Check before storage and monitoring changes:
 
 - Tenant storage is the external Ceph cluster: fill `values/ceph-csi-cephfs.yaml` (fsid + monitors), give every node a route to the Ceph public network (monitors 3300 / 6789, OSD / MDS 6800-7300) and the `ceph` kernel module, create the platform's uploads volume and set the storage group in the admin console — `runbooks/ceph-storage.md`.
 - Platform components keep TopoLVM volumes on the nodes labelled `superdl.io/infra-storage=true`, which carry the VG `superdl-infra` (`runbooks/ceph-storage.md` section 1); GPU nodes need neither.
 - Before changing Prometheus storage parameters, delete the StatefulSet `prometheus-kube-prometheus-stack-prometheus` in `monitoring` with `--cascade=orphan` (keeping Pods/PVCs), then rebuild the StatefulSet through `./apply.sh <full|light>`.
+- Alert routing (`values/kps.yaml`): the `Watchdog` goes to the platform webhook every 5 minutes as the delivery heartbeat; severity `none` / `info` is dropped; `critical` goes to external SMTP and on to the webhook; every other severity goes to the webhook, with resolves. A critical alert hides the warning of the same name and namespace; a node that is NotReady or unreachable hides the DaemonSet / Pod / kubelet / target alerts it causes outside the `superdl` namespace. The default kube rules leave `tenant-*` namespaces out, and `KubeCPUOvercommit` / `KubeMemoryOvercommit` are disabled. Rule list and counts: `docs/reference/observability.md`.
 - Critical alerts use two channels by default: the platform webhook + external SMTP. An optional third channel is given as commented examples in `values/kps.yaml` (Slack incoming webhook / PagerDuty Events v2 / DingTalk group robot); to enable one, uncomment the matching route, receiver and `alertmanagerSpec.secrets` and create the Secret; DingTalk additionally needs the `prometheus-webhook-dingtalk` sidecar configured under `alertmanager.alertmanagerSpec.containers` with a fixed image version, profile `oncall`, and the robot credential referencing the `token` key of `monitoring/superdl-dingtalk-token`. When robot signing is on, also configure the signing parameters and Secret supported by the converter.
+
+## Order with an application release
+
+When one change touches both the application and this directory (alert rules, routing, the log path), release the application first (`scripts/release.sh`, see `../README.md`), then run `./preflight.sh <full|light> && ./apply.sh <full|light>`: the per-component `WorkerDown` rule reads the `component` label only the new workers export.
+
+Between the two steps the admin status page reads:
+
+- overall `unknown` until the first health sweep has run (about a minute after the `core` worker starts);
+- `obs.alert_delivery` `unknown` until the first `Watchdog` arrives through the new route;
+- runtime logs `unreachable` until `loki-access` in `monitoring-netpol.yaml` admits the API (applied by the Loki release presync; with no release diff apply it by hand: `kubectl apply -f monitoring-netpol.yaml`);
+- the cluster-events source empty until the `alloy-events` release runs.
 
 ## North-south entry: Envoy Gateway and the Gateway API CRDs (both tiers, read before the first install)
 
@@ -71,17 +83,34 @@ The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 6 
    Harbor side: create the platform project (default `superdl`), a robot account with Pull + List Repository only, and optionally proxy cache projects for Docker Hub etc. (set public). Enter address / project / robot / self-signed CA / proxy mappings under admin "Platform configuration · Image registry" and "Test connection". Pull credentials never land on nodes: at first install create `superdl-registry-pull` by hand per `../README.md` "Production release flow"; once the robot is entered in the configuration centre the worker overwrites the Secret of that name by fingerprint and manages it in every tenant ns; the server nodes' `registries.yaml` comes from ansible. Image release and credential rotation SOP: `runbooks/image-prewarm.md`.
 5. **GPU nodes**: admin "Nodes · Add" generates a one-shot command; running it on the node completes labelling and joining (pool label + GPU Operator placement labels / driver / registries, all automatic).
    **Install gpu-operator before adding nodes**; if the order is reversed, apply the labels once more.
-   MIG partitioning is the only label still applied by hand:
-   ```bash
-   kubectl label node <mig pool node> nvidia.com/mig.config=all-1g.10gb --overwrite
-   ```
+   No label is applied by hand: MIG partitioning is set by the platform too, see [MIG layout](#mig-layout).
 6. Validate: `runbooks/cluster-validation.md`.
 
 `apply.sh` is the only apply entry of this directory, in two steps: first `kubectl apply -f admission/tenant-restrictions.yaml` and read back the seven Policies and Bindings (cluster-scoped, not in `../app/k8s/kustomization.yaml`), then `helmfile apply` with two switches always on: `HELM_DIFF_USE_UPGRADE_DRY_RUN=true` (helm-diff uses a server-side dry run) and `--skip-diff-on-install`. Do not bypass it with a bare helmfile. A single release: `./apply.sh light -l name=gpu-operator`.
 
+## MIG layout
+
+A shared node whose card model has a MIG profile table joins the `mig` pool. Every card of one model is cut into the same slice across the platform; the slice is chosen when a shared SKU of that model is listed in the admin console (`mig_layouts`, one row per model). The platform then writes `nvidia.com/mig.config=all-<profile>` on each node of the model, gpu-operator's mig-manager applies it and reports through `nvidia.com/mig.config.state`. Rules and invariants are in [`docs/reference/nodes.md`](../../docs/reference/nodes.md).
+
+- The label is written only on nodes without instances. A node still running instances on another layout keeps it until they are released.
+- A node sells slices once its state is `success`; until then it shows "pending" in the admin console and its stock is 0.
+- Changing a model's slice: unlist the model's shared SKUs, release their instances, then list a SKU with the new slice.
+
+**Alert `NodeMigConfigFailed`** (`nvidia.com/mig.config.state=failed` for 10 minutes). The node sells nothing and the platform does not retry.
+
+```bash
+kubectl get node <node> -L nvidia.com/mig.config -L nvidia.com/mig.config.state -L nvidia.com/mig.capable
+kubectl -n gpu-operator logs ds/nvidia-mig-manager --tail=100 | grep -i -E "error|fail|<node>"
+kubectl get node <node> -o jsonpath='{.status.allocatable}' | tr ',' '\n' | grep nvidia
+```
+
+1. Layout name not accepted (`Selected MIG configuration not present in config file` or similar): the profile is not in mig-manager's config for this card. Unlist the SKU, list one whose slice the card supports, and report the model so its row in `core/gpu_models.MIG_PROFILES` is corrected.
+2. GPU busy or reset failed: a process outside the platform holds the card. Stop it, or reboot the node; some driver / model combinations need a full reboot to change MIG mode.
+3. After the cause is removed, make mig-manager run again by clearing its state: `kubectl label node <node> nvidia.com/mig.config.state-`. This key is outside the platform's allow-list on purpose and needs cluster-admin. The alert clears once the state reads `success`.
+
 ## Platform component placement label
 
-The `nodeSelector` anchor of every platform component (api / 5 workers / frontends / Envoy data plane) is `node-restriction.kubernetes.io/superdl-infra=true`, **applied to the control-plane nodes by `../ansible/site.yml` with admin credentials after install**, not through the distribution's `node-label`. The `node-restriction.kubernetes.io/` prefix is blocked by the NodeRestriction admission plugin (pinned explicitly in the `kube-apiserver-arg` of `rke2/server-config.yaml` and `k3s/server-config.yaml`), so kubelets can neither set nor change it; the platform SA cannot either: admission policy ③ allows on Node labels only `superdl.io/*`, the pool label key `node-restriction.kubernetes.io/superdl-pool` (same prefix, kubelets cannot set it, only the platform writes it; the hami / kata-deploy nodeSelectors use it) and two named GPU operand keys (`nvidia.com/gpu.workload.config`, `nvidia.com/gpu.deploy.device-plugin`, which the admin pool switch converges together with the pool label, see [`runbooks/node-pool-switch.md`](./runbooks/node-pool-switch.md)). The allow-list stays named; it is not widened to the `nvidia.com/*` prefix.
+The `nodeSelector` anchor of every platform component (api / 5 workers / frontends / Envoy data plane) is `node-restriction.kubernetes.io/superdl-infra=true`, **applied to the control-plane nodes by `../ansible/site.yml` with admin credentials after install**, not through the distribution's `node-label`. The `node-restriction.kubernetes.io/` prefix is blocked by the NodeRestriction admission plugin (pinned explicitly in the `kube-apiserver-arg` of `rke2/server-config.yaml` and `k3s/server-config.yaml`), so kubelets can neither set nor change it; the platform SA cannot either: admission policy ③ allows on Node labels only `superdl.io/*`, the pool label key `node-restriction.kubernetes.io/superdl-pool` (same prefix, kubelets cannot set it, only the platform writes it; the hami / kata-deploy nodeSelectors use it) and two named GPU operand keys (`nvidia.com/gpu.workload.config`, `nvidia.com/gpu.deploy.device-plugin`, which the admin pool switch converges together with the pool label, see [`runbooks/node-type-switch.md`](./runbooks/node-type-switch.md)). The allow-list stays named; it is not widened to the `nvidia.com/*` prefix.
 
 **Redundancy needs ≥2 infra placement nodes**: api / workers (core, tenant-mgr) / web / admin / Envoy data plane each run 2 replicas with a `kubernetes.io/hostname` topologySpread of `DoNotSchedule` (the zone dimension stays `ScheduleAnyway`, nodes may have no zone label). With a single infra node both replicas share the machine: schedulable but without redundancy; with two they must split; when one is lost the replacement replica stays Pending until the node returns or is deleted. Pending is the visible signal (`kubectl -n superdl get pods | grep Pending`); do not relax the constraint for it. The single-replica node-mgr / prewarm / disk-ops are unaffected.
 
@@ -122,7 +151,7 @@ kubectl label nodes -l node-role.kubernetes.io/control-plane \
 
    - HAMi pins the k3s scheduler image (key `kubeScheduler.image.tag`, change it when upgrading k3s) + `devices.nvidia.runtimeClassName=nvidia`; the chart default `nvidiaNodeSelector: {gpu: "on"}` is removed with `null`.
    - gpu-operator turns the toolkit off (the host toolkit is installed by node-join, k3s detects it and generates the RuntimeClass nvidia itself). `nvidia.com/gpu.count` is provided by the GFD bundled with gpu-operator.
-   - kps / Loki trimmed (with tight disks the log stack can be turned off in `environments/light.yaml`); releases with ServiceMonitors enabled must `needs: [monitoring/kube-prometheus-stack]`.
+   - kps / Loki trimmed (Prometheus keeps 15 days capped at 4GB; the kube-scheduler, kube-controller-manager, etcd and kube-proxy monitors are off; with tight disks the log stack can be turned off in `environments/light.yaml`, which also takes the admin runtime-log page offline); releases with ServiceMonitors enabled must `needs: [monitoring/kube-prometheus-stack]`.
    - Envoy Gateway control plane down to 1 replica with the PDB off.
    - Cilium installs alike and takes over kube-proxy; `values/light/cilium-light.yaml` overrides only `k8sServiceHost` (the server's real IP) and turns `l2announcements` off; the north-south LoadBalancer still belongs to k3s ServiceLB, pinned to the server by the node label `svccontroller.k3s.cattle.io/enablelb=true` (applied by `../ansible/site.yml`; without it every agent that joins also runs a svclb Pod for 80/443). An existing server gets it by hand: `kubectl label nodes -l node-role.kubernetes.io/control-plane svccontroller.k3s.cattle.io/enablelb=true --overwrite`.
    - acme-dns is not installed; the tenant Jupyter wildcard certificate is loaded from an existing wildcard certificate as `superdl/superdl-jupyter-wildcard-tls`.

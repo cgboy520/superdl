@@ -11,7 +11,6 @@ export interface AnnouncementOut {
   created_by: number;
   id: number;
   reached: number;
-  revoke_reason?: string | null;
   revoked_at?: string | null;
   status: string;
   title: string;

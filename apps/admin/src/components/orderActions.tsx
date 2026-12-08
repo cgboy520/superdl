@@ -1,136 +1,121 @@
-/** Channel verification and backfill of recharge orders (shared by the recharge ledger rows and the anomaly list): verification result dialog (order status via the mapping table, raw channel value in Mono) + backfill reason modal.
- *  Verification and backfill are finance / admin only (same rule as the backend); the caller greys other roles with GatedButton. */
+/** Recharge order actions shared by the order list and the payment issue list: check against the channel (result dialog) and backfill with a reason. */
 
-import { adminColors, idemKeyOf, orderStatusMap, space } from "@superdl/ui";
-import { useApiErrorText, useFormat } from "@superdl/ui";
-import { Mono, StatusTag } from "@superdl/ui/components";
-import { App, Form, Input, Modal, Space } from "antd";
-import { useState, type ReactNode } from "react";
+import { adminColors, idemKeyOf, orderStatusMap, space, useApiErrorText, useFormat } from "@superdl/ui";
+import { KeyValue, Mono, StatusTag } from "@superdl/ui/components";
+import { App, Space, Typography } from "antd";
+import type { ButtonProps } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useBackfillOrder, useVerifyOrder } from "../api";
 import { canWriteFinance, useAdminRole } from "../stores/auth";
+import { ActionButton } from "./ActionButton";
 
 export interface OrderActions {
-  /** Channel verification: the result goes into a dialog; when the channel says paid but the order is not credited the dialog offers "Backfill" directly */
+  /** Asks the channel about the order and shows both sides in a dialog. */
   verify: (orderNo: string) => void;
-  openBackfill: (orderNo: string) => void;
-  /** finance / admin may write */
-  writable: boolean;
   verifying: boolean;
-  /** Backfill modal, rendered once by the caller */
-  modals: ReactNode;
+  /** Tooltip of the gated buttons; undefined when the role may write. */
+  gate: string | undefined;
+  /** Runs after a backfill. */
+  onDone: () => void;
 }
 
 export function useOrderActions(onDone: () => void): OrderActions {
-  const { t } = useTranslation(["admin", "shared"]);
+  const { t } = useTranslation();
   const errText = useApiErrorText();
   const { formatMoney } = useFormat();
   const { message, modal } = App.useApp();
   const role = useAdminRole();
-  const writable = canWriteFinance(role);
   const verify = useVerifyOrder();
-  const backfill = useBackfillOrder();
-  const [target, setTarget] = useState<string | null>(null);
-  const [form] = Form.useForm<{ reason: string }>();
-
-  const openBackfill = (orderNo: string) => {
-    form.resetFields();
-    setTarget(orderNo);
-  };
 
   const doVerify = async (orderNo: string) => {
     try {
       const r = await verify.mutateAsync({ orderNo });
-      const content = (
-        <Space orientation="vertical" size={space.xs}>
-          <Space size={space.xs}>
-            <span>{t("finance.verifyOrderStatus")}</span>
-            <StatusTag map={orderStatusMap} value={r.order_status} />
-            <span>{t("finance.verifyOrderAmount", { amount: formatMoney(r.order_amount) })}</span>
+      const verdict = !r.matches
+        ? t("finance.verifyMismatch")
+        : r.order_status === "paid"
+          ? t("finance.verifySettled")
+          : t("finance.verifyMatch");
+      modal.info({
+        title: t("finance.verifyTitle", { no: orderNo }),
+        okText: t("common.close"),
+        content: (
+          <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+            <Typography.Text strong style={{ color: r.matches ? adminColors.positive : adminColors.negative }}>
+              {verdict}
+            </Typography.Text>
+            <KeyValue
+              items={[
+                {
+                  label: t("finance.verifyOrder"),
+                  value: (
+                    <Space size={space.xs}>
+                      <StatusTag map={orderStatusMap} value={r.order_status} />
+                      {formatMoney(r.order_amount)}
+                    </Space>
+                  ),
+                },
+                {
+                  label: t("finance.verifyChannel"),
+                  value: (
+                    <Space size={space.xs}>
+                      <Mono>{r.channel_status}</Mono>
+                      {r.channel_amount ? formatMoney(r.channel_amount) : null}
+                    </Space>
+                  ),
+                },
+                { label: t("finance.verifyTxn"), value: r.channel_txn_id, mono: true },
+              ]}
+            />
           </Space>
-          <Space size={space.xs}>
-            <span>{t("finance.verifyChannelStatusLabel")}</span>
-            <Mono>{r.channel_status}</Mono>
-          </Space>
-          <span>
-            {t("finance.verifyChannelAmount", { amount: r.channel_amount ? formatMoney(r.channel_amount) : "—" })}
-          </span>
-          <span>{t("finance.verifyChannelTxn", { id: r.channel_txn_id ?? "—" })}</span>
-          <b style={{ color: r.matches ? adminColors.positive : adminColors.negative }}>
-            {r.matches ? t("finance.verifyMatch") : t("finance.verifyMismatch")}
-          </b>
-        </Space>
-      );
-      const title = t("finance.verifyTitle", { no: orderNo });
-      if (r.matches && r.order_status !== "paid" && writable) {
-        modal.confirm({
-          title,
-          content,
-          okText: t("finance.backfill"),
-          cancelText: t("common.close"),
-          onOk: () => openBackfill(orderNo),
-        });
-      } else {
-        modal.info({ title, content, okText: t("common.close") });
-      }
-    } catch (e) {
-      message.error(errText(e, t("finance.verifyFailed")));
-    }
-  };
-
-  const submitBackfill = async () => {
-    let v: { reason: string };
-    try {
-      v = await form.validateFields();
-    } catch {
-      return;
-    }
-    if (target === null) return;
-    try {
-      await backfill.mutateAsync({
-        orderNo: target,
-        data: { reason: v.reason },
-        idempotencyKey: idemKeyOf("backfill", [target, v.reason]),
+        ),
       });
-      message.success(t("finance.backfilled"));
-      setTarget(null);
-      form.resetFields();
-      onDone();
     } catch (e) {
-      message.error(errText(e, t("finance.backfillFailed")));
+      message.error(errText(e, t("common.actionFailed", { action: t("finance.verify") })));
     }
   };
-
-  const modals = (
-    <Modal
-      title={t("finance.backfillTitle", { no: target ?? "" })}
-      open={target !== null}
-      onCancel={() => setTarget(null)}
-      okText={t("finance.backfillOk")}
-      okButtonProps={{ loading: backfill.isPending }}
-      onOk={() => void submitBackfill()}
-    >
-      <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-        <span style={{ color: adminColors.textSecondary }}>{t("finance.backfillNote")}</span>
-        <Form form={form} layout="vertical">
-          <Form.Item
-            name="reason"
-            label={t("common.reasonLabel")}
-            rules={[{ required: true, min: 2, message: t("common.reasonRule") }]}
-          >
-            <Input.TextArea rows={2} placeholder={t("finance.backfillReasonPlaceholder")} />
-          </Form.Item>
-        </Form>
-      </Space>
-    </Modal>
-  );
 
   return {
     verify: (orderNo: string) => void doVerify(orderNo),
-    openBackfill,
-    writable,
     verifying: verify.isPending,
-    modals,
+    gate: canWriteFinance(role) ? undefined : t("finance.financeOnly"),
+    onDone,
   };
+}
+
+/** Backfill of one order: a required reason, credited once the channel confirms the payment. */
+export function BackfillButton({
+  orderNo,
+  amount,
+  actions,
+  type,
+}: {
+  orderNo: string;
+  amount: string;
+  actions: OrderActions;
+  type?: ButtonProps["type"];
+}) {
+  const { t } = useTranslation();
+  const { formatMoney } = useFormat();
+  const backfill = useBackfillOrder();
+  return (
+    <ActionButton
+      label={t("finance.backfill")}
+      title={t("finance.backfill")}
+      mode="reason"
+      type={type}
+      target={`${orderNo} · ${formatMoney(amount)}`}
+      consequence={t("finance.backfillNote")}
+      disabledReason={actions.gate}
+      onSubmit={async (reason) => {
+        await backfill.mutateAsync({
+          orderNo,
+          data: { reason: reason ?? "" },
+          idempotencyKey: idemKeyOf("backfill", [orderNo, reason]),
+        });
+        actions.onDone();
+        return t("finance.credited");
+      }}
+    />
+  );
 }

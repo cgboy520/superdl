@@ -1,7 +1,8 @@
-"""In-app notifications, asynchronous outbox SMS and alert ingestion; dedup_key deduplicates."""
+"""In-app notifications, asynchronous outbox SMS and the admin alert surface (alerts.py); dedup_key
+deduplicates."""
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -13,7 +14,7 @@ from app.core.errors import AppError, conflict, not_found
 from app.core.idempotency import find_replay, insert_idempotent
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, enqueue, outbox_handler
-from app.core.pagination import Page, RawPage, paginate_by_id
+from app.core.pagination import Page, paginate_by_id
 from app.core.platform_config import get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.servercopy import copy as server_copy
@@ -21,6 +22,7 @@ from app.core.sms import ensure_sms_platform_quota, get_sms_channel
 from app.core.timeutil import now_utc
 from app.modules.account import service as account_service
 from app.modules.account.service import get_user, list_active_user_ids
+from app.modules.notify import alerts
 from app.modules.notify.models import Announcement, Notification
 from app.modules.notify.schemas import NotificationOut
 
@@ -37,7 +39,7 @@ def _day_bucket(now: datetime) -> str:
 
 async def notify(
     session: AsyncSession,
-    user_id: int | None,
+    user_id: int,
     *,
     type_: str,
     title: str,
@@ -48,11 +50,10 @@ async def notify(
     target_kind: str | None = None,
     sms: bool = False,
 ) -> bool:
-    """Write an in-app notification (optionally SMS, enqueuing notify.sms in the same transaction).
-    Returns False on a dedup_key conflict. No commit.
+    """Write a user's in-app notification (optionally SMS, enqueuing notify.sms in the same
+    transaction). Returns False on a dedup_key conflict. No commit.
     target_id: navigation target (instance types = instance uuid, ticket types = ticket id), empty
-    without a target;
-    target_kind only for the admin alert feed (tenant / node / ticket), decides the deep link.
+    without a target.
     """
     result = (
         await session.execute(
@@ -73,7 +74,7 @@ async def notify(
     ).scalar_one_or_none()
     if result is None:
         return False
-    if sms and user_id is not None:
+    if sms:
         enqueue(session, SMS_TASK_TYPE, {"user_id": user_id, "title": title})
     return True
 
@@ -267,7 +268,7 @@ async def admin_list_announcements(session: AsyncSession) -> list[Announcement]:
 
 
 async def revoke_announcement(
-    session: AsyncSession, announcement_id: int, *, revoked_by: int, reason: str
+    session: AsyncSession, announcement_id: int, *, revoked_by: int
 ) -> Announcement:
     """Withdraw an announcement (under the row lock): the announcement becomes revoked and the
     fan-out notifications are revoked in the same transaction; repeating is 409."""
@@ -279,7 +280,6 @@ async def revoke_announcement(
     announcement.status = "revoked"
     announcement.revoked_by = revoked_by
     announcement.revoked_at = now_utc()
-    announcement.revoke_reason = reason
     await session.execute(
         update(Notification)
         .where(
@@ -357,143 +357,71 @@ async def mark_all_read(session: AsyncSession, user_id: int) -> None:
     await session.commit()
 
 
-ALERT_STREAM_TYPES = ("admin_alert", "gpu_fault")
-
-
-async def admin_alert_stream(
-    session: AsyncSession,
-    *,
-    severity: str | None = None,
-    alert_type: str | None = None,
-    acked: bool | None = None,
-    cursor: str | None = None,
-    limit: int | None = None,
-) -> RawPage[Notification]:
-    """Admin alert feed (platform-level + per-tenant gpu_fault): cursor pagination by id descending.
-
-    The severity / type / ack filters all run in the database, never on the page the frontend
-    already
-    fetched.
-    """
-    stmt = (
-        select(Notification)
-        .where(Notification.type.in_(ALERT_STREAM_TYPES))
-        .order_by(Notification.id.desc())
+async def _notify_tenant_gpu_fault(session: AsyncSession, alert: dict[str, Any]) -> None:
+    """A GPU alert in a tenant namespace reaches the verified active tenant, rate-limited per
+    user."""
+    labels = alert.get("labels") or {}
+    namespace = str(labels.get("namespace") or "")
+    prefix = get_settings().k8s_namespace_prefix
+    if not str(labels.get("alertname") or "").startswith("GPU") or not namespace.startswith(prefix):
+        return
+    try:
+        user_id = int(namespace.removeprefix(prefix))
+    except ValueError:
+        return
+    if not await account_service.is_active_user(session, user_id):
+        return
+    try:
+        await check_rate_limit(f"am-gpu-tenant:{user_id}", max_attempts=5, window_seconds=3600.0)
+    except AppError:
+        return
+    await notify(
+        session,
+        user_id,
+        type_="gpu_fault",
+        title=server_copy("notify.gpu_fault.title"),
+        content=server_copy("notify.gpu_fault.content"),
+        severity="critical",
+        dedup_key=f"am:{alert.get('fingerprint', '')}:{alert.get('startsAt', '')}:tenant:{user_id}",
+        target_id=str(user_id),
+        target_kind="tenant",
+        sms=True,
     )
-    if severity:
-        stmt = stmt.where(Notification.severity == severity)
-    if alert_type:
-        stmt = stmt.where(Notification.type == alert_type)
-    if acked is not None:
-        stmt = stmt.where(
-            Notification.acked_at.is_not(None) if acked else Notification.acked_at.is_(None)
-        )
-    page_items, next_cursor = await paginate_by_id(
-        session, stmt, id_col=Notification.id, cursor=cursor, limit=limit
-    )
-    return RawPage(items=page_items, next_cursor=next_cursor)
 
 
-async def ack_admin_alert(session: AsyncSession, alert_id: int, *, acked_by: int) -> Notification:
-    """Acknowledge an alert (under the row lock): record who and when. Rows outside the alert feed →
-    404; repeating → 409."""
-    row = await session.get(Notification, alert_id, with_for_update=True)
-    if row is None or row.type not in ALERT_STREAM_TYPES:
-        raise not_found()
-    if row.acked_at is not None:
-        raise conflict(key="adminapi.alertAlreadyAcked")
-    row.acked_by = acked_by
-    row.acked_at = now_utc()
-    await session.commit()
-    await session.refresh(row)
-    logger.info("admin_alert_acked", alert_id=row.id, acked_by=acked_by)
-    return row
+async def ingest_alertmanager(session: AsyncSession, payload: dict[str, Any]) -> int:
+    """Apply an Alertmanager webhook payload and commit; returns how many alerts opened or
+    reopened a row.
 
-
-async def unread_alert_count(session: AsyncSession) -> tuple[int, int]:
-    """Unacknowledged alert count (top-bar bell badge): (total, of which critical)."""
-    row = (
-        await session.execute(
-            select(
-                func.count(),
-                func.count().filter(Notification.severity == "critical"),
-            ).where(Notification.type.in_(ALERT_STREAM_TYPES), Notification.acked_at.is_(None))
-        )
-    ).one()
-    return int(row[0]), int(row[1])
-
-
-async def ingest_alertmanager(session: AsyncSession, payload: dict) -> int:
-    """Ingest alerts deduplicated by fingerprint+startsAt, write notifications and the SMS outbox in
-    one transaction, then commit.
-
-    critical platform alerts notify the on-call phone; GPU alerts map only to verified active
-    tenants
-    and are rate-limited per user.
+    A critical alert texts the on-call phone when its row opens, not on repeats; a GPU alert in a
+    tenant namespace also notifies that tenant.
     """
     cfg = await get_runtime_config(session)
-    oncall_phone = cfg.oncall_phone
-    written = 0
-    for alert in payload.get("alerts", []):
-        fingerprint = alert.get("fingerprint", "")
-        starts_at = alert.get("startsAt", "")
-        labels = alert.get("labels", {})
-        annotations = alert.get("annotations", {})
-        severity = labels.get("severity", "warning")
-        alertname = labels.get("alertname", "unknown")
-        summary = annotations.get("summary") or annotations.get("description") or alertname
-        dedup = f"am:{fingerprint}:{starts_at}"
-        node_name = labels.get("hostname") or None
-
-        ok = await notify(
-            session,
-            None,
-            type_="admin_alert",
-            title=alertname,
-            content=summary,
-            severity="critical" if severity == "critical" else "warning",
-            dedup_key=dedup,
-            target_id=node_name,
-            target_kind="node" if node_name else None,
-        )
-        if ok:
-            written += 1
-            if severity == "critical" and oncall_phone:
-                enqueue(
-                    session,
-                    SMS_TASK_TYPE,
-                    {
-                        "phone": oncall_phone,
-                        "title": server_copy("notify.oncall_sms.title", alertname=alertname),
-                    },
-                )
-
-        ns = labels.get("namespace", "")
-        prefix = get_settings().k8s_namespace_prefix
-        if alertname.startswith("GPU") and ns.startswith(prefix):
-            try:
-                user_id = int(ns.removeprefix(prefix))
-            except ValueError:
-                continue
-            if not await account_service.is_active_user(session, user_id):
-                continue
-            try:
-                await check_rate_limit(
-                    f"am-gpu-tenant:{user_id}", max_attempts=5, window_seconds=3600.0
-                )
-            except AppError:
-                continue
-            await notify(
+    opened = await alerts.apply_alertmanager(session, payload, now_utc())
+    for alert in opened:
+        labels = alert.get("labels") or {}
+        if labels.get("severity") == "critical" and cfg.oncall_phone:
+            enqueue(
                 session,
-                user_id,
-                type_="gpu_fault",
-                title=server_copy("notify.gpu_fault.title"),
-                content=server_copy("notify.gpu_fault.content"),
-                severity="critical",
-                dedup_key=f"{dedup}:tenant:{user_id}",
-                target_id=str(user_id),
-                target_kind="tenant",
-                sms=True,
+                SMS_TASK_TYPE,
+                {
+                    "phone": cfg.oncall_phone,
+                    "title": server_copy(
+                        "notify.oncall_sms.title", alertname=labels.get("alertname", "unknown")
+                    ),
+                },
             )
+        await _notify_tenant_gpu_fault(session, alert)
     await session.commit()
-    return written
+    return len(opened)
+
+
+admin_notice = alerts.admin_notice
+list_alerts = alerts.list_alerts
+alert_groups = alerts.alert_groups
+alert_summary = alerts.alert_summary
+ack_alert = alerts.ack_alert
+ack_alerts = alerts.ack_alerts
+expire_stale_alerts = alerts.expire_stale_alerts
+alert_delivery_last_seen = alerts.alert_delivery_last_seen
+firing_rules = alerts.firing_rules

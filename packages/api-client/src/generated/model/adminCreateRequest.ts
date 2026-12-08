@@ -12,11 +12,6 @@ export interface AdminCreateRequest {
      * @maxLength 128
      */
   password: string;
-  /**
-     * @minLength 2
-     * @maxLength 200
-     */
-  reason: string;
   role: AdminCreateRequestRole;
   /**
      * @minLength 3

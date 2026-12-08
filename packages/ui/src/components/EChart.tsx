@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   adminColors,
+  adminSeriesColors,
   chartAccentColors,
   chartSeriesColors,
   colorPrimary,
@@ -32,14 +33,7 @@ echarts.use([
 ]);
 
 echarts.registerTheme("noc", {
-  color: [
-    adminColors.dataAccent,
-    chartAccentColors.indigo,
-    adminColors.positive,
-    adminColors.alertAccent,
-    chartAccentColors.pink,
-    adminColors.chartNeutral,
-  ],
+  color: [...adminSeriesColors, adminColors.chartNeutral],
   backgroundColor: "transparent",
   textStyle: { color: adminColors.textSecondary, fontFamily },
   title: { textStyle: { color: adminColors.textSecondary } },

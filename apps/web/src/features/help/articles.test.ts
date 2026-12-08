@@ -1,7 +1,8 @@
 /** Help article files: both languages carry the same topics, headings and policy tokens; links and HelpLink anchors resolve. */
+import { parseArticle } from "@superdl/ui";
 import { describe, expect, it } from "vitest";
 
-import { ARTICLE_TOKENS, fillTokens, parseArticle, searchHelp, type HelpArticle } from "./articles";
+import { ARTICLE_TOKENS, type HelpArticle } from "./articles";
 import { HELP_TOPICS, isHelpTopic, type HelpTopic } from "./topics";
 
 const FILES = import.meta.glob<string>("../../locales/*/help/*.md", { query: "?raw", import: "default", eager: true });
@@ -120,35 +121,5 @@ describe("help article files", () => {
     for (const u of used) {
       expect(isHelpTopic(u.topic) ? ids.get(u.topic) : [], `${u.file} → ${u.topic}#${u.anchor}`).toContain(u.anchor);
     }
-  });
-});
-
-describe("help article parsing and search", () => {
-  const article = parseArticle(
-    "billing",
-    "## Spot {#spot}\n\nCosts {{spotPct}}% of **on-demand**.\n\n## Disks {#disk}\n\nBilled per day.",
-  );
-
-  it("splits sections on `## Title {#id}` lines", () => {
-    expect(article.sections).toEqual([
-      { id: "spot", title: "Spot", body: "Costs {{spotPct}}% of **on-demand**." },
-      { id: "disk", title: "Disks", body: "Billed per day." },
-    ]);
-  });
-
-  it("fills a token with its value and an unknown one with the fallback", () => {
-    expect(fillTokens("{{spotPct}}% / {{nope}}", { spotPct: 40 })).toBe("40% / —");
-  });
-
-  it("matches section text case-insensitively and returns a readable snippet", () => {
-    const hits = searchHelp([article], () => "Billing", "ON-DEMAND");
-    expect(hits).toEqual([
-      { topic: "billing", sectionId: "spot", sectionTitle: "Spot", snippet: "Costs {{spotPct}}% of on-demand." },
-    ]);
-  });
-
-  it("a topic-title match returns all of its sections; a blank query returns none", () => {
-    expect(searchHelp([article], () => "Billing", "billing").map((h) => h.sectionId)).toEqual(["spot", "disk"]);
-    expect(searchHelp([article], () => "Billing", "  ")).toEqual([]);
   });
 });

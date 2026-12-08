@@ -1,4 +1,4 @@
-/** User images tab: per-user quota usage against the per-user limits, then every upload (owner, state with the import failure, architecture, size, dev-box readiness, tenant sharing); admins delete one with a reason (refused while an unreleased instance uses it). */
+/** User images tab: how much of the upload allowance each user holds, then every upload with its state; an operator can delete one and leave the user a note. */
 
 import type { AdminCustomImageOut, CustomImageUsageOut } from "@superdl/api-client";
 import { customImageStatusMap, fontSize, formatBytes, formatDateTime, space, useApiErrorText } from "@superdl/ui";
@@ -8,7 +8,7 @@ import { Card, Progress, Space, Table, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useAdminCustomImageUsage, useAdminCustomImages, useAdminDeleteCustomImage } from "../../api";
-import { ReasonAction } from "../../components/ReasonAction";
+import { ActionButton } from "../../components/ActionButton";
 import { TenantLink } from "../../components/TenantLink";
 
 export function UserImagesTab({ writable }: { writable: boolean }) {
@@ -20,7 +20,7 @@ export function UserImagesTab({ writable }: { writable: boolean }) {
   );
 }
 
-/** Users with images, largest first: count and bytes as the upload quota counts them. */
+/** Users with images, largest first: count and bytes as the upload allowance counts them. */
 function UsageCard() {
   const { t } = useTranslation();
   const q = useAdminCustomImageUsage();
@@ -57,6 +57,7 @@ function UsageCard() {
                 <Progress
                   percent={maxBytes ? Math.min(100, Math.round((r.bytes * 100) / maxBytes)) : 0}
                   size="small"
+                  showInfo={false}
                   style={{ width: 160 }}
                   status={maxBytes && r.bytes >= maxBytes ? "exception" : undefined}
                 />
@@ -84,7 +85,6 @@ function UploadsCard({ writable }: { writable: boolean }) {
         rowKey="uuid"
         size="small"
         loading={q.isLoading}
-        scroll={{ x: 1100 }}
         pagination={(q.data?.length ?? 0) > 50 ? { pageSize: 50 } : false}
         dataSource={q.data ?? []}
         locale={{
@@ -93,10 +93,13 @@ function UploadsCard({ writable }: { writable: boolean }) {
         columns={[
           { title: t("images.colUser"), width: 80, render: (_, r) => <TenantLink id={r.user_id} /> },
           {
-            title: t("images.colUserImage"),
+            title: t("images.colImage"),
             render: (_, r) => (
               <Space orientation="vertical" size={0}>
-                <Typography.Text className="mono">{`${r.name}:${r.tag}`}</Typography.Text>
+                <Space size={space.xs}>
+                  <Typography.Text className="mono">{`${r.name}:${r.tag}`}</Typography.Text>
+                  {r.shared_with_org && <Tag variant="filled">{t("images.sharedTag")}</Tag>}
+                </Space>
                 {r.image_ref && (
                   <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }} className="mono" copyable>
                     {r.image_ref}
@@ -106,7 +109,7 @@ function UploadsCard({ writable }: { writable: boolean }) {
             ),
           },
           {
-            title: t("images.colUserStatus"),
+            title: t("images.colStatus"),
             render: (_, r) => (
               <Space orientation="vertical" size={0} style={{ maxWidth: 280 }}>
                 <StatusTag map={customImageStatusMap} value={r.status} variant="badge" />
@@ -118,29 +121,46 @@ function UploadsCard({ writable }: { writable: boolean }) {
               </Space>
             ),
           },
-          { title: t("images.colArch"), render: (_, r) => r.architecture ?? "—" },
-          { title: t("images.colSize"), render: (_, r) => formatBytes(r.size_bytes ?? r.upload_bytes) },
           {
-            title: t("images.colDevReady"),
+            title: t("images.colSize"),
+            width: 130,
+            render: (_, r) => (
+              <Space orientation="vertical" size={0}>
+                <span>{formatBytes(r.size_bytes ?? r.upload_bytes)}</span>
+                {r.architecture && (
+                  <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                    {r.architecture}
+                  </Typography.Text>
+                )}
+              </Space>
+            ),
+          },
+          {
+            title: "SSH / Jupyter",
+            width: 120,
             render: (_, r) =>
               r.status === "ready" ? (r.dev_ready ? t("images.devReadyYes") : t("images.devReadyNo")) : "—",
           },
-          {
-            title: t("images.colShared"),
-            render: (_, r) => (r.shared_with_org ? <Tag variant="filled">{t("images.sharedYes")}</Tag> : "—"),
-          },
-          { title: t("images.colUploaded"), render: (_, r) => formatDateTime(r.created_at) },
+          { title: t("images.colUploaded"), width: 170, render: (_, r) => formatDateTime(r.created_at) },
           {
             title: t("images.colActions"),
+            width: 90,
             render: (_, r) => (
-              <ReasonAction
-                label={t("images.userDelete")}
-                title={t("images.userDeleteTitle", { name: `${r.name}:${r.tag}` })}
-                confirmText={t("images.userDeleteConfirm")}
+              <ActionButton
+                label={t("images.delete")}
+                title={t("images.deleteTitle")}
+                mode="note"
+                consequence={t("images.userDeleteConsequence")}
+                fieldLabel={t("images.noteLabel")}
                 target={<Typography.Text className="mono">{`#${r.user_id} ${r.name}:${r.tag}`}</Typography.Text>}
                 danger
-                disabled={!writable || r.status === "deleting" || r.status === "importing"}
-                disabledReason={!writable ? t("common.readonlyNoCreate") : t("images.userDeleteBusy")}
+                disabledReason={
+                  !writable
+                    ? t("common.opsOnly")
+                    : r.status === "deleting" || r.status === "importing"
+                      ? t("images.userDeleteBusy")
+                      : undefined
+                }
                 onSubmit={async (reason) => {
                   await del.mutateAsync({ uuid: r.uuid, reason });
                   void qc.invalidateQueries({ queryKey: ["admin", "custom-images"] });

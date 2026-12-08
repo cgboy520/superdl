@@ -11,10 +11,7 @@ export default interface Resources {
       "codeTooFrequent": "发送过于频繁,请 {{seconds}} 秒后再试",
       "credentialRequired": "需提供验证码或密码",
       "currentPasswordWrong": "当前密码不正确",
-      "deletionBalanceRemaining": "余额 {{balance}} 尚未提现:请先经退款流程提现,到账后再执行注销",
-      "deletionCooldown": "注销冷静期未满(剩余约 {{hours}} 小时),暂不可执行",
       "deletionHandleMismatch": "输入的账号与当前登录账号不一致,请核对后重试",
-      "deletionLeftovers": "名下仍有未释放实例 {{instances}} 台、未删除数据盘 {{disks}} 块:请先清空资源后再注销",
       "deletionManaged": "该账号由租户创建,请联系租户管理员注销",
       "deletionNotCancellable": "注销申请状态为 {{status}},不可撤销",
       "deletionNotPending": "注销申请状态为 {{status}},不可处理",
@@ -25,6 +22,7 @@ export default interface Resources {
       "handleTaken": "该联系方式已绑定其他账号",
       "kycIdentityInvalid": "证件号码格式或校验位不正确",
       "kycNotAvailable": "当前站点未开放实名认证",
+      "kycNotVerified": "该账号尚未实名",
       "kycRegionUnsupported": "当前实名渠道需要账号绑定 +86 手机号",
       "loginDisabled": "租户管理员已停用该账号的登录",
       "loginFailed": "账号或凭证错误",
@@ -45,10 +43,7 @@ export default interface Resources {
       "usernameNoCode": "租户用户名没有邮箱或短信通道:请用密码登录,或请租户管理员重置密码"
     },
     "adminapi": {
-      "adjustAlreadyProcessed": "调账单已处理",
       "adjustNotZero": "调账金额不能为 0",
-      "adjustReviewerTooNew": "复核账号创建时间不早于调账发起前 24 小时,不构成双人复核",
-      "adjustSecondReviewer": "调账必须由第二位管理员复核",
       "adminUsernameTaken": "该用户名已存在",
       "alertAlreadyAcked": "该告警已确认",
       "announcementAlreadyRevoked": "公告已撤回,无需重复操作",
@@ -60,7 +55,6 @@ export default interface Resources {
       "mfaNotBound": "该账号未绑定动态口令",
       "mfaResetSelfForbidden": "不能重置本人的动态口令:请用恢复码登录或找另一位超管",
       "mfaTicketInvalid": "登录票据已过期,请重新输入账号密码",
-      "reviewerNotIndependent": "复核账号在调账发起前没有任何管理操作记录,不构成独立复核",
       "roleRequired": "需要角色:{{roles}}",
       "roleRequiredAdmin": "需要超级管理员权限",
       "smsTestFailed": "发送失败:{{message}}",
@@ -139,21 +133,26 @@ export default interface Resources {
       "wechatQueryFailed": "微信查单失败:{{message}}"
     },
     "catalog": {
-      "cpuSkuGpuFieldsMustBeZero": "CPU 规格不带卡:GPU 型号与显示型号须留空,算力份额/显存/单实例卡数须为 0,且不能填 MIG 切片",
+      "cpuSkuGpuFieldsMustBeZero": "CPU 规格不带卡:GPU 型号与显示型号须留空,算力份额/显存/单实例卡数须为 0,且不能选切分",
+      "dedicatedUnsupported": "{{model}} 不能做专用型:型号未识别,或不支持整卡直通",
       "gpuSkuNeedsGpuFields": "GPU 规格必须填 GPU 型号,且算力份额/显存/单实例卡数都不能为 0",
       "imageNotFound": "镜像不存在",
       "imageRefExists": "镜像 image_ref 已存在",
-      "isolationChangeNeedsOffSale": "在售规格不能改池或 MIG 切片:两者决定隔离方式与用户看到的规格,改了就是另一件商品。请先下架,或新建规格",
-      "migProfileMismatch": "mig 池必须填切片规格,其它池必须留空",
+      "isolationChangeNeedsOffSale": "在售规格不能改切分。请先下架,或新建规格",
+      "migLayoutConflict": "{{model}} 已按 {{profile}} 切分在售,同一型号全平台只能有一种切分。请先下架这些规格",
+      "migLayoutInUse": "{{model}} 上还有 {{count}} 台实例在用另一种切分,释放后才能上架",
+      "migModelNeedsVram": "{{model}} 有多种显存规格,请在型号后写明显存,例如 A100-80G",
+      "migProfileRequired": "请为共享型 {{model}} 选择切分",
+      "migProfileUnsupported": "{{model}} 不支持 {{profile}} 这种切分",
+      "modelUnrecognized": "{{model}} 不是已识别的显卡型号,无法上架",
       "prewarmDisabled": "该镜像已关闭预热,请先开启",
       "priceHourlyTwoDecimals": "按小时计费的规格单价须精确到平台币种的最小单位(USD / CNY 为 2 位小数,JPY / KRW / VND 为整数),逐小时按该精度入账;4 位精度仅用于数据盘 GB·月价",
       "priceTooSmall": "单价过小:精确到 0.0001 后不能为 0",
-      "skuBusinessKeyExists": "相同型号、档位、池、切片、算力份额与 vCPU/内存的规格已存在,请直接编辑该规格",
+      "skuBusinessKeyExists": "相同型号、类型、份额与 vCPU/内存的规格已存在,请直接编辑该规格",
       "skuNotFound": "规格不存在",
-      "skuNotSellable": "集群中没有「{{model}} × {{pool}} 池」的 Ready 节点,上架后用户将无法开机;确认可强制上架",
-      "skuNotSellableCpu": "集群中没有「{{pool}} 池」的 Ready 节点,上架后用户将无法开机;确认可强制上架",
-      "skuOffSale": "该规格已下架",
-      "tierPoolMismatch": "档位 {{tier}} 只能落 {{pools}} 池,当前为 {{pool}}"
+      "skuNotSellable": "没有在线的同类型节点带 {{model}},上架后用户将无法开机;确认可继续上架",
+      "skuNotSellableCpu": "没有在线节点放得下这个 CPU 规格,上架后用户将无法开机;确认可继续上架",
+      "skuOffSale": "该规格已下架"
     },
     "common": {
       "auditUnavailable": "审计写入持续失败,写操作已暂时拒绝;请稍后重试或联系平台",
@@ -222,7 +221,8 @@ export default interface Resources {
     "metering": {
       "badNodeName": "节点名不合法",
       "badRange": "range 须为 1h/6h/24h",
-      "unavailable": "监控数据暂不可用,不影响计费"
+      "unavailable": "监控数据暂不可用,不影响计费",
+      "unknownPanel": "没有这张监控图表"
     },
     "netgw": {
       "attachmentNotFound": "该实例未接入此网关",
@@ -285,19 +285,21 @@ export default interface Resources {
       "clusterNotReady": "集群调度组件未就绪,暂时无法开机;平台正在自动检测恢复,请稍后重试",
       "clusterProbeFailed": "集群连接失败:{{error}}",
       "componentProbeFailed": "集群实时探测未取到结果,下方仍是最近一次巡检的快照",
+      "enrollMixedModels": "这台机器上有多种显卡({{models}}),一台节点只能是一种型号",
+      "enrollModelUnknown": "{{model}} 不是已识别的显卡型号,不能做专用型,请改为共享型加入",
+      "enrollNoGpu": "这台机器上没有检测到显卡,请改为 CPU 节点加入",
+      "enrollPassthroughUnsupported": "{{model}} 不支持整卡直通,不能做专用型,请改为共享型加入",
       "enrollTransition": "注册状态不允许 {{from}} → {{to}}",
       "enrollmentNotFound": "注册记录不存在",
       "hostnameMismatch": "主机名与登记不符,令牌已作废,请在管理端核对后重新生成",
       "nodeHasInstances": "节点上仍有 {{count}} 台实例在运行:先关机或释放(已关机实例的盘在存储集群上,可在任意节点开机)",
       "nodeNotFound": "节点不在台账中:请确认节点名,或等待下一轮巡检(60 秒)收录后再试",
-      "poolIncompatible": "无卡节点只能留在 cpu 池,带卡节点不能切到 cpu 池",
-      "poolMigUnsupported": "{{model}} 不支持 MIG 切分,不能切到 mig 池",
-      "poolModelUnknown": "尚未识别该节点的 GPU 型号,请等待节点巡检后再切换池",
-      "poolNotSwitchable": "只支持在 {{pools}} 之间切换节点池",
-      "poolPassthroughUnsupported": "{{model}} 不支持整卡直通,不能切到 kata 池",
-      "poolUnchanged": "节点已在 {{pool}} 池,无需切换",
       "regenerateNotAllowed": "状态 {{status}} 不允许重新生成(仅 待执行/已过期/已失败)",
-      "storageNotReady": "集群存储未就绪,暂时无法开通;请联系平台运维"
+      "storageNotReady": "集群存储未就绪,暂时无法开通;请联系平台运维",
+      "typeModelUnknown": "节点的显卡型号未识别,不能做专用型",
+      "typeNotSwitchable": "只有带显卡的节点可以在专用型和共享型之间切换",
+      "typePassthroughUnsupported": "{{model}} 不支持整卡直通,不能做专用型",
+      "typeUnchanged": "节点已经是这个类型"
     },
     "orchestrator": {
       "accessNeedsRunning": "实例运行中才能获取接入信息",
@@ -461,6 +463,12 @@ export default interface Resources {
       "count": "共 {{count}} 条"
     },
     "format": {
+      "ago": {
+        "days": "{{count}} 天前",
+        "hours": "{{count}} 小时前",
+        "minutes": "{{count}} 分钟前",
+        "now": "刚刚"
+      },
       "countdown": {
         "expired": "已到期",
         "hours": "剩 {{count}}h",
@@ -502,6 +510,21 @@ export default interface Resources {
       "updatedAt": "更新于 {{time}}",
       "updatedSecondsAgo": "{{count}} 秒前更新"
     },
+    "help": {
+      "all": "全部帮助",
+      "back": "返回",
+      "centre": "帮助中心",
+      "close": "关闭帮助",
+      "contents": "帮助目录",
+      "empty": "没有找到相关内容",
+      "openInCentre": "在帮助中心打开",
+      "pageEmpty": "本页没有帮助内容",
+      "related": "同一主题",
+      "results": "搜索结果",
+      "search": "搜索帮助",
+      "thisPage": "本页",
+      "title": "帮助"
+    },
     "lang": {
       "en": "English",
       "switchLabel": "切换语言",
@@ -522,11 +545,6 @@ export default interface Resources {
       "partialFailedDesc": "页面中的金额与列表可能不完整,请以重试后的结果为准。"
     },
     "status": {
-      "adjustment": {
-        "approved": "已生效",
-        "pending": "待复核",
-        "rejected": "已驳回"
-      },
       "announcement": {
         "published": "已发布",
         "revoked": "已撤回"
@@ -536,18 +554,6 @@ export default interface Resources {
         "mock": "模拟支付(开发)",
         "stripe": "银行卡(Stripe)",
         "wechat": "微信支付"
-      },
-      "component": {
-        "degraded": "降级",
-        "disabled": "未启用",
-        "down": "故障",
-        "ok": "正常",
-        "unknown": "未知"
-      },
-      "componentHint": {
-        "degraded": "部分就绪,能力可用但有冗余损失",
-        "disabled": "组件在位,这项能力没有开启",
-        "unknown": "快照已过期,显示的是上次探测结果"
       },
       "customImage": {
         "deleting": "删除中",
@@ -597,6 +603,13 @@ export default interface Resources {
       "gpuType": {
         "dedicated": "专用型",
         "shared": "共享型"
+      },
+      "health": {
+        "degraded": "需关注",
+        "disabled": "未启用",
+        "down": "不可用",
+        "ok": "正常",
+        "unknown": "未知"
       },
       "imageCache": {
         "cached": "已缓存",
@@ -649,10 +662,10 @@ export default interface Resources {
         "disconnected": "未连接"
       },
       "node": {
-        "Cordoned": "已封锁",
+        "Cordoned": "停售",
         "Missing": "失联",
-        "NotReady": "未就绪",
-        "Ready": "就绪"
+        "NotReady": "离线",
+        "Ready": "在线"
       },
       "nodeEnroll": {
         "expired": "已过期",
@@ -662,12 +675,12 @@ export default interface Resources {
         "joining": "加入中",
         "pending": "待执行",
         "rebooting": "重启中",
-        "revoked": "已吊销"
+        "revoked": "已撤销"
       },
       "nodeHint": {
-        "Cordoned": "已封锁,不再调度新实例;在跑实例不受影响",
-        "Missing": "台账有记录但集群里找不到该节点",
-        "NotReady": "kubelet 未上报就绪,新实例不会调度到此节点"
+        "Cordoned": "不接新实例，已有实例不受影响",
+        "Missing": "平台有记录，集群里找不到",
+        "NotReady": "节点没有上报，新实例不会放到这台"
       },
       "order": {
         "closed": "已关闭",
@@ -737,15 +750,9 @@ export default interface Resources {
         "other": "其他"
       },
       "tier": {
-        "cpu": "CPU 实例",
-        "dedicated": "专用整卡",
-        "shared_hami": "共享·经济",
-        "shared_mig": "共享·标准"
-      },
-      "tierHint": {
-        "cpu": "不带 GPU",
-        "shared_hami": "软件限额共享,非安全隔离",
-        "shared_mig": "显存与算力硬隔离"
+        "cpu": "CPU",
+        "dedicated": "专用型",
+        "shared": "共享型"
       },
       "workload": {
         "dev": "开发机",

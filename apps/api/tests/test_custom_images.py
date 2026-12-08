@@ -272,7 +272,7 @@ class TestUseAndDelete:
         assert resp.status_code == 409
         assert resp.json()["message_key"] == "customImages.archUnavailable"
         skus = (await client.get("/api/v1/skus")).json()
-        assert {tuple(s["archs"]) for s in skus if s["pool_label"] == "hami"} == {("arm64",)}
+        assert {tuple(s["archs"]) for s in skus if s["tier"] == "shared"} == {("arm64",)}
 
 
 class TestAdminUsage:

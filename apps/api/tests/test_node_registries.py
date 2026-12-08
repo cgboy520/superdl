@@ -78,7 +78,7 @@ async def test_bootstrap_carries_registries_and_ca(client, sm):
     assert created.status_code == 201, created.text
     resp = await client.post(
         "/api/v1/node-enroll/bootstrap",
-        json={"hostname": CREATE_BODY["hostname"]},
+        json={"hostname": CREATE_BODY["hostname"], "gpu_details": [{"name": "RTX 4090"}]},
         headers={"Authorization": f"Bearer {created.json()['token']}"},
     )
     assert resp.status_code == 200, resp.text

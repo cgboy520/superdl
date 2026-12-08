@@ -14,6 +14,10 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "实例已被管理员强制停止",  # cjk-ok
     },
     "orchestrator.admin_force_stop.content": {
+        "en-US": 'Instance "{name}" was force-stopped and its tail bill settled.',
+        "zh-CN": "实例「{name}」已被强制停止并结算尾账。",  # cjk-ok
+    },
+    "orchestrator.admin_force_stop.content_reason": {
         "en-US": 'Instance "{name}" was force-stopped and its tail bill settled. Reason: {reason}',
         "zh-CN": "实例「{name}」已被强制停止并结算尾账。原因:{reason}",  # cjk-ok
     },
@@ -154,26 +158,38 @@ _COPY: dict[str, dict[str, str]] = {
         ),
     },
     "catalog.price_change_24h.title": {
-        "en-US": "SKU price changed sharply within 24 hours: {sku}",
-        "zh-CN": "SKU 单价 24 小时累计大幅调整:{sku}",  # cjk-ok
+        "en-US": "Price changed sharply within 24 hours: {sku}",
+        "zh-CN": "单价 24 小时累计大幅调整:{sku}",  # cjk-ok
     },
     "catalog.price_change_24h.content": {
         "en-US": (
             "{baseline}/h 24 hours ago → {new}/h now (cumulative change {pct}); this change"
-            " {old} → {new_raw}; reason: {reason}"
+            " {old} → {new_raw}"
         ),
         "zh-CN": (
             "24 小时前 {baseline} → 现 {new}/时(累计幅度 {pct});"  # cjk-ok
-            "本次 {old} → {new_raw};原因:{reason}"  # cjk-ok
+            "本次 {old} → {new_raw}"  # cjk-ok
         ),
     },
     "catalog.price_change.title": {
-        "en-US": "SKU price changed sharply: {sku}",
-        "zh-CN": "SKU 单价大幅调整:{sku}",  # cjk-ok
+        "en-US": "Price changed sharply: {sku}",
+        "zh-CN": "单价大幅调整:{sku}",  # cjk-ok
     },
     "catalog.price_change.content": {
-        "en-US": "{old}/h → {new}/h (change {pct}); reason: {reason}",
-        "zh-CN": "{old} → {new}/时(幅度 {pct});原因:{reason}",  # cjk-ok
+        "en-US": "{old}/h → {new}/h (change {pct})",
+        "zh-CN": "{old} → {new}/时(幅度 {pct})",  # cjk-ok
+    },
+    "catalog.sku_label.dedicated": {
+        "en-US": "{model} dedicated",
+        "zh-CN": "{model} 专用型",  # cjk-ok
+    },
+    "catalog.sku_label.shared": {
+        "en-US": "{model} shared {vram_gb} GB",
+        "zh-CN": "{model} 共享型 {vram_gb}G",  # cjk-ok
+    },
+    "catalog.sku_label.cpu": {
+        "en-US": "CPU {vcpu} vCPU / {mem_gb} GB",
+        "zh-CN": "CPU {vcpu} 核 {mem_gb}G",  # cjk-ok
     },
     "notify.low_balance.title": {
         "en-US": "Low balance warning",
@@ -247,7 +263,6 @@ _COPY: dict[str, dict[str, str]] = {
         "en-US": "[platform critical] {alertname}",
         "zh-CN": "[平台critical]{alertname}",  # cjk-ok
     },
-    "tickets.created.title": {"en-US": "New ticket", "zh-CN": "新工单"},  # cjk-ok
     "tickets.reply.title": {"en-US": "New reply on a ticket", "zh-CN": "工单有新回复"},  # cjk-ok
     "tickets.staff_reply.content": {
         "en-US": "Support replied to your ticket {ticket_no} ({subject}); open Support to read it.",
@@ -285,8 +300,8 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "策略参数大幅调整",  # cjk-ok
     },
     "adminapi.policy_moves.content": {
-        "en-US": "{moves}; reason: {reason}",
-        "zh-CN": "{moves};原因:{reason}",  # cjk-ok
+        "en-US": "{moves}",
+        "zh-CN": "{moves}",
     },
     "adminapi.unfrozen.title": {
         "en-US": "Account restored",
@@ -301,6 +316,33 @@ _COPY: dict[str, dict[str, str]] = {
             "您的账号已解除冻结。"  # cjk-ok
             "冻结期间被停止的实例需要您手动开机(实例盘数据保留)。"  # cjk-ok
         ),
+    },
+    "adminapi.real_name_set.title": {
+        "en-US": "Identity verified",
+        "zh-CN": "实名认证已通过",  # cjk-ok
+    },
+    "adminapi.real_name_set.content": {
+        "en-US": "The platform has recorded your identity as verified.",
+        "zh-CN": "平台已为您的账号完成实名认证。",  # cjk-ok
+    },
+    "adminapi.real_name_cleared.title": {
+        "en-US": "Identity verification withdrawn",
+        "zh-CN": "实名认证已撤销",  # cjk-ok
+    },
+    "adminapi.real_name_cleared.content": {
+        "en-US": (
+            "The platform has withdrawn your identity verification. Verify again to use the"
+            " features that need it."
+        ),
+        "zh-CN": "平台已撤销您账号的实名认证,需要实名的功能请重新认证后使用。",  # cjk-ok
+    },
+    "adminapi.adjust_notice.title": {
+        "en-US": "Balance adjusted",
+        "zh-CN": "余额调账",  # cjk-ok
+    },
+    "adminapi.adjust_notice.content": {
+        "en-US": "{admin} adjusted user {user_id} by {amount}. Reason: {reason}",
+        "zh-CN": "{admin} 为用户 {user_id} 调账 {amount}。原因:{reason}",  # cjk-ok
     },
     "adminapi.adjust.remark": {
         "en-US": "Adjustment: {reason}",
@@ -324,6 +366,10 @@ _COPY: dict[str, dict[str, str]] = {
             "您的账号近 15 分钟内有 {hits} 次登录失败记录,本次登录成功。"  # cjk-ok
             "若非本人操作,请立即修改密码并检查账号安全。"  # cjk-ok
         ),
+    },
+    "account.deletion_rejected.title": {
+        "en-US": "Account deletion request rejected",
+        "zh-CN": "注销申请未通过",  # cjk-ok
     },
     "account.deletion_reject.leftovers": {
         "en-US": (
@@ -639,3 +685,17 @@ def copy(key: str, *, locale: str | None = None, **params: object) -> str:
     table = _COPY[key]
     loc = locale or current_profile().default_locale
     return (table.get(loc) or table[DEFAULT_LOCALE]).format(**params)
+
+
+def sku_label(
+    *, tier: str, gpu_model: str, vram_gb: int, vcpu: int, mem_gb: int, locale: str | None = None
+) -> str:
+    """One-line name of a SKU in server copy: model + type (+ share), or the CPU shape."""
+    return copy(
+        f"catalog.sku_label.{tier}",
+        locale=locale,
+        model=gpu_model,
+        vram_gb=vram_gb,
+        vcpu=vcpu,
+        mem_gb=mem_gb,
+    )

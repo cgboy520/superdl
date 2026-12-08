@@ -147,15 +147,10 @@ function AddForwardModal({ gateway, open, onClose }: { gateway: GatewayOut; open
   );
 }
 
-/** Kata (VM-isolated) instances have no attach path; the server refuses them too. */
-function attachable(i: { status: string; workload_type: string; gpu_count: number; spec: object }): boolean {
-  const pool = (i.spec as { pool_label?: string }).pool_label;
-  return (
-    i.workload_type === "dev" &&
-    i.status !== "released" &&
-    i.status !== "releasing" &&
-    !(pool === "kata" && i.gpu_count > 0)
-  );
+/** Dedicated (VM-isolated) instances have no attach path; the server refuses them too. */
+function attachable(i: { status: string; workload_type: string; spec: object }): boolean {
+  const tier = (i.spec as { tier?: string }).tier;
+  return i.workload_type === "dev" && i.status !== "released" && i.status !== "releasing" && tier !== "dedicated";
 }
 
 function AttachModal({ gateway, open, onClose }: { gateway: AnyGateway; open: boolean; onClose: () => void }) {

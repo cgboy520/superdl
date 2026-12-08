@@ -1,0 +1,692 @@
+{
+  "alert": {
+    "AdminLoginFailureSpike": {
+      "action": "Check the admin address allow-list.",
+      "title": "Admin login under attack"
+    },
+    "AdminPrivilegeChanged": {
+      "action": "Confirm the change was planned.",
+      "title": "Admin permissions changed"
+    },
+    "AlertmanagerClusterFailedToSendAlerts": {
+      "action": "Check the on-call mail or chat settings of the cluster.",
+      "title": "Alert channel failing"
+    },
+    "AlertmanagerFailedToSendAlerts": {
+      "action": "Check the on-call mail or chat settings of the cluster.",
+      "title": "Alert channel failing"
+    },
+    "ApiDown": {
+      "action": "The consoles are unreachable. Check that the API service is running.",
+      "title": "API offline"
+    },
+    "ApiHighErrorRate": {
+      "action": "Check the runtime logs for errors.",
+      "title": "API error rate high"
+    },
+    "ApiRateLimitedHigh": {
+      "action": "Check the logs by address.",
+      "title": "Many requests rate-limited"
+    },
+    "ApiUnauthorizedRateHigh": {
+      "action": "Likely automated probing. Check the logs.",
+      "title": "Many unauthenticated requests"
+    },
+    "AuditWriteFailed": {
+      "action": "Check the database connection now.",
+      "title": "Operation records not saved"
+    },
+    "AuthzDenialSustained": {
+      "action": "Someone may be probing. Check the logs.",
+      "title": "Repeated permission denials"
+    },
+    "CephGroupNearlyFull": {
+      "action": "Raise the quota or free space before it fills up.",
+      "title": "Storage almost full"
+    },
+    "CephUnreachable": {
+      "action": "Instances cannot start. Check the network path to the storage cluster.",
+      "title": "Storage unreachable"
+    },
+    "CertExpiringCritical": {
+      "action": "Renew the certificate by hand now.",
+      "title": "Certificate expires in 48 hours"
+    },
+    "CertExpiringSoon": {
+      "action": "Check automatic renewal.",
+      "title": "Certificate expires in 7 days"
+    },
+    "CertManagerMetricsMissing": {
+      "action": "Expiry warnings are blind. Check the certificate component.",
+      "title": "Certificate monitoring silent"
+    },
+    "CertNotReady": {
+      "action": "Check the issuance events and the DNS records.",
+      "title": "Certificate not issued"
+    },
+    "DiskProvisionFailed": {
+      "action": "Check storage; the platform keeps retrying.",
+      "title": "Data disk not ready"
+    },
+    "EndpointAuthDenialSustained": {
+      "action": "Find the service in the logs and rotate its keys.",
+      "title": "Service keys being guessed"
+    },
+    "FundReconcileMismatch": {
+      "action": "Pause refunds and payouts, then check the wallets by hand.",
+      "title": "Funds do not reconcile"
+    },
+    "GPUHighTemperature": {
+      "action": "Check cooling and airflow of the node.",
+      "title": "GPU running hot"
+    },
+    "GPUXidCriticalError": {
+      "action": "The node stopped selling. Follow the GPU fault procedure: stop and settle, compensate.",
+      "title": "GPU hardware fault"
+    },
+    "GpuTelemetryMissing": {
+      "action": "Check the GPU metrics collector on the nodes.",
+      "title": "No GPU metrics"
+    },
+    "HamiSchedulerDown": {
+      "action": "Shared instances cannot be created. Check the scheduler under Platform status.",
+      "title": "Shared scheduling down"
+    },
+    "InstanceCreateFailureRateHigh": {
+      "action": "Check Platform status and the events.",
+      "title": "Many instances fail to start"
+    },
+    "InstanceNodeLost": {
+      "action": "Decide whether to compensate the affected users.",
+      "title": "Instances stopped by a node failure"
+    },
+    "K3sStateBackupStale": {
+      "action": "Check the backup job on the host.",
+      "title": "No cluster backup for 13 hours"
+    },
+    "KubeAPIDown": {
+      "action": "Check the control-plane machines.",
+      "title": "Cluster API offline"
+    },
+    "KubeDaemonSetMisScheduled": {
+      "action": "Check the labels of the nodes named.",
+      "title": "Component on nodes it should not use"
+    },
+    "KubeDaemonSetNotScheduled": {
+      "action": "Check the nodes it should run on.",
+      "title": "Component missing on some nodes"
+    },
+    "KubeDaemonSetRolloutStuck": {
+      "action": "Usually follows a node going offline.",
+      "title": "Component not on every node"
+    },
+    "KubeNodeNotReady": {
+      "action": "Check the machine and its network.",
+      "title": "Node offline"
+    },
+    "KubeNodeUnreachable": {
+      "action": "Check the machine and its network.",
+      "title": "Node unreachable"
+    },
+    "KubePersistentVolumeFillingUp": {
+      "action": "Free space or grow the volume.",
+      "title": "Platform disk filling up"
+    },
+    "KubePodCrashLooping": {
+      "action": "Check the component under Platform status.",
+      "title": "Platform component keeps restarting"
+    },
+    "KubePodNotReady": {
+      "action": "Check the component under Platform status.",
+      "title": "Platform component not ready"
+    },
+    "KubeletDown": {
+      "action": "Check the node's services.",
+      "title": "Node agent offline"
+    },
+    "KubeletInstanceUnreachable": {
+      "action": "Check the machine and its network.",
+      "title": "Node agent unreachable"
+    },
+    "LeakedPodsReclaimed": {
+      "action": "Check the runtime logs if it repeats.",
+      "title": "Leftover instances cleaned up"
+    },
+    "LoginFailureSpike": {
+      "action": "Check the source addresses in the logs.",
+      "title": "Many failed logins"
+    },
+    "NodeFilesystemAlmostOutOfSpace": {
+      "action": "Free disk space on the node.",
+      "title": "Node disk almost full"
+    },
+    "NodeFilesystemSpaceFillingUp": {
+      "action": "Free disk space on the node.",
+      "title": "Node disk filling up"
+    },
+    "NodeGPUUnavailable": {
+      "action": "Check the machine's power and network.",
+      "title": "GPU node offline"
+    },
+    "NodeMigConfigFailed": {
+      "action": "The node sells nothing. See the help page for shared nodes.",
+      "title": "Card could not be split"
+    },
+    "NodePoolLabelMismatch": {
+      "action": "It stopped selling. Check who changed it.",
+      "title": "Node changed outside the console"
+    },
+    "NodeUnenrolledJoined": {
+      "action": "It was blocked. Check whether the join token leaked.",
+      "title": "Unknown node joined"
+    },
+    "OutboxBacklogStale": {
+      "action": "Tasks wait without being picked up. Restart the task process that owns them.",
+      "title": "Task queue not moving"
+    },
+    "OutboxTaskDead": {
+      "action": "Retry it under Platform status › Failed tasks.",
+      "title": "Background task failed"
+    },
+    "OutboxTaskTimeout": {
+      "action": "Check the runtime logs of the task.",
+      "title": "Background task timed out"
+    },
+    "PatrolFailed": {
+      "action": "Check the runtime logs of the task process.",
+      "title": "Balance check failed"
+    },
+    "PaymentCallbackMismatch": {
+      "action": "Check the order under Finance › Anomalies; suspect tampering.",
+      "title": "Payment amount mismatch"
+    },
+    "PaymentChannelReversed": {
+      "action": "Write it off by hand under Finance › Anomalies.",
+      "title": "Channel refunded a paid order"
+    },
+    "PaymentClosedOrderRescued": {
+      "action": "The order was credited. Check the order timeout against the channel's.",
+      "title": "Paid after the order closed"
+    },
+    "PaymentConfigWritten": {
+      "action": "Confirm the change was planned.",
+      "title": "Payment settings changed"
+    },
+    "PaymentRecoverFailed": {
+      "action": "Credit the order by hand under Finance.",
+      "title": "Order could not be credited"
+    },
+    "PaymentReversalReleased": {
+      "action": "Check each one against the channel's refund records.",
+      "title": "Refund freeze lifted by hand"
+    },
+    "PgBackupFailed": {
+      "action": "Run the backup again now.",
+      "title": "Database backup failed"
+    },
+    "PgBackupStale": {
+      "action": "Check the backup job.",
+      "title": "No database backup for a day"
+    },
+    "PgBackupStandaloneStale": {
+      "action": "Check the backup job on the host.",
+      "title": "No database backup for a day"
+    },
+    "PgBaseBackupStale": {
+      "action": "Check the weekly backup job.",
+      "title": "No full database backup for a week"
+    },
+    "PgWalSyncStale": {
+      "action": "Check the off-site sync on the host.",
+      "title": "Database log shipping stopped"
+    },
+    "PiiRevealBurst": {
+      "action": "Disable the admin account involved and review.",
+      "title": "Identity records viewed in bulk"
+    },
+    "PiiRevealVolumeHigh": {
+      "action": "Check who viewed them in the operation records.",
+      "title": "Many identity records viewed"
+    },
+    "PlatformCertExpiringCritical": {
+      "action": "Renew the site certificate by hand.",
+      "title": "Site certificate expires in 3 days"
+    },
+    "PlatformCertExpiringSoon": {
+      "action": "Check the renewal job on the host.",
+      "title": "Site certificate expires in 14 days"
+    },
+    "ReconcileLeakAborted": {
+      "action": "Too many unknown workloads on the nodes. Check them by hand.",
+      "title": "Cleanup held back"
+    },
+    "ReconcileStuckInstances": {
+      "action": "Open the instance and force stop or release it.",
+      "title": "Instance stuck"
+    },
+    "ScheduleTimeoutOccupiedBurst": {
+      "action": "Check whether a user is using failed starts for free compute.",
+      "title": "Services keep failing to start"
+    },
+    "SettlementFailed": {
+      "action": "Check the runtime logs; settlement can be re-run.",
+      "title": "Settlement failed"
+    },
+    "SettlementGapUnresolved": {
+      "action": "Handle them under Finance › Settlement gaps.",
+      "title": "Unbilled periods"
+    },
+    "SettlementLagging": {
+      "action": "Find the failing instance in the runtime logs.",
+      "title": "Settlement behind"
+    },
+    "SharedPoolUtilSaturated": {
+      "action": "Lower the slices per card of its specs or add shared nodes.",
+      "title": "Shared node saturated"
+    },
+    "SignupVelocityHigh": {
+      "action": "Check for bulk registration; tighten verification.",
+      "title": "Sign-ups surging"
+    },
+    "SshPortPoolExhausted": {
+      "action": "New instances will fail. Release stopped instances.",
+      "title": "SSH ports used up"
+    },
+    "SshPortPoolLow": {
+      "action": "Release long-stopped instances.",
+      "title": "SSH ports running low"
+    },
+    "SubscriptionUnpaidRunning": {
+      "action": "Stop the instance by hand and check the expiry job.",
+      "title": "Expired subscription still running"
+    },
+    "TargetDown": {
+      "action": "Check the component it belongs to.",
+      "title": "Metrics source unreachable"
+    },
+    "TenantEgressHigh": {
+      "action": "Check the user's instances for abuse.",
+      "title": "User sending heavy traffic"
+    },
+    "VerificationBurst": {
+      "action": "Check for abuse; turn on the CAPTCHA.",
+      "title": "Verification codes surging"
+    },
+    "VerificationSendFailing": {
+      "action": "Check the SMS or email settings and the provider's balance.",
+      "title": "Verification codes not delivered"
+    },
+    "WalletNegativeExposure": {
+      "action": "Check that arrears handling is running.",
+      "title": "Negative balances growing"
+    },
+    "WorkerDown": {
+      "action": "Check the task processes under Platform status and restart the missing one.",
+      "title": "Task process offline"
+    },
+    "admin_mfa_bound": {
+      "action": "Confirm with the account owner.",
+      "title": "Admin bound two-step verification"
+    },
+    "billing_adjustment": {
+      "action": "Review the adjustment under Finance.",
+      "title": "Balance adjusted"
+    },
+    "fund_reconcile_mismatch": {
+      "action": "Check the wallets listed in the notice.",
+      "title": "Funds do not reconcile"
+    },
+    "legacy": {
+      "title": "Notice"
+    },
+    "policy_large_move": {
+      "action": "Confirm the new value is intended.",
+      "title": "Billing setting changed sharply"
+    },
+    "sku_price_move": {
+      "action": "Confirm the new price is intended.",
+      "title": "Price changed sharply"
+    },
+    "sku_price_move_24h": {
+      "action": "Confirm the new price is intended.",
+      "title": "Price changed sharply within 24 hours"
+    },
+    "ticket_stale": {
+      "action": "Reply to the ticket.",
+      "title": "Ticket waiting over 24 hours"
+    }
+  },
+  "audit": {
+    "accept_invitation": "Accept invitation",
+    "add_forward": "Add port forward",
+    "add_ssh_key": "Add SSH key",
+    "admin_ack_alert": "Acknowledge alert",
+    "admin_ack_alerts": "Acknowledge alerts",
+    "admin_archive_legal_doc_version": "Archive legal document",
+    "admin_audit_export": "Export operation records",
+    "admin_backfill_order": "Credit order by hand",
+    "admin_cancel_refund": "Cancel refund",
+    "admin_change_own_password": "Change own password",
+    "admin_clear_tenant_real_name": "Withdraw identity verification",
+    "admin_cluster_test_connection": "Test cluster connection",
+    "admin_cordon_node": "Stop selling node",
+    "admin_create_adjustment": "Adjust balance",
+    "admin_create_admin": "Create admin",
+    "admin_create_enrollment": "Add node",
+    "admin_create_image": "Add image",
+    "admin_create_legal_doc_version": "Draft legal document",
+    "admin_create_sku": "Create spec",
+    "admin_decommission_node": "Remove node",
+    "admin_delete_custom_image": "Delete user image",
+    "admin_delete_gateway": "Delete private network gateway",
+    "admin_delete_image": "Delete image",
+    "admin_discard_dead_task": "Discard failed task",
+    "admin_dissolve_org": "Dissolve organization",
+    "admin_force_stop": "Force-stop instance",
+    "admin_freeze_tenant": "Freeze user",
+    "admin_instance_logs": "View instance logs",
+    "admin_invoices_export": "Export invoices",
+    "admin_issue_invoice": "Issue invoice",
+    "admin_list_invoices": "View invoice identity details",
+    "admin_list_tenants": "View identity details",
+    "admin_login": "Admin sign-in",
+    "admin_logout": "Admin sign-out",
+    "admin_payout_refund": "Pay out refund",
+    "admin_preempt": "Reclaim instance",
+    "admin_prewarm_image": "Prewarm image",
+    "admin_publish_announcement": "Publish announcement",
+    "admin_publish_legal_doc_version": "Publish legal document",
+    "admin_regenerate_enrollment": "Regenerate install command",
+    "admin_reject_deletion": "Reject account deletion",
+    "admin_reject_invoice": "Reject invoice",
+    "admin_remove_org_member": "Remove organization member",
+    "admin_replay_settlement_gap": "Re-run skipped billing period",
+    "admin_reply_ticket": "Reply to ticket",
+    "admin_reset_password": "Reset admin password",
+    "admin_resolve_reversal": "Resolve payment reversal",
+    "admin_resolve_settlement_gap": "Close skipped billing period",
+    "admin_retry_dead_task": "Retry failed task",
+    "admin_review_refund": "Review refund",
+    "admin_revoke_announcement": "Withdraw announcement",
+    "admin_revoke_enrollment": "Revoke install command",
+    "admin_set_tenant_quota": "Set user quota",
+    "admin_set_tenant_real_name": "Set identity verification",
+    "admin_switch_node_type": "Switch node type",
+    "admin_test_email": "Send test email",
+    "admin_test_registry": "Test image registry",
+    "admin_test_sms": "Send test text message",
+    "admin_transfer_org": "Transfer organization",
+    "admin_uncordon_node": "Resume selling node",
+    "admin_unfreeze_tenant": "Unfreeze user",
+    "admin_update_admin": "Edit admin",
+    "admin_update_image": "Edit image",
+    "admin_update_legal_doc_version": "Edit legal document",
+    "admin_update_platform_config": "Change settings",
+    "admin_update_policies": "Change billing rules",
+    "admin_update_sku": "Edit spec",
+    "admin_update_ticket_status": "Change ticket status",
+    "admin_verify_order": "Check order with the channel",
+    "append_message": "Reply to own ticket",
+    "attach_instance": "Attach instance to private network",
+    "attach_org_instance": "Attach instance to organization gateway",
+    "cancel_deletion_request": "Cancel account deletion",
+    "change_password": "Change password",
+    "close_ticket": "Close ticket",
+    "complete_upload": "Finish image upload",
+    "confirm_handle": "Bind phone or email",
+    "convert_to_on_demand": "Switch to pay-as-you-go",
+    "create_api_key": "Create service key",
+    "create_deletion_request": "Request account deletion",
+    "create_disk": "Create disk",
+    "create_gateway": "Create private network gateway",
+    "create_instance": "Create instance",
+    "create_invoice": "Request invoice",
+    "create_mount": "Add shared storage",
+    "create_org": "Create organization",
+    "create_org_gateway": "Create organization gateway",
+    "create_recharge": "Top up",
+    "create_refund": "Request refund",
+    "create_revision": "Publish service version",
+    "create_service": "Create service",
+    "create_ticket": "Open ticket",
+    "create_users": "Create member accounts",
+    "decline_invitation": "Decline invitation",
+    "delete_disk": "Delete disk",
+    "delete_forward": "Delete port forward",
+    "delete_gateway": "Delete own private network gateway",
+    "delete_image": "Delete own image",
+    "delete_member_account": "Delete member account",
+    "delete_mount": "Delete shared storage",
+    "delete_org_gateway": "Delete organization gateway",
+    "delete_service": "Delete service",
+    "delete_ssh_key": "Delete SSH key",
+    "detach_instance": "Detach instance from private network",
+    "detach_org_instance": "Detach instance from organization gateway",
+    "detach_own": "Leave private network",
+    "dissolve_org": "Dissolve own organization",
+    "invite": "Invite member",
+    "leave_org": "Leave organization",
+    "login": "Sign in",
+    "logout": "Sign out",
+    "logout_all": "Sign out everywhere",
+    "mfa_login_verify": "Two-step verification",
+    "mfa_regenerate_recovery_codes": "Regenerate recovery codes",
+    "mfa_reset": "Reset admin two-step verification",
+    "mfa_setup_begin": "Start two-step setup",
+    "mfa_setup_confirm": "Bind two-step verification",
+    "move_member_balance": "Move member balance",
+    "org_finance": "View organization finances",
+    "patch_service": "Edit service",
+    "recheck_mount": "Recheck shared storage",
+    "register": "Sign up",
+    "release_instance": "Release instance",
+    "remove_member": "Remove member",
+    "remove_phone": "Unbind phone",
+    "rename_instance": "Rename instance",
+    "rename_org": "Rename organization",
+    "renew_instance": "Renew instance",
+    "request_handle_code": "Request code for phone or email",
+    "reset_jupyter_token": "Reset Jupyter token",
+    "reset_member_password": "Reset member password",
+    "reset_password": "Reset password",
+    "restart_instance": "Restart instance",
+    "revoke_api_key": "Revoke service key",
+    "revoke_invitation": "Withdraw invitation",
+    "send_verification_code": "Request verification code",
+    "set_auto_renew": "Set auto-renewal",
+    "set_member_login": "Allow or block member sign-in",
+    "set_warn_threshold": "Set low-balance warning",
+    "start_instance": "Start instance",
+    "start_service": "Start service",
+    "start_upload": "Start image upload",
+    "stop_instance": "Stop instance",
+    "stop_service": "Stop service",
+    "submit_kyc": "Submit identity verification",
+    "subscribe_instance": "Switch to a subscription",
+    "transfer_owner": "Transfer organization ownership",
+    "update_disk": "Edit disk",
+    "update_gateway": "Edit private network gateway",
+    "update_image": "Edit own image",
+    "update_member": "Edit member",
+    "update_mount": "Edit shared storage",
+    "update_org_gateway": "Edit organization gateway"
+  },
+  "category": {
+    "auth": "Sign-in",
+    "operator": "Admin",
+    "system": "System",
+    "tenant": "User"
+  },
+  "cause": {
+    "alerts_firing": "{{count}} alerts are firing",
+    "api_down": "The API has not reported for over 90 seconds",
+    "api_never_seen": "The API has not reported yet",
+    "backup_no_data": "This backup does not report",
+    "backup_stale": "The last successful backup is {{hours}} hours old",
+    "billing_gaps_unresolved": "{{count}} billing periods were skipped and need handling",
+    "billing_settlement_behind": "Settlement ({{kind}}) is behind",
+    "certs_expiring": "The site certificate expires in {{days}} days",
+    "certs_no_data": "Certificate expiry is not reported",
+    "component_degraded": "Not ready on every node",
+    "component_disabled": "Not installed",
+    "component_down": "Not working",
+    "component_unknown": "State unknown: the cluster check is missing or out of date",
+    "config_captcha_credentials": "CAPTCHA is on but its credentials are incomplete: verification codes cannot be sent",
+    "config_captcha_off": "CAPTCHA is off: verification codes rely on rate limits only",
+    "config_email_settings": "Email settings are incomplete: emails cannot be sent",
+    "config_image_allowlist_empty": "No image source is allowed: set the registry address",
+    "config_payment_currency": "{{channel}} cannot settle in {{currency}}: its orders are refused",
+    "config_prod_forbidden_admin_mfa_enabled": "Admin two-factor is off in production: a leaked password is enough to sign in",
+    "config_prod_forbidden_captcha_enabled": "CAPTCHA is off in production: /auth/verification-code is open to scripts, only IP / handle rate limits remain",
+    "config_prod_forbidden_email_provider": "Email provider is mock in production: verification codes are a fixed value",
+    "config_prod_forbidden_real_name_enabled": "Identity verification is off in production: the cn compliance profile requires it before compute can be used",
+    "config_prod_forbidden_real_name_required_for_recharge": "Top-ups do not require identity verification in production: cn compliance requirement",
+    "config_prod_forbidden_sms_provider": "The SMS channel is mock in production: verification codes are a fixed value",
+    "config_real_name_credentials": "Identity verification is on but its credentials are incomplete",
+    "config_registry_secret": "The image registry account has no secret: private images cannot be pulled",
+    "config_sms_credentials": "SMS credentials are incomplete: text messages cannot be sent",
+    "config_stripe_credentials": "Stripe is enabled but its keys are incomplete",
+    "config_stripe_test_key": "Stripe runs on a test key: customers cannot pay",
+    "env_cluster_config_missing": "Cluster access is not configured: nodes cannot be added",
+    "env_unknown_vars": "Unknown settings in the environment: {{names}}",
+    "gate_ceph_csi_missing": "The storage plugin is not running",
+    "gate_ceph_unreachable": "The storage cluster is unreachable",
+    "gate_gpu_operator_missing": "The GPU driver component is not installed",
+    "gate_hami_not_ready": "Shared scheduling is not ready",
+    "gate_kata_runtimeclass_missing": "Whole-card passthrough is not installed",
+    "gate_no_probe": "The cluster has not been checked yet",
+    "gate_probe_stale": "The cluster check is out of date",
+    "health_snapshot_stale": "The status check has not run for several minutes",
+    "job_failing": "Scheduled job {{job}} fails",
+    "job_never_ran": "Scheduled job {{job}} has not run yet",
+    "job_overdue": "Scheduled job {{job}} has not run on time",
+    "obs_alert_delivery_silent": "No alert heartbeat for {{minutes}} minutes: alerts may not arrive",
+    "obs_alert_never_seen": "No alert heartbeat has arrived yet",
+    "obs_alertmanager_token_missing": "The alert webhook token is not set: alerts are refused",
+    "obs_loki_down": "The log service is not running",
+    "obs_loki_not_configured": "Log search is not connected",
+    "obs_oncall_phone_empty": "No on-call phone is set: critical alerts send no text message",
+    "obs_prometheus_unreachable": "The metrics service is unreachable: charts and some checks are blind",
+    "obs_prometheus_url_localhost": "The metrics address still points at the local default",
+    "payment_no_channel": "No payment channel is enabled: users cannot top up",
+    "ports_exhausted": "No SSH port is free: new instances will fail",
+    "ports_low": "{{free}} of {{total}} SSH ports are free",
+    "queue_dead": "{{dead}} tasks of {{task_type}} failed for good",
+    "queue_stuck": "{{pending}} tasks of {{task_type}} wait, the oldest for {{minutes}} minutes",
+    "sell_no_ready_node": "No node of this type is online",
+    "sell_nodes_offline": "{{offline}} of {{total}} nodes are offline",
+    "sell_not_on_sale": "No spec of this type is on sale",
+    "sell_queue_stuck": "Instance creation has been waiting in the queue for {{minutes}} minutes",
+    "sell_sold_out": "Every spec of this type is sold out",
+    "sell_worker_down": "The task process that creates instances is offline",
+    "signup_code_send_failing": "{{count}} verification codes failed to send in the last 15 minutes",
+    "signup_error_ratio_high": "{{percent}}% of sign-in requests failed in the last 15 minutes",
+    "worker_down": "No process has reported for over 90 seconds",
+    "worker_never_seen": "No process has reported yet"
+  },
+  "check": {
+    "alerts_billing_settlement": "Firing alerts",
+    "alerts_certs_backups": "Firing alerts",
+    "alerts_instance_create": "Firing alerts",
+    "alerts_observability": "Firing alerts",
+    "alerts_payment": "Firing alerts",
+    "alerts_signup_login": "Firing alerts",
+    "api": "API",
+    "backup_cluster_state": "Cluster state backup",
+    "backup_pg_base": "Database backup",
+    "backup_pg_wal": "Database log archive",
+    "billing_settlement": "Settlement",
+    "certs_platform": "Site certificate",
+    "config_create": "Registry and cluster settings",
+    "config_payment": "Payment settings",
+    "config_signup": "Sign-in settings",
+    "env_config": "Deployment settings",
+    "jobs_billing": "Billing jobs",
+    "jobs_payment": "Payment jobs",
+    "obs_alert_delivery": "Alert delivery",
+    "obs_oncall": "On-call phone",
+    "obs_prometheus": "Metrics service",
+    "ports_ssh": "SSH ports",
+    "sell_cpu": "CPU type",
+    "sell_dedicated": "Dedicated type",
+    "sell_shared": "Shared type",
+    "signup_requests": "Sign-in requests"
+  },
+  "component": {
+    "cert_manager": "Certificates",
+    "dcgm": "GPU metrics",
+    "gateway": "Instance entry",
+    "gpu_operator": "GPU driver",
+    "hami": "Shared scheduling",
+    "kata_runtimeclass": "Whole-card passthrough",
+    "logging": "Log collection",
+    "monitoring": "Monitoring",
+    "nodes": "Nodes",
+    "nvidia_runtimeclass": "GPU runtime",
+    "storage": "Storage"
+  },
+  "job": {
+    "balance_patrol": "Check balances",
+    "cleanup_expired_rows": "Clean expired records",
+    "close_expired_orders": "Close expired orders",
+    "custom_image_patrol": "Check user images",
+    "daily_disk_settlement": "Daily disk settlement",
+    "deletion_patrol": "Process account deletions",
+    "fund_reconcile": "Reconcile funds",
+    "health_sweep": "Check platform status",
+    "hourly_settlement": "Hourly settlement",
+    "image_size_patrol": "Measure image sizes",
+    "netgw_patrol": "Check private network gateways",
+    "node_enroll_reconciler": "Follow node joins",
+    "node_spec_patrol": "Refresh node inventory",
+    "outbox_metrics": "Report queue levels",
+    "outbox_reaper": "Recover interrupted tasks",
+    "payment_reconcile": "Reconcile payments",
+    "prewarm_patrol": "Keep images prewarmed",
+    "reconciler": "Reconcile instances",
+    "storage_patrol": "Check storage",
+    "subscription_patrol": "Renew and expire subscriptions",
+    "ticket_stale_patrol": "Find waiting tickets",
+    "usage_aggregation": "Aggregate usage"
+  },
+  "journey": {
+    "billing_settlement": "Billing",
+    "certs_backups": "Certificates and backups",
+    "instance_create": "Creating instances",
+    "observability": "Alerts and monitoring",
+    "payment": "Top-up and payment",
+    "signup_login": "Sign-up and sign-in"
+  },
+  "process": {
+    "api": "API",
+    "core": "Billing and notifications",
+    "image-ops": "Images",
+    "node-mgr": "Nodes",
+    "prewarm": "Image prewarm",
+    "tenant-mgr": "Instances"
+  },
+  "task": {
+    "disk_deprovision": "Delete disk",
+    "disk_provision": "Create disk",
+    "image_delete": "Delete image",
+    "image_import": "Import image",
+    "image_prewarm": "Prewarm image",
+    "instance_create": "Create instance",
+    "instance_disk_cleanup": "Clean instance disk",
+    "instance_release": "Release instance",
+    "instance_restart": "Restart instance",
+    "instance_start": "Start instance",
+    "instance_stop": "Stop instance",
+    "netgw_apply": "Apply private network gateway",
+    "netgw_delete": "Delete private network gateway",
+    "node_cordon": "Stop or resume selling node",
+    "node_decommission": "Remove node",
+    "node_mig_layout": "Set card slicing",
+    "node_switch_pool": "Switch node type",
+    "notify_sms": "Send text message",
+    "orgs_invite_notify": "Send organization invitation",
+    "orgs_mount_check": "Check shared storage",
+    "orgs_mount_sweep": "Clean shared storage",
+    "service_retire": "Retire service"
+  }
+}

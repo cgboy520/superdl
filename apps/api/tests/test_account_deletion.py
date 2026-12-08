@@ -1,5 +1,6 @@
-"""Account deletion: request → 7-day cooling-off → cancel / execute (pre-checks + anonymisation);
-afterwards access/refresh are 401, the handle is free to re-register, the ledger is kept."""
+"""Account deletion: request → 7-day cooling-off → cancel, or the patrol decides (completed, or
+rejected with the blocker); afterwards access/refresh are 401, the handle is free to re-register,
+the ledger is kept."""
 
 from datetime import timedelta
 from decimal import Decimal
@@ -11,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.money import money_label
 from app.core.timeutil import now_utc
 from app.modules.account.models import AccountDeletionRequest, User
+from app.modules.adminapi.patrol import deletion_patrol
 from app.modules.billing.models import BalanceLedger, Wallet
+from app.modules.notify.models import Notification
 from tests.helpers import (
     admin_headers,
     age_sms_codes,
@@ -109,21 +112,34 @@ class TestCancel:
         assert resp.json()["status"] == "pending"
 
 
-class TestCooldown:
-    async def test_approve_within_cooldown_409(self, client: AsyncClient, sm):
-        headers, _, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
+async def _request_row(sm: async_sessionmaker[AsyncSession], req_id: int) -> AccountDeletionRequest:
+    async with sm() as session:
+        req = await session.get(AccountDeletionRequest, req_id)
+        assert req is not None
+        return req
+
+
+async def _rejection_notes(sm: async_sessionmaker[AsyncSession], user_id: int) -> list[str]:
+    async with sm() as session:
+        rows = await session.execute(
+            select(Notification.content).where(
+                Notification.user_id == user_id, Notification.type == "account"
+            )
         )
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "account.deletionCooldown"
+        return list(rows.scalars())
+
+
+class TestCooldown:
+    async def test_patrol_leaves_a_cooling_off_request_alone(self, client: AsyncClient, sm):
+        """A request inside the cooling-off stays pending: the user can still cancel."""
+        headers, user_id, _ = await create_user_with_key(client, PHONE)
+        req_id = (await _create_request(client, headers)).json()["id"]
+        await _backdate_request(sm, user_id, days=6)
+        assert await deletion_patrol(sm) == {"completed": 0, "rejected": 0, "failed": 0}
+        assert (await _request_row(sm, req_id)).status == "pending"
         async with sm() as session:
-            req = await session.get(AccountDeletionRequest, req_id)
-            assert req is not None and req.status == "pending"
+            user = await session.get(User, user_id)
+            assert user is not None and user.status == "active"
 
     async def test_reject_not_limited_by_cooldown(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
@@ -138,27 +154,44 @@ class TestCooldown:
         assert resp.json()["status"] == "rejected"
         assert resp.json()["note"] == "documents pending manual review"
 
+    async def test_admin_rejection_tells_the_user_why(self, client: AsyncClient, sm):
+        headers, user_id, _ = await create_user_with_key(client, PHONE)
+        req_id = (await _create_request(client, headers)).json()["id"]
+        admin = await admin_headers(sm, client)
+        await client.post(
+            f"/api/admin/v1/deletion-requests/{req_id}/reject",
+            json={"note": "an invoice is still being issued"},
+            headers=admin,
+        )
+        assert await _rejection_notes(sm, user_id) == ["an invoice is still being issued"]
 
-class TestApproveGuards:
+    async def test_admin_cannot_approve(self, client: AsyncClient, sm):
+        """Completing a deletion is the patrol's job; the approve route is gone."""
+        headers, _, _ = await create_user_with_key(client, PHONE)
+        req_id = (await _create_request(client, headers)).json()["id"]
+        admin = await admin_headers(sm, client)
+        resp = await client.post(
+            f"/api/admin/v1/deletion-requests/{req_id}/approve", json={}, headers=admin
+        )
+        assert resp.status_code in (404, 405)
+
+
+class TestPatrolBlockers:
+    """A due request with something in the way is rejected and the user is told what."""
+
     async def test_running_instance_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)
         req_id = (await _create_request(client, headers)).json()["id"]
         _, uuid = await seed_instance(sm, user_id, status="running", wallet_credit=False)
         await _backdate_request(sm, user_id, days=8)
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
-        )
-        assert resp.status_code == 409
-        body = resp.json()
-        assert body["message_key"] == "account.deletionLeftovers"
-        assert uuid in body["detail"]["instances"]
+        assert await deletion_patrol(sm) == {"completed": 0, "rejected": 1, "failed": 0}
+        req = await _request_row(sm, req_id)
+        assert req.status == "rejected" and req.processed_by is None
+        assert req.note is not None and uuid in req.note
+        assert await _rejection_notes(sm, user_id) == [req.note]
         async with sm() as session:
-            req = await session.get(AccountDeletionRequest, req_id)
-            assert req is not None and req.status == "rejected"
-            assert req.note is not None and uuid in req.note
+            user = await session.get(User, user_id)
+            assert user is not None and user.status == "active"
 
     async def test_terminal_instances_and_deleted_disk_pass(self, client: AsyncClient, sm):
         """released/failed instances and deleted data disks are terminal and not leftovers."""
@@ -168,51 +201,38 @@ class TestApproveGuards:
         await seed_instance(sm, user_id, status="failed", wallet_credit=False)
         await seed_disk(sm, user_id, status="deleted")
         await _backdate_request(sm, user_id, days=8)
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
-        )
-        assert resp.status_code == 200, resp.text
+        assert (await deletion_patrol(sm))["completed"] == 1
+        assert (await _request_row(sm, req_id)).status == "completed"
 
     async def test_active_disk_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)
         req_id = (await _create_request(client, headers)).json()["id"]
         _, uuid = await seed_disk(sm, user_id, status="active")
         await _backdate_request(sm, user_id, days=8)
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
-        )
-        assert resp.status_code == 409
-        body = resp.json()
-        assert body["message_key"] == "account.deletionLeftovers"
-        assert uuid in body["detail"]["disks"]
+        assert (await deletion_patrol(sm))["rejected"] == 1
+        req = await _request_row(sm, req_id)
+        assert req.status == "rejected" and req.note is not None and uuid in req.note
 
     async def test_nonzero_balance_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await funded_user(client, sm, PHONE, "88.00")
         req_id = (await _create_request(client, headers)).json()["id"]
         await _backdate_request(sm, user_id, days=8)
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
-        )
-        assert resp.status_code == 409
-        body = resp.json()
-        assert body["message_key"] == "account.deletionBalanceRemaining"
-        assert body["params"]["balance"] == money_label("88.00")
-        async with sm() as session:
-            req = await session.get(AccountDeletionRequest, req_id)
-            assert req is not None and req.status == "rejected"
-            assert req.note is not None and "88.00" in req.note and "refund" in req.note
+        assert (await deletion_patrol(sm))["rejected"] == 1
+        req = await _request_row(sm, req_id)
+        assert req.status == "rejected"
+        assert req.note is not None and money_label("88.00") in req.note and "refund" in req.note
+
+    async def test_rejected_request_is_not_decided_again(self, client: AsyncClient, sm):
+        """A second patrol run finds nothing due: one rejection, one notification."""
+        headers, user_id, _ = await funded_user(client, sm, PHONE, "5.00")
+        await _create_request(client, headers)
+        await _backdate_request(sm, user_id, days=8)
+        assert (await deletion_patrol(sm))["rejected"] == 1
+        assert await deletion_patrol(sm) == {"completed": 0, "rejected": 0, "failed": 0}
+        assert len(await _rejection_notes(sm, user_id)) == 1
 
 
-class TestApproveSuccess:
+class TestPatrolCompletes:
     async def test_anonymization_and_token_revocation(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)
         async with sm() as session:
@@ -239,15 +259,10 @@ class TestApproveSuccess:
 
         req_id = (await _create_request(client, headers)).json()["id"]
         await _backdate_request(sm, user_id, days=8)
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["status"] == "completed"
-        assert resp.json()["note"] == "identity and resource list verified"
+        assert await deletion_patrol(sm) == {"completed": 1, "rejected": 0, "failed": 0}
+        req = await _request_row(sm, req_id)
+        assert (req.status, req.processed_by, req.note) == ("completed", None, None)
+        assert req.processed_at is not None
 
         async with sm() as session:
             user = await session.get(User, user_id)
@@ -289,19 +304,13 @@ class TestApproveSuccess:
     async def test_deleted_handles_are_null_and_reusable(self, client: AsyncClient, sm):
         """Two deletions of the same handle both leave NULL handles (no derivable placeholder),
         and the handle can be registered again each time."""
-        admin = await admin_headers(sm, client)
         ids: list[int] = []
         for _ in range(2):
             headers, user_id, _ = await create_user_with_key(client, PHONE)
             ids.append(user_id)
-            req_id = (await _create_request(client, headers)).json()["id"]
+            await _create_request(client, headers)
             await _backdate_request(sm, user_id, days=8)
-            resp = await client.post(
-                f"/api/admin/v1/deletion-requests/{req_id}/approve",
-                json={"note": "identity and resource list verified"},
-                headers=admin,
-            )
-            assert resp.status_code == 200, resp.text
+            assert (await deletion_patrol(sm))["completed"] == 1
             async with sm() as session:
                 user = await session.get(User, user_id)
                 assert user is not None
@@ -325,15 +334,9 @@ class TestApproveSuccess:
                 update(Wallet).where(Wallet.user_id == user_id).values(balance=Decimal("0.00"))
             )
             await session.commit()
-        req_id = (await _create_request(client, headers)).json()["id"]
+        await _create_request(client, headers)
         await _backdate_request(sm, user_id, days=8)
-        admin = await admin_headers(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "identity and resource list verified"},
-            headers=admin,
-        )
-        assert resp.status_code == 200, resp.text
+        assert (await deletion_patrol(sm))["completed"] == 1
         async with sm() as session:
             after = (
                 await session.execute(

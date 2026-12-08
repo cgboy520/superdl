@@ -19,7 +19,7 @@ Version flow (draft → published → archived) of the terms of service / privac
 | `POST /api/admin/v1/legal-docs/versions/{version_id}/publish` | admin only                          | Archives the old published row of the same (doc_key, locale) in the same transaction; audited                                                                                                                                                                                                                                                            |
 | `POST /api/admin/v1/legal-docs/versions/{version_id}/archive` | admin only                          | draft → archived; a published row cannot be archived directly (409)                                                                                                                                                                                                                                                                                      |
 
-Frontend: the user console renders the published bodies at `/legal/terms`, `/legal/privacy`, `/legal/deletion-notice`; the admin console maintains them under System settings "Legal documents".
+Frontend: the user console renders the published bodies at `/legal/terms`, `/legal/privacy`, `/legal/deletion-notice`; the admin console maintains them under Settings → Legal documents (`/settings?s=legal`).
 
 ## Rules and invariants
 

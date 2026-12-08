@@ -9,7 +9,7 @@ from app.core.audit import set_audit_target
 from app.core.config import get_settings
 from app.core.db import DbSession
 from app.core.errors import AppError, ErrorCode, not_found
-from app.core.gpu_models import supports_mig, supports_passthrough
+from app.core.gpu_adapter import tier_of_pool
 from app.core.k8s import get_orchestrator
 from app.core.k8s.base import (
     ClusterProbe,
@@ -18,9 +18,6 @@ from app.core.pagination import Page
 from app.core.params import Cursor, IdempotencyKey, Limit
 from app.core.platform_config import get_runtime_config
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
-from app.modules.adminapi.schemas import (
-    ReasonBody,
-)
 from app.modules.metering import service as metering_service
 from app.modules.metering.schemas import NodeMetricsOut
 from app.modules.nodes import service as nodes_service
@@ -31,12 +28,11 @@ from app.modules.nodes.schemas import (
     EnrollmentCommandOut,
     EnrollmentCreate,
     GpuModelAggregateOut,
+    GpuTier,
     NodeDecommissionOut,
-    NodeDecommissionRequest,
     NodeEnrollmentOut,
     NodeOut,
     OversellPoolOut,
-    SwitchablePool,
 )
 from app.modules.orchestrator import (
     ports as orchestrator_ports,
@@ -105,22 +101,24 @@ async def admin_list_services(
 
 @router.post("/instances/{uuid}/force-stop", dependencies=[require_roles("ops")])
 async def admin_force_stop(
-    uuid: str, body: AdminForceStopRequest, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: AdminForceStopRequest | None = None
 ) -> InstanceOut:
-    """Force stop (reason required)."""
-    instance = await orchestrator_service.admin_force_stop(session, uuid, reason=body.reason)
-    set_audit_target(request, f"instance:{uuid}", detail={"reason": body.reason})
+    """Force stop; an optional reason is shown to the user."""
+    reason = body.reason if body else None
+    instance = await orchestrator_service.admin_force_stop(session, uuid, reason=reason)
+    set_audit_target(request, f"instance:{uuid}", detail={"reason": reason} if reason else None)
     return await orchestrator_service.instance_view(session, instance)
 
 
 @router.post("/instances/{uuid}/preempt", dependencies=[require_roles("ops")])
 async def admin_preempt(
-    uuid: str, body: AdminForceStopRequest, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: AdminForceStopRequest | None = None
 ) -> InstanceOut:
-    """Force-reclaim one spot instance (reason required). Same path as automatic preemption: grace
+    """Force-reclaim one spot instance (optional reason). Same path as automatic preemption: grace
     window + notification + tail bill by actual seconds."""
-    instance = await orchestrator_service.admin_preempt(session, uuid, reason=body.reason)
-    set_audit_target(request, f"instance:{uuid}", detail={"reason": body.reason})
+    reason = body.reason if body else None
+    instance = await orchestrator_service.admin_preempt(session, uuid, reason=reason)
+    set_audit_target(request, f"instance:{uuid}", detail={"reason": reason} if reason else None)
     return await orchestrator_service.instance_view(session, instance)
 
 
@@ -137,13 +135,8 @@ async def admin_list_instance_events(
     return await orchestrator_service.list_events(session, instance.id, cursor=cursor, limit=limit)
 
 
-class EnrollmentRevokeRequest(ReasonBody):
-    pass
-
-
 class EnrollmentRegenerateRequest(BaseModel):
     ttl_hours: int = Field(default=24, ge=1, le=168)
-    reason: str | None = Field(default=None, max_length=200)
 
 
 def _command_out(enrollment, token: str) -> EnrollmentCommandOut:
@@ -182,7 +175,7 @@ async def admin_create_enrollment(
     set_audit_target(
         request,
         f"node_enrollment:{enrollment.id}",
-        detail={"pool": enrollment.pool, "hostname": enrollment.hostname},
+        detail={"tier": enrollment.tier, "hostname": enrollment.hostname},
     )
     return _command_out(enrollment, token)
 
@@ -198,23 +191,16 @@ async def admin_regenerate_enrollment(
     enrollment, token = await nodes_service.regenerate_enrollment(
         session, enrollment_id, ttl_hours=body.ttl_hours
     )
-    set_audit_target(
-        request,
-        f"node_enrollment:{enrollment_id}",
-        detail={"action": "regenerate", **({"reason": body.reason} if body.reason else {})},
-    )
+    set_audit_target(request, f"node_enrollment:{enrollment_id}", detail={"action": "regenerate"})
     return _command_out(enrollment, token)
 
 
 @router.post("/node-enrollments/{enrollment_id}/revoke", dependencies=[require_roles("ops")])
 async def admin_revoke_enrollment(
-    enrollment_id: int,
-    body: EnrollmentRevokeRequest,
-    session: DbSession,
-    request: Request,
+    enrollment_id: int, session: DbSession, request: Request
 ) -> NodeEnrollmentOut:
     enrollment = await nodes_service.revoke_enrollment(session, enrollment_id)
-    set_audit_target(request, f"node_enrollment:{enrollment_id}", detail={"reason": body.reason})
+    set_audit_target(request, f"node_enrollment:{enrollment_id}", detail={"action": "revoke"})
     return NodeEnrollmentOut.model_validate(enrollment)
 
 
@@ -235,6 +221,7 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
     """Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included."""
     rows = await nodes_service.list_node_specs(session)
     active = await orchestrator_queries.count_active_instances_by_node(session)
+    layouts = await nodes_service.mig_layouts(session)
     return [
         NodeOut(
             name=r.node_name,
@@ -255,8 +242,10 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
             last_seen=r.last_seen.isoformat() if r.last_seen else "",
             desired_pool=r.desired_pool or "",
             active_instances=active.get(r.node_name, 0),
-            supports_mig=supports_mig(r.gpu_model),
-            supports_passthrough=supports_passthrough(r.gpu_model),
+            tier=nodes_service.node_tier(r) or "",
+            expected_pool=nodes_service.expected_pool(r) or "",
+            type_options=nodes_service.node_type_options(r),
+            mig=nodes_service.node_mig_view(r, layouts),
         )
         for r in rows
     ]
@@ -345,93 +334,80 @@ async def admin_gpu_model_aggregates(session: DbSession) -> list[GpuModelAggrega
     return [GpuModelAggregateOut.model_validate(a, from_attributes=True) for a in aggs]
 
 
-class NodeCordonRequest(ReasonBody):
-    pass
-
-
 class NodeCordonOut(BaseModel):
     node_name: str
     unschedulable: bool
     queued: bool = True
 
 
-async def _cordon(
-    node_name: str, body: NodeCordonRequest, session: DbSession, request: Request, on: bool
-) -> NodeCordonOut:
+async def _cordon(node_name: str, session: DbSession, request: Request, on: bool) -> NodeCordonOut:
     names = {n.node_name for n in await nodes_service.list_node_specs(session)}
     if node_name not in names:
         raise not_found(key="nodes.nodeNotFound")
-    await nodes_service.request_cordon(session, node_name, unschedulable=on, reason=body.reason)
-    set_audit_target(
-        request, f"node:{node_name}", detail={"unschedulable": on, "reason": body.reason}
-    )
+    await nodes_service.request_cordon(session, node_name, unschedulable=on)
+    set_audit_target(request, f"node:{node_name}", detail={"unschedulable": on})
     return NodeCordonOut(node_name=node_name, unschedulable=on)
 
 
 @router.post("/nodes/{node_name}/cordon", dependencies=[require_roles("ops")])
-async def admin_cordon_node(
-    node_name: str, body: NodeCordonRequest, session: DbSession, request: Request
-) -> NodeCordonOut:
-    """Stop scheduling (reason required; runs via outbox, the request path never touches K8s)."""
-    return await _cordon(node_name, body, session, request, on=True)
+async def admin_cordon_node(node_name: str, session: DbSession, request: Request) -> NodeCordonOut:
+    """Stop scheduling (runs via outbox, the request path never touches K8s)."""
+    return await _cordon(node_name, session, request, on=True)
 
 
 @router.post("/nodes/{node_name}/uncordon", dependencies=[require_roles("ops")])
 async def admin_uncordon_node(
-    node_name: str, body: NodeCordonRequest, session: DbSession, request: Request
+    node_name: str, session: DbSession, request: Request
 ) -> NodeCordonOut:
-    """Resume scheduling (reason required)."""
-    return await _cordon(node_name, body, session, request, on=False)
+    """Resume scheduling."""
+    return await _cordon(node_name, session, request, on=False)
 
 
-class NodeSwitchPoolRequest(ReasonBody):
-    pool: SwitchablePool
+class NodeSwitchTypeRequest(BaseModel):
+    tier: GpuTier
 
 
-class NodeSwitchPoolOut(BaseModel):
-    """Pool-switch acceptance receipt: cordon and desired pool are in the inventory; label
+class NodeSwitchTypeOut(BaseModel):
+    """Type-switch acceptance receipt: cordon and desired pool are in the inventory; label
     convergence goes through the outbox, no node-side action needed."""
 
     node_name: str
+    from_tier: str
+    to_tier: str
     from_pool: str
     to_pool: str
     queued: bool = True
 
 
-@router.post("/nodes/{node_name}/switch-pool", dependencies=[require_roles("ops")])
-async def admin_switch_node_pool(
-    node_name: str, body: NodeSwitchPoolRequest, session: DbSession, request: Request
-) -> NodeSwitchPoolOut:
-    """Switch the node pool (kata / hami / mig). Preconditions: no unreleased instance on the node,
-    GPU model matches the target pool,
-    target pool runtime ready. Once accepted the node stops scheduling and the pool and GPU operand
-    labels change through the outbox;
-    the node-side software differences between pools are delivered by DaemonSets keyed on labels -
-    no login to the node, no reboot.
+@router.post("/nodes/{node_name}/switch-type", dependencies=[require_roles("ops")])
+async def admin_switch_node_type(
+    node_name: str, body: NodeSwitchTypeRequest, session: DbSession, request: Request
+) -> NodeSwitchTypeOut:
+    """Switch the node's type (dedicated / shared); the platform resolves the pool from the type
+    and the node's model. Preconditions: no instance on the node, the model can serve the type,
+    the target pool's runtime is ready. Once accepted the node stops scheduling and its labels
+    change through the outbox; the node-side software differences between pools are delivered by
+    DaemonSets keyed on labels - no login to the node, no reboot.
     """
-    _, from_pool = await nodes_service.switch_node_pool(
-        session, node_name, pool=body.pool, reason=body.reason
+    _, from_pool, to_pool = await nodes_service.switch_node_tier(session, node_name, tier=body.tier)
+    out = NodeSwitchTypeOut(
+        node_name=node_name,
+        from_tier=tier_of_pool(from_pool) or "",
+        to_tier=body.tier,
+        from_pool=from_pool,
+        to_pool=to_pool,
     )
     set_audit_target(
         request,
         f"node:{node_name}",
-        detail={
-            "action": "switch_pool",
-            "from_pool": from_pool,
-            "to_pool": body.pool,
-            "reason": body.reason,
-        },
+        detail={"action": "switch_type", **out.model_dump(exclude={"node_name", "queued"})},
     )
-    return NodeSwitchPoolOut(node_name=node_name, from_pool=from_pool, to_pool=body.pool)
+    return out
 
 
 @router.post("/nodes/{node_name}/decommission", dependencies=[require_roles("ops")])
 async def admin_decommission_node(
-    node_name: str,
-    body: NodeDecommissionRequest,
-    session: DbSession,
-    request: Request,
-    force: bool = False,
+    node_name: str, session: DbSession, request: Request, force: bool = False
 ) -> NodeDecommissionOut:
     """Node decommissioning (irreversible): stop scheduling + void every enrollment token of the
     machine + delete the Node object via outbox.
@@ -439,18 +415,11 @@ async def admin_decommission_node(
     be recovered).
     Cluster join-token rotation and kubelet certificate revocation are outside this endpoint.
     """
-    revoked = await nodes_service.decommission_node(
-        session, node_name, reason=body.reason, force=force
-    )
+    revoked = await nodes_service.decommission_node(session, node_name, force=force)
     set_audit_target(
         request,
         f"node:{node_name}",
-        detail={
-            "action": "decommission",
-            "reason": body.reason,
-            "revoked_enrollments": revoked,
-            "force": force,
-        },
+        detail={"action": "decommission", "revoked_enrollments": revoked, "force": force},
     )
     return NodeDecommissionOut(node_name=node_name, revoked_enrollments=revoked)
 

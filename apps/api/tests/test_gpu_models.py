@@ -1,6 +1,16 @@
 """Exhaustive model normalisation: five source formats → canonical; matching semantics."""
 
-from app.core.gpu_models import canonical_gpu_model, model_matches
+from app.core.gpu_models import (
+    MIG_PROFILES,
+    canonical_gpu_model,
+    mig_family,
+    mig_profile,
+    mig_profiles,
+    model_matches,
+    qualify_gpu_model,
+    supports_mig,
+    supports_passthrough,
+)
 
 
 class TestCanonical:
@@ -57,3 +67,51 @@ class TestMatch:
         assert not model_matches("RTX4090", "RTX4090D")
         assert not model_matches(None, "RTX4090")
         assert not model_matches("RTX4090", None)
+
+
+class TestMigTable:
+    """A model is cut by MIG exactly when it has a row in the profile table."""
+
+    def test_models_with_and_without_a_table(self):
+        for model in ("A30", "A100-40G", "A100-80G", "H100-80G", "H100-94G", "H200-141G", "B200"):
+            assert supports_mig(model), model
+        for model in ("A100", "H100", "V100-32G", "RTX4090", "GA100-64G", "H20", "A800", None):
+            assert not supports_mig(model), model
+
+    def test_bare_family_needs_its_size(self):
+        assert mig_family("A100") and mig_family("H100") and mig_family("H200")
+        assert not mig_family("A100-80G") and not mig_family("RTX4090") and not mig_family(None)
+        assert qualify_gpu_model("A100", 80) == "A100-80G"
+        assert qualify_gpu_model("A100-80G", 80) == "A100-80G"
+        assert qualify_gpu_model("RTX4090", 24) == "RTX4090"
+        assert qualify_gpu_model(None, 80) is None
+
+    def test_every_layout_fits_the_card(self):
+        """Slices × per-slice VRAM stays within the card (profile names round the size up by
+        under 1 GB), and the compute shares of a card add up to at most the whole card."""
+        capacity = {"A30": 24, "B200": 180, "GB200": 186}
+        for model, profiles in MIG_PROFILES.items():
+            card_gb = capacity.get(model) or int(model.rsplit("-", 1)[1].removesuffix("G"))
+            assert len({p.name for p in profiles}) == len(profiles)
+            for p in profiles:
+                assert p.slices_per_gpu >= 2, (model, p.name)
+                assert p.slices_per_gpu * (p.vram_gb - 1) < card_gb, (model, p.name)
+                assert 0 < p.compute_pct * p.slices_per_gpu <= 101, (model, p.name)
+
+    def test_profile_lookup(self):
+        found = mig_profile("A100-80G", "1g.10gb")
+        assert found is not None
+        assert (found.slices_per_gpu, found.vram_gb, found.compute_pct) == (7, 10, 14)
+        assert mig_profile("A100-80G", "1g.5gb") is None
+        assert mig_profile("A100-40G", "1g.5gb") is not None
+        assert mig_profile("RTX4090", "1g.10gb") is None and mig_profile(None, None) is None
+        assert mig_profiles("GA100-64G") == ()
+
+
+class TestGa100:
+    def test_ga100_is_its_own_family(self):
+        """GA100 is not an A100: no whole-card passthrough and no MIG, so it only shares."""
+        model = canonical_gpu_model("GA100-PCIE-64GB")
+        assert model == "GA100-64G"
+        assert not supports_passthrough(model) and not supports_mig(model)
+        assert canonical_gpu_model("NVIDIA A100-SXM4-80GB") == "A100-80G"
