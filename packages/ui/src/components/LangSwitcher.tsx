@@ -4,7 +4,7 @@ import { GlobalOutlined } from "@ant-design/icons";
 import { Select } from "antd";
 import { useTranslation } from "react-i18next";
 
-import { SUPPORTED_LANGS } from "../i18n";
+import { chooseLanguage, SUPPORTED_LANGS } from "../i18n";
 
 export function LangSwitcher({ variant = "dark", width = 110 }: { variant?: "dark" | "light"; width?: number }) {
   const { t, i18n } = useTranslation("shared");
@@ -21,7 +21,7 @@ export function LangSwitcher({ variant = "dark", width = 110 }: { variant?: "dar
       prefix={<GlobalOutlined style={{ color: variant === "dark" ? "rgba(255,255,255,0.85)" : "rgba(0,0,0,0.45)" }} />}
       style={{ width }}
       options={SUPPORTED_LANGS.map((l) => ({ value: l, label: labels[l] }))}
-      onChange={(lng) => void i18n.changeLanguage(lng)}
+      onChange={(lng) => chooseLanguage(lng)}
       aria-label={t("lang.switchLabel")}
     />
   );

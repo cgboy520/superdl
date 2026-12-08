@@ -1,7 +1,7 @@
 /** Sign-up: the deployment's primary handle (phone under profile cn, email otherwise) + its code + the terms. */
 
 import type { TokenPairOut } from "@superdl/api-client";
-import { HandleField } from "@superdl/ui/components";
+import { DataErrorAlert, HandleField } from "@superdl/ui/components";
 import { Button, Checkbox, Form, Skeleton } from "antd";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -15,11 +15,15 @@ import { useHandleField } from "./useHandleField";
 export function RegisterForm({ onLoggedIn }: { onLoggedIn: (pair: TokenPairOut) => void }) {
   const { t } = useTranslation();
   const [form] = Form.useForm<{ handle: string; code: string; accept_terms?: boolean }>();
-  const { data: site } = useSiteConfig();
+  const siteQ = useSiteConfig();
+  const site = siteQ.data;
   const handleField = useHandleField();
   const codes = useVerificationCode("register", t("login.codeSent"));
   const register = useRegister({ onSuccess: (data) => onLoggedIn(data as TokenPairOut) });
-  if (!site) return <Skeleton active paragraph={{ rows: 5 }} />;
+  if (!site) {
+    if (siteQ.isError) return <DataErrorAlert onRetry={() => void siteQ.refetch()} />;
+    return <Skeleton active paragraph={{ rows: 5 }} />;
+  }
   const byPhone = site.primary_handle === "phone";
   return (
     <Form

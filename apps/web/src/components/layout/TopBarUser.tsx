@@ -15,7 +15,7 @@ import {
   UserOutlined,
   WalletOutlined,
 } from "@ant-design/icons";
-import { flattenPages, fontSize, maskHandle, SUPPORTED_LANGS, useThemeColors } from "@superdl/ui";
+import { chooseLanguage, flattenPages, fontSize, maskHandle, SUPPORTED_LANGS, useThemeColors } from "@superdl/ui";
 import { LoadMore, moneyOr, TableErrorEmpty } from "@superdl/ui/components";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Badge, Button, Dropdown, Grid, List, Popover, Space, theme, type MenuProps } from "antd";
@@ -202,7 +202,7 @@ export function TopBarUser() {
             else if (key === "notifications") void navigate({ to: "/notifications" });
             else if (key === "settings") void navigate({ to: "/settings" });
             else if (key === "org") void navigate({ to: "/org" });
-            else if (key.startsWith("lang:")) void i18n.changeLanguage(key.slice(5));
+            else if (key.startsWith("lang:")) chooseLanguage(key.slice(5));
           },
         }}
       >

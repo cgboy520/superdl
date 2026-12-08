@@ -35,7 +35,7 @@ Request it in [Account settings]({{console}}/settings): give a reason and confir
 - First release every instance, delete every data disk and bring the balance to zero (you can request a refund).
 - If you own a tenant that still has other members, transfer ownership or dissolve it first.
 - A 7-day cooling-off period follows, and you can cancel at any time during it. After that the platform reviews and carries out the request.
-- Your phone number, email and identity data are then erased for good. Bills are kept as the law requires, no longer linked to your identity.
+- Your phone number, email, verified name and ID number are then erased for good. Bills and transactions are kept as the law requires, and a one-way hash of the ID number is kept to enforce the limit on accounts per identity.
 
 ## Acceptable use {#acceptable-use}
 

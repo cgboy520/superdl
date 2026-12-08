@@ -36,6 +36,12 @@ export function applyDeploymentLocale(locale: string | null | undefined): void {
   if ((SUPPORTED_LANGS as readonly string[]).includes(locale)) void i18n.changeLanguage(locale);
 }
 
+/** The user's own language choice: it also cancels a deployment default that has not arrived yet. */
+export function chooseLanguage(lang: string): void {
+  awaitingDeploymentLocale = false;
+  void i18n.changeLanguage(lang);
+}
+
 export function initAppI18n(opts: {
   /** Default ns of the console ("web" / "admin") */
   appNs: string;

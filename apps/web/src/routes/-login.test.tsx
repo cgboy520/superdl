@@ -12,19 +12,20 @@ import { Route } from "./login";
 
 const LoginPage = (Route as unknown as { component: ComponentType }).component;
 
-const { skusState, siteState, breakpoints, searchState, loginMutate, registerMutate } = vi.hoisted(() => {
+const { skusState, siteState, siteQuery, breakpoints, searchState, loginMutate, registerMutate } = vi.hoisted(() => {
   const skusState = {
     current: { data: undefined as SkuMarketOut[] | undefined, isLoading: false, isError: false },
   };
   const siteState: { current: Partial<SiteConfigOut> | undefined } = { current: undefined };
+  const siteQuery = { isError: false, refetch: vi.fn() };
   const breakpoints: { current: Record<string, boolean> } = { current: {} };
   const searchState: { current: Record<string, string> } = { current: {} };
-  return { skusState, siteState, breakpoints, searchState, loginMutate: vi.fn(), registerMutate: vi.fn() };
+  return { skusState, siteState, siteQuery, breakpoints, searchState, loginMutate: vi.fn(), registerMutate: vi.fn() };
 });
 
 vi.mock("../api/queries", () => ({
   useSkus: () => skusState.current,
-  useSiteConfig: () => ({ data: siteState.current }),
+  useSiteConfig: () => ({ data: siteState.current, ...siteQuery }),
 }));
 
 vi.mock("../api/mutations", () => {
@@ -97,6 +98,8 @@ beforeEach(() => {
   breakpoints.current = {};
   searchState.current = {};
   siteState.current = CN_SITE;
+  siteQuery.isError = false;
+  siteQuery.refetch.mockClear();
   skusState.current = { data: undefined, isLoading: false, isError: false };
   loginMutate.mockClear();
   registerMutate.mockClear();
@@ -219,6 +222,18 @@ describe("sign-up", () => {
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /^注\s*册$/ })); // cjk-ok
     expect(registerMutate).toHaveBeenCalledWith({ email: "a@b.co", email_code: "123456", accept_terms: true });
+  });
+});
+
+describe("sign-up without site-config", () => {
+  it("offers a retry when site-config failed, instead of loading forever", async () => {
+    siteState.current = undefined;
+    siteQuery.isError = true;
+    const user = userEvent.setup();
+    await renderLogin();
+    await user.click(screen.getByRole("button", { name: "免费注册" })); // cjk-ok
+    await user.click(screen.getByRole("button", { name: /^重\s*试$/ })); // cjk-ok
+    expect(siteQuery.refetch).toHaveBeenCalledTimes(1);
   });
 });
 
