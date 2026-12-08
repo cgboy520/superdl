@@ -875,9 +875,11 @@ class TestNodeDecommission:
                         select(NodeSpec).where(NodeSpec.node_name == "sold-node-1")
                     )
                 ).scalar_one()
-                assert row.desired_unschedulable is True
+                assert row.desired_unschedulable is True and row.removed_at is not None
                 types = [t.type for t in (await session.execute(select(OutboxTask))).scalars()]
                 assert "node.decommission" in types
+            listed = (await client.get("/api/admin/v1/nodes", headers=ah)).json()
+            assert all(n["name"] != "sold-node-1" for n in listed)
 
             assert (
                 await client.post(
@@ -890,6 +892,12 @@ class TestNodeDecommission:
             assert await drain_strict(sm) == (1, 0)
             assert "sold-node-1" in fake.deleted_nodes
             assert all(n.name != "sold-node-1" for n in await get_orchestrator().list_nodes())
+            await node_spec_patrol(sm)
+            async with sm() as session:
+                gone = await session.execute(
+                    select(NodeSpec).where(NodeSpec.node_name == "sold-node-1")
+                )
+                assert gone.scalar_one_or_none() is None
         finally:
             set_orchestrator(None)
 

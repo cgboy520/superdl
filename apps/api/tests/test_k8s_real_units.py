@@ -333,6 +333,20 @@ def _pod(
     )
 
 
+def test_cordon_of_a_node_absent_from_the_cluster_succeeds() -> None:
+    """A lost node the operator stops selling leaves a task that can never succeed when the 404 is
+    raised; other errors still surface."""
+    orch = _bare()
+
+    def patch_node(name: str, body: Any) -> None:
+        raise k8s_client.ApiException(status=404 if name == "gone" else 500)
+
+    orch.core = cast(Any, SimpleNamespace(patch_node=patch_node))
+    orch._set_node_unschedulable_sync("gone", True)
+    with pytest.raises(k8s_client.ApiException):
+        orch._set_node_unschedulable_sync("broken", True)
+
+
 def _orch_with(pods: list[Any]) -> RealOrchestrator:
     """A bare RealOrchestrator with a CoreStub attached."""
     orch = _bare()

@@ -347,7 +347,7 @@ class TestStaleTicketPatrol:
             client, sm, "u13700000341@test.local", age_hours=25
         )
         assert await stale_ticket_patrol(sm) == 1
-        stale = [a for a in await admin_alerts(sm) if a.dedup_key == f"ticket-stale:{ticket_id}"]
+        stale = await self._stale_notices(sm, ticket_id)
         assert len(stale) == 1
         assert (stale[0].severity, stale[0].rule, stale[0].kind) == (
             "warning",
@@ -357,14 +357,55 @@ class TestStaleTicketPatrol:
         assert stale[0].state == "firing"
         assert await stale_ticket_patrol(sm) == 0
 
+    async def _stale_notices(self, sm, ticket_id: int) -> list:
+        return [
+            a
+            for a in await admin_alerts(sm)
+            if a.rule == "ticket.stale" and a.target_id == str(ticket_id)
+        ]
+
+    @pytest.mark.parametrize("answer", ["reply", "resolve"])
+    async def test_answering_the_ticket_closes_its_notice(
+        self, client: AsyncClient, sm, answer: str
+    ):
+        """A stale notice of a ticket staff already answered stays open and counted; the next wait
+        of the same ticket is reported again."""
+        ticket_id = await self._make_stale_ticket(
+            client, sm, f"u1370000035{len(answer)}@test.local", age_hours=25
+        )
+        assert await stale_ticket_patrol(sm) == 1
+        ops = await admin_headers(sm, client, role="ops")
+        if answer == "reply":
+            resp = await client.post(
+                f"/api/admin/v1/tickets/{ticket_id}/reply", json={"body": "on it"}, headers=ops
+            )
+        else:
+            resp = await client.post(
+                f"/api/admin/v1/tickets/{ticket_id}/status",
+                json={"action": "resolve"},
+                headers=ops,
+            )
+        assert resp.status_code == 200, resp.text
+        (notice,) = await self._stale_notices(sm, ticket_id)
+        assert (notice.state, notice.resolved_reason) == ("resolved", "resolved")
+        if answer == "reply":
+            async with sm() as session:
+                await session.execute(
+                    update(Ticket)
+                    .where(Ticket.id == ticket_id)
+                    .values(status="pending_staff", updated_at=now_utc() - timedelta(hours=30))
+                )
+                await session.commit()
+            assert await stale_ticket_patrol(sm) == 1
+            states = sorted(n.state for n in await self._stale_notices(sm, ticket_id))
+            assert states == ["firing", "resolved"]
+
     async def test_fresh_pending_staff_not_alerted(self, client: AsyncClient, sm):
         ticket_id = await self._make_stale_ticket(
             client, sm, "u13700000342@test.local", age_hours=1
         )
         assert await stale_ticket_patrol(sm) == 0
-        assert [
-            a for a in await admin_alerts(sm) if a.dedup_key == f"ticket-stale:{ticket_id}"
-        ] == []
+        assert await self._stale_notices(sm, ticket_id) == []
 
 
 class TestMessageCap:

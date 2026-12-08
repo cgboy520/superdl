@@ -40,6 +40,7 @@ from app.modules.nodes.models import NodeEnrollment, NodeSpec
 logger = get_logger(__name__)
 
 MISSING_RETENTION = timedelta(days=7)
+REMOVAL_GRACE = timedelta(minutes=10)
 
 
 async def _enrollment_specs(session: AsyncSession) -> dict[str, dict[str, Any]]:
@@ -165,7 +166,8 @@ async def _converge_ledger(
     counts: dict[str, int],
 ) -> _Plan:
     """Converge the probe cache and inventory in one transaction, return the K8s write work items;
-    vanished nodes become Missing or are deleted past retention."""
+    vanished nodes become Missing or are deleted past retention, removed ones are deleted at once.
+    A removed node still in the cluster after the grace, or enrolled again, is listed again."""
     plan = _Plan()
     now = now_utc()
     async with sm() as session:
@@ -182,6 +184,8 @@ async def _converge_ledger(
                 rows[n.name] = row
             canonical = _upsert_node_spec(row, n, enroll.get(n.name, {}), now)
             counts["upserted"] += 1
+            if row.removed_at and (n.name in enroll or now - row.removed_at > REMOVAL_GRACE):
+                row.removed_at = None
             if canonical and n.model_label_current != canonical:
                 row.label_synced = False
                 plan.labels.append((n.name, canonical))
@@ -190,7 +194,8 @@ async def _converge_ledger(
         for name, row in list(rows.items()):
             if name in seen:
                 continue
-            if row.last_seen and now - row.last_seen > MISSING_RETENTION:
+            expired = row.last_seen and now - row.last_seen > MISSING_RETENTION
+            if row.removed_at or expired:
                 await session.delete(row)
                 counts["removed"] += 1
             elif row.status != "Missing":

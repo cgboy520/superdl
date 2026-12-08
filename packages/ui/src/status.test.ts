@@ -2,9 +2,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  instanceEventReasonMap,
   isNodeStatus,
   isServiceStatus,
   isTransientServiceStatus,
+  metaOf,
   serviceStatusMap,
   SEVERITY_ORDER,
   severityMap,
@@ -34,5 +36,42 @@ describe("nodeStatusMap / severityMap", () => {
 
   it("SEVERITY_ORDER covers exactly the severityMap keys", () => {
     expect([...SEVERITY_ORDER].sort()).toEqual(Object.keys(severityMap).sort());
+  });
+});
+
+/** Every `reason` the backend writes to instance_events (orchestrator transitions and reconciler, billing and service callers). */
+const BACKEND_EVENT_REASONS = [
+  "create",
+  "pod_ready",
+  "schedule_timeout",
+  "pod_deleted",
+  "pod_lost",
+  "pod_unready",
+  "node_lost",
+  "user_start",
+  "user_stop",
+  "user_release",
+  "restart",
+  "failed_recover",
+  "released",
+  "retention_reclaim",
+  "failed_retention_reclaim",
+  "subscription_renew",
+  "subscription_expired",
+  "subscription_freeze",
+  "arrears_stop",
+  "arrears_freeze",
+  "arrears_reclaim",
+  "recharge_unfreeze",
+  "admin_force_stop",
+  "tenant_frozen",
+  "preempted",
+  "rollout",
+  "rollout_retire",
+];
+
+describe("instanceEventReasonMap", () => {
+  it("every reason the backend writes has copy (a missing one shows as an empty reason in the instance event list)", () => {
+    expect(BACKEND_EVENT_REASONS.filter((reason) => !metaOf(instanceEventReasonMap, reason))).toEqual([]);
   });
 });

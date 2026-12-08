@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.opscopy import JOBS
 from app.core.timeutil import ensure_utc, now_utc
 
 ROLE_API = "api"
@@ -167,8 +168,9 @@ async def list_heartbeats(session: AsyncSession) -> list[ServiceHeartbeat]:
 
 
 async def list_job_runs(session: AsyncSession) -> dict[str, ScheduledJobRun]:
+    """Latest run per job the code still has; rows of removed or renamed jobs are left out."""
     rows = (await session.execute(select(ScheduledJobRun))).scalars()
-    return {r.job_id: r for r in rows}
+    return {r.job_id: r for r in rows if r.job_id in JOBS}
 
 
 @dataclass(frozen=True)

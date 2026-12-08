@@ -273,6 +273,13 @@ async def admin_get_ticket(session: AsyncSession, ticket_id: int) -> AdminTicket
     )
 
 
+async def _close_stale_notice(session: AsyncSession, ticket: Ticket) -> None:
+    """The ticket no longer waits for staff: its stale notice is dealt with."""
+    await notify_service.resolve_notices(
+        session, "ticket.stale", target_kind="ticket", target_id=str(ticket.id)
+    )
+
+
 async def admin_reply(
     session: AsyncSession, ticket_id: int, *, body: str, operator_id: int
 ) -> TicketMessage:
@@ -295,6 +302,7 @@ async def admin_reply(
         dedup_key=f"ticket:staff-reply:{msg.id}",
         target_id=str(ticket.id),
     )
+    await _close_stale_notice(session, ticket)
     await session.commit()
     logger.info("ticket_staff_reply", ticket_no=ticket.ticket_no, operator_id=operator_id)
     return msg
@@ -313,6 +321,7 @@ async def admin_update_status(session: AsyncSession, ticket_id: int, *, action: 
             raise conflict(key="tickets.stateNotClosable", params={"status": ticket.status})
         ticket.status = "closed"
         ticket.closed_at = now_utc()
+    await _close_stale_notice(session, ticket)
     await session.commit()
     await session.refresh(ticket)
     logger.info("ticket_status", ticket_no=ticket.ticket_no, action=action)

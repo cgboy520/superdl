@@ -224,6 +224,25 @@ async def admin_notice(
     return inserted is not None
 
 
+async def resolve_notices(
+    session: AsyncSession, rule: str, *, target_kind: str, target_id: str
+) -> int:
+    """Close the open notices of a rule about one object once the matter is dealt with; no
+    commit."""
+    result = await session.execute(
+        update(AdminAlert)
+        .where(
+            AdminAlert.kind == KIND_NOTICE,
+            AdminAlert.rule == rule,
+            AdminAlert.target_kind == target_kind,
+            AdminAlert.target_id == target_id,
+            AdminAlert.state == STATE_FIRING,
+        )
+        .values(state=STATE_RESOLVED, resolved_at=now_utc(), resolved_reason="resolved")
+    )
+    return getattr(result, "rowcount", 0) or 0
+
+
 def _visible(role: str) -> Any:
     """Rows the role may see: not the heartbeat, and addressed to everyone or to that role."""
     return and_(

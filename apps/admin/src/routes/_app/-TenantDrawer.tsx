@@ -77,6 +77,14 @@ export function tenantHandle(tenant: Pick<TenantRow, "email_masked" | "phone_mas
 }
 
 /** Freeze / unfreeze with an optional note to the user. */
+/** Account status; a deleted account is neither active nor frozen. */
+export function TenantStatusTag({ status }: { status: string }) {
+  const { t } = useTranslation();
+  if (status === "active") return <Tag color="green">{t("tenants.active")}</Tag>;
+  if (status === "deleted") return <Tag>{t("tenants.deleted")}</Tag>;
+  return <Tag color="red">{t("tenants.frozen")}</Tag>;
+}
+
 function TenantFreezeAction({
   tenant,
   onDone,
@@ -93,6 +101,7 @@ function TenantFreezeAction({
   const unfreeze = useUnfreezeTenant();
   const target = `#${tenant.id} · ${tenantHandle(tenant)}`;
   const disabledReason = writable ? undefined : t("common.opsOnly");
+  if (tenant.status === "deleted") return null;
   return tenant.status === "active" ? (
     <ActionButton
       size={size}
@@ -164,13 +173,7 @@ export function TenantDrawer({
             size="drawer"
             name={t("tenants.drawerName", { id: tenant.id })}
             subtitle={tenantHandle(tenant)}
-            status={
-              tenant.status === "active" ? (
-                <Tag color="green">{t("tenants.active")}</Tag>
-              ) : (
-                <Tag color="red">{t("tenants.frozen")}</Tag>
-              )
-            }
+            status={<TenantStatusTag status={tenant.status} />}
             actions={
               <Space size={space.md}>
                 <Link {...links.operations({ user: tenant.id })} style={{ fontSize: fontSize.body, fontWeight: 400 }}>

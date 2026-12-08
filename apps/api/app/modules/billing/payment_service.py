@@ -25,7 +25,7 @@ from app.core.metrics import (
 )
 from app.core.money import as_amount, money_label, platform_currency
 from app.core.platform_config import ConfigWarning, RuntimeConfig, get_runtime_config
-from app.core.servercopy import copy as server_copy
+from app.core.servercopy import copy as server_copy, payment_channel_label
 from app.core.timeutil import now_utc
 from app.modules.billing import wallet
 from app.modules.billing.models import Order, Wallet
@@ -377,7 +377,7 @@ async def handle_callback(session: AsyncSession, channel_name: str, result: Call
         session,
         order,
         channel_txn_id=result.channel_txn_id,
-        remark=server_copy("billing.remark.recharge", channel=channel_name),
+        remark=server_copy("billing.remark.recharge", channel=payment_channel_label(channel_name)),
     )
     if order.channel_reversed_at is not None:
         await wallet.freeze(
@@ -570,7 +570,9 @@ async def backfill_order(
             session,
             order,
             channel_txn_id=result.channel_txn_id,
-            remark=server_copy("billing.remark.recharge_backfill", channel=order.channel),
+            remark=server_copy(
+                "billing.remark.recharge_backfill", channel=payment_channel_label(order.channel)
+            ),
         )
     except IntegrityError as exc:
         await session.rollback()
@@ -650,7 +652,7 @@ async def list_payment_anomalies(session: AsyncSession) -> list[dict[str, Any]]:
                 "order_no": o.order_no,
                 "user_id": o.user_id,
                 "amount": str(o.amount),
-                "detail": server_copy(detail, channel=o.channel),
+                "detail": server_copy(detail, channel=payment_channel_label(o.channel)),
                 "created_at": getattr(o, ts_attr),
             }
             for o in rows

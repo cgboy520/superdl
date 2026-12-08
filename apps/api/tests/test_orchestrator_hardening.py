@@ -618,6 +618,29 @@ class TestRetentionGC:
         assert counts["gc_released"] == 1
         assert (await get_instance(client, headers, uuid))["status"] == "releasing"
 
+    async def test_each_stop_is_warned_once(self, client, sm, fake):
+        """The warning repeats every round of one stop, or a later stop of the same instance is
+        reclaimed without a warning."""
+        headers, uuid, _user_id = await provision_running(
+            client, sm, fake, "u13900000123@test.local"
+        )
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        await _backdate_created(sm, uuid, timedelta(days=30))
+
+        async def warnings() -> int:
+            notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+            return sum(1 for n in notes if "released soon" in n["title"])
+
+        await _backdate_status(sm, uuid, "stopped", timedelta(days=24))
+        await reconcile_once(sm)
+        await reconcile_once(sm)
+        assert await warnings() == 1
+        await _backdate_status(sm, uuid, "stopped", timedelta(days=25))
+        await reconcile_once(sm)
+        assert await warnings() == 2
+
 
 class TestDiskArrearsHardening:
     async def _drain_wallet(self, sm, user_id: int) -> None:

@@ -103,6 +103,15 @@ export function parseTarget(target: string | null | undefined): { kind: string |
   return at > 0 ? { kind: target.slice(0, at), id: target.slice(at + 1) } : { kind: null, id: target };
 }
 
+/** Object column text: the kind in words before the id; a target that is only a kind (`policies`) shows its label alone. */
+export function targetText(
+  target: { kind: string | null; id: string },
+  kindLabel: (kind: string) => string | null,
+): string {
+  if (target.kind === null) return kindLabel(target.id) ?? target.id;
+  return `${kindLabel(target.kind) ?? target.kind} ${target.id}`;
+}
+
 export interface DetailView {
   reason: string | null;
   /** Changed fields with their value before and after. */

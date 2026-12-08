@@ -115,11 +115,12 @@ def _first_reason(rows: Sequence[WorkloadRow]) -> str:
 
 
 def nodes_facts(rows: Sequence[NodeRow], pools_ready: dict[str, int]) -> ComponentFacts:
-    """Criterion: every Node has Ready=True and is not cordoned."""
+    """Criterion: every Node has Ready=True. A cordoned node is the operator's doing: listed, not
+    a fault."""
     total = len(rows)
-    ready = sum(1 for r in rows if r.ready and r.schedulable)
+    ready = sum(1 for r in rows if r.ready)
     cordoned = sum(1 for r in rows if r.schedulable is False)
-    not_ready = sum(1 for r in rows if not r.ready)
+    not_ready = total - ready
     state: ComponentState = "down" if ready == 0 else ("ok" if ready == total else "degraded")
     pools = " · ".join(f"{k} {v}" for k, v in sorted(pools_ready.items()) if k != "unlabeled")
     problems = [r for r in rows if not (r.ready and r.schedulable)]
@@ -159,13 +160,19 @@ def _node_status(r: NodeRow) -> str:
 
 
 def hami_facts(
-    scheduler: WorkloadRow, device_plugin: WorkloadRow, allocatable_gpu: int
+    scheduler: WorkloadRow, device_plugin: WorkloadRow, allocatable_gpu: int, pool_nodes: int
 ) -> ComponentFacts:
     """Judged by the scheduler replica readiness ratio; when ok, the device-plugin state is
-    adopted."""
+    adopted, and a pool without nodes (nothing for the plugin to run on) is disabled."""
     sched_state = rollout_state(scheduler.ready, scheduler.desired)
     plugin_state = rollout_state(device_plugin.ready, device_plugin.desired)
-    state = sched_state if sched_state != "ok" else _worst(plugin_state, "ok")
+    state: ComponentState
+    if sched_state != "ok":
+        state = sched_state
+    elif pool_nodes == 0 and device_plugin.desired <= 0:
+        state = "disabled"
+    else:
+        state = _worst(plugin_state, "ok")
     return ComponentFacts(
         state=state,
         headline=ComponentFact(key="scheduler", value=_ratio(scheduler.ready, scheduler.desired)),
@@ -173,7 +180,7 @@ def hami_facts(
             ComponentFact(
                 key="devicePlugin",
                 value=_ratio(device_plugin.ready, device_plugin.desired),
-                tone="bad" if plugin_state == "down" else _tone(plugin_state),
+                tone="normal" if state == "disabled" else _tone(plugin_state),
             ),
             ComponentFact(key="allocatableGpu", value=str(allocatable_gpu)),
             ComponentFact(key="reason", value=_first_reason((scheduler, device_plugin))),
@@ -204,10 +211,17 @@ def gpu_operator_facts(operands: Sequence[WorkloadRow], driver_version: str) -> 
     )
 
 
-def dcgm_facts(exporters: Sequence[WorkloadRow]) -> ComponentFacts:
-    """Judged by ready vs desired summed over the exporters; no exporter = down."""
+def dcgm_facts(exporters: Sequence[WorkloadRow], pool_nodes: int) -> ComponentFacts:
+    """Judged by ready vs desired summed over the exporters; no exporter = down, none scheduled
+    while no node is in a pool that carries it = disabled."""
     ready, desired = _totals(exporters)
-    state = rollout_state(ready, desired) if exporters else "down"
+    state: ComponentState
+    if not exporters:
+        state = "down"
+    elif pool_nodes == 0 and desired <= 0:
+        state = "disabled"
+    else:
+        state = rollout_state(ready, desired)
     image = next((r.image for r in exporters if r.image), "")
     return ComponentFacts(
         state=state,
@@ -445,13 +459,16 @@ def pool_counts(nodes: Sequence[NodeRow]) -> tuple[dict[str, int], dict[str, int
 def build_facts(rows: ProbeRows, *, csi_driver: str) -> dict[str, ComponentFacts]:
     """Facts of the ten health-check items. Keys map one to one to the nodes module's
     ComponentKey."""
-    _, pools_ready = pool_counts(rows.nodes)
+    pools, pools_ready = pool_counts(rows.nodes)
     nodes_ready = sum(pools_ready.values())
+    hami_nodes = pools.get("hami", 0)
     return {
         "nodes": nodes_facts(rows.nodes, pools_ready),
-        "hami": hami_facts(rows.hami_scheduler, rows.hami_device_plugin, rows.allocatable_gpu),
+        "hami": hami_facts(
+            rows.hami_scheduler, rows.hami_device_plugin, rows.allocatable_gpu, hami_nodes
+        ),
         "gpu_operator": gpu_operator_facts(rows.gpu_operands, rows.driver_version),
-        "dcgm": dcgm_facts(rows.dcgm),
+        "dcgm": dcgm_facts(rows.dcgm, hami_nodes + pools.get("mig", 0)),
         "nvidia_runtimeclass": nvidia_runtimeclass_facts(rows.runtime_classes, nodes_ready),
         "kata_runtimeclass": kata_runtimeclass_facts(
             rows.runtime_classes,

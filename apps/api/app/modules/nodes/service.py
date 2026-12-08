@@ -336,8 +336,8 @@ async def switch_node_tier(
 
 
 async def decommission_node(session: AsyncSession, node_name: str, *, force: bool = False) -> int:
-    """Under the inventory row lock: cordon, revoke the node's enrollments and enqueue the
-    decommission in one transaction, commit, return the revoked count.
+    """Under the inventory row lock: cordon, mark the row removed, revoke the node's enrollments and
+    enqueue the decommission in one transaction, commit, return the revoked count.
 
     Unreleased instances block decommissioning, force=True skips that check; the cluster join token
     and kubelet certificate must be revoked separately.
@@ -352,6 +352,7 @@ async def decommission_node(session: AsyncSession, node_name: str, *, force: boo
     if not force:
         await _assert_node_empty(session, node_name)
     row.desired_unschedulable = True
+    row.removed_at = now_utc()
     enrollments = list(
         (
             await session.execute(
@@ -554,8 +555,13 @@ async def report_progress(
 
 
 async def list_node_specs(session: AsyncSession) -> list[NodeSpec]:
-    """The full inventory (Missing / unlabeled included), data source of the admin nodes page."""
-    rows = (await session.execute(select(NodeSpec).order_by(NodeSpec.node_name))).scalars()
+    """The inventory (Missing / unlabeled included, nodes the operator removed left out), data
+    source of the admin nodes page."""
+    rows = (
+        await session.execute(
+            select(NodeSpec).where(NodeSpec.removed_at.is_(None)).order_by(NodeSpec.node_name)
+        )
+    ).scalars()
     return list(rows)
 
 
@@ -567,8 +573,12 @@ async def get_node_spec(session: AsyncSession, node_name: str) -> NodeSpec | Non
 
 
 async def ready_specs(session: AsyncSession) -> list[NodeSpec]:
-    """Ready nodes (listing check / capacity column basis)."""
-    rows = (await session.execute(select(NodeSpec).where(NodeSpec.status == "Ready"))).scalars()
+    """Ready nodes (listing check / capacity column basis); removed nodes are left out."""
+    rows = (
+        await session.execute(
+            select(NodeSpec).where(NodeSpec.status == "Ready", NodeSpec.removed_at.is_(None))
+        )
+    ).scalars()
     return list(rows)
 
 

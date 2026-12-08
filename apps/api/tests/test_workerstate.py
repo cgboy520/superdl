@@ -16,6 +16,7 @@ from app.core.workerstate import (
     ScheduledJobRun,
     ServiceHeartbeat,
     component_liveness,
+    list_job_runs,
     record_job_run,
     write_heartbeats,
 )
@@ -90,6 +91,21 @@ class TestJobRuns:
         assert (row.consecutive_failures, row.last_error_type) == (0, "TimeoutError")
         assert row.last_success_at is not None and row.last_error_at is not None
         assert row.last_success_at >= row.last_error_at
+
+    async def test_runs_of_jobs_the_code_no_longer_has_are_not_listed(self, sm):
+        """A renamed or removed job stops running; a failure lists it as overdue for good."""
+        common = {
+            "component": "core",
+            "period_seconds": 30.0,
+            "started_at": now_utc(),
+            "duration_ms": 1,
+            "worker_id": "w-1",
+            "error": None,
+        }
+        await record_job_run(sm, job_id="outbox_reaper", **common)
+        await record_job_run(sm, job_id="job_of_an_older_release", **common)
+        async with sm() as session:
+            assert set(await list_job_runs(session)) == {"outbox_reaper"}
 
 
 class TestHeartbeats:

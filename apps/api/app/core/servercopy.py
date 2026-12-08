@@ -648,7 +648,7 @@ _COPY: dict[str, dict[str, str]] = {
     },
     "billing.anomaly.lost_callback": {
         "en-US": "{channel} order pending for more than 10 minutes, callback probably lost",
-        "zh-CN": "{channel} 渠道 pending 超 10 分钟,疑似回调丢失",  # cjk-ok
+        "zh-CN": "{channel}订单待支付超过 10 分钟,疑似回调丢失",  # cjk-ok
     },
     "billing.anomaly.closed_order": {
         "en-US": "Order closed on timeout; if the user claims to have paid, verify with the channel"
@@ -685,6 +685,23 @@ def copy(key: str, *, locale: str | None = None, **params: object) -> str:
     table = _COPY[key]
     loc = locale or current_profile().default_locale
     return (table.get(loc) or table[DEFAULT_LOCALE]).format(**params)
+
+
+_PAYMENT_CHANNELS: dict[str, dict[str, str]] = {
+    "wechat": {"en-US": "WeChat Pay", "zh-CN": "微信支付"},  # cjk-ok
+    "alipay": {"en-US": "Alipay", "zh-CN": "支付宝"},  # cjk-ok
+    "stripe": {"en-US": "Stripe"},
+    "mock": {"en-US": "Mock", "zh-CN": "模拟渠道"},  # cjk-ok
+}
+
+
+def payment_channel_label(channel: str, *, locale: str | None = None) -> str:
+    """Name of a payment channel in server copy; a code without an entry is returned as is."""
+    table = _PAYMENT_CHANNELS.get(channel)
+    if table is None:
+        return channel
+    loc = locale or current_profile().default_locale
+    return table.get(loc) or table[DEFAULT_LOCALE]
 
 
 def sku_label(

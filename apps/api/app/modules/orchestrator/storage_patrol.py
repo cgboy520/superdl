@@ -48,6 +48,7 @@ async def storage_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
 def _export(usage: GroupUsage | None) -> None:
     CEPH_REACHABLE.set(0 if usage is None else 1)
     if usage is not None:
+        CEPH_GROUP_BYTES.clear()
         CEPH_GROUP_BYTES.labels(kind="used").set(usage.bytes_used)
         if usage.bytes_quota is not None:
             CEPH_GROUP_BYTES.labels(kind="quota").set(usage.bytes_quota)

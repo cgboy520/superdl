@@ -69,11 +69,17 @@ export function alertRowTitle(
   return catalogTitle(a.rule, a.title || a.rule);
 }
 
-/** Title and object of an alert row. */
+/** Title of an alert group: a rule has no stored title, so even the carried-over one reads the catalogue. */
+export function alertGroupTitle(rule: string, catalogTitle: (rule: string, fallback: string) => string): string {
+  return catalogTitle(rule, rule);
+}
+
+/** Title and object of an alert row, and the title of a group of rows of one rule. */
 export function useAlertText() {
   const { t } = useTranslation();
   const ops = useOps();
   const title = (a: Pick<AlertRow, "rule" | "title">) => alertRowTitle(a, ops.alertTitle);
+  const groupTitle = (rule: string) => alertGroupTitle(rule, ops.alertTitle);
   const object = (a: Pick<AlertRow, "labels" | "target_kind" | "target_id">): string => {
     const labels = a.labels ?? {};
     const pick = (key: string) => (typeof labels[key] === "string" && labels[key] ? labels[key] : null);
@@ -90,5 +96,5 @@ export function useAlertText() {
     if (job) return ops.label("job", job);
     return pick("daemonset") ?? pick("deployment") ?? pick("pod") ?? pick("namespace") ?? "";
   };
-  return { title, object, action: ops.alertAction };
+  return { title, groupTitle, object, action: ops.alertAction };
 }

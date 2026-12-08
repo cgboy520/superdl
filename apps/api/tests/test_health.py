@@ -80,7 +80,10 @@ class TestSaleChecks:
     @pytest.mark.parametrize(
         ("over", "code"),
         [
-            ({"tiers": {"shared": _sale(("hami",), nodes_ready=0)}}, "sell.no_ready_node"),
+            (
+                {"tiers": {"shared": _sale(("hami",), nodes_ready=0, nodes_offline=2)}},
+                "sell.no_ready_node",
+            ),
             ({"tiers": {"shared": _sale(("hami",))}, "liveness": {}}, "sell.worker_down"),
             (
                 {
@@ -100,11 +103,19 @@ class TestSaleChecks:
         assert result.state == "down" and [c.code for c in result.causes] == [code]
 
     def test_offline_nodes_and_sold_out_only_degrade(self):
-        sale = _sale(("hami",), nodes_total=3, nodes_ready=1, stock=0)
+        sale = _sale(("hami",), nodes_total=3, nodes_ready=1, nodes_offline=2, stock=0)
         result = _sell(_facts(tiers={"shared": sale}), "shared")
         assert result.state == "degraded"
         assert _codes(result) == [("sell.nodes_offline", "degraded"), ("sell.sold_out", "degraded")]
         assert result.causes[0].params == {"offline": 2, "total": 3}
+
+    def test_nodes_the_operator_stopped_selling_are_not_offline(self):
+        """Stopping sales on a node is the operator's doing; a failure reports it as an outage."""
+        some = _sale(("hami",), nodes_total=3, nodes_ready=2)
+        assert _sell(_facts(tiers={"shared": some}), "shared").state == "ok"
+        every = _sale(("hami",), nodes_total=3, nodes_ready=0, stock=0)
+        result = _sell(_facts(tiers={"shared": every}), "shared")
+        assert _codes(result) == [("sell.nodes_paused", "degraded")]
 
     def test_tier_without_on_sale_sku_is_disabled_and_never_weighs(self):
         """A type nobody sells is not a problem even with every gate closed."""
@@ -405,6 +416,34 @@ class TestSnapshot:
         assert (core.state, core.causes[0].code) == ("down", "worker.down")
         billing = next(j for j in out.journeys if j.key == "billing_settlement")
         assert billing.state == "down" and out.state == "down"
+
+
+class TestClusterAccessFinding:
+    async def test_cause_follows_the_settings_not_the_start_up_finding(self, sm, monkeypatch):
+        """The API reports missing cluster access once at start-up; a failure keeps instance
+        creation degraded after the operator entered it, until the API restarts."""
+        from app.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "environment", "prod")
+        stale = {"code": "cluster_config_missing", "params": {"keys": ["cluster_server_url"]}}
+        await write_heartbeats(
+            sm,
+            instance_id="api-1",
+            role="api",
+            components=("api",),
+            started_at=now_utc(),
+            startup_warnings=[stale, {"code": "alertmanager_token_missing", "params": {}}],
+        )
+
+        async def codes() -> list[str]:
+            async with sm() as session:
+                facts = await health_service.gather_facts(session)
+            return [w["code"] for w in facts.api_warnings]
+
+        assert sorted(await codes()) == ["alertmanager_token_missing", "cluster_config_missing"]
+        await set_platform_setting(sm, "cluster_server_url", "https://10.0.0.10:9345")
+        await set_platform_setting(sm, "cluster_join_token", "agent-fixture-0123456789-secrettoken")
+        assert await codes() == ["alertmanager_token_missing"]
 
 
 class TestSweepAndRoutes:

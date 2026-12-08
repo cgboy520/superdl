@@ -12,8 +12,14 @@ export function opsLeaf(code: string): string {
   return code.replaceAll(".", "_");
 }
 
-/** The check families whose key carries the object: `worker.core`, `queue.instance.create`, `component.storage`. */
-const CHECK_FAMILY: Record<string, OpsSection> = { worker: "process", queue: "task", component: "component" };
+/** The check families whose key carries the object: `worker.core`, `queue.core`, `component.storage`. */
+const CHECK_FAMILY: Record<string, OpsSection> = { worker: "process", queue: "process", component: "component" };
+
+/** Settlement kinds of `billing.settlement_behind`, worded as on the finance page. */
+const SETTLEMENT_KIND_KEY: Record<string, string> = {
+  hourly: "admin:finance.gapKindHourly",
+  daily_disk: "admin:finance.gapKindDailyDisk",
+};
 
 type LooseT = (key: string, options?: Record<string, unknown>) => string;
 
@@ -36,13 +42,20 @@ export function useOps() {
     const check = (key: string): string => {
       const dot = key.indexOf(".");
       const family = dot > 0 ? CHECK_FAMILY[key.slice(0, dot)] : undefined;
-      return family ? label(family, key.slice(dot + 1)) : label("check", key);
+      if (!family) return label("check", key);
+      const name = label(family, key.slice(dot + 1));
+      // The queue check of a process sits beside its worker check: the prefix tells them apart.
+      return key.startsWith("queue.") ? `${loose("admin:status.bg.sectionQueue")} · ${name}` : name;
     };
     /** Parameters that are themselves codes are rendered through their own tables. */
     const causeParams = (params: Record<string, unknown>): Record<string, unknown> => {
       const out = { ...params };
       if (typeof out.job === "string") out.job = label("job", out.job);
       if (typeof out.task_type === "string") out.task_type = label("task", out.task_type);
+      if (typeof out.kind === "string") {
+        const key = SETTLEMENT_KIND_KEY[out.kind];
+        if (key) out.kind = loose(key);
+      }
       if (typeof out.channel === "string") {
         const key = paymentChannelLabelKey(out.channel);
         if (key) out.channel = loose(key);

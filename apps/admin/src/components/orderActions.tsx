@@ -1,8 +1,8 @@
 /** Recharge order actions shared by the order list and the payment issue list: check against the channel (result dialog) and backfill with a reason. */
 
-import { adminColors, idemKeyOf, orderStatusMap, space, useApiErrorText, useFormat } from "@superdl/ui";
-import { KeyValue, Mono, StatusTag } from "@superdl/ui/components";
-import { App, Space, Typography } from "antd";
+import { adminColors, idemKeyOf, metaOf, orderStatusMap, space, useApiErrorText, useFormat } from "@superdl/ui";
+import { KeyValue, StatusTag } from "@superdl/ui/components";
+import { App, Space, Tag, Typography } from "antd";
 import type { ButtonProps } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -59,7 +59,11 @@ export function useOrderActions(onDone: () => void): OrderActions {
                   label: t("finance.verifyChannel"),
                   value: (
                     <Space size={space.xs}>
-                      <Mono>{r.channel_status}</Mono>
+                      {metaOf(orderStatusMap, r.channel_status) ? (
+                        <StatusTag map={orderStatusMap} value={r.channel_status} />
+                      ) : (
+                        <Tag>{t("finance.verifyChannelUnknown")}</Tag>
+                      )}
                       {r.channel_amount ? formatMoney(r.channel_amount) : null}
                     </Space>
                   ),

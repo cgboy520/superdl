@@ -15,8 +15,9 @@ logger = get_logger(__name__)
 
 @outbox_handler("node.cordon", retry=RetryPolicy(timeout_seconds=120))
 async def handle_node_cordon(session: AsyncSession, task: OutboxTask) -> None:
-    """Converge cordon from the inventory's desired_unschedulable; return without a desired state,
-    retry when the node is missing."""
+    """Converge cordon from the inventory's desired_unschedulable; return without a desired state.
+    A node absent from the cluster has nothing to cordon: the patrol applies the desired state when
+    it is back."""
     node_name = task.payload["node_name"]
     row = (
         await session.execute(select(NodeSpec).where(NodeSpec.node_name == node_name))

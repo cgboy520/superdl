@@ -16,6 +16,7 @@ from app.core.money import hourly_cost
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
 from app.core.pricing import MARKET_SUBSCRIPTION
 from app.core.servercopy import copy as server_copy
+from app.core.timeutil import now_utc
 from app.modules.billing import service as billing_service
 from app.modules.notify import service as notify_service
 from app.modules.orchestrator import statemachine as sm_def
@@ -170,7 +171,7 @@ async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool
             title=server_copy(f"orchestrator.{notice}.title"),
             content=server_copy(f"orchestrator.{notice}.content", name=instance.name),
             severity="warning",
-            dedup_key=f"{notice}:{instance.id}",
+            dedup_key=f"{notice}:{instance.id}:{now_utc():%Y%m%d}",
             target_id=instance.uuid,
         )
         return False

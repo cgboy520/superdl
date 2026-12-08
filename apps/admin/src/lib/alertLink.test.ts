@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alertRowTitle } from "./alertLink";
+import { alertGroupTitle, alertRowTitle } from "./alertLink";
 
 const catalog = (rule: string, fallback: string) =>
   rule === "NodeDown" || rule === "legacy" ? `catalog:${rule}` : fallback;
@@ -15,5 +15,16 @@ describe("alertRowTitle", () => {
     expect(alertRowTitle({ rule: "NodeDown", title: "node down" }, catalog)).toBe("catalog:NodeDown");
     expect(alertRowTitle({ rule: "SomeVendorRule", title: "vendor text" }, catalog)).toBe("vendor text");
     expect(alertRowTitle({ rule: "SomeVendorRule", title: "" }, catalog)).toBe("SomeVendorRule");
+  });
+});
+
+describe("alertGroupTitle", () => {
+  it("a group of carried-over notices shows the catalogue title, not the rule code", () => {
+    expect(alertGroupTitle("legacy", catalog)).toBe("catalog:legacy");
+    expect(alertGroupTitle("NodeDown", catalog)).toBe("catalog:NodeDown");
+  });
+
+  it("a rule outside the catalogue keeps its name", () => {
+    expect(alertGroupTitle("SomeVendorRule", catalog)).toBe("SomeVendorRule");
   });
 });

@@ -7,6 +7,7 @@ import {
   parseTarget,
   recordFilters,
   recordView,
+  targetText,
   windowSince,
 } from "./-logsModel";
 
@@ -74,6 +75,20 @@ describe("record detail", () => {
     expect(parseTarget("instance:ab:cd")).toEqual({ kind: "instance", id: "ab:cd" });
     expect(parseTarget("plain")).toEqual({ kind: null, id: "plain" });
     expect(parseTarget(null)).toBeNull();
+  });
+
+  it("a target reads its kind in words; one that is only a kind shows the label instead of the code", () => {
+    const labels: Record<string, string> = {
+      user: "User",
+      policies: "Billing & quotas",
+      "test-sms": "Test text message",
+    };
+    const kindLabel = (kind: string) => labels[kind] ?? null;
+    expect(targetText({ kind: "user", id: "12" }, kindLabel)).toBe("User 12");
+    expect(targetText({ kind: "test-sms", id: "138****0000" }, kindLabel)).toBe("Test text message 138****0000");
+    expect(targetText({ kind: null, id: "policies" }, kindLabel)).toBe("Billing & quotas");
+    expect(targetText({ kind: "vendor", id: "7" }, kindLabel)).toBe("vendor 7");
+    expect(targetText({ kind: null, id: "plain" }, kindLabel)).toBe("plain");
   });
 });
 
