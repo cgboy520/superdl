@@ -460,14 +460,15 @@ async def running_spot_gpus_by_pool(session: AsyncSession) -> dict[str, int]:
 
 
 async def _count_mig_instances(session: AsyncSession, gpu_model: str, *criteria: Any) -> int:
-    """Unreleased instances (stopped and frozen included) created in the mig pool on the model."""
+    """Unreleased instances (stopped, frozen and failed included) created in the mig pool on the
+    model."""
     return int(
         (
             await session.execute(
                 select(func.count())
                 .select_from(Instance)
                 .where(
-                    Instance.status.notin_((sm_def.RELEASED, sm_def.FAILED)),
+                    Instance.status != sm_def.RELEASED,
                     Instance.spec["pool_label"].astext == "mig",
                     Instance.spec["gpu_model_selector"].astext == gpu_model,
                     *criteria,

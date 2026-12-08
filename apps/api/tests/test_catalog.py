@@ -414,16 +414,17 @@ class TestMigLayout:
         assert refused.json()["message_key"] == "catalog.migLayoutConflict"
         assert len((await client.get("/api/v1/skus")).json()) == 1
 
-    async def test_unreleased_instance_on_another_slice_blocks_the_change(self, client, sm):
-        """A stopped instance created on the old slice still needs it; the layout cannot move
-        until the instance is released."""
+    @pytest.mark.parametrize("status", ["stopped", "failed"])
+    async def test_unreleased_instance_on_another_slice_blocks_the_change(self, client, sm, status):
+        """A stopped or failed instance created on the old slice can be started again and still
+        needs it; the layout cannot move until the instance is released."""
         from tests.helpers import gpu_spec, seed_instance
 
         headers = await admin_headers(sm, client)
         _small, large = await self._two_slices(client, headers)
         await seed_instance(
             sm,
-            status="stopped",
+            status=status,
             spec=gpu_spec("shared", "mig", gpu_model_selector="H100-80G", mig_profile="1g.10gb"),
         )
 
@@ -431,6 +432,21 @@ class TestMigLayout:
         assert resp.status_code == 409, resp.text
         assert resp.json()["message_key"] == "catalog.migLayoutInUse"
         assert resp.json()["params"] == {"model": "H100-80G", "count": 1}
+
+    async def test_released_instance_on_another_slice_frees_the_layout(self, client, sm):
+        """A released instance holds no slice: the model's layout can move to another one."""
+        from tests.helpers import gpu_spec, seed_instance
+
+        headers = await admin_headers(sm, client)
+        _small, large = await self._two_slices(client, headers)
+        await seed_instance(
+            sm,
+            status="released",
+            spec=gpu_spec("shared", "mig", gpu_model_selector="H100-80G", mig_profile="1g.10gb"),
+        )
+
+        resp = await _patch(client, headers, large, {"status": "on"}, force=True)
+        assert resp.status_code == 200, resp.text
 
     async def test_placement_lookup_drives_the_form(self, client, sm):
         """The placement lookup names the mechanism, the slices to choose from and the layout the
