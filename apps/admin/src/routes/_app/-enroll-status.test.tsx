@@ -23,6 +23,7 @@ beforeAll(async () => {
   });
 });
 
+const DETAILS = zhCNAdmin.nodes.failDetail;
 const RAW = "step=driver; log tail: E: Unable to locate package nvidia-driver-580-server";
 
 function textOf(row: Parameters<typeof EnrollStatus>[0]["row"]): string {
@@ -43,21 +44,21 @@ function textOf(row: Parameters<typeof EnrollStatus>[0]["row"]): string {
 describe("EnrollStatus", () => {
   it("names the step and the cause of a failed install and keeps the raw report behind Details", () => {
     const text = textOf({ status: "failed", phase: "driver", error: RAW, error_code: "step_failed" });
-    expect(text).toContain("安装显卡驱动");
-    expect(text).toContain("这一步安装失败");
-    expect(text).toContain("详情");
+    expect(text).toContain(zhCNAdmin.nodes.phase.driver);
+    expect(text).toContain(zhCNOps.enroll.step_failed);
+    expect(text).toContain(DETAILS);
     expect(text).not.toContain("log tail");
   });
 
   it("shows no raw report for a failure recorded without a cause", () => {
     const text = textOf({ status: "failed", phase: "driver", error: RAW, error_code: null });
-    expect(text).toContain("详情");
+    expect(text).toContain(DETAILS);
     expect(text).not.toContain("log tail");
   });
 
   it("shows no failure text on a revoked enrollment", () => {
     const text = textOf({ status: "revoked", phase: "joined", error: "node decommissioned", error_code: null });
-    expect(text).not.toContain("详情");
+    expect(text).not.toContain(DETAILS);
     expect(text).not.toContain("decommissioned");
   });
 });
