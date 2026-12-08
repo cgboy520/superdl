@@ -8,11 +8,6 @@ import type { AdminUpdateRequestRole } from './adminUpdateRequestRole';
 import type { AdminUpdateRequestStatus } from './adminUpdateRequestStatus';
 
 export interface AdminUpdateRequest {
-  /**
-     * @minLength 2
-     * @maxLength 200
-     */
-  reason: string;
   role?: AdminUpdateRequestRole;
   status?: AdminUpdateRequestStatus;
 }

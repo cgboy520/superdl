@@ -21,7 +21,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.errors import current_request_id
 from app.core.logging import get_logger
-from app.core.metrics import OUTBOX_DEAD_TOTAL, OUTBOX_PENDING_OLDEST_AGE, OUTBOX_TASK_TIMEOUT_TOTAL
+from app.core.metrics import (
+    OUTBOX_DEAD_TOTAL,
+    OUTBOX_PENDING_OLDEST_AGE,
+    OUTBOX_TASK_TIMEOUT_TOTAL,
+    OUTBOX_TASKS,
+)
 from app.core.timeutil import ensure_utc, now_utc
 
 logger = get_logger(__name__)
@@ -319,13 +324,92 @@ async def reap_stuck_running(sm: async_sessionmaker[AsyncSession]) -> int:
         return len(rows)
 
 
-async def report_pending_metrics(sm: async_sessionmaker[AsyncSession]) -> None:
-    """Report the age in seconds of the oldest pending task; 0 without tasks."""
-    async with sm() as session:
-        oldest = (
-            await session.execute(
-                select(func.min(OutboxTask.created_at)).where(OutboxTask.status == "pending")
+@dataclass(frozen=True)
+class TaskTypeStats:
+    """Queue level of one task type. retrying = pending rows that already failed at least once."""
+
+    type: str
+    pending: int = 0
+    retrying: int = 0
+    running: int = 0
+    dead: int = 0
+    oldest_pending_age_seconds: float = 0.0
+
+
+def registered_task_types() -> frozenset[str]:
+    """Task types with a handler registered in this process."""
+    return frozenset(_registry)
+
+
+async def task_type_stats(session: AsyncSession) -> dict[str, TaskTypeStats]:
+    """Pending / retrying / running / dead counts and the oldest pending age per task type, one
+    grouped query; types without live rows are absent."""
+    now = now_utc()
+    rows = (
+        await session.execute(
+            select(
+                OutboxTask.type,
+                func.count().filter(OutboxTask.status == "pending"),
+                func.count().filter(OutboxTask.status == "pending", OutboxTask.retries > 0),
+                func.count().filter(OutboxTask.status == "running"),
+                func.count().filter(OutboxTask.status == "dead"),
+                func.min(OutboxTask.created_at).filter(OutboxTask.status == "pending"),
             )
-        ).scalar_one_or_none()
-    age = 0.0 if oldest is None else (now_utc() - ensure_utc(oldest)).total_seconds()
-    OUTBOX_PENDING_OLDEST_AGE.set(max(age, 0.0))
+            .where(OutboxTask.status.in_(("pending", "running", "dead")))
+            .group_by(OutboxTask.type)
+        )
+    ).all()
+    out: dict[str, TaskTypeStats] = {}
+    for task_type, pending, retrying, running, dead, oldest_raw in rows:
+        oldest = cast("datetime | None", oldest_raw)
+        age = 0.0 if oldest is None else max((now - ensure_utc(oldest)).total_seconds(), 0.0)
+        out[task_type] = TaskTypeStats(
+            type=task_type,
+            pending=int(pending),
+            retrying=int(retrying),
+            running=int(running),
+            dead=int(dead),
+            oldest_pending_age_seconds=age,
+        )
+    return out
+
+
+async def report_pending_metrics(sm: async_sessionmaker[AsyncSession]) -> None:
+    """Report queue levels and the oldest pending age per task type; types with a handler but no
+    rows report 0."""
+    async with sm() as session:
+        stats = await task_type_stats(session)
+    for task_type in sorted(registered_task_types() | stats.keys()):
+        row = stats.get(task_type, TaskTypeStats(type=task_type))
+        OUTBOX_PENDING_OLDEST_AGE.labels(task_type=task_type).set(row.oldest_pending_age_seconds)
+        OUTBOX_TASKS.labels(task_type=task_type, status="pending").set(row.pending)
+        OUTBOX_TASKS.labels(task_type=task_type, status="running").set(row.running)
+        OUTBOX_TASKS.labels(task_type=task_type, status="dead").set(row.dead)
+
+
+ErrorKind = Literal["timeout", "worker_lost", "no_handler", "exception"]
+
+
+@dataclass(frozen=True)
+class TaskError:
+    kind: ErrorKind
+    error_type: str | None
+    summary: str
+
+
+def parse_task_error(last_error: str | None) -> TaskError | None:
+    """Classify last_error as written by the worker: handler timeout, reaped (worker lost),
+    missing handler, or an exception rendered as `Type: message`."""
+    if not last_error:
+        return None
+    text = last_error.strip()
+    if text.startswith("reaped:"):
+        return TaskError("worker_lost", None, text.removeprefix("reaped:").strip()[:200])
+    if text.startswith("TimeoutError: handler exceeded"):
+        return TaskError("timeout", "TimeoutError", text.removeprefix("TimeoutError:").strip())
+    head, sep, tail = text.partition(": ")
+    error_type = head if sep and head.isidentifier() else None
+    summary = (tail if error_type else text).splitlines()[0][:200] if text else ""
+    if error_type == "RuntimeError" and summary.startswith("no handler for outbox task type"):
+        return TaskError("no_handler", error_type, summary)
+    return TaskError("exception", error_type, summary)

@@ -10,9 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict
 from app.core.logging import get_logger
+from app.core.metrics import INSTANCE_CREATE_DURATION, INSTANCE_CREATE_TOTAL
 from app.core.outbox import enqueue
 from app.core.platform_config import get_runtime_config
-from app.core.timeutil import now_utc
+from app.core.timeutil import ensure_utc, now_utc
 from app.modules.orchestrator import statemachine as sm_def
 from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent
 from app.modules.orchestrator.queries import DISK_ARREARS_CHAIN_STATUSES
@@ -26,6 +27,15 @@ _transition_listeners: list[TransitionListener] = []
 
 def register_transition_listener(listener: TransitionListener) -> None:
     _transition_listeners.append(listener)
+
+
+def _record_create_outcome(instance: Instance, to_status: str, at: datetime) -> None:
+    """Count a creation that reached running or failed; the duration only for running."""
+    tier = str((instance.spec or {}).get("tier") or "unknown")
+    INSTANCE_CREATE_TOTAL.labels(tier=tier, outcome=to_status).inc()
+    if to_status == sm_def.RUNNING:
+        elapsed = (at - ensure_utc(instance.created_at)).total_seconds()
+        INSTANCE_CREATE_DURATION.labels(tier=tier).observe(max(0.0, elapsed))
 
 
 async def transition(
@@ -63,6 +73,8 @@ async def transition(
     )
     session.add(event)
     await session.flush()
+    if from_status == sm_def.CREATING and to_status in (sm_def.RUNNING, sm_def.FAILED):
+        _record_create_outcome(instance, to_status, event.created_at)
     for listener in _transition_listeners:
         await listener(session, instance, event)
     return event

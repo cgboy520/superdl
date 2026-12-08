@@ -36,12 +36,12 @@ Deployment guides and runbooks for operators live under [`deploy/`](../deploy/RE
 | [payment.md](./reference/payment.md)                 | Top-up orders, payment channels (registry, Stripe, WeChat Pay, Alipay), callbacks and lookups, refunds and invoices                       |
 | [metering.md](./reference/metering.md)               | Prometheus proxy queries, usage_hourly aggregation, reconciliation                                                                        |
 | [nodes.md](./reference/nodes.md)                     | One-command node enrollment, node ledger, cluster capability probing                                                                      |
-| [notify.md](./reference/notify.md)                   | In-app messages, SMS, Alertmanager webhook, low-balance warnings                                                                          |
+| [notify.md](./reference/notify.md)                   | In-app messages, SMS, admin alerts (Alertmanager webhook, notices), low-balance warnings                                                  |
 | [tickets.md](./reference/tickets.md)                 | Ticket conversation flow and stale-ticket patrol                                                                                          |
 | [legal.md](./reference/legal.md)                     | Legal document version flow and registration consent records                                                                              |
 | [platform-config.md](./reference/platform-config.md) | Admin online configuration center, encrypted storage, deployment identity                                                                 |
 | [security.md](./reference/security.md)               | Production boot validation, rate-limit layers, tenant isolation, accepted trade-offs                                                      |
-| [observability.md](./reference/observability.md)     | Metrics, logs, probes, alert rules, admin-drawn monitoring                                                                                |
+| [observability.md](./reference/observability.md)     | Platform health, process and job state, metrics, alert rules and routing, runtime logs, monitoring panels                                 |
 | [i18n.md](./reference/i18n.md)                       | Copy and internationalization mechanics and gates                                                                                         |
 | [limits.md](./reference/limits.md)                   | Quotas, rate limits, clocks and retention periods in one place                                                                            |
 | [admin.md](./reference/admin.md)                     | Admin console contracts and role boundaries                                                                                               |

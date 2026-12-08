@@ -7,15 +7,11 @@
 
 /**
  * Write overrides: numbers may be empty (= that dimension follows the default); all empty =
- * clear the override. note required.
+ * clear the override. note optional.
  */
 export interface TenantQuotaUpdate {
   max_disks?: number | null;
   max_gpus?: number | null;
   max_instances?: number | null;
-  /**
-     * @minLength 2
-     * @maxLength 200
-     */
-  note: string;
+  note?: string | null;
 }

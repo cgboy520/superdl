@@ -199,19 +199,11 @@ class TestVersionFlow:
             )
         assert published is not None
         resp = await client.post(
-            f"/api/admin/v1/legal-docs/versions/{published.id}/archive",
-            headers=headers,
-            json={"reason": "cleaning up an abandoned draft"},
+            f"/api/admin/v1/legal-docs/versions/{published.id}/archive", headers=headers
         )
         assert resp.status_code == 409
         resp = await client.post(
             f"/api/admin/v1/legal-docs/versions/{draft['id']}/archive", headers=headers
-        )
-        assert resp.status_code == 422
-        resp = await client.post(
-            f"/api/admin/v1/legal-docs/versions/{draft['id']}/archive",
-            headers=headers,
-            json={"reason": "content merged into v3"},
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "archived"

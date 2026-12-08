@@ -1,16 +1,20 @@
 """In-app notifications, warning dedup and the Alertmanager ingestion contract."""
 
+import copy
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import select
 
+from app.core.timeutil import now_utc
 from app.modules.billing import wallet
 from app.modules.billing.patrol import balance_patrol
-from app.modules.notify.models import Notification
+from app.modules.notify import service as notify_service
+from app.modules.notify.models import AdminAlert, Notification
 from tests.helpers import (
     admin_headers,
     get_instance,
     provision_running,
-    register,
     set_platform_setting,
     user_headers_with_id,
 )
@@ -39,11 +43,38 @@ AM_PAYLOAD = {
 
 def am_payload_for(user_id: int) -> dict:
     """Tenant variant of AM_PAYLOAD: the namespace points at a real registered user."""
-    import copy
-
     payload = copy.deepcopy(AM_PAYLOAD)
     payload["alerts"][0]["labels"]["namespace"] = f"tenant-{user_id}"
     return payload
+
+
+def am_alert(fingerprint: str, rule: str, *, severity: str = "warning", **fields) -> dict:
+    """One Alertmanager alert; fields override status / startsAt / endsAt / labels."""
+    labels = {"alertname": rule, "severity": severity, **fields.pop("labels", {})}
+    return {
+        "fingerprint": fingerprint,
+        "status": "firing",
+        "startsAt": "2026-08-19T10:00:00Z",
+        "labels": labels,
+        "annotations": {"summary": f"{rule} summary"},
+        **fields,
+    }
+
+
+async def post_am(client, *alerts: dict) -> int:
+    resp = await client.post(
+        "/api/v1/webhooks/alertmanager", json={"alerts": list(alerts)}, headers=AM_HEADERS
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["ingested"]
+
+
+async def alert_rows(sm, rule: str | None = None) -> list[AdminAlert]:
+    async with sm() as session:
+        stmt = select(AdminAlert).order_by(AdminAlert.id)
+        if rule:
+            stmt = stmt.where(AdminAlert.rule == rule)
+        return list((await session.execute(stmt)).scalars())
 
 
 class TestBalanceWarnNotification:
@@ -234,7 +265,7 @@ class TestAlertmanagerWebhook:
 
         ah = await admin_headers(sm, client, role="ops")
         alerts = (await client.get("/api/admin/v1/alerts", headers=ah)).json()["items"]
-        assert any(a["title"] == "GPUXidCriticalError" for a in alerts)
+        assert any(a["rule"] == "GPUXidCriticalError" for a in alerts)
 
     async def test_token_enforced_when_configured(self, client, sm, fake, monkeypatch):
         from app.core.config import get_settings
@@ -263,93 +294,203 @@ class TestAlertmanagerWebhook:
         assert any(r.type == "arrears" for r in rows)
 
 
+class TestAlertLifecycle:
+    """One row per ongoing problem: repeats fold, a resolve closes, a re-fire reopens and counts."""
+
+    async def test_repeat_keeps_one_row_and_one_sms(self, client, sm, fake):
+        """A repeat of a firing alert neither adds a row nor texts the on-call again."""
+        from app.core.outbox import OutboxTask
+
+        await set_platform_setting(sm, "oncall_phone", "+8613900001111")
+        fire = am_alert("fp-repeat", "NodeDown", severity="critical")
+        assert await post_am(client, fire) == 1
+        assert await post_am(client, fire) == 0
+        rows = await alert_rows(sm, "NodeDown")
+        assert len(rows) == 1 and rows[0].occurrences == 1
+        async with sm() as session:
+            sms = (
+                (await session.execute(select(OutboxTask).where(OutboxTask.type == "notify.sms")))
+                .scalars()
+                .all()
+            )
+        assert len(sms) == 1
+
+    async def test_resolve_closes_and_refire_reopens_with_a_count(self, client, sm, fake):
+        fire = am_alert("fp-cycle", "ApiHighErrorRate")
+        await post_am(client, fire)
+        await post_am(client, {**fire, "status": "resolved", "endsAt": "2026-08-19T10:30:00Z"})
+        row = (await alert_rows(sm, "ApiHighErrorRate"))[0]
+        assert (row.state, row.resolved_reason) == ("resolved", "resolved")
+        ops = await admin_headers(sm, client, role="ops")
+        open_rules = [
+            a["rule"]
+            for a in (await client.get("/api/admin/v1/alerts", headers=ops)).json()["items"]
+        ]
+        assert "ApiHighErrorRate" not in open_rules
+        resolved = (
+            await client.get("/api/admin/v1/alerts", params={"state": "resolved"}, headers=ops)
+        ).json()["items"]
+        assert [a["rule"] for a in resolved] == ["ApiHighErrorRate"]
+
+        assert await post_am(client, {**fire, "startsAt": "2026-08-19T11:00:00Z"}) == 1
+        rows = await alert_rows(sm, "ApiHighErrorRate")
+        assert len(rows) == 1 and rows[0].id == row.id
+        assert (rows[0].state, rows[0].occurrences, rows[0].resolved_at) == ("firing", 2, None)
+
+    async def test_out_of_order_resolve_is_ignored(self, client, sm, fake):
+        """A resolve that ended before the row's latest fire belongs to an earlier episode."""
+        fire = am_alert("fp-order", "DiskPressure", startsAt="2026-08-19T12:00:00Z")
+        await post_am(client, fire)
+        await post_am(client, {**fire, "status": "resolved", "endsAt": "2026-08-19T11:00:00Z"})
+        await post_am(client, am_alert("fp-unknown", "Ghost", status="resolved"))
+        assert (await alert_rows(sm, "DiskPressure"))[0].state == "firing"
+        assert await alert_rows(sm, "Ghost") == []
+
+    async def test_watchdog_is_hidden_but_proves_delivery(self, client, sm, fake):
+        await post_am(client, am_alert("fp-watchdog", "Watchdog", severity="none"))
+        ops = await admin_headers(sm, client, role="ops")
+        listed = (
+            await client.get("/api/admin/v1/alerts", params={"state": "all"}, headers=ops)
+        ).json()["items"]
+        assert "Watchdog" not in [a["rule"] for a in listed]
+        summary = (await client.get("/api/admin/v1/alerts/summary", headers=ops)).json()
+        assert summary["open"] == {"critical": 0, "warning": 1}  # the MFA notice of the admin
+        async with sm() as session:
+            assert await notify_service.alert_delivery_last_seen(session) is not None
+            assert await notify_service.firing_rules(session) == {}
+
+    async def test_stale_firing_rows_expire(self, client, sm, fake):
+        """A condition Alertmanager stopped repeating closes as expired; a fresh one stays."""
+        await post_am(client, am_alert("fp-stale", "OldRule"), am_alert("fp-fresh", "NewRule"))
+        now = now_utc()
+        async with sm() as session:
+            stale = (
+                await session.execute(select(AdminAlert).where(AdminAlert.rule == "OldRule"))
+            ).scalar_one()
+            stale.last_seen_at = now - timedelta(hours=10)
+            await session.commit()
+        async with sm() as session:
+            assert await notify_service.expire_stale_alerts(session, now) == 1
+            await session.commit()
+        old = (await alert_rows(sm, "OldRule"))[0]
+        assert (old.state, old.resolved_reason) == ("resolved", "expired")
+        assert (await alert_rows(sm, "NewRule"))[0].state == "firing"
+
+    async def test_summary_and_groups_count_open_rows_only(self, client, sm, fake):
+        fire = [am_alert(f"fp-g{i}", "NodeDown", severity="critical") for i in range(3)]
+        await post_am(client, *fire, am_alert("fp-g9", "CertExpiring"))
+        await post_am(client, {**fire[0], "status": "resolved"})
+        ops = await admin_headers(sm, client, role="ops")
+        summary = (await client.get("/api/admin/v1/alerts/summary", headers=ops)).json()
+        assert summary["open"] == {"critical": 2, "warning": 2}
+        assert summary["unacked"] == {"critical": 2, "warning": 2}
+        groups = (await client.get("/api/admin/v1/alerts/groups", headers=ops)).json()
+        assert (groups[0]["rule"], groups[0]["open"]) == ("NodeDown", 2)
+        known = {g["rule"]: g["known"] for g in groups}
+        assert (known["NodeDown"], known["admin.mfa_bound"]) == (False, True)
+
+
 class TestAlertAck:
-    """Alert loop: ack records who / when, repeated ack 409, unread-count exact, severity filter,
-    role gate."""
+    """Acknowledging: who and when, repeats 409, bulk by rule, a notice closes, the audience."""
 
     async def test_ack_records_actor_and_time(self, client, sm, fake):
         await client.post("/api/v1/webhooks/alertmanager", json=AM_PAYLOAD, headers=AM_HEADERS)
         ops = await admin_headers(sm, client, role="ops")
         alerts = (await client.get("/api/admin/v1/alerts", headers=ops)).json()["items"]
-        target = next(a for a in alerts if a["title"] == "GPUXidCriticalError")
-        assert target["acked_at"] is None
+        target = next(a for a in alerts if a["rule"] == "GPUXidCriticalError")
+        assert target["acked_at"] is None and target["state"] == "firing"
         assert target["target_kind"] == "node" and target["target_id"] == "gpu-01"
+        assert target["labels"] == {"namespace": "tenant-1", "hostname": "gpu-01"}
 
         resp = await client.post(f"/api/admin/v1/alerts/{target['id']}/ack", headers=ops)
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["acked_at"] is not None
         assert body["acked_by_username"] == "ops-user"
+        assert body["state"] == "firing", "an acknowledged condition stays open until it resolves"
 
         again = await client.post(f"/api/admin/v1/alerts/{target['id']}/ack", headers=ops)
         assert again.status_code == 409
         assert again.json()["message_key"] == "adminapi.alertAlreadyAcked"
+        assert (
+            await client.post("/api/admin/v1/alerts/999999/ack", headers=ops)
+        ).status_code == 404
 
-    async def test_unread_count_tracks_ack(self, client, sm, fake):
-        user = await register(client, "u13900000991@test.local")
-        await client.post(
-            "/api/v1/webhooks/alertmanager",
-            json=am_payload_for(user["user"]["id"]),
-            headers=AM_HEADERS,
+    async def test_acking_a_notice_closes_it(self, client, sm, fake):
+        ops = await admin_headers(sm, client, role="ops")
+        notice = next(
+            a
+            for a in (await client.get("/api/admin/v1/alerts", headers=ops)).json()["items"]
+            if a["rule"] == "admin.mfa_bound"
+        )
+        assert (notice["kind"], notice["source"]) == ("notice", "platform")
+        body = (await client.post(f"/api/admin/v1/alerts/{notice['id']}/ack", headers=ops)).json()
+        assert (body["state"], body["resolved_reason"]) == ("resolved", "acked")
+
+    async def test_bulk_ack_is_scoped_to_the_rule(self, client, sm, fake):
+        await post_am(
+            client,
+            am_alert("fp-b1", "NodeDown"),
+            am_alert("fp-b2", "NodeDown"),
+            am_alert("fp-b3", "CertExpiring"),
         )
         ops = await admin_headers(sm, client, role="ops")
-        body = (await client.get("/api/admin/v1/alerts/unread-count", headers=ops)).json()
-        assert body["count"] == 3
-        assert body["critical_count"] == 2
+        resp = await client.post("/api/admin/v1/alerts/ack", json={"rule": "NodeDown"}, headers=ops)
+        assert resp.status_code == 200 and resp.json() == {"acked": 2}
+        assert all(r.acked_at is not None for r in await alert_rows(sm, "NodeDown"))
+        assert (await alert_rows(sm, "CertExpiring"))[0].acked_at is None
+        both = await client.post(
+            "/api/admin/v1/alerts/ack", json={"rule": "NodeDown", "ids": [1]}, headers=ops
+        )
+        assert both.status_code == 422
 
-        alerts = (await client.get("/api/admin/v1/alerts", headers=ops)).json()["items"]
-        gpu = next(a for a in alerts if a["type"] == "gpu_fault")
-        assert gpu["target_kind"] == "tenant" and gpu["target_id"] == str(user["user"]["id"])
-        resp = await client.post(f"/api/admin/v1/alerts/{gpu['id']}/ack", headers=ops)
-        assert resp.status_code == 200
-        body = (await client.get("/api/admin/v1/alerts/unread-count", headers=ops)).json()
-        assert body["count"] == 2
-        assert body["critical_count"] == 1
+    async def test_notice_for_one_role_is_hidden_from_the_others(self, client, sm, fake):
+        """A notice addressed to super admins is neither listed for nor acknowledged by ops."""
+        async with sm() as session:
+            await notify_service.admin_notice(
+                session, "billing.adjustment", severity="info", title="adj", audience="admin"
+            )
+            await session.commit()
+        row = (await alert_rows(sm, "billing.adjustment"))[0]
+        ops = await admin_headers(sm, client, role="ops")
+        listed = (await client.get("/api/admin/v1/alerts", headers=ops)).json()["items"]
+        assert row.id not in [a["id"] for a in listed]
+        assert (
+            await client.post(f"/api/admin/v1/alerts/{row.id}/ack", headers=ops)
+        ).status_code == 404
+        admin = await admin_headers(sm, client, role="admin")
+        seen = (await client.get("/api/admin/v1/alerts", headers=admin)).json()["items"]
+        assert row.id in [a["id"] for a in seen]
 
     async def test_forged_namespace_without_real_user_no_tenant_notify(self, client, sm, fake):
-        """namespace=tenant-<unknown user>: the platform feed still gets it, no tenant SMS /
-        notification."""
+        """namespace=tenant-<unknown user>: the alert row is written, no tenant notification."""
         await client.post("/api/v1/webhooks/alertmanager", json=AM_PAYLOAD, headers=AM_HEADERS)
         async with sm() as session:
-            rows = (await session.execute(select(Notification))).scalars().all()
-        assert [r.type for r in rows] == ["admin_alert"]
+            assert (await session.execute(select(Notification))).scalars().all() == []
+        assert len(await alert_rows(sm, "GPUXidCriticalError")) == 1
 
-    async def test_severity_filter(self, client, sm, fake):
-        user = await register(client, "u13900000992@test.local")
-        await client.post(
-            "/api/v1/webhooks/alertmanager",
-            json=am_payload_for(user["user"]["id"]),
-            headers=AM_HEADERS,
+    async def test_severity_and_source_filters(self, client, sm, fake):
+        await post_am(
+            client,
+            am_alert("fp-s1", "NodeDown", severity="critical"),
+            am_alert("fp-s2", "CertExpiring"),
         )
         ops = await admin_headers(sm, client, role="ops")
         critical = (
             await client.get("/api/admin/v1/alerts", params={"severity": "critical"}, headers=ops)
         ).json()["items"]
-        assert len(critical) == 2
-        assert all(a["severity"] == "critical" for a in critical)
-        warning = (
-            await client.get("/api/admin/v1/alerts", params={"severity": "warning"}, headers=ops)
+        assert [a["rule"] for a in critical] == ["NodeDown"]
+        platform = (
+            await client.get("/api/admin/v1/alerts", params={"source": "platform"}, headers=ops)
         ).json()["items"]
-        assert [a["title"] for a in warning] == [
-            "Administrator completed two-factor (TOTP) enrolment"
-        ]
+        assert [a["rule"] for a in platform] == ["admin.mfa_bound"]
+        bad = await client.get("/api/admin/v1/alerts", params={"source": "typo"}, headers=ops)
+        assert bad.status_code == 422
 
     async def test_acked_filter_and_paging_reach_older_rows(self, client, sm, fake):
         """The ack filter runs in the database and the cursor reaches older alerts: otherwise
         anomalies beyond one page are never seen in the admin console."""
-        async with sm() as session:
-            for i in range(25):
-                session.add(
-                    Notification(
-                        user_id=None,
-                        type="admin_alert",
-                        severity="warning",
-                        title=f"alert {i:02d}",
-                        content="x",
-                        dedup_key=f"t-page:{i}",
-                    )
-                )
-            await session.commit()
+        await post_am(client, *(am_alert(f"fp-p{i:02d}", f"Rule{i:02d}") for i in range(25)))
         ops = await admin_headers(sm, client, role="ops")
 
         first = (await client.get("/api/admin/v1/alerts?limit=10", headers=ops)).json()
@@ -365,7 +506,7 @@ class TestAlertAck:
         assert len(second["items"]) == 10
         assert all(a["id"] < oldest_seen for a in second["items"])
 
-        target = first["items"][0]["id"]
+        target = second["items"][0]["id"]
         assert (
             await client.post(f"/api/admin/v1/alerts/{target}/ack", headers=ops)
         ).status_code == 200
@@ -380,37 +521,6 @@ class TestAlertAck:
         ).json()
         assert target not in [a["id"] for a in unacked["items"]]
         assert all(a["acked_at"] is None for a in unacked["items"])
-
-    async def test_type_filter(self, client, sm, fake):
-        """The type filter runs in the database: tenant GPU faults and platform alerts can be viewed
-        separately."""
-        user = await register(client, "u13900000993@test.local")
-        await client.post(
-            "/api/v1/webhooks/alertmanager",
-            json=am_payload_for(user["user"]["id"]),
-            headers=AM_HEADERS,
-        )
-        ops = await admin_headers(sm, client, role="ops")
-        faults = (
-            await client.get("/api/admin/v1/alerts", params={"type": "gpu_fault"}, headers=ops)
-        ).json()["items"]
-        assert faults and all(a["type"] == "gpu_fault" for a in faults)
-        bad = await client.get("/api/admin/v1/alerts", params={"type": "typo"}, headers=ops)
-        assert bad.status_code == 422, "a type outside the table must be 422, not an empty result"
-
-    async def test_ack_non_alert_404(self, client, sm, fake):
-        """Ordinary notifications cannot be acknowledged: 404."""
-        ops = await admin_headers(sm, client, role="ops")
-        async with sm() as session:
-            row = Notification(user_id=None, type="announcement", title="t", content="c")
-            session.add(row)
-            await session.commit()
-            await session.refresh(row)
-            nid = row.id
-        resp = await client.post(f"/api/admin/v1/alerts/{nid}/ack", headers=ops)
-        assert resp.status_code == 404
-        resp = await client.post("/api/admin/v1/alerts/999999/ack", headers=ops)
-        assert resp.status_code == 404
 
 
 class TestAlertmanagerAuthHardening:
@@ -452,13 +562,7 @@ class TestAlertmanagerWebhookHardening:
         }
         resp = await client.post("/api/v1/webhooks/alertmanager", json=payload, headers=AM_HEADERS)
         assert resp.status_code == 200
-        async with sm() as session:
-            row = (
-                await session.execute(
-                    select(Notification).where(Notification.type == "admin_alert")
-                )
-            ).scalar_one()
-        assert len(row.content) == 1024
+        assert len((await alert_rows(sm, "GPUXidCriticalError"))[0].summary) == 1024
 
     async def test_alerts_list_capped(self, client, sm, fake, monkeypatch):
         """The number of alerts per payload is capped."""

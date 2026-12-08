@@ -124,6 +124,7 @@ modules = [
     "app.modules.legal",
     "app.modules.netgw",
     "app.modules.orgs",
+    "app.modules.health",
 ]
 ignore_imports = [
     "app.modules.** -> app.modules.*.service",

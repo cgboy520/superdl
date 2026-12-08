@@ -14,7 +14,7 @@ Admin CRUD of the platform image catalog, in-cluster P2P cache and per-node prew
 | `GET /api/admin/v1/images`                     | ops/readonly | List + `coverage{cached,total,pct}` over every target node + `coverage_by_pool[]` + `download_bytes_by_arch` + `failed_nodes`, pure DB aggregation |
 | `POST /api/admin/v1/images`                    | ops          | Create; image_ref conflict 409; audited                                                                                                            |
 | `PATCH /api/admin/v1/images/{image_id}`        | ops          | Incl. prewarm_enabled; an image_ref change clears that image's cache rows in the same transaction; audited                                         |
-| `DELETE /api/admin/v1/images/{image_id}`       | ops          | reason required; cache rows CASCADE; audited                                                                                                       |
+| `DELETE /api/admin/v1/images/{image_id}`       | ops          | No reason; cache rows CASCADE; audited                                                                                                             |
 | `POST /api/admin/v1/images/{image_id}/prewarm` | ops          | Sets non-cached rows to pending + enqueues in the same transaction, returns `{enqueued}`; zero K8s on the request path                             |
 | `GET /api/admin/v1/images/{image_id}/nodes`    | ops/readonly | Per-node pool (from the node inventory) / status / last_error / checked_at                                                                         |
 
@@ -60,7 +60,7 @@ Users upload their own Docker images as `docker save` archives; the platform imp
 | `DELETE /api/v1/custom-images/{uuid}`         | user         | Uploads and failed imports go at once; a ready image only while no unreleased instance uses it (`customImages.inUse`); refused while importing                             |
 | `GET /api/admin/v1/custom-images`             | ops/readonly | Every upload, optional `user_id` / `status` filters                                                                                                                        |
 | `GET /api/admin/v1/custom-images/usage`       | ops/readonly | Per-user quota usage (images, bytes as the upload quota counts them), largest 200 first, with `max_images` / `max_bytes`                                                   |
-| `DELETE /api/admin/v1/custom-images/{uuid}`   | ops          | reason required; same in-use rule; audited                                                                                                                                 |
+| `DELETE /api/admin/v1/custom-images/{uuid}`   | ops          | Optional `{reason}`; same in-use rule; audited                                                                                                                             |
 
 ### Rules and invariants
 

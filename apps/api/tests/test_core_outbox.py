@@ -5,7 +5,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import outbox
-from app.core.metrics import OUTBOX_PENDING_OLDEST_AGE
+from app.core.metrics import OUTBOX_PENDING_OLDEST_AGE, OUTBOX_TASKS
 from app.core.outbox import (
     OutboxTask,
     enqueue,
@@ -305,12 +305,22 @@ class TestPendingMetrics:
             )
             await session.commit()
         await report_pending_metrics(sm)
-        assert OUTBOX_PENDING_OLDEST_AGE._value.get() >= 7200
+        assert OUTBOX_PENDING_OLDEST_AGE.labels(task_type="t_metric")._value.get() >= 7200
+        assert OUTBOX_TASKS.labels(task_type="t_metric", status="pending")._value.get() == 1
 
-    async def test_zero_when_no_pending(self, sm: async_sessionmaker[AsyncSession]):
-        """The metric returns to zero once the queue drains."""
+    async def test_zero_when_no_pending(self, sm: async_sessionmaker[AsyncSession], monkeypatch):
+        """A type with a handler and no rows reports zero: its gauge returns to zero once the
+        queue drains instead of keeping the last value."""
+
+        async def handler(_session: AsyncSession, _payload: dict) -> None:
+            return None
+
+        monkeypatch.setitem(outbox._registry, "t_drained", handler)
+        OUTBOX_PENDING_OLDEST_AGE.labels(task_type="t_drained").set(999)
+        OUTBOX_TASKS.labels(task_type="t_drained", status="pending").set(7)
         async with sm() as session:
             await session.execute(delete(OutboxTask))
             await session.commit()
         await report_pending_metrics(sm)
-        assert OUTBOX_PENDING_OLDEST_AGE._value.get() == 0
+        assert OUTBOX_PENDING_OLDEST_AGE.labels(task_type="t_drained")._value.get() == 0
+        assert OUTBOX_TASKS.labels(task_type="t_drained", status="pending")._value.get() == 0

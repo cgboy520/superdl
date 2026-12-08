@@ -17,10 +17,11 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.timeutil import now_utc
 from app.modules.account.models import AccountDeletionRequest, User
+from app.modules.adminapi.patrol import deletion_patrol
 from app.modules.notify.models import Notification
 from app.modules.orgs import service as orgs_service
 from app.modules.orgs.models import Organization, OrgInvitation, OrgMember
-from tests.helpers import admin_headers, drain, issue_code, user_headers_with_id
+from tests.helpers import drain, issue_code, user_headers_with_id
 
 pytestmark = pytest.mark.usefixtures("fake")
 
@@ -525,27 +526,26 @@ class TestAccountDeletion:
             headers=headers,
         )
 
-    async def _approve(
-        self, client: AsyncClient, sm: async_sessionmaker[AsyncSession], user_id: int
-    ) -> Any:
+    async def _decide(self, sm: async_sessionmaker[AsyncSession], user_id: int) -> str:
+        """Run the deletion patrol once the cooling-off is over; returns the request status."""
         async with sm() as session:
             await session.execute(
                 update(AccountDeletionRequest)
                 .where(AccountDeletionRequest.user_id == user_id)
                 .values(requested_at=now_utc() - timedelta(days=8))
             )
-            req_id = await session.scalar(
-                select(AccountDeletionRequest.id).where(AccountDeletionRequest.user_id == user_id)
-            )
             await session.commit()
-        admin = await admin_headers(sm, client)
-        return await client.post(
-            f"/api/admin/v1/deletion-requests/{req_id}/approve",
-            json={"note": "approved after review"},
-            headers=admin,
-        )
+        await deletion_patrol(sm)
+        async with sm() as session:
+            status = await session.scalar(
+                select(AccountDeletionRequest.status).where(
+                    AccountDeletionRequest.user_id == user_id
+                )
+            )
+        assert status is not None
+        return status
 
-    async def test_owner_with_members_is_refused_at_request_and_approval(
+    async def test_owner_with_members_is_refused_at_request_and_by_the_patrol(
         self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]
     ):
         """Fails when deleting an owner would orphan an organization with members."""
@@ -553,16 +553,7 @@ class TestAccountDeletion:
         await create_org(client, owner)
         assert (await self._request(client, owner, 1)).status_code == 201
         await join_org(client, owner, 2)
-        resp = await self._approve(client, sm, owner_uid)
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "account.deletionOrgOwner"
-        async with sm() as session:
-            status = await session.scalar(
-                select(AccountDeletionRequest.status).where(
-                    AccountDeletionRequest.user_id == owner_uid
-                )
-            )
-        assert status == "rejected"
+        assert await self._decide(sm, owner_uid) == "rejected"
         resp = await self._request(client, owner, 1)
         assert resp.status_code == 409
         assert resp.json()["message_key"] == "account.deletionOrgOwner"
@@ -590,7 +581,7 @@ class TestAccountDeletion:
         owner, owner_uid = await org_user(client, 1)
         await create_org(client, owner)
         assert (await self._request(client, owner, 1)).status_code == 201
-        assert (await self._approve(client, sm, owner_uid)).status_code == 200
+        assert await self._decide(sm, owner_uid) == "completed"
         async with sm() as session:
             org = await session.scalar(select(Organization))
             assert org is not None and org.status == "dissolved"
@@ -603,6 +594,6 @@ class TestAccountDeletion:
         await create_org(client, owner)
         member, member_uid, _ = await join_org(client, owner, 2)
         assert (await self._request(client, member, 2)).status_code == 201
-        assert (await self._approve(client, sm, member_uid)).status_code == 200
+        assert await self._decide(sm, member_uid) == "completed"
         members = (await client.get("/api/v1/org/members", headers=owner)).json()
         assert len(members) == 1

@@ -31,7 +31,7 @@ class AdminUser(Base):
 
 
 class AdminAdjustment(Base):
-    """Adjustment: initiated → reviewed by a second admin → effective."""
+    """A manual balance adjustment; the ledger row is written in the same transaction."""
 
     __tablename__ = "admin_adjustments"
     __table_args__ = (
@@ -39,21 +39,13 @@ class AdminAdjustment(Base):
             "created_by", "user_id", "idempotency_key", name="uq_admin_adjustments_idem_scope"
         ),
         CheckConstraint("amount <> 0", name="amount_nonzero"),
-        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="status"),
-        CheckConstraint(
-            "reviewed_by IS NULL OR reviewed_by <> created_by", name="reviewer_not_creator"
-        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     reason: Mapped[str] = mapped_column(String(256))
-    status: Mapped[str] = mapped_column(String(16), default="pending")
     created_by: Mapped[int]
-    reviewed_by: Mapped[int | None]
-    review_comment: Mapped[str | None] = mapped_column(String(256))
     idempotency_key: Mapped[str | None] = mapped_column(String(64))
     request_fingerprint: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    reviewed_at: Mapped[datetime | None]

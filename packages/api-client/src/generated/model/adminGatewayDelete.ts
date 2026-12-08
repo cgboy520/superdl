@@ -5,10 +5,9 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * Optional note of an admin gateway deletion.
+ */
 export interface AdminGatewayDelete {
-  /**
-     * @minLength 2
-     * @maxLength 500
-     */
-  reason: string;
+  reason?: string | null;
 }

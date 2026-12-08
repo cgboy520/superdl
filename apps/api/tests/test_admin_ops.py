@@ -1,5 +1,5 @@
-"""Admin operations API: tenants / two-person adjustments / nodes and oversell report / audit search
-/ dead-letter replay / revenue report / announcements."""
+"""Admin operations API: tenants / adjustments / nodes and oversell report / audit search /
+dead-letter replay / revenue report / announcements."""
 
 import asyncio
 from datetime import timedelta
@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, update
 
 from app.core.audit import AuditLog
-from app.core.errors import AppError, ErrorCode
+from app.core.errors import AppError
 from app.core.outbox import OutboxTask
 from app.core.timeutil import now_utc
 from app.modules.account.models import User
@@ -19,7 +19,7 @@ from app.modules.adminapi.auth_service import create_admin
 from app.modules.adminapi.models import AdminAdjustment, AdminUser
 from app.modules.adminapi.router_ops import large_policy_moves
 from app.modules.billing.models import BalanceLedger
-from app.modules.notify.models import Notification
+from app.modules.notify.models import AdminAlert, Notification
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     admin_headers,
@@ -38,39 +38,6 @@ from tests.helpers import (
 pytestmark = pytest.mark.usefixtures("fake")
 
 
-async def _season_reviewer(
-    sm, username: str, *, days: int = 2, history: str | None = "admin.POST /api/admin/v1/tenants"
-) -> None:
-    """Move the admin creation time back by days and, per history, add one successful admin audit
-    row (None = none)."""
-    async with sm() as session:
-        admin = (
-            await session.execute(select(AdminUser).where(AdminUser.username == username))
-        ).scalar_one()
-        admin.created_at = now_utc() - timedelta(days=days)
-        if history is not None:
-            session.add(
-                AuditLog(
-                    actor_type="admin",
-                    actor_id=str(admin.id),
-                    action=history,
-                    target="tenant:1",
-                    result=200,
-                    created_at=now_utc() - timedelta(days=1),
-                )
-            )
-        await session.commit()
-
-
-async def _review(client, adj_id: int, headers: dict, *, approve: bool = True, comment=None):
-    body: dict = {"approve": approve}
-    if comment is not None:
-        body["comment"] = comment
-    return await client.post(
-        f"/api/admin/v1/adjustments/{adj_id}/review", json=body, headers=headers
-    )
-
-
 async def _make_dead_task(sm) -> int:
     async with sm() as session:
         task = OutboxTask(
@@ -85,65 +52,145 @@ async def _make_dead_task(sm) -> int:
         return task.id
 
 
-class TestAdjustments:
-    async def test_dual_review_flow(self, client, sm, fake):
-        headers, _uuid, user_id = await provision_running(client, sm, fake)
-        finance_a = await admin_headers(sm, client, role="finance", username="fin-a")
-        finance_b = await admin_headers(sm, client, role="finance", username="fin-b")
-        await _season_reviewer(sm, "fin-b")
+async def _adjust_entries(sm, user_id: int) -> list[BalanceLedger]:
+    async with sm() as session:
+        rows = await session.execute(
+            select(BalanceLedger)
+            .where(BalanceLedger.user_id == user_id, BalanceLedger.type == "adjust")
+            .order_by(BalanceLedger.id)
+        )
+        return list(rows.scalars())
 
+
+class TestAdjustments:
+    async def test_credit_applies_at_once_with_ledger_audit_and_notice(self, client, sm, fake):
+        """One request moves the balance: no second approval, one ledger row carrying
+        balance_after, one audit row naming the adjustment, one notice for super admins only."""
+        headers, _uuid, user_id = await provision_running(client, sm, fake)
+        finance = await admin_headers(sm, client, role="finance", username="fin-a")
         resp = await client.post(
             "/api/admin/v1/adjustments",
             json={"user_id": user_id, "amount": "25.50", "reason": "GPU fault compensation"},
-            headers=finance_a,
+            headers=finance,
         )
         assert resp.status_code == 201, resp.text
-        adj_id = resp.json()["id"]
+        body = resp.json()
+        assert set(body) == {"id", "user_id", "amount", "reason", "created_by", "created_at"}
+        assert (await client.get("/api/v1/wallet", headers=headers)).json()["balance"] == "125.50"
 
-        resp = await client.post(
-            f"/api/admin/v1/adjustments/{adj_id}/review",
+        (entry,) = await _adjust_entries(sm, user_id)
+        assert (entry.amount, entry.balance_after) == (Decimal("25.50"), Decimal("125.50"))
+        assert (entry.ref_type, entry.ref_id) == ("adjustment", str(body["id"]))
+        async with sm() as session:
+            audit = (
+                await session.execute(
+                    select(AuditLog).where(AuditLog.action_key == "admin_create_adjustment")
+                )
+            ).scalar_one()
+            notice = (
+                await session.execute(
+                    select(AdminAlert).where(AdminAlert.rule == "billing.adjustment")
+                )
+            ).scalar_one()
+        assert audit.target == f"user:{user_id}" and audit.result == 200
+        assert audit.detail == {
+            "amount": "25.50",
+            "reason": "GPU fault compensation",
+            "adjustment_id": body["id"],
+        }
+        assert (notice.severity, notice.audience, notice.target_id) == (
+            "info",
+            "admin",
+            str(user_id),
+        )
+        assert "fin-a" in notice.summary and "GPU fault compensation" in notice.summary
+
+        listed = (await client.get("/api/admin/v1/alerts", headers=finance)).json()["items"]
+        assert notice.id not in [a["id"] for a in listed]
+        review = await client.post(
+            f"/api/admin/v1/adjustments/{body['id']}/review",
             json={"approve": True},
-            headers=finance_a,
+            headers=finance,
         )
-        assert resp.status_code == 403
-        assert resp.json()["code"] == "ADMIN_SECOND_REVIEW_REQUIRED"
+        assert review.status_code in (404, 405)
 
-        resp = await client.post(
-            f"/api/admin/v1/adjustments/{adj_id}/review",
-            json={"approve": True, "comment": "verified"},
-            headers=finance_b,
-        )
-        assert resp.json()["status"] == "approved"
-        w = (await client.get("/api/v1/wallet", headers=headers)).json()
-        assert w["balance"] == "125.50"
-
-        resp = await client.post(
-            f"/api/admin/v1/adjustments/{adj_id}/review",
-            json={"approve": True},
-            headers=finance_b,
-        )
-        assert resp.status_code == 409
-
-    async def test_negative_adjustment_and_reject(self, client, sm, fake):
+    async def test_negative_adjustment_debits_and_cannot_overdraw(self, client, sm, fake):
+        """A clawback debits at once; one larger than the available balance is refused and
+        leaves no adjustment, ledger row or notice behind."""
         headers, _uuid, user_id = await provision_running(client, sm, fake)
-        fin_a = await admin_headers(sm, client, role="finance", username="fin-c")
-        fin_b = await admin_headers(sm, client, role="finance", username="fin-d")
-        await _season_reviewer(sm, "fin-d")
-
+        finance = await admin_headers(sm, client, role="finance", username="fin-c")
         resp = await client.post(
             "/api/admin/v1/adjustments",
             json={"user_id": user_id, "amount": "-10.00", "reason": "mistaken refund clawback"},
-            headers=fin_a,
+            headers=finance,
         )
-        adj_id = resp.json()["id"]
+        assert resp.status_code == 201, resp.text
+        assert (await client.get("/api/v1/wallet", headers=headers)).json()["balance"] == "90.00"
+        (entry,) = await _adjust_entries(sm, user_id)
+        assert (entry.amount, entry.balance_after) == (Decimal("-10.00"), Decimal("90.00"))
+
         resp = await client.post(
-            f"/api/admin/v1/adjustments/{adj_id}/review",
-            json={"approve": False, "comment": "insufficient evidence"},
-            headers=fin_b,
+            "/api/admin/v1/adjustments",
+            json={"user_id": user_id, "amount": "-130.00", "reason": "too large"},
+            headers=finance,
         )
-        assert resp.json()["status"] == "rejected"
-        w = (await client.get("/api/v1/wallet", headers=headers)).json()
-        assert w["balance"] == "100.00"
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "INSUFFICIENT_BALANCE"
+        assert (await client.get("/api/v1/wallet", headers=headers)).json()["balance"] == "90.00"
+        assert len(await _adjust_entries(sm, user_id)) == 1
+        async with sm() as session:
+            assert len((await session.execute(select(AdminAdjustment))).scalars().all()) == 1
+            notices = await session.execute(
+                select(AdminAlert).where(AdminAlert.rule == "billing.adjustment")
+            )
+            assert len(notices.scalars().all()) == 1
+
+    async def test_replay_does_not_move_the_balance_again(self, client, sm, fake):
+        headers, _uuid, user_id = await provision_running(client, sm, fake)
+        finance = {
+            **await admin_headers(sm, client, role="finance", username="fin-replay"),
+            "Idempotency-Key": "adj-replay",
+        }
+        body = {"user_id": user_id, "amount": "10.00", "reason": "compensation"}
+        first = await client.post("/api/admin/v1/adjustments", json=body, headers=finance)
+        again = await client.post("/api/admin/v1/adjustments", json=body, headers=finance)
+        assert (first.status_code, again.status_code) == (201, 200)
+        assert again.json() == first.json()
+        assert (await client.get("/api/v1/wallet", headers=headers)).json()["balance"] == "110.00"
+        assert len(await _adjust_entries(sm, user_id)) == 1
+
+    async def test_concurrent_same_key_credits_once(self, client, sm, fake):
+        """Two requests racing on one idempotency key: the unique scope lets one through, the
+        other returns the winner's adjustment."""
+        headers, _uuid, user_id = await provision_running(client, sm, fake)
+        async with sm() as session:
+            creator_id = (await create_admin(session, "fin-race", "pass1234", "finance")).id
+
+        async def adjust() -> tuple[int, bool]:
+            async with sm() as session:
+                adj, created = await finance_service.create_adjustment(
+                    session,
+                    user_id=user_id,
+                    amount="10.00",
+                    reason="concurrent race",
+                    created_by=creator_id,
+                    idempotency_key="adj-race",
+                )
+                return adj.id, created
+
+        (id_a, created_a), (id_b, created_b) = await asyncio.gather(adjust(), adjust())
+        assert id_a == id_b and sorted([created_a, created_b]) == [False, True]
+        assert (await client.get("/api/v1/wallet", headers=headers)).json()["balance"] == "110.00"
+        assert len(await _adjust_entries(sm, user_id)) == 1
+
+    async def test_ops_and_readonly_cannot_adjust(self, client, sm, fake):
+        _headers, _uuid, user_id = await provision_running(client, sm, fake)
+        body = {"user_id": user_id, "amount": "10.00", "reason": "compensation"}
+        for role in ("ops", "readonly"):
+            headers = await admin_headers(sm, client, role=role, username=f"adj-{role}")
+            resp = await client.post("/api/admin/v1/adjustments", json=body, headers=headers)
+            assert resp.status_code == 403, role
+        assert await _adjust_entries(sm, user_id) == []
 
     async def test_idempotency_scope_and_fingerprint(self, client, sm, fake):
         """Same key and body → replay; same key, different body → 409; same key and body across
@@ -179,160 +226,6 @@ class TestAdjustments:
         )
         assert r4.status_code == 201, r4.text
         assert r4.json()["id"] != r1.json()["id"]
-
-    async def test_concurrent_review_single_credit(self, client, sm, fake):
-        """Two reviewers approve the same request concurrently: the row lock posts once."""
-        headers, _uuid, user_id = await provision_running(client, sm, fake)
-        async with sm() as session:
-            creator = await create_admin(session, "fin-race-a", "pass1234", "finance")
-            r1 = await create_admin(session, "fin-race-b", "pass1234", "finance")
-            r2 = await create_admin(session, "fin-race-c", "pass1234", "finance")
-            creator_id, r1_id, r2_id = creator.id, r1.id, r2.id
-        await _season_reviewer(sm, "fin-race-b")
-        await _season_reviewer(sm, "fin-race-c")
-        async with sm() as session:
-            adj, _created = await finance_service.create_adjustment(
-                session,
-                user_id=user_id,
-                amount="10.00",
-                reason="concurrent review race",
-                created_by=creator_id,
-            )
-            adj_id = adj.id
-
-        async def review(reviewer_id: int) -> str:
-            async with sm() as session:
-                try:
-                    await finance_service.review_adjustment(
-                        session, adj_id, approve=True, reviewer_id=reviewer_id, comment=None
-                    )
-                    return "approved"
-                except AppError as exc:
-                    return str(exc.code)
-
-        results = await asyncio.gather(review(r1_id), review(r2_id))
-        assert sorted(results) == [str(ErrorCode.CONFLICT), "approved"]
-        w = (await client.get("/api/v1/wallet", headers=headers)).json()
-        assert w["balance"] == "110.00"
-        async with sm() as session:
-            entries = (
-                (await session.execute(select(BalanceLedger).where(BalanceLedger.type == "adjust")))
-                .scalars()
-                .all()
-            )
-        assert len(entries) == 1
-
-    async def test_reviewer_created_after_adjustment_rejected(self, client, sm, fake):
-        """The reviewer account must be created more than 24 hours before the adjustment: created
-        after or 23 hours before are refused, 25 hours before passes."""
-        _headers, _uuid, user_id = await provision_running(client, sm, fake)
-        fin_a = await admin_headers(sm, client, role="finance", username="fin-late-a")
-        resp = await client.post(
-            "/api/admin/v1/adjustments",
-            json={"user_id": user_id, "amount": "25.50", "reason": "fault compensation"},
-            headers=fin_a,
-        )
-        assert resp.status_code == 201, resp.text
-        adj_id = resp.json()["id"]
-
-        fin_b = await admin_headers(sm, client, role="finance", username="fin-late-b")
-        resp = await _review(client, adj_id, fin_b)
-        assert resp.status_code == 403
-        assert resp.json()["message_key"] == "adminapi.adjustReviewerTooNew"
-
-        async with sm() as session:
-            await session.execute(
-                update(AdminUser)
-                .where(AdminUser.username == "fin-late-b")
-                .values(created_at=now_utc() - timedelta(hours=23))
-            )
-            await session.commit()
-        resp = await _review(client, adj_id, fin_b)
-        assert resp.status_code == 403
-        assert resp.json()["message_key"] == "adminapi.adjustReviewerTooNew"
-
-        fin_c = await admin_headers(sm, client, role="finance", username="fin-late-c")
-        await _season_reviewer(sm, "fin-late-c", days=0)
-        async with sm() as session:
-            await session.execute(
-                update(AdminUser)
-                .where(AdminUser.username == "fin-late-c")
-                .values(created_at=now_utc() - timedelta(hours=25))
-            )
-            await session.commit()
-        resp = await _review(client, adj_id, fin_c)
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["status"] == "approved"
-
-    async def test_reviewer_without_prior_admin_action_rejected(self, client, sm, fake):
-        """Old account, then the request: an old account that never did an admin action (or only
-        reviews) is no independent reviewer."""
-        _headers, _uuid, user_id = await provision_running(client, sm, fake)
-        fin_a = await admin_headers(sm, client, role="finance", username="fin-idle-a")
-        fin_b = await admin_headers(sm, client, role="finance", username="fin-idle-b")
-        await _season_reviewer(sm, "fin-idle-b", history=None)
-        fin_c = await admin_headers(sm, client, role="finance", username="fin-idle-c")
-        await _season_reviewer(
-            sm, "fin-idle-c", history="admin.POST /api/admin/v1/adjustments/7/review"
-        )
-        fin_d = await admin_headers(sm, client, role="finance", username="fin-idle-d")
-        await _season_reviewer(sm, "fin-idle-d", history="admin.GET /api/admin/v1/audit")
-
-        resp = await client.post(
-            "/api/admin/v1/adjustments",
-            json={"user_id": user_id, "amount": "25.50", "reason": "fault compensation"},
-            headers=fin_a,
-        )
-        adj_id = resp.json()["id"]
-        for headers in (fin_b, fin_c):
-            resp = await _review(client, adj_id, headers)
-            assert resp.status_code == 403, resp.text
-            assert resp.json()["message_key"] == "adminapi.reviewerNotIndependent"
-        async with sm() as session:
-            adj = await session.get(AdminAdjustment, adj_id)
-            assert adj is not None and adj.status == "pending" and adj.reviewed_by is None
-        resp = await _review(client, adj_id, fin_d)
-        assert resp.status_code == 200, resp.text
-
-    async def test_reviewer_history_after_adjustment_does_not_count(self, client, sm, fake):
-        """Only successful actions before the adjustment count: later actions and failed (4xx) ones
-        do not."""
-        _headers, _uuid, user_id = await provision_running(client, sm, fake)
-        fin_a = await admin_headers(sm, client, role="finance", username="fin-after-a")
-        fin_b = await admin_headers(sm, client, role="finance", username="fin-after-b")
-        await _season_reviewer(sm, "fin-after-b", history=None)
-        resp = await client.post(
-            "/api/admin/v1/adjustments",
-            json={"user_id": user_id, "amount": "25.50", "reason": "fault compensation"},
-            headers=fin_a,
-        )
-        adj_id = resp.json()["id"]
-        async with sm() as session:
-            b = (
-                await session.execute(select(AdminUser).where(AdminUser.username == "fin-after-b"))
-            ).scalar_one()
-            session.add(
-                AuditLog(
-                    actor_type="admin",
-                    actor_id=str(b.id),
-                    action="admin.POST /api/admin/v1/tenants/1/freeze",
-                    result=403,
-                    created_at=now_utc() - timedelta(days=1),
-                )
-            )
-            session.add(
-                AuditLog(
-                    actor_type="admin",
-                    actor_id=str(b.id),
-                    action="admin.POST /api/admin/v1/announcements",
-                    result=201,
-                    created_at=now_utc() + timedelta(minutes=1),
-                )
-            )
-            await session.commit()
-        resp = await _review(client, adj_id, fin_b)
-        assert resp.status_code == 403
-        assert resp.json()["message_key"] == "adminapi.reviewerNotIndependent"
 
     async def test_adjustment_amount_strict_decimal(self, client, sm, fake):
         """Adjustment amounts are strict decimals: scientific notation / more than 2 decimals /
@@ -372,15 +265,10 @@ class TestPolicyChangeAlert:
         the write entry point allows 20 per admin per hour."""
         ah = await admin_headers(sm, client, role="admin")
         resp = await client.put(
-            "/api/admin/v1/policies",
-            json={"updates": {"spot_discount_pct": "50"}, "reason": "small tweak"},
-            headers=ah,
+            "/api/admin/v1/policies", json={"updates": {"spot_discount_pct": "50"}}, headers=ah
         )
         assert resp.status_code == 200, resp.text
-        policy_alerts = select(Notification).where(
-            Notification.type == "admin_alert",
-            Notification.title == "Policy parameters changed sharply",
-        )
+        policy_alerts = select(AdminAlert).where(AdminAlert.rule == "policy.large_move")
         async with sm() as session:
             assert (await session.execute(policy_alerts)).scalar_one_or_none() is None
 
@@ -392,7 +280,6 @@ class TestPolicyChangeAlert:
                     "disk_frozen_days": "10",
                     "disk_min_gb": "20",
                 },
-                "reason": "big change",
             },
             headers=ah,
         )
@@ -400,21 +287,20 @@ class TestPolicyChangeAlert:
         async with sm() as session:
             alert = (await session.execute(policy_alerts)).scalar_one()
         assert alert.severity == "critical"
-        assert "spot_discount_pct: 50 → 80" in alert.content
-        assert "disk_frozen_days: 30 → 10" in alert.content
-        assert "disk_min_gb" not in alert.content and "big change" in alert.content
+        assert "spot_discount_pct: 50 → 80" in alert.summary
+        assert "disk_frozen_days: 30 → 10" in alert.summary
+        assert "disk_min_gb" not in alert.summary
+        assert alert.params == {
+            "moves": ["disk_frozen_days: 30 → 10", "spot_discount_pct: 50 → 80"]
+        }
 
         for _ in range(18):
             resp = await client.put(
-                "/api/admin/v1/policies",
-                json={"updates": {"disk_min_gb": "20"}, "reason": "rate-limit case"},
-                headers=ah,
+                "/api/admin/v1/policies", json={"updates": {"disk_min_gb": "20"}}, headers=ah
             )
             assert resp.status_code == 200, resp.text
         resp = await client.put(
-            "/api/admin/v1/policies",
-            json={"updates": {"disk_min_gb": "20"}, "reason": "rate-limit case"},
-            headers=ah,
+            "/api/admin/v1/policies", json={"updates": {"disk_min_gb": "20"}}, headers=ah
         )
         assert resp.status_code == 429 and resp.json()["code"] == "RATE_LIMITED"
 
@@ -824,34 +710,16 @@ class TestAdminSearch:
         assert asc_ids == sorted(asc_ids)
         assert len(asc_ids) == len(set(asc_ids))
 
-    async def test_tenant_search_is_audited(self, client, sm, fake):
-        """Searching by number is a sensitive read and is audited explicitly."""
+    async def test_tenant_list_and_search_are_not_audited(self, client, sm, fake):
+        """Listing and searching tenants return masked handles and write no audit row."""
         from app.core.audit import AuditLog
 
         h = await admin_headers(sm, client)
         await register(client, "u13611110003@test.local")
+        await client.get("/api/admin/v1/tenants", headers=h)
         await client.get(
             "/api/admin/v1/tenants", params={"q": "u13611110003@test.local"}, headers=h
         )
-        async with sm() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(AuditLog).where(AuditLog.action.like("%GET /api/admin/v1/tenants%"))
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        assert len(rows) == 1
-        assert rows[0].target == "tenant-search:u***@test.local"
-
-    async def test_plain_tenant_list_is_not_audited(self, client, sm, fake):
-        """A plain list without a query is not audited."""
-        from app.core.audit import AuditLog
-
-        h = await admin_headers(sm, client)
-        await client.get("/api/admin/v1/tenants", headers=h)
         async with sm() as session:
             rows = (
                 (
@@ -1044,9 +912,8 @@ class TestAuditPagination:
 
 
 class TestTenantRealnameExposure:
-    """KYC exposure: masked by default; reveal + reason shows plaintext (not for readonly),
-    plaintext
-    reads land in the sensitive-read audit."""
+    """KYC exposure: masked by default; reveal shows plaintext (not for readonly) and every
+    plaintext read lands in the audit."""
 
     async def _realname_user(self, client, sm) -> int:
         """Enable real_name_enabled, inject an always-passing fake provider and populate the KYC
@@ -1110,38 +977,26 @@ class TestTenantRealnameExposure:
             )
         assert hits == []
 
-    async def test_reveal_requires_reason(self, client, sm, fake):
-        """reveal=true without a reason (or too short) → 400."""
-        uid = await self._realname_user(client, sm)
-        ah = await admin_headers(sm, client, role="ops")
-        resp = await client.get("/api/admin/v1/tenants?reveal=true", headers=ah)
-        assert resp.status_code == 400
-        assert resp.json()["message_key"] == "common.validation"
-        rows = (await client.get("/api/admin/v1/tenants", headers=ah)).json()["items"]
-        assert next(t for t in rows if t["id"] == uid)["kyc_name"] == "张*"  # cjk-ok
-
     async def test_readonly_cannot_reveal(self, client, sm, fake):
-        """readonly cannot reveal even with a reason (403)."""
+        """readonly cannot reveal (403) and the refusal exposes nothing."""
         await self._realname_user(client, sm)
         ro = await admin_headers(sm, client, role="readonly")
-        resp = await client.get(
-            "/api/admin/v1/tenants?reveal=true&reason=support ticket check", headers=ro
-        )
+        resp = await client.get("/api/admin/v1/tenants?reveal=true", headers=ro)
         assert resp.status_code == 403
+        assert "张三" not in resp.text  # cjk-ok
 
-    async def test_reveal_sees_plaintext_and_audited_with_reason(self, client, sm, fake):
-        """reveal + reason: plaintext; exactly one sensitive-read audit row (count + reason)."""
+    async def test_reveal_sees_plaintext_and_is_audited_without_a_reason(self, client, sm, fake):
+        """reveal needs no reason: plaintext, and exactly one audit row with the row count."""
         from app.core.audit import AuditLog
 
         uid = await self._realname_user(client, sm)
         ah = await admin_headers(sm, client, role="ops")
-        resp = await client.get(
-            "/api/admin/v1/tenants?reveal=true&reason=support ticket identity check", headers=ah
-        )
+        resp = await client.get("/api/admin/v1/tenants?reveal=true", headers=ah)
         assert resp.status_code == 200, resp.text
         me = next(t for t in resp.json()["items"] if t["id"] == uid)
         assert me["kyc_status"] == "verified"
         assert me["kyc_name"] == "张三"  # cjk-ok
+        assert me["kyc_identity_masked"] and "110101199001011237" not in resp.text
         async with sm() as session:
             hits = (
                 (
@@ -1154,12 +1009,13 @@ class TestTenantRealnameExposure:
             )
         assert len(hits) == 1
         assert hits[0].action == "admin.GET /api/admin/v1/tenants"
-        assert hits[0].detail == {"rows": 1, "reason": "support ticket identity check"}
+        assert (hits[0].action_key, hits[0].category) == ("admin_list_tenants", "operator")
+        assert hits[0].detail == {"rows": 1}
 
 
 class TestTenantQuotaOverride:
     """Quota overrides: override wins over policy/env; clearing restores the default chain;
-    updated_by is stored."""
+    updated_by is stored; the note is optional and the change is recorded either way."""
 
     async def test_override_caps_disks_then_clear_restores(self, client, sm, fake):
         headers, user_id, _key = await funded_user(client, sm, "u13655550002@test.local")
@@ -1175,8 +1031,6 @@ class TestTenantQuotaOverride:
         assert body["max_disks"] == 1 and body["effective_max_disks"] == 1
         assert body["note"] == "abuse prevention, one disk only"
 
-        from app.modules.adminapi.models import AdminUser
-
         async with sm() as session:
             admin_id = (
                 await session.execute(select(AdminUser.id).where(AdminUser.username == "ops-user"))
@@ -1191,11 +1045,7 @@ class TestTenantQuotaOverride:
         assert blocked.json()["message_key"] == "disks.countQuota"
         assert blocked.json()["params"]["max"] == 1
 
-        resp = await client.put(
-            f"/api/admin/v1/tenants/{user_id}/quota",
-            json={"note": "defaults restored after review"},
-            headers=ah,
-        )
+        resp = await client.put(f"/api/admin/v1/tenants/{user_id}/quota", json={}, headers=ah)
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["max_disks"] is None and body["effective_max_disks"] == 20
@@ -1221,6 +1071,8 @@ class TestTenantQuotaOverride:
                 .all()
             )
         assert len(rows) == 2
+        assert rows[0].detail["note"] == "abuse prevention, one disk only"
+        assert "note" not in rows[-1].detail
         assert rows[-1].detail["after"] == {
             "max_gpus": None,
             "max_instances": None,
@@ -1297,8 +1149,7 @@ class TestAdminListPagination:
         assert len(p1["items"]) == 2 and p1["next_cursor"]
 
     async def test_adjustments_cursor_and_filters(self, client, sm, fake):
-        """Adjustments: status/user_id filters + cursor walk."""
-        from app.modules.adminapi.models import AdminUser
+        """Adjustments: user_id filter + cursor walk, newest first."""
 
         _headers, _uuid, user_id = await provision_running(
             client, sm, fake, "u13677780003@test.local"
@@ -1320,16 +1171,18 @@ class TestAdminListPagination:
             await client.get("/api/admin/v1/adjustments", params={"limit": 2}, headers=fin)
         ).json()
         assert len(p1["items"]) == 2 and p1["next_cursor"]
-        pending = (
-            await client.get("/api/admin/v1/adjustments", params={"status": "pending"}, headers=fin)
-        ).json()["items"]
-        assert len(pending) == 3
-        approved = (
+        p2 = (
             await client.get(
-                "/api/admin/v1/adjustments", params={"status": "approved"}, headers=fin
+                "/api/admin/v1/adjustments",
+                params={"limit": 2, "cursor": p1["next_cursor"]},
+                headers=fin,
             )
-        ).json()["items"]
-        assert approved == []
+        ).json()
+        assert [a["reason"] for a in p1["items"] + p2["items"]] == [
+            "paging walk 2",
+            "paging walk 1",
+            "paging walk 0",
+        ]
         by_user = (
             await client.get("/api/admin/v1/adjustments", params={"user_id": user_id}, headers=fin)
         ).json()["items"]

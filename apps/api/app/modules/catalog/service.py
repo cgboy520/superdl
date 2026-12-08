@@ -482,12 +482,12 @@ async def _alert_large_price_change(
             old=str(old),
             new=str(new),
         )
-        await notify_service.notify(
+        await notify_service.admin_notice(
             session,
-            None,
-            type_="admin_alert",
+            "sku.price_move_24h",
+            severity="critical",
             title=server_copy("catalog.price_change_24h.title", sku=sku_label(sku)),
-            content=server_copy(
+            summary=server_copy(
                 "catalog.price_change_24h.content",
                 baseline=price_label(baseline),
                 new=price_label(new),
@@ -495,25 +495,25 @@ async def _alert_large_price_change(
                 old=price_label(old),
                 new_raw=price_label(new),
             ),
-            severity="critical",
+            params={"sku_id": sku.id, "old": price_label(baseline), "new": price_label(new)},
             dedup_key=f"sku_price_24h:{sku.id}:{new}",
         )
         return
     if step < PRICE_CHANGE_ALERT_RATIO:
         return
     logger.warning("sku_price_large_change", sku_id=sku.id, old=str(old), new=str(new))
-    await notify_service.notify(
+    await notify_service.admin_notice(
         session,
-        None,
-        type_="admin_alert",
+        "sku.price_move",
+        severity="warning",
         title=server_copy("catalog.price_change.title", sku=sku_label(sku)),
-        content=server_copy(
+        summary=server_copy(
             "catalog.price_change.content",
             old=price_label(old),
             new=price_label(new),
             pct=f"{step:.0%}",
         ),
-        severity="warning",
+        params={"sku_id": sku.id, "old": price_label(old), "new": price_label(new)},
         dedup_key=f"sku_price:{sku.id}:{new}",
     )
 

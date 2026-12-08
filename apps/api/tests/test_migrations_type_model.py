@@ -1,6 +1,7 @@
-"""Type-model migration rehearsal on a scratch database: upgrade to the previous head, seed
-pool-era SKUs and enrollments, upgrade to head, then assert the type backfill, the delisted SKUs,
-the abort on a business-key collision and a clean `alembic check`."""
+"""Migration rehearsal on a scratch database: upgrade to the previous head, seed rows of the old
+shape, upgrade to head, then assert the type backfill, the delisted SKUs, the abort on a
+business-key collision, the alert move, the audit categories, the adjustment clean-up and a clean
+`alembic check`."""
 
 import os
 import subprocess
@@ -162,3 +163,176 @@ async def test_type_model_migration_aborts_on_a_business_key_collision(scratch_u
         pools = (await conn.execute(text("SELECT pool_label FROM skus ORDER BY id"))).scalars()
         assert list(pools) == ["cpu", "hami", "hami"]
     await engine.dispose()
+
+
+async def _columns(conn, table: str) -> set[str]:
+    rows = await conn.execute(
+        text("SELECT column_name FROM information_schema.columns WHERE table_name = :t"),
+        {"t": table},
+    )
+    return {r[0] for r in rows.all()}
+
+
+_NOTIFICATIONS = (
+    "INSERT INTO notifications (user_id, type, title, content, severity, dedup_key, target_id,"
+    " target_kind, acked_by, acked_at, created_at) VALUES"
+    " (NULL, 'admin_alert', 'KubeDaemonSetRolloutStuck', 'DaemonSet rollout is stuck.',"
+    " 'warning', 'am:abc123', NULL, NULL, NULL, NULL, now()),"
+    " (NULL, 'admin_alert', 'Ticket waiting', 'T20261201-01 waits', 'warning', 'ticket-stale:5',"
+    " '5', 'ticket', NULL, NULL, '2026-12-01T08:00:00Z'),"
+    " (NULL, 'admin_alert', 'Price changed sharply', '10 to 16', 'critical', NULL, NULL, NULL, 1,"
+    " '2026-12-02T09:00:00Z', '2026-12-02T08:00:00Z'),"
+    " (NULL, 'admin_alert', 'Odd severity', 'x', 'error', 'odd:1', NULL, NULL, NULL, NULL, now()),"
+    " (7, 'announcement', 'Maintenance', 'tonight', 'info', NULL, NULL, NULL, NULL, NULL, now())"
+)
+_AUDIT_ACTIONS = {
+    "audit.recovery_probe": ("system", "system"),
+    "admin.POST /api/admin/v1/auth/login": ("anonymous", "auth"),
+    "admin.POST /api/admin/v1/auth/refresh": ("anonymous", "system"),
+    "admin.PUT /api/admin/v1/me/password": ("admin", "auth"),
+    "admin.POST /api/admin/v1/me/mfa/recovery-codes": ("admin", "auth"),
+    "admin.POST /api/admin/v1/admins/3/mfa/reset": ("admin", "operator"),
+    "admin.POST /api/admin/v1/tenants/1/freeze": ("admin", "operator"),
+    "admin.GET /api/admin/v1/tenants": ("admin", "operator"),
+    "POST /api/v1/auth/login": ("anonymous", "auth"),
+    "POST /api/v1/auth/refresh": ("anonymous", "system"),
+    "PUT /api/v1/me/password": ("user", "auth"),
+    "POST /api/v1/instances": ("user", "tenant"),
+    "POST /api/v1/webhooks/alipay": ("anonymous", "system"),
+    "POST /api/v1/node-enroll/progress": ("anonymous", "system"),
+}
+_ADJUSTMENTS = (
+    "INSERT INTO admin_adjustments (user_id, amount, reason, status, created_by, reviewed_by,"
+    " review_comment, reviewed_at) VALUES"
+    " (1, 25.50, 'applied', 'approved', 1, 2, 'ok', now()),"
+    " (1, 10.00, 'never reviewed', 'pending', 1, NULL, NULL, NULL),"
+    " (2, -5.00, 'turned down', 'rejected', 1, 2, 'no', now())"
+)
+
+
+async def test_migration_moves_alerts_files_audit_rows_and_drops_reviews(scratch_url: str) -> None:
+    """Fails when the upgrade loses a platform notice or an applied adjustment, keeps a
+    stateless Alertmanager row, leaves an old audit row without a category, or leaves a column or
+    constraint of the dropped review flow behind."""
+    audit_values = ", ".join(
+        f"('{actor}', '{action}', 200)" for action, (actor, _category) in _AUDIT_ACTIONS.items()
+    )
+    await _seed(
+        scratch_url,
+        _NOTIFICATIONS,
+        f"INSERT INTO audit_log (actor_type, action, result) VALUES {audit_values}",
+        _ADJUSTMENTS,
+        "INSERT INTO announcements (title, content, status, reached, created_by, revoked_by,"
+        " revoked_at, revoke_reason) VALUES ('t', 'c', 'revoked', 3, 1, 1, now(), 'typo')",
+    )
+
+    head = _alembic(scratch_url, "upgrade", "head")
+    assert head.returncode == 0, head.stderr
+
+    engine = create_async_engine(scratch_url)
+    async with engine.connect() as conn:
+        left = (await conn.execute(text("SELECT type, title FROM notifications"))).all()
+        assert [tuple(r) for r in left] == [("announcement", "Maintenance")]
+        assert not {"acked_by", "acked_at"} & await _columns(conn, "notifications")
+
+        alerts = (
+            await conn.execute(
+                text(
+                    "SELECT source, kind, rule, dedup_key, severity, state, title, summary,"
+                    " target_kind, target_id, resolved_reason, acked_by, occurrences,"
+                    " to_char(first_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'),"
+                    " to_char(resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')"
+                    " FROM admin_alerts ORDER BY id"
+                )
+            )
+        ).all()
+        assert [tuple(r) for r in alerts] == [
+            (
+                "platform",
+                "notice",
+                "legacy",
+                "legacy:2",
+                "warning",
+                "firing",
+                "Ticket waiting",
+                "T20261201-01 waits",
+                "ticket",
+                "5",
+                None,
+                None,
+                1,
+                "2026-12-01 08:00",
+                None,
+            ),
+            (
+                "platform",
+                "notice",
+                "legacy",
+                "legacy:3",
+                "critical",
+                "resolved",
+                "Price changed sharply",
+                "10 to 16",
+                None,
+                None,
+                "acked",
+                1,
+                1,
+                "2026-12-02 08:00",
+                "2026-12-02 09:00",
+            ),
+            (
+                "platform",
+                "notice",
+                "legacy",
+                "legacy:4",
+                "info",
+                "firing",
+                "Odd severity",
+                "x",
+                None,
+                None,
+                None,
+                None,
+                1,
+                alerts[2][13],
+                None,
+            ),
+        ]
+
+        filed = (
+            await conn.execute(text("SELECT action, category, action_key FROM audit_log"))
+        ).all()
+        assert {r[0]: r[1] for r in filed} == {
+            action: category for action, (_actor, category) in _AUDIT_ACTIONS.items()
+        }
+        assert {r[2] for r in filed} == {None}
+
+        adjustments = (
+            await conn.execute(text("SELECT user_id, amount::text, reason FROM admin_adjustments"))
+        ).all()
+        assert [tuple(r) for r in adjustments] == [(1, "25.50", "applied")]
+        assert not {"status", "reviewed_by", "review_comment", "reviewed_at"} & await _columns(
+            conn, "admin_adjustments"
+        )
+        checks = (
+            await conn.execute(
+                text(
+                    "SELECT conname FROM pg_constraint WHERE contype = 'c'"
+                    " AND conrelid = 'admin_adjustments'::regclass"
+                )
+            )
+        ).scalars()
+        assert list(checks) == ["ck_admin_adjustments_amount_nonzero"]
+        assert "revoke_reason" not in await _columns(conn, "announcements")
+        for table in (
+            "service_heartbeats",
+            "scheduled_job_runs",
+            "health_checks",
+            "health_transitions",
+        ):
+            assert (await conn.execute(text(f"SELECT count(*) FROM {table}"))).scalar() == 0
+    await engine.dispose()
+
+    check = _alembic(scratch_url, "check")
+    assert check.returncode == 0, check.stdout + check.stderr

@@ -1,7 +1,8 @@
 """Prometheus query client: query templates live here, injected per tenant namespace, arbitrary
 PromQL is never accepted."""
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import httpx
 
@@ -52,7 +53,169 @@ COMPONENT_QUERIES = {
     "alerts_firing": 'count(ALERTS{alertstate="firing"})',
 }
 
-RANGE_STEPS = {"1h": "60s", "6h": "300s", "24h": "1200s"}
+#: Instant queries the health sweep reads; each mirrors the alert rule named in the comment.
+HEALTH_QUERIES = {
+    # ApiHighErrorRate, narrowed to the sign-in and sign-up routes
+    "auth_requests_15m": (
+        'sum(increase(superdl_http_request_duration_seconds_count{route=~"/api/v1/auth/.*"}[15m]))'
+    ),
+    "auth_errors_15m": (
+        "sum(increase(superdl_http_request_duration_seconds_count"
+        '{route=~"/api/v1/auth/.*",status=~"5.."}[15m]))'
+    ),
+    # VerificationSendFailing
+    "verification_send_failed_15m": "sum(increase(superdl_verification_send_failed_total[15m]))",
+    # PlatformCertExpiringSoon / PlatformCertExpiringCritical
+    "cert_min_days": "(min(superdl_cert_not_after_seconds) - time()) / 86400",
+    # PgBaseBackupStale / PgWalSyncStale / K3sStateBackupStale
+    "pg_base_age": "time() - max(superdl_pg_basebackup_last_success_timestamp_seconds)",
+    "pg_wal_age": "time() - max(superdl_pg_wal_sync_last_success_timestamp_seconds)",
+    "cluster_state_age": "time() - max(superdl_k3s_state_backup_last_success_timestamp_seconds)",
+    "loki_up": 'count(up{job=~".*loki.*"} == 1)',
+    "api_up": 'count(up{job=~".*superdl-api.*"} == 1)',
+}
+
+RANGE_STEPS = {"1h": "60s", "6h": "300s", "24h": "1200s", "7d": "3600s"}
+#: Rate window of the monitoring panels per range; bucketed panels also step by it.
+RANGE_WINDOWS = {"1h": "5m", "6h": "15m", "24h": "1h", "7d": "6h"}
+_SECONDS = {"s": 1, "m": 60, "h": 3600}
+
+
+def duration_seconds(value: str) -> int:
+    """Seconds of a `60s` / `5m` / `6h` duration."""
+    return int(value[:-1]) * _SECONDS[value[-1]]
+
+
+def panel_query(template: str, window: str) -> str:
+    """A panel's PromQL with its rate window filled in."""
+    return template.replace("{window}", window)
+
+
+@dataclass(frozen=True)
+class Panel:
+    """One chart of the admin monitoring page. queries: series key → PromQL where the literal
+    {window} stands for the rate window (panel_query fills it in). group_by turns every returned
+    series into its own series keyed by those label values. fold collapses per-node series into
+    one per node type. top keeps the series with the highest latest values. bucketed steps by
+    the window, so every point counts one window."""
+
+    unit: Literal["percent", "count", "seconds", "celsius", "per_second"]
+    queries: dict[str, str]
+    group_by: tuple[str, ...] = ()
+    fold: Literal["avg", "sum"] | None = None
+    top: int | None = None
+    bucketed: bool = False
+
+
+_HTTP = "superdl_http_request_duration_seconds"
+
+PANELS: dict[str, Panel] = {
+    "gpu_util_by_tier": Panel(
+        unit="percent",
+        queries={"": f"avg by ({DCGM_NODE_LABEL}) (DCGM_FI_DEV_GPU_UTIL)"},
+        group_by=(DCGM_NODE_LABEL,),
+        fold="avg",
+    ),
+    "gpu_mem_by_tier": Panel(
+        unit="percent",
+        queries={
+            "": (
+                f"100 * sum by ({DCGM_NODE_LABEL}) (DCGM_FI_DEV_FB_USED) / sum by"
+                f" ({DCGM_NODE_LABEL}) (DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE)"
+            )
+        },
+        group_by=(DCGM_NODE_LABEL,),
+        fold="avg",
+    ),
+    "gpu_temp_top": Panel(
+        unit="celsius",
+        queries={"": f"max by ({DCGM_NODE_LABEL}, {DCGM_GPU_LABEL}) (DCGM_FI_DEV_GPU_TEMP)"},
+        group_by=(DCGM_NODE_LABEL, DCGM_GPU_LABEL),
+        top=5,
+    ),
+    "capacity_by_tier": Panel(
+        unit="count",
+        queries={"": "max by (tier, state) (superdl_capacity_slots)"},
+        group_by=("tier", "state"),
+    ),
+    "nodes_ready": Panel(
+        unit="count",
+        queries={
+            "ready": 'sum(kube_node_status_condition{condition="Ready",status="true"})',
+            "total": "count(kube_node_info)",
+        },
+    ),
+    "instances_by_status": Panel(
+        unit="count",
+        queries={"": "max by (status) (superdl_instances)"},
+        group_by=("status",),
+    ),
+    "instance_create_outcomes": Panel(
+        unit="count",
+        queries={"": "sum by (outcome) (increase(superdl_instance_create_total[{window}]))"},
+        group_by=("outcome",),
+        bucketed=True,
+    ),
+    "instance_create_duration_p95": Panel(
+        unit="seconds",
+        queries={
+            "p95": (
+                "histogram_quantile(0.95, sum by (le)"
+                " (rate(superdl_instance_create_duration_seconds_bucket[{window}])))"
+            )
+        },
+    ),
+    "signups": Panel(
+        unit="count",
+        queries={"signups": "sum(increase(superdl_user_signup_total[{window}]))"},
+        bucketed=True,
+    ),
+    "verification_sends": Panel(
+        unit="count",
+        queries={
+            "sent": "sum(increase(superdl_verification_sent_total[{window}]))",
+            "failed": "sum(increase(superdl_verification_send_failed_total[{window}]))",
+        },
+        bucketed=True,
+    ),
+    "api_request_rate": Panel(
+        unit="per_second", queries={"requests": f"sum(rate({_HTTP}_count[{{window}}]))"}
+    ),
+    "api_error_ratio": Panel(
+        unit="percent",
+        queries={
+            "errors": (
+                f'100 * sum(rate({_HTTP}_count{{status=~"5.."}}[{{window}}]))'
+                f" / sum(rate({_HTTP}_count[{{window}}]))"
+            )
+        },
+    ),
+    "api_latency_p95": Panel(
+        unit="seconds",
+        queries={
+            "p95": f"histogram_quantile(0.95, sum by (le) (rate({_HTTP}_bucket[{{window}}])))"
+        },
+    ),
+    "queue_backlog": Panel(
+        unit="count",
+        queries={"": "sum by (status) (max by (task_type, status) (superdl_outbox_tasks))"},
+        group_by=("status",),
+    ),
+    "queue_oldest_age": Panel(
+        unit="seconds",
+        queries={"oldest": "max(superdl_outbox_pending_oldest_age_seconds)"},
+    ),
+    "ssh_port_pool": Panel(
+        unit="count",
+        queries={"": "max by (state) (superdl_ssh_port_pool_ports)"},
+        group_by=("state",),
+    ),
+    "settlement_lag": Panel(
+        unit="count",
+        queries={"": "max by (kind) (superdl_settlement_lag_windows)"},
+        group_by=("kind",),
+    ),
+}
 
 _client: httpx.AsyncClient | None = None
 
@@ -146,6 +309,17 @@ async def query_range_multi(
         out.append((label, [(float(ts), float(v)) for ts, v in r.get("values", [])]))
     out.sort(key=lambda x: (len(x[0]), x[0]))
     return out
+
+
+async def query_range_series(
+    promql: str, *, start: float, end: float, step: str, labels: tuple[str, ...]
+) -> list[tuple[tuple[str, ...], list[tuple[float, float]]]]:
+    """Every returned series with the values of `labels`, in the order Prometheus sent them."""
+    results = await query_range_raw(promql, start=start, end=end, step=step)
+    return [
+        (tuple(str(r.get("metric", {}).get(label, "")) for label in labels), _extract_points(r))
+        for r in results
+    ]
 
 
 async def query_instant(promql: str) -> float | None:

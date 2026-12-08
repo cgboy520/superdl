@@ -11,7 +11,7 @@ import asyncio
 import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import status as http_status
@@ -35,6 +35,7 @@ from app.core.gpu_adapter import (
     POOL_KATA,
     POOL_MIG,
     TIER_CPU,
+    TIERS,
     resolve_pool,
     tier_block,
     tier_of_pool,
@@ -593,6 +594,44 @@ def node_tier(spec: NodeSpec) -> str | None:
     return tier_of_pool(spec.desired_pool or spec.pool_label)
 
 
+@dataclass(frozen=True)
+class TierInventory:
+    """Nodes and cards of one type. gpu_ready counts cards on Ready nodes."""
+
+    nodes_total: int = 0
+    nodes_ready: int = 0
+    gpu_total: int = 0
+    gpu_ready: int = 0
+    gpu_used: int = 0
+
+
+def tier_inventory(specs: Iterable[NodeSpec]) -> dict[str, TierInventory]:
+    """Inventory per type, every type present; unlabeled nodes are left out."""
+    acc: dict[str, list[int]] = {tier: [0, 0, 0, 0, 0] for tier in TIERS}
+    for spec in specs:
+        tier = node_tier(spec)
+        if tier is None:
+            continue
+        ready = spec.status == "Ready"
+        row = acc[tier]
+        row[0] += 1
+        row[1] += 1 if ready else 0
+        row[2] += spec.gpu_count
+        row[3] += spec.gpu_count if ready else 0
+        row[4] += spec.gpu_used
+    return {tier: TierInventory(*row) for tier, row in acc.items()}
+
+
+async def tier_by_node(session: AsyncSession) -> dict[str, str]:
+    """node name → type for every labeled node (monitoring panels fold per-node series by it)."""
+    out: dict[str, str] = {}
+    for spec in await list_node_specs(session):
+        tier = node_tier(spec)
+        if tier is not None:
+            out[spec.node_name] = tier
+    return out
+
+
 def expected_pool(spec: NodeSpec) -> str | None:
     """The pool the node's type resolves to for its model today; differs from the pinned pool
     when the model was recognised later or the capability table changed (never applied
@@ -820,79 +859,89 @@ async def derive_node_distro(session: AsyncSession, cfg: RuntimeConfig) -> str:
 HAMI_GATE_MAX_AGE = timedelta(minutes=10)
 
 
+def probe_gate_reason(row: ClusterStatus | None, now: datetime) -> str | None:
+    """Why the capability cache cannot be trusted: never probed or older than the window."""
+    if row is None:
+        return "no_probe"
+    return "probe_stale" if now - row.probed_at > HAMI_GATE_MAX_AGE else None
+
+
+def pool_gate_reason(row: ClusterStatus, pool_label: str) -> str | None:
+    """Why the pool's runtime cannot take instances: hami needs the scheduler, kata the
+    RuntimeClass, mig the GPU Operator; other pools pass."""
+    if pool_label == POOL_HAMI and not row.hami_ready:
+        return "hami_not_ready"
+    if pool_label == POOL_KATA and not row.kata_runtimeclass:
+        return "kata_runtimeclass_missing"
+    if pool_label == POOL_MIG and not row.gpu_operator_present:
+        return "gpu_operator_missing"
+    return None
+
+
+def storage_gate_reason(row: ClusterStatus, storage: StorageStatus | None) -> str | None:
+    """Why storage cannot take instances: the CephFS CSI node plugin must run and the storage
+    patrol must have reached the Ceph cluster within STORAGE_STATUS_MAX_AGE."""
+    if not row.ceph_csi_ready:
+        return "ceph_csi_missing"
+    return None if storage_ready(storage) else "ceph_unreachable"
+
+
+async def sale_gate_reasons(session: AsyncSession) -> dict[str, str | None]:
+    """First blocker per pool (and under "storage"), from the same predicates the dispatch gates
+    raise on; None = the gate passes."""
+    row = await get_cluster_status(session)
+    stale = probe_gate_reason(row, now_utc())
+    if row is None or stale is not None:
+        return dict.fromkeys((POOL_KATA, POOL_HAMI, POOL_MIG, POOL_CPU, "storage"), stale)
+    out: dict[str, str | None] = {
+        pool: pool_gate_reason(row, pool) for pool in (POOL_KATA, POOL_HAMI, POOL_MIG, POOL_CPU)
+    }
+    out["storage"] = storage_gate_reason(row, await get_storage_status(session))
+    return out
+
+
+def _not_ready(key: str, reason: str) -> AppError:
+    return AppError(
+        ErrorCode.CLUSTER_NOT_READY,
+        key=key,
+        http_status=http_status.HTTP_409_CONFLICT,
+        detail={"reason": reason},
+    )
+
+
 async def _fresh_cluster_status(session: AsyncSession) -> ClusterStatus:
     """Capability cache read shared by the dispatch gates: missing / stale → 409."""
     row = await get_cluster_status(session)
-    if row is None or now_utc() - row.probed_at > HAMI_GATE_MAX_AGE:
-        raise AppError(
-            ErrorCode.CLUSTER_NOT_READY,
-            key="nodes.clusterNotReady",
-            http_status=http_status.HTTP_409_CONFLICT,
-            detail={"reason": "probe_stale" if row else "no_probe"},
-        )
+    reason = probe_gate_reason(row, now_utc())
+    if row is None or reason is not None:
+        raise _not_ready("nodes.clusterNotReady", reason or "no_probe")
     return row
 
 
 async def require_hami_ready(session: AsyncSession) -> None:
     """Shared-tier dispatch gate: 409 when the scheduler is missing."""
-    row = await _fresh_cluster_status(session)
-    if not row.hami_ready:
-        raise AppError(
-            ErrorCode.CLUSTER_NOT_READY,
-            key="nodes.clusterNotReady",
-            http_status=http_status.HTTP_409_CONFLICT,
-            detail={"reason": "hami_not_ready"},
-        )
+    await require_pool_runtime(session, POOL_HAMI)
 
 
 async def require_kata_runtimeclass(session: AsyncSession) -> None:
     """Dedicated-tier dispatch gate: 409 when RuntimeClass KATA_RUNTIME_CLASS is missing."""
-    row = await _fresh_cluster_status(session)
-    if not row.kata_runtimeclass:
-        raise AppError(
-            ErrorCode.CLUSTER_NOT_READY,
-            key="nodes.clusterNotReady",
-            http_status=http_status.HTTP_409_CONFLICT,
-            detail={"reason": "kata_runtimeclass_missing"},
-        )
+    await require_pool_runtime(session, POOL_KATA)
 
 
 async def require_pool_runtime(session: AsyncSession, pool_label: str) -> None:
-    """Dispatch gate of a GPU pool; hami checks HAMi, kata the RuntimeClass, mig the GPU
-    Operator; other pools pass."""
-    if pool_label == POOL_HAMI:
-        await require_hami_ready(session)
-        return
-    if pool_label == POOL_KATA:
-        await require_kata_runtimeclass(session)
-        return
-    if pool_label == POOL_MIG:
-        row = await _fresh_cluster_status(session)
-        if not row.gpu_operator_present:
-            raise AppError(
-                ErrorCode.CLUSTER_NOT_READY,
-                key="nodes.clusterNotReady",
-                http_status=http_status.HTTP_409_CONFLICT,
-                detail={"reason": "gpu_operator_missing"},
-            )
+    """Dispatch gate of a GPU pool, 409 with the reason of pool_gate_reason."""
+    row = await _fresh_cluster_status(session)
+    reason = pool_gate_reason(row, pool_label)
+    if reason is not None:
+        raise _not_ready("nodes.clusterNotReady", reason)
 
 
 async def require_storage_ready(session: AsyncSession) -> None:
-    """Storage dispatch gate: 409 unless the CephFS CSI node plugin runs (patrol snapshot) and the
-    storage patrol reached the Ceph cluster within STORAGE_STATUS_MAX_AGE."""
+    """Storage dispatch gate, 409 with the reason of storage_gate_reason."""
     row = await _fresh_cluster_status(session)
-    reason: str | None = None
-    if not row.ceph_csi_ready:
-        reason = "ceph_csi_missing"
-    elif not storage_ready(await get_storage_status(session)):
-        reason = "ceph_unreachable"
+    reason = storage_gate_reason(row, await get_storage_status(session))
     if reason is not None:
-        raise AppError(
-            ErrorCode.CLUSTER_NOT_READY,
-            key="nodes.storageNotReady",
-            http_status=http_status.HTTP_409_CONFLICT,
-            detail={"reason": reason},
-        )
+        raise _not_ready("nodes.storageNotReady", reason)
 
 
 def _helmfile(distro: str | None, release: str) -> str:

@@ -6,6 +6,7 @@
  */
 import type { OverviewOutInstancesByStatus } from './overviewOutInstancesByStatus';
 import type { OverviewPoolOut } from './overviewPoolOut';
+import type { TierOverviewOut } from './tierOverviewOut';
 
 /**
  * Overview aggregate: all exact counts.
@@ -19,4 +20,5 @@ export interface OverviewOut {
   pools: OverviewPoolOut[];
   subscriptions_active: number;
   tenants_total: number;
+  tiers: TierOverviewOut[];
 }

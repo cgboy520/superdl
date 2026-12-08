@@ -217,7 +217,9 @@ class InstanceRename(BaseModel):
 
 
 class AdminForceStopRequest(BaseModel):
-    reason: str = Field(min_length=2, max_length=256)
+    """Optional reason of an admin stop or reclaim, shown to the user."""
+
+    reason: str | None = Field(default=None, max_length=256)
 
 
 class PortPoolStatsOut(BaseModel):

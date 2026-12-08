@@ -1,0 +1,692 @@
+{
+  "alert": {
+    "AdminLoginFailureSpike": {
+      "action": "检查管理端的访问白名单。",
+      "title": "管理端登录被尝试破解"
+    },
+    "AdminPrivilegeChanged": {
+      "action": "确认这次变更是计划内的。",
+      "title": "管理员权限有变更"
+    },
+    "AlertmanagerClusterFailedToSendAlerts": {
+      "action": "检查集群的值班邮箱或群通知设置。",
+      "title": "告警通道发送失败"
+    },
+    "AlertmanagerFailedToSendAlerts": {
+      "action": "检查集群的值班邮箱或群通知设置。",
+      "title": "告警通道发送失败"
+    },
+    "ApiDown": {
+      "action": "控制台无法访问，检查接口服务是否在运行。",
+      "title": "接口服务不可用"
+    },
+    "ApiHighErrorRate": {
+      "action": "到运行日志里查看报错。",
+      "title": "接口错误率偏高"
+    },
+    "ApiRateLimitedHigh": {
+      "action": "按来源地址查看日志。",
+      "title": "大量请求被限流"
+    },
+    "ApiUnauthorizedRateHigh": {
+      "action": "可能是自动化探测，查看日志。",
+      "title": "大量未登录请求"
+    },
+    "AuditWriteFailed": {
+      "action": "立即检查数据库连接。",
+      "title": "操作记录写入失败"
+    },
+    "AuthzDenialSustained": {
+      "action": "可能有人在试探，查看日志。",
+      "title": "持续出现越权访问"
+    },
+    "CephGroupNearlyFull": {
+      "action": "在写满前扩容或清理空间。",
+      "title": "存储空间快满了"
+    },
+    "CephUnreachable": {
+      "action": "实例无法启动，检查到存储集群的网络。",
+      "title": "连不上存储"
+    },
+    "CertExpiringCritical": {
+      "action": "立即手动续期。",
+      "title": "证书 48 小时内到期"
+    },
+    "CertExpiringSoon": {
+      "action": "检查自动续期是否正常。",
+      "title": "证书 7 天内到期"
+    },
+    "CertManagerMetricsMissing": {
+      "action": "到期提醒已失效，检查证书组件。",
+      "title": "证书监控没有数据"
+    },
+    "CertNotReady": {
+      "action": "查看签发事件和域名解析记录。",
+      "title": "证书没有签发成功"
+    },
+    "DiskProvisionFailed": {
+      "action": "检查存储，平台会继续重试。",
+      "title": "数据盘没有就绪"
+    },
+    "EndpointAuthDenialSustained": {
+      "action": "在日志里找到对应服务并更换密钥。",
+      "title": "有人在猜服务密钥"
+    },
+    "FundReconcileMismatch": {
+      "action": "先暂停退款和打款，再人工核对钱包。",
+      "title": "资金对不上"
+    },
+    "GPUHighTemperature": {
+      "action": "检查节点的散热和风道。",
+      "title": "显卡温度过高"
+    },
+    "GPUXidCriticalError": {
+      "action": "节点已停售。按显卡故障流程处理：停机结算并补偿用户。",
+      "title": "显卡硬件故障"
+    },
+    "GpuTelemetryMissing": {
+      "action": "检查节点上的显卡指标采集。",
+      "title": "没有显卡指标"
+    },
+    "HamiSchedulerDown": {
+      "action": "共享型实例无法创建，到平台状态查看共享调度。",
+      "title": "共享调度不可用"
+    },
+    "InstanceCreateFailureRateHigh": {
+      "action": "查看平台状态和实例事件。",
+      "title": "实例创建大量失败"
+    },
+    "InstanceNodeLost": {
+      "action": "决定是否补偿受影响的用户。",
+      "title": "节点故障导致实例停机"
+    },
+    "K3sStateBackupStale": {
+      "action": "检查服务器上的备份任务。",
+      "title": "集群 13 小时没有备份"
+    },
+    "KubeAPIDown": {
+      "action": "检查控制节点。",
+      "title": "集群接口不可用"
+    },
+    "KubeDaemonSetMisScheduled": {
+      "action": "检查所列节点的标签。",
+      "title": "组件运行在不该用的节点上"
+    },
+    "KubeDaemonSetNotScheduled": {
+      "action": "检查应当运行它的节点。",
+      "title": "部分节点缺少组件"
+    },
+    "KubeDaemonSetRolloutStuck": {
+      "action": "通常由节点离线引起。",
+      "title": "组件未在全部节点就绪"
+    },
+    "KubeNodeNotReady": {
+      "action": "检查机器和网络。",
+      "title": "节点离线"
+    },
+    "KubeNodeUnreachable": {
+      "action": "检查机器和网络。",
+      "title": "节点连不上"
+    },
+    "KubePersistentVolumeFillingUp": {
+      "action": "清理空间或扩容。",
+      "title": "平台磁盘快满了"
+    },
+    "KubePodCrashLooping": {
+      "action": "到平台状态查看这个组件。",
+      "title": "平台组件反复重启"
+    },
+    "KubePodNotReady": {
+      "action": "到平台状态查看这个组件。",
+      "title": "平台组件未就绪"
+    },
+    "KubeletDown": {
+      "action": "检查节点上的服务。",
+      "title": "节点代理不在线"
+    },
+    "KubeletInstanceUnreachable": {
+      "action": "检查机器和网络。",
+      "title": "节点代理连不上"
+    },
+    "LeakedPodsReclaimed": {
+      "action": "反复出现时查看运行日志。",
+      "title": "清理了残留实例"
+    },
+    "LoginFailureSpike": {
+      "action": "在日志里查看来源地址。",
+      "title": "登录失败激增"
+    },
+    "NodeFilesystemAlmostOutOfSpace": {
+      "action": "清理节点磁盘。",
+      "title": "节点磁盘快满了"
+    },
+    "NodeFilesystemSpaceFillingUp": {
+      "action": "清理节点磁盘。",
+      "title": "节点磁盘持续增长"
+    },
+    "NodeGPUUnavailable": {
+      "action": "检查机器的电源和网络。",
+      "title": "显卡节点离线"
+    },
+    "NodeMigConfigFailed": {
+      "action": "该节点暂不可售，参见共享型节点的帮助。",
+      "title": "显卡切分失败"
+    },
+    "NodePoolLabelMismatch": {
+      "action": "该节点已停售，查明是谁改的。",
+      "title": "节点在后台之外被改动"
+    },
+    "NodeUnenrolledJoined": {
+      "action": "已拦截。检查加入令牌是否泄露。",
+      "title": "有未登记的节点加入"
+    },
+    "OutboxBacklogStale": {
+      "action": "任务一直没人处理，重启对应的任务进程。",
+      "title": "任务队列不动了"
+    },
+    "OutboxTaskDead": {
+      "action": "到平台状态的失败任务里重试。",
+      "title": "后台任务失败"
+    },
+    "OutboxTaskTimeout": {
+      "action": "查看这个任务的运行日志。",
+      "title": "后台任务超时"
+    },
+    "PatrolFailed": {
+      "action": "查看任务进程的运行日志。",
+      "title": "余额检查失败"
+    },
+    "PaymentCallbackMismatch": {
+      "action": "到财务的异常列表核对订单，警惕篡改。",
+      "title": "支付金额对不上"
+    },
+    "PaymentChannelReversed": {
+      "action": "到财务的异常列表手动冲正。",
+      "title": "渠道退回了已支付订单"
+    },
+    "PaymentClosedOrderRescued": {
+      "action": "已为订单入账。核对订单超时与渠道超时是否一致。",
+      "title": "订单关闭后才付款"
+    },
+    "PaymentConfigWritten": {
+      "action": "确认这次变更是计划内的。",
+      "title": "支付设置有改动"
+    },
+    "PaymentRecoverFailed": {
+      "action": "到财务里手动补单。",
+      "title": "订单无法入账"
+    },
+    "PaymentReversalReleased": {
+      "action": "逐笔与渠道的退款记录核对。",
+      "title": "人工解除了退款冻结"
+    },
+    "PgBackupFailed": {
+      "action": "立即重新备份。",
+      "title": "数据库备份失败"
+    },
+    "PgBackupStale": {
+      "action": "检查备份任务。",
+      "title": "数据库一天没有备份"
+    },
+    "PgBackupStandaloneStale": {
+      "action": "检查服务器上的备份任务。",
+      "title": "数据库一天没有备份"
+    },
+    "PgBaseBackupStale": {
+      "action": "检查每周的备份任务。",
+      "title": "数据库一周没有全量备份"
+    },
+    "PgWalSyncStale": {
+      "action": "检查服务器上的异地同步。",
+      "title": "数据库日志停止同步"
+    },
+    "PiiRevealBurst": {
+      "action": "停用相关管理员账号并复查。",
+      "title": "短时间内大量查看实名信息"
+    },
+    "PiiRevealVolumeHigh": {
+      "action": "到操作记录里看是谁查看的。",
+      "title": "查看实名信息次数偏多"
+    },
+    "PlatformCertExpiringCritical": {
+      "action": "手动续期站点证书。",
+      "title": "站点证书 3 天内到期"
+    },
+    "PlatformCertExpiringSoon": {
+      "action": "检查服务器上的续期任务。",
+      "title": "站点证书 14 天内到期"
+    },
+    "ReconcileLeakAborted": {
+      "action": "节点上来历不明的负载太多，请人工检查。",
+      "title": "暂停了自动清理"
+    },
+    "ReconcileStuckInstances": {
+      "action": "打开实例，强制停止或释放。",
+      "title": "实例卡住了"
+    },
+    "ScheduleTimeoutOccupiedBurst": {
+      "action": "检查是否有用户借启动失败白用算力。",
+      "title": "在线服务反复启动失败"
+    },
+    "SettlementFailed": {
+      "action": "查看运行日志；结算可以重新执行。",
+      "title": "结算失败"
+    },
+    "SettlementGapUnresolved": {
+      "action": "到财务的漏结账期里处理。",
+      "title": "有账期没有结算"
+    },
+    "SettlementLagging": {
+      "action": "在运行日志里找到出错的实例。",
+      "title": "结算落后"
+    },
+    "SharedPoolUtilSaturated": {
+      "action": "调低规格的每卡份数，或增加共享型节点。",
+      "title": "共享型节点长期满载"
+    },
+    "SignupVelocityHigh": {
+      "action": "排查批量注册，收紧验证。",
+      "title": "注册量激增"
+    },
+    "SshPortPoolExhausted": {
+      "action": "新实例会创建失败，释放已停机的实例。",
+      "title": "SSH 端口已用完"
+    },
+    "SshPortPoolLow": {
+      "action": "释放长期停机的实例。",
+      "title": "SSH 端口不多了"
+    },
+    "SubscriptionUnpaidRunning": {
+      "action": "手动停止实例，并检查到期处理任务。",
+      "title": "包周期到期后仍在运行"
+    },
+    "TargetDown": {
+      "action": "检查它所属的组件。",
+      "title": "监控数据源连不上"
+    },
+    "TenantEgressHigh": {
+      "action": "检查该用户的实例是否被滥用。",
+      "title": "用户出流量异常"
+    },
+    "VerificationBurst": {
+      "action": "排查滥用，开启人机验证。",
+      "title": "验证码发送量激增"
+    },
+    "VerificationSendFailing": {
+      "action": "检查短信或邮件设置，以及服务商余额。",
+      "title": "验证码发不出去"
+    },
+    "WalletNegativeExposure": {
+      "action": "检查欠费处理是否在运行。",
+      "title": "欠费金额在增长"
+    },
+    "WorkerDown": {
+      "action": "到平台状态查看任务进程，重启缺失的那个。",
+      "title": "任务进程不在线"
+    },
+    "admin_mfa_bound": {
+      "action": "向账号本人确认。",
+      "title": "管理员绑定了两步验证"
+    },
+    "billing_adjustment": {
+      "action": "到财务里查看这笔调账。",
+      "title": "余额有调账"
+    },
+    "fund_reconcile_mismatch": {
+      "action": "核对提醒里列出的钱包。",
+      "title": "资金对不上"
+    },
+    "legacy": {
+      "title": "提醒"
+    },
+    "policy_large_move": {
+      "action": "确认新的值是有意设置的。",
+      "title": "计费参数大幅变动"
+    },
+    "sku_price_move": {
+      "action": "确认新价格是有意设置的。",
+      "title": "价格大幅变动"
+    },
+    "sku_price_move_24h": {
+      "action": "确认新价格是有意设置的。",
+      "title": "24 小时内价格大幅变动"
+    },
+    "ticket_stale": {
+      "action": "回复这张工单。",
+      "title": "工单超过 24 小时未回复"
+    }
+  },
+  "audit": {
+    "accept_invitation": "接受邀请",
+    "add_forward": "添加端口转发",
+    "add_ssh_key": "添加 SSH 密钥",
+    "admin_ack_alert": "确认告警",
+    "admin_ack_alerts": "批量确认告警",
+    "admin_archive_legal_doc_version": "归档法务文档",
+    "admin_audit_export": "导出操作记录",
+    "admin_backfill_order": "补单",
+    "admin_cancel_refund": "取消退款",
+    "admin_change_own_password": "修改自己的密码",
+    "admin_clear_tenant_real_name": "撤销实名",
+    "admin_cluster_test_connection": "测试集群连接",
+    "admin_cordon_node": "停售节点",
+    "admin_create_adjustment": "调账",
+    "admin_create_admin": "新建管理员",
+    "admin_create_enrollment": "添加节点",
+    "admin_create_image": "添加镜像",
+    "admin_create_legal_doc_version": "起草法务文档",
+    "admin_create_sku": "新建规格",
+    "admin_decommission_node": "移除节点",
+    "admin_delete_custom_image": "删除用户镜像",
+    "admin_delete_gateway": "删除私网网关",
+    "admin_delete_image": "删除镜像",
+    "admin_discard_dead_task": "丢弃失败任务",
+    "admin_dissolve_org": "解散组织",
+    "admin_force_stop": "强制停止实例",
+    "admin_freeze_tenant": "冻结用户",
+    "admin_instance_logs": "查看实例日志",
+    "admin_invoices_export": "导出发票",
+    "admin_issue_invoice": "开具发票",
+    "admin_list_invoices": "查看开票身份信息",
+    "admin_list_tenants": "查看实名原文",
+    "admin_login": "管理员登录",
+    "admin_logout": "管理员退出",
+    "admin_payout_refund": "退款打款",
+    "admin_preempt": "回收实例",
+    "admin_prewarm_image": "预热镜像",
+    "admin_publish_announcement": "发布公告",
+    "admin_publish_legal_doc_version": "发布法务文档",
+    "admin_regenerate_enrollment": "重新生成安装命令",
+    "admin_reject_deletion": "驳回注销申请",
+    "admin_reject_invoice": "拒绝开票",
+    "admin_remove_org_member": "移除组织成员",
+    "admin_replay_settlement_gap": "补结漏结账期",
+    "admin_reply_ticket": "回复工单",
+    "admin_reset_password": "重置管理员密码",
+    "admin_resolve_reversal": "处理渠道退款",
+    "admin_resolve_settlement_gap": "关闭漏结账期",
+    "admin_retry_dead_task": "重试失败任务",
+    "admin_review_refund": "审核退款",
+    "admin_revoke_announcement": "撤回公告",
+    "admin_revoke_enrollment": "撤销安装命令",
+    "admin_set_tenant_quota": "调整用户配额",
+    "admin_set_tenant_real_name": "修改实名",
+    "admin_switch_node_type": "切换节点类型",
+    "admin_test_email": "发送测试邮件",
+    "admin_test_registry": "测试镜像仓库",
+    "admin_test_sms": "发送测试短信",
+    "admin_transfer_org": "转让组织",
+    "admin_uncordon_node": "恢复售卖节点",
+    "admin_unfreeze_tenant": "解冻用户",
+    "admin_update_admin": "修改管理员",
+    "admin_update_image": "修改镜像",
+    "admin_update_legal_doc_version": "修改法务文档",
+    "admin_update_platform_config": "修改设置",
+    "admin_update_policies": "修改计费规则",
+    "admin_update_sku": "修改规格",
+    "admin_update_ticket_status": "修改工单状态",
+    "admin_verify_order": "向渠道核对订单",
+    "append_message": "回复自己的工单",
+    "attach_instance": "实例接入私网",
+    "attach_org_instance": "实例接入组织网关",
+    "cancel_deletion_request": "撤销注销申请",
+    "change_password": "修改密码",
+    "close_ticket": "关闭工单",
+    "complete_upload": "完成上传镜像",
+    "confirm_handle": "绑定手机或邮箱",
+    "convert_to_on_demand": "转为按量",
+    "create_api_key": "新建服务密钥",
+    "create_deletion_request": "申请注销",
+    "create_disk": "新建数据盘",
+    "create_gateway": "创建私网网关",
+    "create_instance": "创建实例",
+    "create_invoice": "申请开票",
+    "create_mount": "添加共享存储",
+    "create_org": "创建组织",
+    "create_org_gateway": "创建组织网关",
+    "create_recharge": "充值",
+    "create_refund": "申请退款",
+    "create_revision": "发布服务版本",
+    "create_service": "创建在线服务",
+    "create_ticket": "提交工单",
+    "create_users": "创建成员账号",
+    "decline_invitation": "拒绝邀请",
+    "delete_disk": "删除数据盘",
+    "delete_forward": "删除端口转发",
+    "delete_gateway": "删除自己的私网网关",
+    "delete_image": "删除自己的镜像",
+    "delete_member_account": "删除成员账号",
+    "delete_mount": "删除共享存储",
+    "delete_org_gateway": "删除组织网关",
+    "delete_service": "删除在线服务",
+    "delete_ssh_key": "删除 SSH 密钥",
+    "detach_instance": "实例移出私网",
+    "detach_org_instance": "实例移出组织网关",
+    "detach_own": "退出私网",
+    "dissolve_org": "解散自己的组织",
+    "invite": "邀请成员",
+    "leave_org": "退出组织",
+    "login": "登录",
+    "logout": "退出登录",
+    "logout_all": "退出全部设备",
+    "mfa_login_verify": "两步验证",
+    "mfa_regenerate_recovery_codes": "重新生成恢复码",
+    "mfa_reset": "重置管理员两步验证",
+    "mfa_setup_begin": "开始绑定两步验证",
+    "mfa_setup_confirm": "绑定两步验证",
+    "move_member_balance": "划转成员余额",
+    "org_finance": "查看组织财务",
+    "patch_service": "修改在线服务",
+    "recheck_mount": "重新检查共享存储",
+    "register": "注册",
+    "release_instance": "释放实例",
+    "remove_member": "移除成员",
+    "remove_phone": "解绑手机",
+    "rename_instance": "重命名实例",
+    "rename_org": "重命名组织",
+    "renew_instance": "续费实例",
+    "request_handle_code": "获取绑定验证码",
+    "reset_jupyter_token": "重置 Jupyter 令牌",
+    "reset_member_password": "重置成员密码",
+    "reset_password": "重置密码",
+    "restart_instance": "重启实例",
+    "revoke_api_key": "吊销服务密钥",
+    "revoke_invitation": "撤回邀请",
+    "send_verification_code": "获取验证码",
+    "set_auto_renew": "设置自动续费",
+    "set_member_login": "允许或禁止成员登录",
+    "set_warn_threshold": "设置余额提醒",
+    "start_instance": "开机",
+    "start_service": "启动在线服务",
+    "start_upload": "开始上传镜像",
+    "stop_instance": "关机",
+    "stop_service": "停止在线服务",
+    "submit_kyc": "提交实名认证",
+    "subscribe_instance": "转为包周期",
+    "transfer_owner": "转让组织所有权",
+    "update_disk": "修改数据盘",
+    "update_gateway": "修改私网网关",
+    "update_image": "修改自己的镜像",
+    "update_member": "修改成员",
+    "update_mount": "修改共享存储",
+    "update_org_gateway": "修改组织网关"
+  },
+  "category": {
+    "auth": "登录",
+    "operator": "管理员",
+    "system": "系统",
+    "tenant": "用户"
+  },
+  "cause": {
+    "alerts_firing": "有 {{count}} 条告警持续中",
+    "api_down": "接口服务超过 90 秒没有上报",
+    "api_never_seen": "接口服务还没有上报过",
+    "backup_no_data": "这项备份没有上报",
+    "backup_stale": "上次成功备份在 {{hours}} 小时前",
+    "billing_gaps_unresolved": "有 {{count}} 个账期漏结，需要处理",
+    "billing_settlement_behind": "结算（{{kind}}）落后",
+    "certs_expiring": "站点证书 {{days}} 天后到期",
+    "certs_no_data": "没有上报证书到期时间",
+    "component_degraded": "部分节点未就绪",
+    "component_disabled": "未安装",
+    "component_down": "不可用",
+    "component_unknown": "状态未知：集群检查缺失或已过期",
+    "config_captcha_credentials": "人机验证已开启但凭据不全：验证码发不出",
+    "config_captcha_off": "人机验证已关闭：验证码只靠限流保护",
+    "config_email_settings": "邮件设置不全：邮件发不出",
+    "config_image_allowlist_empty": "没有允许的镜像来源：请填写镜像仓库地址",
+    "config_payment_currency": "{{channel}} 不支持 {{currency}} 结算：订单会被拒绝",
+    "config_prod_forbidden_admin_mfa_enabled": "生产环境关闭了管理员两步验证：密码泄露即可登录",
+    "config_prod_forbidden_captcha_enabled": "生产环境关闭了人机验证：验证码接口只靠限流保护",
+    "config_prod_forbidden_email_provider": "生产环境邮件通道是模拟的：验证码是固定值",
+    "config_prod_forbidden_real_name_enabled": "生产环境关闭了实名认证：按规定使用算力前必须实名",
+    "config_prod_forbidden_real_name_required_for_recharge": "生产环境充值不要求实名：不符合合规要求",
+    "config_prod_forbidden_sms_provider": "生产环境短信通道是模拟的：验证码是固定值",
+    "config_real_name_credentials": "实名认证已开启但凭据不全",
+    "config_registry_secret": "镜像仓库账号没有填密钥：私有镜像拉不下来",
+    "config_sms_credentials": "短信凭据不全：短信发不出",
+    "config_stripe_credentials": "Stripe 已启用但密钥不全",
+    "config_stripe_test_key": "Stripe 用的是测试密钥：用户无法付款",
+    "env_cluster_config_missing": "还没有配置集群接入：无法添加节点",
+    "env_unknown_vars": "环境里有不认识的配置项：{{names}}",
+    "gate_ceph_csi_missing": "存储插件没有运行",
+    "gate_ceph_unreachable": "连不上存储集群",
+    "gate_gpu_operator_missing": "显卡驱动组件未安装",
+    "gate_hami_not_ready": "共享调度未就绪",
+    "gate_kata_runtimeclass_missing": "整卡直通未安装",
+    "gate_no_probe": "还没有检查过集群",
+    "gate_probe_stale": "集群检查结果已过期",
+    "health_snapshot_stale": "状态检查已经几分钟没有运行",
+    "job_failing": "定时任务「{{job}}」执行失败",
+    "job_never_ran": "定时任务「{{job}}」还没有运行过",
+    "job_overdue": "定时任务「{{job}}」没有按时运行",
+    "obs_alert_delivery_silent": "{{minutes}} 分钟没有收到告警心跳：告警可能送不到",
+    "obs_alert_never_seen": "还没有收到过告警心跳",
+    "obs_alertmanager_token_missing": "没有设置告警回调令牌：告警会被拒收",
+    "obs_loki_down": "日志服务没有运行",
+    "obs_loki_not_configured": "还没有接入日志查询",
+    "obs_oncall_phone_empty": "没有填值班电话：严重告警不会发短信",
+    "obs_prometheus_unreachable": "连不上监控服务：图表和部分检查看不到数据",
+    "obs_prometheus_url_localhost": "监控地址还是本机默认值",
+    "payment_no_channel": "没有启用任何支付渠道：用户无法充值",
+    "ports_exhausted": "SSH 端口已用完：新实例会创建失败",
+    "ports_low": "SSH 端口只剩 {{free}} / {{total}} 个",
+    "queue_dead": "「{{task_type}}」有 {{dead}} 个任务彻底失败",
+    "queue_stuck": "「{{task_type}}」有 {{pending}} 个任务在等，最久 {{minutes}} 分钟",
+    "sell_no_ready_node": "这个类型没有在线的节点",
+    "sell_nodes_offline": "{{total}} 台节点中有 {{offline}} 台离线",
+    "sell_not_on_sale": "这个类型没有在售的规格",
+    "sell_queue_stuck": "创建实例已在队列里等了 {{minutes}} 分钟",
+    "sell_sold_out": "这个类型的规格全部售罄",
+    "sell_worker_down": "负责创建实例的任务进程不在线",
+    "signup_code_send_failing": "最近 15 分钟有 {{count}} 条验证码发送失败",
+    "signup_error_ratio_high": "最近 15 分钟 {{percent}}% 的登录请求失败",
+    "worker_down": "超过 90 秒没有进程上报",
+    "worker_never_seen": "还没有进程上报过"
+  },
+  "check": {
+    "alerts_billing_settlement": "持续中的告警",
+    "alerts_certs_backups": "持续中的告警",
+    "alerts_instance_create": "持续中的告警",
+    "alerts_observability": "持续中的告警",
+    "alerts_payment": "持续中的告警",
+    "alerts_signup_login": "持续中的告警",
+    "api": "接口服务",
+    "backup_cluster_state": "集群状态备份",
+    "backup_pg_base": "数据库备份",
+    "backup_pg_wal": "数据库日志归档",
+    "billing_settlement": "结算",
+    "certs_platform": "站点证书",
+    "config_create": "镜像仓库与集群设置",
+    "config_payment": "支付设置",
+    "config_signup": "登录相关设置",
+    "env_config": "部署配置",
+    "jobs_billing": "计费任务",
+    "jobs_payment": "支付任务",
+    "obs_alert_delivery": "告警送达",
+    "obs_oncall": "值班电话",
+    "obs_prometheus": "监控服务",
+    "ports_ssh": "SSH 端口",
+    "sell_cpu": "CPU",
+    "sell_dedicated": "专用型",
+    "sell_shared": "共享型",
+    "signup_requests": "登录请求"
+  },
+  "component": {
+    "cert_manager": "证书",
+    "dcgm": "显卡指标",
+    "gateway": "实例入口",
+    "gpu_operator": "显卡驱动",
+    "hami": "共享调度",
+    "kata_runtimeclass": "整卡直通",
+    "logging": "日志采集",
+    "monitoring": "监控",
+    "nodes": "节点",
+    "nvidia_runtimeclass": "显卡运行环境",
+    "storage": "存储"
+  },
+  "job": {
+    "balance_patrol": "检查余额",
+    "cleanup_expired_rows": "清理过期记录",
+    "close_expired_orders": "关闭过期订单",
+    "custom_image_patrol": "检查用户镜像",
+    "daily_disk_settlement": "每日磁盘结算",
+    "deletion_patrol": "处理注销申请",
+    "fund_reconcile": "资金对账",
+    "health_sweep": "检查平台状态",
+    "hourly_settlement": "每小时结算",
+    "image_size_patrol": "统计镜像大小",
+    "netgw_patrol": "检查私网网关",
+    "node_enroll_reconciler": "跟进节点加入",
+    "node_spec_patrol": "刷新节点信息",
+    "outbox_metrics": "上报队列情况",
+    "outbox_reaper": "恢复中断的任务",
+    "payment_reconcile": "支付对账",
+    "prewarm_patrol": "保持镜像预热",
+    "reconciler": "核对实例状态",
+    "storage_patrol": "检查存储",
+    "subscription_patrol": "续费与到期处理",
+    "ticket_stale_patrol": "查找待回复工单",
+    "usage_aggregation": "汇总用量"
+  },
+  "journey": {
+    "billing_settlement": "计费结算",
+    "certs_backups": "证书与备份",
+    "instance_create": "创建实例",
+    "observability": "告警与监控",
+    "payment": "充值支付",
+    "signup_login": "注册与登录"
+  },
+  "process": {
+    "api": "接口服务",
+    "core": "计费与通知",
+    "image-ops": "镜像",
+    "node-mgr": "节点",
+    "prewarm": "镜像预热",
+    "tenant-mgr": "实例"
+  },
+  "task": {
+    "disk_deprovision": "删除数据盘",
+    "disk_provision": "创建数据盘",
+    "image_delete": "删除镜像",
+    "image_import": "导入镜像",
+    "image_prewarm": "预热镜像",
+    "instance_create": "创建实例",
+    "instance_disk_cleanup": "清理实例磁盘",
+    "instance_release": "释放实例",
+    "instance_restart": "重启实例",
+    "instance_start": "开机",
+    "instance_stop": "关机",
+    "netgw_apply": "配置私网网关",
+    "netgw_delete": "删除私网网关",
+    "node_cordon": "停售或恢复节点",
+    "node_decommission": "移除节点",
+    "node_mig_layout": "设置显卡切分",
+    "node_switch_pool": "切换节点类型",
+    "notify_sms": "发送短信",
+    "orgs_invite_notify": "发送组织邀请",
+    "orgs_mount_check": "检查共享存储",
+    "orgs_mount_sweep": "清理共享存储",
+    "service_retire": "下线在线服务"
+  }
+}

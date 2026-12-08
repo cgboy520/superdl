@@ -1514,7 +1514,11 @@ async def admin_get_instance(session: AsyncSession, instance_uuid: str) -> Insta
     return instance
 
 
-async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason: str) -> Instance:
+async def admin_force_stop(
+    session: AsyncSession, instance_uuid: str, *, reason: str | None = None
+) -> Instance:
+    """Stop a running instance and tell its user; the reason is added to the notice when given."""
+    reason = (reason or "").strip() or None
     instance = await admin_get_instance(session, instance_uuid)
     if instance.status != sm_def.RUNNING:
         raise AppError(
@@ -1526,7 +1530,7 @@ async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason:
         sm_def.STOPPING,
         reason="admin_force_stop",
         actor="admin",
-        metadata={"admin_reason": reason},
+        metadata={"admin_reason": reason} if reason else None,
     )
     enqueue(session, "instance.stop", {"instance_id": instance.id})
     await notify_service.notify(
@@ -1534,8 +1538,12 @@ async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason:
         instance.user_id,
         type_="instance",
         title=server_copy("orchestrator.admin_force_stop.title"),
-        content=server_copy(
-            "orchestrator.admin_force_stop.content", name=instance.name, reason=reason
+        content=(
+            server_copy(
+                "orchestrator.admin_force_stop.content_reason", name=instance.name, reason=reason
+            )
+            if reason
+            else server_copy("orchestrator.admin_force_stop.content", name=instance.name)
         ),
         severity="warning",
         target_id=instance.uuid,
@@ -1544,7 +1552,9 @@ async def admin_force_stop(session: AsyncSession, instance_uuid: str, *, reason:
     return instance
 
 
-async def admin_preempt(session: AsyncSession, instance_uuid: str, *, reason: str) -> Instance:
+async def admin_preempt(
+    session: AsyncSession, instance_uuid: str, *, reason: str | None = None
+) -> Instance:
     """Admin force-reclaim of one spot instance, through the same reclamation path as automatic
     preemption (reason differs from admin_force_stop)."""
     instance = await admin_get_instance(session, instance_uuid)
@@ -1560,7 +1570,7 @@ async def admin_preempt(session: AsyncSession, instance_uuid: str, *, reason: st
         [instance],
         grace_seconds=policies.spot_grace_seconds,
         requested_by=0,
-        admin_reason=reason,
+        admin_reason=(reason or "").strip() or None,
     )
     await session.commit()
     return instance

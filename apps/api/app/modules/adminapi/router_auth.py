@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Request, Response, status
 
-from app.core.audit import set_audit_target
+from app.core.audit import set_audit_actor, set_audit_target
 from app.core.db import DbSession
 from app.core.http import client_ip
 from app.modules.adminapi import auth_service
@@ -18,7 +18,6 @@ from app.modules.adminapi.schemas import (
     MfaChallengeOut,
     MfaCodeRequest,
     MfaLoginOut,
-    MfaResetRequest,
     MfaSetupConfirmOut,
     MfaSetupOut,
     MfaTicketRequest,
@@ -40,6 +39,7 @@ async def admin_login(
         session, body.username, body.password, client_ip=client_ip(request)
     )
     if isinstance(result, AdminLoginTokenOut):
+        set_audit_actor(request, "admin", admin.id)
         set_audit_target(request, f"admin:{admin.id}", detail={"action": "login_without_mfa"})
     else:
         set_audit_target(request, f"admin:{admin.id}")
@@ -60,6 +60,7 @@ async def mfa_setup_confirm(
 ) -> MfaSetupConfirmOut:
     """Verify the first code to complete enrolment; recovery codes are returned this once."""
     token, admin, codes = await auth_service.confirm_totp_setup(session, body.ticket, body.code)
+    set_audit_actor(request, "admin", admin.id)
     set_audit_target(request, f"admin:{admin.id}", detail={"action": "mfa_bind"})
     return MfaSetupConfirmOut(
         access_token=token, admin=AdminOut.model_validate(admin), recovery_codes=codes
@@ -73,6 +74,7 @@ async def mfa_login_verify(
     """Second-factor verification (6-digit code or recovery code); a recovery code is void after
     use, ≤ 2 left prompts regeneration."""
     token, admin, left = await auth_service.verify_mfa_login(session, body.ticket, body.code)
+    set_audit_actor(request, "admin", admin.id)
     set_audit_target(
         request,
         f"admin:{admin.id}",
@@ -95,14 +97,12 @@ async def mfa_regenerate_recovery_codes(
 
 @router.post("/admins/{admin_id}/mfa/reset", dependencies=[require_roles()])
 async def mfa_reset(
-    admin_id: int, body: MfaResetRequest, admin: CurrentAdmin, session: DbSession, request: Request
+    admin_id: int, admin: CurrentAdmin, session: DbSession, request: Request
 ) -> AdminAccountOut:
     """Admin resets another admin's TOTP: enrolment cleared and every session revoked, re-enrol at
     the next login."""
     target = await auth_service.reset_totp(session, admin, admin_id)
-    set_audit_target(
-        request, f"admin:{target.id}", detail={"action": "mfa_reset", "reason": body.reason}
-    )
+    set_audit_target(request, f"admin:{target.id}", detail={"action": "mfa_reset"})
     return AdminAccountOut.model_validate(target)
 
 

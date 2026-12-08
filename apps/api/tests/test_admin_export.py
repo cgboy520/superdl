@@ -172,12 +172,11 @@ class TestInvoicesExport:
 
 
 class TestInvoicePiiGate:
-    """Invoice export: finance only, masked by default, plaintext needs a reason, every export
-    leaves
+    """Invoice export: finance only, masked by default, plaintext on request, every export leaves
     a trace."""
 
-    async def test_masked_by_default_and_reason_required(self, client: AsyncClient, sm):
-        """Title and email masked by default; reveal without a reason returns 400."""
+    async def test_masked_by_default(self, client: AsyncClient, sm):
+        """Title and email masked unless reveal is asked for."""
         await _make_invoices(sm)
         fin = await admin_headers(sm, client, role="finance", username="fin-mask-iv")
 
@@ -192,16 +191,15 @@ class TestInvoicePiiGate:
             rows
         )  # cjk-ok
 
-        no_reason = await client.get(
-            "/api/admin/v1/invoices/export", params={"reveal": True}, headers=fin
-        )
-        assert no_reason.status_code == 400
-        assert no_reason.json()["detail"] == {
-            "field": "reason",
-            "constraint": "required_when_reveal",
-        }
+    async def test_readonly_cannot_reveal(self, client: AsyncClient, sm):
+        await _make_invoices(sm)
+        ro = await admin_headers(sm, client, role="readonly", username="ro-reveal-iv")
+        for path in ("/api/admin/v1/invoices", "/api/admin/v1/invoices/export"):
+            resp = await client.get(path, params={"reveal": True}, headers=ro)
+            assert resp.status_code == 403, path
+            assert "ap0@example.com" not in resp.text
 
-    async def test_reveal_with_reason_is_audited_with_row_count(self, client: AsyncClient, sm):
+    async def test_reveal_is_audited_with_row_count(self, client: AsyncClient, sm):
         """A plaintext export writes one audit row with the filters and the actual row count."""
         from app.core.audit import AuditLog
 
@@ -209,7 +207,7 @@ class TestInvoicePiiGate:
         fin = await admin_headers(sm, client, role="finance", username="fin-reveal-iv")
         resp = await client.get(
             "/api/admin/v1/invoices/export",
-            params={"reveal": True, "reason": "month-end invoice check", "status": "submitted"},
+            params={"reveal": True, "status": "submitted"},
             headers=fin,
         )
         assert resp.status_code == 200
@@ -225,7 +223,6 @@ class TestInvoicePiiGate:
         assert row.detail == {
             "rows": 1,
             "reveal": True,
-            "reason": "month-end invoice check",
             "status": "submitted",
             "period": None,
             "format": "csv",
@@ -233,16 +230,12 @@ class TestInvoicePiiGate:
         assert row.request_id == resp.headers["x-request-id"]
 
     async def test_json_reveal_is_audited(self, client: AsyncClient, sm):
-        """The JSON list and the CSV share the level: plaintext needs a reason + audit alike."""
+        """The JSON list and the CSV share the level: a plaintext read is audited alike."""
         from app.core.audit import AuditLog
 
         await _make_invoices(sm)
         fin = await admin_headers(sm, client, role="finance", username="fin-reveal-json")
-        resp = await client.get(
-            "/api/admin/v1/invoices",
-            params={"reveal": True, "reason": "support verifying the title"},
-            headers=fin,
-        )
+        resp = await client.get("/api/admin/v1/invoices", params={"reveal": True}, headers=fin)
         assert resp.status_code == 200
         assert any(r["title"] == "示例科技(深圳)有限公司0号" for r in resp.json())  # cjk-ok
         async with sm() as session:
@@ -251,8 +244,7 @@ class TestInvoicePiiGate:
                     select(AuditLog).where(AuditLog.target == "invoice-identity:reveal")
                 )
             ).scalar_one()
-        assert row.detail is not None and row.detail["rows"] == 2
-        assert row.detail["reason"] == "support verifying the title"
+        assert row.detail == {"rows": 2, "status": None, "period": None, "format": "json"}
 
 
 async def _make_adjustments(sm: async_sessionmaker[AsyncSession], count: int = 2) -> None:
@@ -265,9 +257,7 @@ async def _make_adjustments(sm: async_sessionmaker[AsyncSession], count: int = 2
                     user_id=i + 1,
                     amount=Decimal("5.00") if i == 0 else Decimal("-3.00"),
                     reason=f"compensation ticket T2026{i}",
-                    status="pending" if i == 0 else "approved",
                     created_by=1,
-                    reviewed_by=None if i == 0 else 2,
                 )
             )
         await session.commit()
@@ -282,20 +272,9 @@ class TestAdjustmentsExport:
         text = resp.text
         assert text.startswith("﻿")
         lines = text.splitlines()
-        assert lines[0].lstrip("﻿").startswith("ID,User ID")
-        assert any(
-            "compensation ticket T20260" in line and "Pending review" in line for line in lines
-        )
-        assert any("compensation ticket T20261" in line and "Effective" in line for line in lines)
-        by_status = (
-            await client.get(
-                "/api/admin/v1/adjustments/export", params={"status": "approved"}, headers=fin
-            )
-        ).text
-        assert (
-            "compensation ticket T20261" in by_status
-            and "compensation ticket T20260" not in by_status
-        )
+        assert lines[0].lstrip("﻿") == "ID,User ID,Amount (USD),Reason,Created by,Created at"
+        assert any(line.startswith("1,1,5.00,compensation ticket T20260,1,") for line in lines)
+        assert any(line.startswith("2,2,-3.00,compensation ticket T20261,1,") for line in lines)
         by_uid = (
             await client.get("/api/admin/v1/adjustments/export", params={"user_id": 2}, headers=fin)
         ).text
@@ -319,33 +298,48 @@ class TestTenantLedgerExport:
 
 
 class TestAuditExport:
-    async def test_filtered_rows_and_audited(self, client: AsyncClient, sm):
+    async def test_filtered_rows_new_columns_and_audited(self, client: AsyncClient, sm):
+        """The export follows the list filters, carries action key / category / request id, and
+        the export itself is audited."""
         from app.core.audit import AuditLog
 
         h = await admin_headers(sm, client)
-        await register(client, "u13688880002@test.local")
-        await client.get(
-            "/api/admin/v1/tenants", params={"q": "u13688880002@test.local"}, headers=h
-        )
+        user = await register(client, "u13688880002@test.local")
+        uid = user["user"]["id"]
+        frozen = await client.post(f"/api/admin/v1/tenants/{uid}/freeze", headers=h)
+        assert frozen.status_code == 200, frozen.text
 
         resp = await client.get(
-            "/api/admin/v1/audit/export", params={"actor_type": "admin"}, headers=h
+            "/api/admin/v1/audit/export", params={"category": "operator"}, headers=h
         )
         assert resp.status_code == 200
-        text = resp.text
-        assert "tenant-search:" in text
-        assert csvexport.TRUNCATED_MARKER not in text
-        by_user = (
-            await client.get("/api/admin/v1/audit/export", params={"actor_type": "user"}, headers=h)
+        lines = resp.text.lstrip("﻿").splitlines()
+        assert lines[0].endswith("Action key,Category,Request ID")
+        freeze_row = next(line for line in lines if "admin_freeze_tenant" in line)
+        assert f",user:{uid}," in freeze_row and ",operator," in freeze_row
+        assert frozen.headers["x-request-id"] in freeze_row
+        assert "admin_login" not in resp.text
+        assert csvexport.TRUNCATED_MARKER not in resp.text
+
+        auth_only = (
+            await client.get("/api/admin/v1/audit/export", params={"category": "auth"}, headers=h)
         ).text
-        assert "tenant-search:" not in by_user
+        assert "admin_login" in auth_only and "admin_freeze_tenant" not in auth_only
+        by_key = (
+            await client.get(
+                "/api/admin/v1/audit/export",
+                params={"action_key": "admin_freeze_tenant"},
+                headers=h,
+            )
+        ).text
+        assert len(by_key.strip().splitlines()) == 2
         async with sm() as session:
             hits = (
                 (await session.execute(select(AuditLog).where(AuditLog.target == "audit:export")))
                 .scalars()
                 .all()
             )
-        assert len(hits) >= 1
+        assert len(hits) == 3
 
 
 class TestReconciliationExport:

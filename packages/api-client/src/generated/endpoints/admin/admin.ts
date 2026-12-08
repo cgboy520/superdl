@@ -7,8 +7,7 @@
 import type {
   AdjustContextOut,
   AdjustmentCreate,
-  AdjustmentReview,
-  AdjustmentStatusOut,
+  AdjustmentOut,
   AdminAccountOut,
   AdminAdjustmentsExportApiAdminV1AdjustmentsExportGetParams,
   AdminAlertOut,
@@ -21,11 +20,12 @@ import type {
   AdminCreateRequest,
   AdminCustomImageOut,
   AdminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPostParams,
-  AdminDeletionApprove,
   AdminDeletionReject,
   AdminDeletionRequestOut,
   AdminForceStopRequest,
+  AdminHealthHistoryApiAdminV1HealthHistoryGetParams,
   AdminImageOut,
+  AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams,
   AdminInvoiceOut,
   AdminInvoicesExportApiAdminV1InvoicesExportGetParams,
   AdminListAdjustmentsApiAdminV1AdjustmentsGetParams,
@@ -45,6 +45,7 @@ import type {
   AdminListTicketsApiAdminV1TicketsGetParams,
   AdminLoginRequest,
   AdminLoginTokenOut,
+  AdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetParams,
   AdminNodeMetricsApiAdminV1NodesNodeNameMetricsGetParams,
   AdminOrdersExportApiAdminV1OrdersExportGetParams,
   AdminOrgDetailOut,
@@ -57,6 +58,7 @@ import type {
   AdminRefundsExportApiAdminV1RefundsExportGetParams,
   AdminResetPasswordRequest,
   AdminResolveReversalApiAdminV1FinanceReversalsOrderNoResolvePost200,
+  AdminRuntimeLogsApiAdminV1LogsGetParams,
   AdminSelfPasswordRequest,
   AdminSettlementGapOut,
   AdminTenantBillsApiAdminV1TenantsUserIdBillsGetParams,
@@ -70,11 +72,13 @@ import type {
   AdminTicketsCountApiAdminV1TicketsCountGetParams,
   AdminUpdateRequest,
   AdminUpdateSkuApiAdminV1SkusSkuIdPatchParams,
-  AlertUnreadCountOut,
+  AlertBulkAck,
+  AlertBulkAckOut,
+  AlertGroupOut,
+  AlertSummaryOut,
   AnnouncementCreate,
   AnnouncementOut,
   AnnouncementResultOut,
-  AnnouncementRevoke,
   AuditLogOut,
   CapacityPreviewOut,
   ClusterStatusOut,
@@ -88,25 +92,26 @@ import type {
   EnrollmentCreate,
   EnrollmentRegenerateRequest,
   GpuModelAggregateOut,
+  HealthHistoryOut,
+  HealthOut,
   ImageCreate,
-  ImageDeleteRequest,
   ImageNodeCacheOut,
   ImageUpdate,
   InstanceOut,
   InvoiceIssue,
   InvoiceReject,
   LegalDocCellOut,
-  LegalDocVersionArchive,
   LegalDocVersionCreate,
   LegalDocVersionOut,
   LegalDocVersionUpdate,
+  LogsOut,
   MfaChallengeOut,
   MfaCodeRequest,
   MfaLoginOut,
-  MfaResetRequest,
   MfaSetupConfirmOut,
   MfaSetupOut,
   MfaTicketRequest,
+  MonitoringPanelOut,
   NodeCordonOut,
   NodeDecommissionOut,
   NodeEnrollmentOut,
@@ -114,12 +119,12 @@ import type {
   NodeOut,
   NodeSwitchTypeOut,
   NodeSwitchTypeRequest,
+  NoteBody,
   OrderBackfillOut,
   OrderBackfillRequest,
   OrderVerifyOut,
-  OrgUserReason,
-  OutboxDiscardRequest,
-  OutboxRetryRequest,
+  OrgUserNote,
+  OutboxSummaryOut,
   OutboxTaskStatusOut,
   OversellPoolOut,
   OverviewOut,
@@ -143,7 +148,6 @@ import type {
   PolicyUpdateRequest,
   PortPoolStatsOut,
   PrewarmEnqueuedOut,
-  ReasonBody,
   ReconciliationApiAdminV1ReconciliationGetParams,
   ReconciliationExportApiAdminV1ReconciliationExportGetParams,
   ReconciliationOut,
@@ -168,8 +172,11 @@ import type {
   TenantFreezeRequest,
   TenantQuotaOut,
   TenantQuotaUpdate,
+  TenantRealNameOut,
+  TenantRealNameUpdate,
   TenantStatusOut,
-  UpdatedKeysOut
+  UpdatedKeysOut,
+  WorkersOut
 } from '../../model';
 
 import { customFetch } from '../../../mutator';
@@ -190,8 +197,8 @@ export const getAdminListAdjustmentsApiAdminV1AdjustmentsGetUrl = (params?: Admi
 }
 
 /**
- * Adjustment list (cursor pagination, descending). status/user_id exact filters; day=YYYY-MM-DD
- * filters by initiation day.
+ * Adjustment list (cursor pagination, descending). user_id exact filter; day=YYYY-MM-DD
+ * filters by the day it was made.
  * @summary Admin List Adjustments
  */
 export const adminListAdjustmentsApiAdminV1AdjustmentsGet = async (params?: AdminListAdjustmentsApiAdminV1AdjustmentsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageAdjustmentOut> => {
@@ -215,12 +222,13 @@ export const getAdminCreateAdjustmentApiAdminV1AdjustmentsPostUrl = () => {
 }
 
 /**
- * Initiate an adjustment (two-person review follows). An Idempotency-Key replay returns the
- * accepted request (200 + X-Idempotent-Replay).
+ * Adjust a balance; it takes effect at once. The ledger row, the notice to super admins and
+ * the audit row share the transaction (write_audit_sync). An Idempotency-Key replay returns the
+ * adjustment already made (X-Idempotent-Replay).
  * @summary Admin Create Adjustment
  */
 export const adminCreateAdjustmentApiAdminV1AdjustmentsPost = async (adjustmentCreate: AdjustmentCreate,
-    headers?: AdminCreateAdjustmentApiAdminV1AdjustmentsPostHeaders, options?: Parameters<typeof customFetch>[1]): Promise<AdjustmentStatusOut> => {
+    headers?: AdminCreateAdjustmentApiAdminV1AdjustmentsPostHeaders, options?: Parameters<typeof customFetch>[1]): Promise<AdjustmentOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -236,7 +244,7 @@ export const adminCreateAdjustmentApiAdminV1AdjustmentsPost = async (adjustmentC
     }
     return headers;
   };
-return customFetch<AdjustmentStatusOut>(getAdminCreateAdjustmentApiAdminV1AdjustmentsPostUrl(),
+return customFetch<AdjustmentOut>(getAdminCreateAdjustmentApiAdminV1AdjustmentsPostUrl(),
   {
     ...options,
     method: 'POST',
@@ -264,7 +272,6 @@ export const getAdminAdjustmentsExportApiAdminV1AdjustmentsExportGetUrl = (param
 /**
  * Adjustment CSV (streamed): the same filters as GET /adjustments; hard row cap + truncation
  * marker row.
- * Must be registered before /adjustments/{adjustment_id}.
  * @summary Admin Adjustments Export
  */
 export const adminAdjustmentsExportApiAdminV1AdjustmentsExportGet = async (params?: AdminAdjustmentsExportApiAdminV1AdjustmentsExportGetParams, options?: Parameters<typeof customFetch>[1]): Promise<unknown | string> => {
@@ -275,46 +282,6 @@ export const adminAdjustmentsExportApiAdminV1AdjustmentsExportGet = async (param
     method: 'GET'
 
 
-  }
-);}
-
-
-export const getAdminReviewAdjustmentApiAdminV1AdjustmentsAdjustmentIdReviewPostUrl = (adjustmentId: number,) => {
-
-
-
-
-  return `/api/admin/v1/adjustments/${adjustmentId}/review`
-}
-
-/**
- * Review an adjustment (approve takes effect at once): the audit row and the effect share one
- * transaction (write_audit_sync).
- * @summary Admin Review Adjustment
- */
-export const adminReviewAdjustmentApiAdminV1AdjustmentsAdjustmentIdReviewPost = async (adjustmentId: number,
-    adjustmentReview: AdjustmentReview, options?: Parameters<typeof customFetch>[1]): Promise<AdjustmentStatusOut> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<AdjustmentStatusOut>(getAdminReviewAdjustmentApiAdminV1AdjustmentsAdjustmentIdReviewPostUrl(adjustmentId),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(adjustmentReview)
   }
 );}
 
@@ -432,29 +399,14 @@ export const getMfaResetApiAdminV1AdminsAdminIdMfaResetPostUrl = (adminId: numbe
  * the next login.
  * @summary Mfa Reset
  */
-export const mfaResetApiAdminV1AdminsAdminIdMfaResetPost = async (adminId: number,
-    mfaResetRequest: MfaResetRequest, options?: Parameters<typeof customFetch>[1]): Promise<AdminAccountOut> => {
+export const mfaResetApiAdminV1AdminsAdminIdMfaResetPost = async (adminId: number, options?: Parameters<typeof customFetch>[1]): Promise<AdminAccountOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<AdminAccountOut>(getMfaResetApiAdminV1AdminsAdminIdMfaResetPostUrl(adminId),
+  return customFetch<AdminAccountOut>(getMfaResetApiAdminV1AdminsAdminIdMfaResetPostUrl(adminId),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(mfaResetRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -513,7 +465,8 @@ export const getAdminAlertsApiAdminV1AlertsGetUrl = (params?: AdminAlertsApiAdmi
 }
 
 /**
- * Admin alert feed (cursor pagination, descending): severity / type / ack exact filters.
+ * Alerts, newest first: one row per ongoing problem. state=open lists what is still firing or
+ * unacknowledged notices; resolved lists what recovered, expired or was acknowledged.
  * @summary Admin Alerts
  */
 export const adminAlertsApiAdminV1AlertsGet = async (params?: AdminAlertsApiAdminV1AlertsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageAdminAlertOut> => {
@@ -528,21 +481,83 @@ export const adminAlertsApiAdminV1AlertsGet = async (params?: AdminAlertsApiAdmi
 );}
 
 
-export const getAdminAlertsUnreadCountApiAdminV1AlertsUnreadCountGetUrl = () => {
+export const getAdminAckAlertsApiAdminV1AlertsAckPostUrl = () => {
 
 
 
 
-  return `/api/admin/v1/alerts/unread-count`
+  return `/api/admin/v1/alerts/ack`
 }
 
 /**
- * Unacknowledged alert count (separate endpoint); critical_count feeds the overview KPI.
- * @summary Admin Alerts Unread Count
+ * Acknowledge every open alert of a rule, or the listed alerts.
+ * @summary Admin Ack Alerts
  */
-export const adminAlertsUnreadCountApiAdminV1AlertsUnreadCountGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<AlertUnreadCountOut> => {
+export const adminAckAlertsApiAdminV1AlertsAckPost = async (alertBulkAck: AlertBulkAck, options?: Parameters<typeof customFetch>[1]): Promise<AlertBulkAckOut> => {
 
-  return customFetch<AlertUnreadCountOut>(getAdminAlertsUnreadCountApiAdminV1AlertsUnreadCountGetUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AlertBulkAckOut>(getAdminAckAlertsApiAdminV1AlertsAckPostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(alertBulkAck)
+  }
+);}
+
+
+export const getAdminAlertGroupsApiAdminV1AlertsGroupsGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/alerts/groups`
+}
+
+/**
+ * Open alerts folded by rule and severity, most severe first.
+ * @summary Admin Alert Groups
+ */
+export const adminAlertGroupsApiAdminV1AlertsGroupsGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<AlertGroupOut[]> => {
+
+  return customFetch<AlertGroupOut[]>(getAdminAlertGroupsApiAdminV1AlertsGroupsGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminAlertsSummaryApiAdminV1AlertsSummaryGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/alerts/summary`
+}
+
+/**
+ * Open and unacknowledged alert counts by severity (top-bar badge, overview).
+ * @summary Admin Alerts Summary
+ */
+export const adminAlertsSummaryApiAdminV1AlertsSummaryGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<AlertSummaryOut> => {
+
+  return customFetch<AlertSummaryOut>(getAdminAlertsSummaryApiAdminV1AlertsSummaryGetUrl(),
   {
     ...options,
     method: 'GET'
@@ -561,7 +576,8 @@ export const getAdminAckAlertApiAdminV1AlertsAlertIdAckPostUrl = (alertId: numbe
 }
 
 /**
- * Acknowledge an alert (roles: ops/admin): records who and when; repeating → 409.
+ * Acknowledge an alert: records who and when; a platform notice closes with it. Repeating →
+ * 409.
  * @summary Admin Ack Alert
  */
 export const adminAckAlertApiAdminV1AlertsAlertIdAckPost = async (alertId: number, options?: Parameters<typeof customFetch>[1]): Promise<AdminAlertOut> => {
@@ -650,32 +666,17 @@ export const getAdminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevo
 }
 
 /**
- * Withdraw an announcement (reason required): tenants no longer see it. Repeating → 409.
+ * Withdraw an announcement: tenants no longer see it. Repeating → 409.
  * @summary Admin Revoke Announcement
  */
-export const adminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevokePost = async (announcementId: number,
-    announcementRevoke: AnnouncementRevoke, options?: Parameters<typeof customFetch>[1]): Promise<AnnouncementOut> => {
+export const adminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevokePost = async (announcementId: number, options?: Parameters<typeof customFetch>[1]): Promise<AnnouncementOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<AnnouncementOut>(getAdminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevokePostUrl(announcementId),
+  return customFetch<AnnouncementOut>(getAdminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevokePostUrl(announcementId),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(announcementRevoke)
+    method: 'POST'
+
+
   }
 );}
 
@@ -684,6 +685,14 @@ export const getAdminAuditLogApiAdminV1AuditGetUrl = (params?: AdminAuditLogApiA
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["category"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
@@ -696,9 +705,9 @@ export const getAdminAuditLogApiAdminV1AuditGetUrl = (params?: AdminAuditLogApiA
 }
 
 /**
- * Audit search: actor_id / action prefix / time range; cursor pages backwards (a full page
- * means
- * older rows exist).
+ * Operation records, newest first: filter by actor, category, operation, result, request id,
+ * action or target substring and time range; cursor pages backwards (a full page means older
+ * rows exist).
  * @summary Admin Audit Log
  */
 export const adminAuditLogApiAdminV1AuditGet = async (params?: AdminAuditLogApiAdminV1AuditGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AuditLogOut[]> => {
@@ -717,6 +726,14 @@ export const getAdminAuditExportApiAdminV1AuditExportGetUrl = (params?: AdminAud
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["category"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
@@ -729,9 +746,8 @@ export const getAdminAuditExportApiAdminV1AuditExportGetUrl = (params?: AdminAud
 }
 
 /**
- * Audit search CSV (streamed): the same filters as GET /audit; hard row cap + truncation marker
- * row.
- * Writes one search audit row (filter parameters only).
+ * Operation records CSV (streamed): the same filters as GET /audit; hard row cap + truncation
+ * marker row. Writes one record of the export (filter parameters only).
  * @summary Admin Audit Export
  */
 export const adminAuditExportApiAdminV1AuditExportGet = async (params?: AdminAuditExportApiAdminV1AuditExportGetParams, options?: Parameters<typeof customFetch>[1]): Promise<unknown | string> => {
@@ -1134,11 +1150,11 @@ export const getAdminDeleteCustomImageApiAdminV1CustomImagesUuidDeleteUrl = (uui
 
 /**
  * Remove an uploaded image (abuse, policy): its registry artifact is deleted even while
- * instances use it; their next start cannot pull it. reason required.
+ * instances use it; their next start cannot pull it. An optional note goes to the record.
  * @summary Admin Delete Custom Image
  */
 export const adminDeleteCustomImageApiAdminV1CustomImagesUuidDelete = async (uuid: string,
-    imageDeleteRequest: ImageDeleteRequest, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+    noteBodyNull?: NoteBody | null, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -1159,7 +1175,7 @@ return customFetch<void>(getAdminDeleteCustomImageApiAdminV1CustomImagesUuidDele
     ...options,
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(imageDeleteRequest)
+    body: JSON.stringify(noteBodyNull)
   }
 );}
 
@@ -1180,7 +1196,8 @@ export const getAdminListDeletionRequestsApiAdminV1DeletionRequestsGetUrl = (par
 }
 
 /**
- * Deletion request list (fixed cap 200), each row with the pre-execution check counts.
+ * Deletion request list (fixed cap 200), each row with the leftover counts that decide it. A
+ * pending request is completed or rejected by the deletion patrol once its cooling-off ends.
  * @summary Admin List Deletion Requests
  */
 export const adminListDeletionRequestsApiAdminV1DeletionRequestsGet = async (params?: AdminListDeletionRequestsApiAdminV1DeletionRequestsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AdminDeletionRequestOut[]> => {
@@ -1195,48 +1212,6 @@ export const adminListDeletionRequestsApiAdminV1DeletionRequestsGet = async (par
 );}
 
 
-export const getAdminApproveDeletionApiAdminV1DeletionRequestsRequestIdApprovePostUrl = (requestId: number,) => {
-
-
-
-
-  return `/api/admin/v1/deletion-requests/${requestId}/approve`
-}
-
-/**
- * Execute the deletion (operator reason required): cooling-off not over → 409; leftover
- * instances / data disks or a non-zero balance → auto-reject + 409
- * (detail lists them); everything passing anonymises in one transaction and writes the reason to
- * note.
- * @summary Admin Approve Deletion
- */
-export const adminApproveDeletionApiAdminV1DeletionRequestsRequestIdApprovePost = async (requestId: number,
-    adminDeletionApprove: AdminDeletionApprove, options?: Parameters<typeof customFetch>[1]): Promise<AdminDeletionRequestOut> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<AdminDeletionRequestOut>(getAdminApproveDeletionApiAdminV1DeletionRequestsRequestIdApprovePostUrl(requestId),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(adminDeletionApprove)
-  }
-);}
-
-
 export const getAdminRejectDeletionApiAdminV1DeletionRequestsRequestIdRejectPostUrl = (requestId: number,) => {
 
 
@@ -1246,7 +1221,8 @@ export const getAdminRejectDeletionApiAdminV1DeletionRequestsRequestIdRejectPost
 }
 
 /**
- * Reject a deletion request (reason required, not bound by the cooling-off period).
+ * Reject a deletion request (reason required, not bound by the cooling-off period); the user
+ * is told the reason.
  * @summary Admin Reject Deletion
  */
 export const adminRejectDeletionApiAdminV1DeletionRequestsRequestIdRejectPost = async (requestId: number,
@@ -1530,6 +1506,63 @@ return customFetch<AdminSettlementGapOut>(getAdminResolveSettlementGapApiAdminV1
 );}
 
 
+export const getAdminHealthApiAdminV1HealthGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/health`
+}
+
+/**
+ * Platform verdict: six journeys, the cluster components and the background processes, read
+ * from the snapshot the health sweep stores every minute. A missing or stale snapshot reads
+ * unknown.
+ * @summary Admin Health
+ */
+export const adminHealthApiAdminV1HealthGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<HealthOut> => {
+
+  return customFetch<HealthOut>(getAdminHealthApiAdminV1HealthGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminHealthHistoryApiAdminV1HealthHistoryGetUrl = (params?: AdminHealthHistoryApiAdminV1HealthHistoryGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/health/history?${stringifiedParams}` : `/api/admin/v1/health/history`
+}
+
+/**
+ * State changes of the checks, newest first.
+ * @summary Admin Health History
+ */
+export const adminHealthHistoryApiAdminV1HealthHistoryGet = async (params?: AdminHealthHistoryApiAdminV1HealthHistoryGetParams, options?: Parameters<typeof customFetch>[1]): Promise<HealthHistoryOut> => {
+
+  return customFetch<HealthHistoryOut>(getAdminHealthHistoryApiAdminV1HealthHistoryGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
 export const getAdminListImagesApiAdminV1ImagesGetUrl = () => {
 
 
@@ -1601,32 +1634,17 @@ export const getAdminDeleteImageApiAdminV1ImagesImageIdDeleteUrl = (imageId: num
 
 /**
  * Delete the catalog entry (cache rows CASCADE; the image_ref snapshot of running instances is
- * unaffected). reason required.
+ * unaffected).
  * @summary Admin Delete Image
  */
-export const adminDeleteImageApiAdminV1ImagesImageIdDelete = async (imageId: number,
-    imageDeleteRequest: ImageDeleteRequest, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+export const adminDeleteImageApiAdminV1ImagesImageIdDelete = async (imageId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<void>(getAdminDeleteImageApiAdminV1ImagesImageIdDeleteUrl(imageId),
+  return customFetch<void>(getAdminDeleteImageApiAdminV1ImagesImageIdDeleteUrl(imageId),
   {
     ...options,
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(imageDeleteRequest)
+    method: 'DELETE'
+
+
   }
 );}
 
@@ -1791,11 +1809,11 @@ export const getAdminForceStopApiAdminV1InstancesUuidForceStopPostUrl = (uuid: s
 }
 
 /**
- * Force stop (reason required).
+ * Force stop; an optional reason is shown to the user.
  * @summary Admin Force Stop
  */
 export const adminForceStopApiAdminV1InstancesUuidForceStopPost = async (uuid: string,
-    adminForceStopRequest: AdminForceStopRequest, options?: Parameters<typeof customFetch>[1]): Promise<InstanceOut> => {
+    adminForceStopRequestNull?: AdminForceStopRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<InstanceOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -1816,7 +1834,42 @@ return customFetch<InstanceOut>(getAdminForceStopApiAdminV1InstancesUuidForceSto
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(adminForceStopRequest)
+    body: JSON.stringify(adminForceStopRequestNull)
+  }
+);}
+
+
+export const getAdminInstanceLogsApiAdminV1InstancesUuidLogsGetUrl = (uuid: string,
+    params?: AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/instances/${uuid}/logs?${stringifiedParams}` : `/api/admin/v1/instances/${uuid}/logs`
+}
+
+/**
+ * Output of one tenant instance. Every call writes an operation record; 30 calls an hour per
+ * admin. The content is the tenant's own and is not masked beyond bearer tokens and private
+ * keys.
+ * @summary Admin Instance Logs
+ */
+export const adminInstanceLogsApiAdminV1InstancesUuidLogsGet = async (uuid: string,
+    params?: AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<LogsOut> => {
+
+  return customFetch<LogsOut>(getAdminInstanceLogsApiAdminV1InstancesUuidLogsGetUrl(uuid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
   }
 );}
 
@@ -1830,12 +1883,12 @@ export const getAdminPreemptApiAdminV1InstancesUuidPreemptPostUrl = (uuid: strin
 }
 
 /**
- * Force-reclaim one spot instance (reason required). Same path as automatic preemption: grace
+ * Force-reclaim one spot instance (optional reason). Same path as automatic preemption: grace
  * window + notification + tail bill by actual seconds.
  * @summary Admin Preempt
  */
 export const adminPreemptApiAdminV1InstancesUuidPreemptPost = async (uuid: string,
-    adminForceStopRequest: AdminForceStopRequest, options?: Parameters<typeof customFetch>[1]): Promise<InstanceOut> => {
+    adminForceStopRequestNull?: AdminForceStopRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<InstanceOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -1856,7 +1909,7 @@ return customFetch<InstanceOut>(getAdminPreemptApiAdminV1InstancesUuidPreemptPos
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(adminForceStopRequest)
+    body: JSON.stringify(adminForceStopRequestNull)
   }
 );}
 
@@ -1879,8 +1932,8 @@ export const getAdminListInvoicesApiAdminV1InvoicesGetUrl = (params?: AdminListI
 /**
  * Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.
  *
- * Title and email are masked by default; reveal=true + reason returns plaintext, audited with row
- * count and reason.
+ * Title and email are masked by default; reveal=true returns plaintext and writes one audit row
+ * with the row count.
  * @summary Admin List Invoices
  */
 export const adminListInvoicesApiAdminV1InvoicesGet = async (params?: AdminListInvoicesApiAdminV1InvoicesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceOut[]> => {
@@ -1913,8 +1966,8 @@ export const getAdminInvoicesExportApiAdminV1InvoicesExportGetUrl = (params?: Ad
 /**
  * Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation
  * marker row.
- * Must be registered before /invoices/{invoice_id}. Masked by default, plaintext needs reveal + a
- * reason; every export is audited.
+ * Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports
+ * plaintext; every export is audited.
  * @summary Admin Invoices Export
  */
 export const adminInvoicesExportApiAdminV1InvoicesExportGet = async (params?: AdminInvoicesExportApiAdminV1InvoicesExportGetParams, options?: Parameters<typeof customFetch>[1]): Promise<unknown | string> => {
@@ -2079,33 +2132,17 @@ export const getAdminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdA
 }
 
 /**
- * Archive a draft (draft → archived, reason required); published cannot be archived directly
- * (409).
+ * Archive a draft (draft → archived); published cannot be archived directly (409).
  * @summary Admin Archive Legal Doc Version
  */
-export const adminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePost = async (versionId: number,
-    legalDocVersionArchive: LegalDocVersionArchive, options?: Parameters<typeof customFetch>[1]): Promise<LegalDocVersionOut> => {
+export const adminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePost = async (versionId: number, options?: Parameters<typeof customFetch>[1]): Promise<LegalDocVersionOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<LegalDocVersionOut>(getAdminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePostUrl(versionId),
+  return customFetch<LegalDocVersionOut>(getAdminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePostUrl(versionId),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(legalDocVersionArchive)
+    method: 'POST'
+
+
   }
 );}
 
@@ -2208,6 +2245,39 @@ return customFetch<LegalDocVersionOut>(getAdminCreateLegalDocVersionApiAdminV1Le
 );}
 
 
+export const getAdminRuntimeLogsApiAdminV1LogsGetUrl = (params?: AdminRuntimeLogsApiAdminV1LogsGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/logs?${stringifiedParams}` : `/api/admin/v1/logs`
+}
+
+/**
+ * Runtime logs of the platform: API, task processes (optionally one component), the gateway
+ * or cluster events. One call spans at most 24 hours (7 days with a request id) and 500 lines;
+ * 60 calls a minute per admin.
+ * @summary Admin Runtime Logs
+ */
+export const adminRuntimeLogsApiAdminV1LogsGet = async (params?: AdminRuntimeLogsApiAdminV1LogsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<LogsOut> => {
+
+  return customFetch<LogsOut>(getAdminRuntimeLogsApiAdminV1LogsGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
 export const getAdminMeApiAdminV1MeGetUrl = () => {
 
 
@@ -2290,6 +2360,40 @@ return customFetch<void>(getAdminChangeOwnPasswordApiAdminV1MePasswordPostUrl(),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(adminSelfPasswordRequest)
+  }
+);}
+
+
+export const getAdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetUrl = (panel: string,
+    params?: AdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/monitoring/panels/${panel}?${stringifiedParams}` : `/api/admin/v1/monitoring/panels/${panel}`
+}
+
+/**
+ * One chart of the monitoring page from the fixed panel catalogue; unknown panel → 404. Panels
+ * grouped by type fold per-node series through each node's type.
+ * @summary Admin Monitoring Panel
+ */
+export const adminMonitoringPanelApiAdminV1MonitoringPanelsPanelGet = async (panel: string,
+    params?: AdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetParams, options?: Parameters<typeof customFetch>[1]): Promise<MonitoringPanelOut> => {
+
+  return customFetch<MonitoringPanelOut>(getAdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetUrl(panel,params),
+  {
+    ...options,
+    method: 'GET'
+
+
   }
 );}
 
@@ -2721,7 +2825,7 @@ export const getAdminListOrgsApiAdminV1OrgsGetUrl = (params?: AdminListOrgsApiAd
 
 /**
  * Organizations, newest first (cursor paged). q = organization uuid, a member's user id or a
- * name fragment; every search writes an audit row.
+ * name fragment.
  * @summary Admin List Orgs
  */
 export const adminListOrgsApiAdminV1OrgsGet = async (params?: AdminListOrgsApiAdminV1OrgsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageAdminOrgOut> => {
@@ -2773,7 +2877,7 @@ export const getAdminDissolveOrgApiAdminV1OrgsUuidDissolvePostUrl = (uuid: strin
  * @summary Admin Dissolve Org
  */
 export const adminDissolveOrgApiAdminV1OrgsUuidDissolvePost = async (uuid: string,
-    reasonBody: ReasonBody, options?: Parameters<typeof customFetch>[1]): Promise<AdminOrgDetailOut> => {
+    noteBodyNull?: NoteBody | null, options?: Parameters<typeof customFetch>[1]): Promise<AdminOrgDetailOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -2794,7 +2898,7 @@ return customFetch<AdminOrgDetailOut>(getAdminDissolveOrgApiAdminV1OrgsUuidDisso
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(reasonBody)
+    body: JSON.stringify(noteBodyNull)
   }
 );}
 
@@ -2812,7 +2916,7 @@ export const getAdminRemoveOrgMemberApiAdminV1OrgsUuidMembersRemovePostUrl = (uu
  * @summary Admin Remove Org Member
  */
 export const adminRemoveOrgMemberApiAdminV1OrgsUuidMembersRemovePost = async (uuid: string,
-    orgUserReason: OrgUserReason, options?: Parameters<typeof customFetch>[1]): Promise<AdminOrgDetailOut> => {
+    orgUserNote: OrgUserNote, options?: Parameters<typeof customFetch>[1]): Promise<AdminOrgDetailOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -2833,7 +2937,7 @@ return customFetch<AdminOrgDetailOut>(getAdminRemoveOrgMemberApiAdminV1OrgsUuidM
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(orgUserReason)
+    body: JSON.stringify(orgUserNote)
   }
 );}
 
@@ -2852,7 +2956,7 @@ export const getAdminTransferOrgApiAdminV1OrgsUuidTransferPostUrl = (uuid: strin
  * @summary Admin Transfer Org
  */
 export const adminTransferOrgApiAdminV1OrgsUuidTransferPost = async (uuid: string,
-    orgUserReason: OrgUserReason, options?: Parameters<typeof customFetch>[1]): Promise<AdminOrgDetailOut> => {
+    orgUserNote: OrgUserNote, options?: Parameters<typeof customFetch>[1]): Promise<AdminOrgDetailOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -2873,7 +2977,7 @@ return customFetch<AdminOrgDetailOut>(getAdminTransferOrgApiAdminV1OrgsUuidTrans
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(orgUserReason)
+    body: JSON.stringify(orgUserNote)
   }
 );}
 
@@ -2902,6 +3006,31 @@ export const adminListDeadTasksApiAdminV1OutboxDeadGet = async ( options?: Param
 );}
 
 
+export const getAdminOutboxSummaryApiAdminV1OutboxSummaryGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/outbox/summary`
+}
+
+/**
+ * Queue level per task type: waiting, retrying, running, failed for good, and how long the
+ * oldest has waited.
+ * @summary Admin Outbox Summary
+ */
+export const adminOutboxSummaryApiAdminV1OutboxSummaryGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<OutboxSummaryOut> => {
+
+  return customFetch<OutboxSummaryOut>(getAdminOutboxSummaryApiAdminV1OutboxSummaryGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
 export const getAdminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPostUrl = (taskId: number,) => {
 
 
@@ -2911,32 +3040,17 @@ export const getAdminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPostUrl = (task
 }
 
 /**
- * Discard a dead letter (reason required).
+ * Discard a dead letter.
  * @summary Admin Discard Dead Task
  */
-export const adminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPost = async (taskId: number,
-    outboxDiscardRequest: OutboxDiscardRequest, options?: Parameters<typeof customFetch>[1]): Promise<OutboxTaskStatusOut> => {
+export const adminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPost = async (taskId: number, options?: Parameters<typeof customFetch>[1]): Promise<OutboxTaskStatusOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<OutboxTaskStatusOut>(getAdminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPostUrl(taskId),
+  return customFetch<OutboxTaskStatusOut>(getAdminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPostUrl(taskId),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(outboxDiscardRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -2950,33 +3064,17 @@ export const getAdminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPostUrl = (taskId: 
 }
 
 /**
- * Replay a dead letter (reason required): back to pending for the worker (handlers are
- * idempotent).
+ * Replay a dead letter: back to pending for the worker (handlers are idempotent).
  * @summary Admin Retry Dead Task
  */
-export const adminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPost = async (taskId: number,
-    outboxRetryRequest: OutboxRetryRequest, options?: Parameters<typeof customFetch>[1]): Promise<OutboxTaskStatusOut> => {
+export const adminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPost = async (taskId: number, options?: Parameters<typeof customFetch>[1]): Promise<OutboxTaskStatusOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<OutboxTaskStatusOut>(getAdminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPostUrl(taskId),
+  return customFetch<OutboxTaskStatusOut>(getAdminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPostUrl(taskId),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(outboxRetryRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -3212,8 +3310,8 @@ export const getAdminUpdatePoliciesApiAdminV1PoliciesPutUrl = () => {
 /**
  * Adjust policy parameters online (admin only, 20 per admin per hour; effective at once; policy
  * group keys only).
- * The audit detail records the old and new values and the reason; a sensitive key changing ≥ 50 %
- * writes a critical admin alert in the same transaction.
+ * The audit detail records the old and new values; a sensitive key changing ≥ 50 % writes a
+ * critical admin notice in the same transaction.
  * @summary Admin Update Policies
  */
 export const adminUpdatePoliciesApiAdminV1PoliciesPut = async (policyUpdateRequest: PolicyUpdateRequest, options?: Parameters<typeof customFetch>[1]): Promise<UpdatedKeysOut> => {
@@ -3801,10 +3899,10 @@ export const getAdminListTenantsApiAdminV1TenantsGetUrl = (params?: AdminListTen
 /**
  * Tenants (cursor paged). q = email (exact when it contains `@`, prefix otherwise), E.164
  * phone (exact with `+`, suffix for bare digits); bare digits also hit the tenant id exactly and
- * are pinned first on the first page. Handles are masked; every search writes an audit row.
+ * are pinned first on the first page. Handles are masked.
  * order = id ascending / descending; aggregate columns are assembled per page, no sorting.
- * KYC information is masked by default; reveal=true with a required reason returns plaintext (not
- * for readonly), audited each time with row count + reason.
+ * The verified name is masked by default; reveal=true returns it in full (not for readonly) and
+ * writes one audit row with the row count.
  * @summary Admin List Tenants
  */
 export const adminListTenantsApiAdminV1TenantsGet = async (params?: AdminListTenantsApiAdminV1TenantsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageTenantOut> => {
@@ -3829,8 +3927,7 @@ export const getAdminAdjustContextApiAdminV1TenantsUserIdAdjustContextGetUrl = (
 
 /**
  * Adjustment context (read-only): masked handles / current balance / last 3 ledger rows.
- * Missing
- * → 404.
+ * Missing → 404.
  * @summary Admin Adjust Context
  */
 export const adminAdjustContextApiAdminV1TenantsUserIdAdjustContextGet = async (userId: number, options?: Parameters<typeof customFetch>[1]): Promise<AdjustContextOut> => {
@@ -3890,7 +3987,7 @@ export const getAdminFreezeTenantApiAdminV1TenantsUserIdFreezePostUrl = (userId:
  * @summary Admin Freeze Tenant
  */
 export const adminFreezeTenantApiAdminV1TenantsUserIdFreezePost = async (userId: number,
-    tenantFreezeRequest: TenantFreezeRequest, options?: Parameters<typeof customFetch>[1]): Promise<TenantStatusOut> => {
+    tenantFreezeRequestNull?: TenantFreezeRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<TenantStatusOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -3911,7 +4008,7 @@ return customFetch<TenantStatusOut>(getAdminFreezeTenantApiAdminV1TenantsUserIdF
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(tenantFreezeRequest)
+    body: JSON.stringify(tenantFreezeRequestNull)
   }
 );}
 
@@ -4017,8 +4114,7 @@ export const getAdminSetTenantQuotaApiAdminV1TenantsUserIdQuotaPutUrl = (userId:
 
 /**
  * Write quota overrides (an empty number = that dimension follows the default chain; all empty
- * =
- * clear the override). note required, the audit records old and new values.
+ * = clear the override). The note is optional; the record keeps old and new values.
  * @summary Admin Set Tenant Quota
  */
 export const adminSetTenantQuotaApiAdminV1TenantsUserIdQuotaPut = async (userId: number,
@@ -4048,6 +4144,73 @@ return customFetch<TenantQuotaOut>(getAdminSetTenantQuotaApiAdminV1TenantsUserId
 );}
 
 
+export const getAdminClearTenantRealNameApiAdminV1TenantsUserIdRealNameDeleteUrl = (userId: number,) => {
+
+
+
+
+  return `/api/admin/v1/tenants/${userId}/real-name`
+}
+
+/**
+ * Withdraw the user's verification: the account reads unverified again and the identity's
+ * account slot is freed. The user is notified.
+ * @summary Admin Clear Tenant Real Name
+ */
+export const adminClearTenantRealNameApiAdminV1TenantsUserIdRealNameDelete = async (userId: number, options?: Parameters<typeof customFetch>[1]): Promise<TenantRealNameOut> => {
+
+  return customFetch<TenantRealNameOut>(getAdminClearTenantRealNameApiAdminV1TenantsUserIdRealNameDeleteUrl(userId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+export const getAdminSetTenantRealNameApiAdminV1TenantsUserIdRealNamePutUrl = (userId: number,) => {
+
+
+
+
+  return `/api/admin/v1/tenants/${userId}/real-name`
+}
+
+/**
+ * Record the user's identity as verified by hand, without the provider: the name and the
+ * identity number are validated as on the user's own form, the per-identity account limit
+ * applies, only the masked number and its digest are stored. The user is notified; the audit
+ * row carries the masked state before and after.
+ * @summary Admin Set Tenant Real Name
+ */
+export const adminSetTenantRealNameApiAdminV1TenantsUserIdRealNamePut = async (userId: number,
+    tenantRealNameUpdate: TenantRealNameUpdate, options?: Parameters<typeof customFetch>[1]): Promise<TenantRealNameOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<TenantRealNameOut>(getAdminSetTenantRealNameApiAdminV1TenantsUserIdRealNamePutUrl(userId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(tenantRealNameUpdate)
+  }
+);}
+
+
 export const getAdminUnfreezeTenantApiAdminV1TenantsUserIdUnfreezePostUrl = (userId: number,) => {
 
 
@@ -4060,7 +4223,7 @@ export const getAdminUnfreezeTenantApiAdminV1TenantsUserIdUnfreezePostUrl = (use
  * @summary Admin Unfreeze Tenant
  */
 export const adminUnfreezeTenantApiAdminV1TenantsUserIdUnfreezePost = async (userId: number,
-    tenantFreezeRequest: TenantFreezeRequest, options?: Parameters<typeof customFetch>[1]): Promise<TenantStatusOut> => {
+    tenantFreezeRequestNull?: TenantFreezeRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<TenantStatusOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -4081,7 +4244,7 @@ return customFetch<TenantStatusOut>(getAdminUnfreezeTenantApiAdminV1TenantsUserI
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(tenantFreezeRequest)
+    body: JSON.stringify(tenantFreezeRequestNull)
   }
 );}
 
@@ -4249,6 +4412,31 @@ return customFetch<AdminTicketOut>(getAdminUpdateTicketStatusApiAdminV1TicketsTi
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(adminTicketStatusUpdate)
+  }
+);}
+
+
+export const getAdminWorkersApiAdminV1WorkersGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/workers`
+}
+
+/**
+ * The API and each worker component with their processes, and the latest run of every
+ * scheduled job that ran at least once.
+ * @summary Admin Workers
+ */
+export const adminWorkersApiAdminV1WorkersGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<WorkersOut> => {
+
+  return customFetch<WorkersOut>(getAdminWorkersApiAdminV1WorkersGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
   }
 );}
 

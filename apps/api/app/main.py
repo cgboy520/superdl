@@ -1,5 +1,10 @@
+import asyncio
+import contextlib
+import os
+import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,11 +22,38 @@ from app.core.observability import ObservabilityMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.wiring import wire_modules
 
+API_HEARTBEAT_SECONDS = 30.0
+
+
+async def _api_heartbeat_loop(startup_warnings: list[dict[str, Any]]) -> None:
+    """Write the API heartbeat row every API_HEARTBEAT_SECONDS; the start-up findings ride on it
+    so the health sweep in the worker can read them."""
+    from app.core.db import get_sessionmaker
+    from app.core.timeutil import now_utc
+    from app.core.workerstate import API_COMPONENT, ROLE_API, write_heartbeats
+
+    instance_id = f"{socket.gethostname()}-{os.getpid()}"[-128:]
+    started_at = now_utc()
+    while True:
+        try:
+            await write_heartbeats(
+                get_sessionmaker(),
+                instance_id=instance_id,
+                role=ROLE_API,
+                components=(API_COMPONENT,),
+                started_at=started_at,
+                startup_warnings=startup_warnings,
+            )
+        except Exception:
+            get_logger("app.lifespan").warning("api_db_heartbeat_failed")
+        await asyncio.sleep(API_HEARTBEAT_SECONDS)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
     settings = get_settings()
+    startup_warnings: list[dict[str, Any]] = []
     from app.core.metrics import RUNTIME_CONFIG
 
     RUNTIME_CONFIG.labels(
@@ -32,11 +64,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     log = get_logger("app.lifespan")
     unknown_keys = unknown_superdl_env_keys()
     if unknown_keys:
+        startup_warnings.append(
+            {"code": "unknown_superdl_env_vars", "params": {"names": list(unknown_keys)}}
+        )
         log.warning(
             "unknown_superdl_env_vars",
             keys=unknown_keys,
             hint="these SUPERDL_* variables match no setting and are ignored; check the spelling",
         )
+    if not settings.alertmanager_token:
+        startup_warnings.append({"code": "alertmanager_token_missing", "params": {}})
     if settings.environment == "prod":
         if not settings.alertmanager_token:
             log.warning(
@@ -66,6 +103,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             cfg = await get_runtime_config(session)
         missing = [k for k in ("cluster_server_url", "cluster_join_token") if not getattr(cfg, k)]
         if missing:
+            startup_warnings.append({"code": "cluster_config_missing", "params": {"keys": missing}})
             log.error(
                 "cluster_config_missing",
                 keys=missing,
@@ -97,10 +135,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     async with get_sessionmaker()() as session:
         await assert_billing_identity(session)
+    heartbeat = asyncio.create_task(_api_heartbeat_loop(startup_warnings))
     yield
+    heartbeat.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await heartbeat
+    from app.core import loki
     from app.modules.metering import prom as metering_prom
 
     await metering_prom.close_client()
+    await loki.close_client()
     await dispose_engine()
 
 

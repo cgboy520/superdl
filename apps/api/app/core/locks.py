@@ -27,6 +27,8 @@ class LockKey(IntEnum):
     STORAGE_PATROL = 1016
     CUSTOM_IMAGE_PATROL = 1017
     IMAGE_SIZE_PATROL = 1018
+    HEALTH_SWEEP = 1019
+    DELETION_PATROL = 1020
 
 
 @asynccontextmanager

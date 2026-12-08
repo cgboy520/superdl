@@ -3,9 +3,11 @@ zone offset."""
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import AuditLog
@@ -32,6 +34,9 @@ _HEADERS: dict[tuple[str, str], list[str]] = {
         "结果",  # cjk-ok
         "详情",  # cjk-ok
         "时间",  # cjk-ok
+        "动作键",  # cjk-ok
+        "类别",  # cjk-ok
+        "请求号",  # cjk-ok
     ],
     ("audit", "en-US"): [
         "ID",
@@ -43,6 +48,9 @@ _HEADERS: dict[tuple[str, str], list[str]] = {
         "Result",
         "Detail",
         "Time",
+        "Action key",
+        "Category",
+        "Request ID",
     ],
     ("reconciliation", "zh-CN"): [
         "实例ID",  # cjk-ok
@@ -60,68 +68,78 @@ _HEADERS: dict[tuple[str, str], list[str]] = {
         "ID",
         "用户ID",  # cjk-ok
         "金额({currency})",  # cjk-ok
-        "状态",  # cjk-ok
         "事由",  # cjk-ok
-        "发起人",  # cjk-ok
-        "复核人",  # cjk-ok
+        "操作人",  # cjk-ok
         "创建时间",  # cjk-ok
     ],
     ("adjustments", "en-US"): [
         "ID",
         "User ID",
         "Amount ({currency})",
-        "Status",
         "Reason",
         "Created by",
-        "Reviewed by",
         "Created at",
     ],
-}
-
-_ADJUSTMENT_STATUS_LABEL: dict[str, dict[str, str]] = {
-    "zh-CN": {"pending": "待复核", "approved": "已生效", "rejected": "已驳回"},  # cjk-ok
-    "en-US": {"pending": "Pending review", "approved": "Effective", "rejected": "Rejected"},
 }
 
 _TOTAL_LABEL = {"zh-CN": "合计", "en-US": "TOTAL"}  # cjk-ok
 
 
-def audit_filters(stmt, *, actor_type, actor_id, q, since, until):
-    """Filter by actor, action or target substring and the [since, until) window; %/_ in q match
-    literally."""
-    if actor_type:
-        stmt = stmt.where(AuditLog.actor_type == actor_type)
-    if actor_id:
-        stmt = stmt.where(AuditLog.actor_id == actor_id)
-    if q:
-        pattern = f"%{like_escape(q)}%"
+@dataclass(frozen=True)
+class AuditFilters:
+    """Audit search filters shared by the list and the CSV. category: any of the listed;
+    result: ok = 2xx / 3xx, failed = the rest."""
+
+    actor_type: str | None = None
+    actor_id: str | None = None
+    q: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    category: tuple[str, ...] = ()
+    action_key: str | None = None
+    result: str | None = None
+    request_id: str | None = None
+
+
+def audit_filters(stmt: Select[Any], f: AuditFilters) -> Select[Any]:
+    """Apply the filters; q matches the action or target as a substring, %/_ literally."""
+    if f.actor_type:
+        stmt = stmt.where(AuditLog.actor_type == f.actor_type)
+    if f.actor_id:
+        stmt = stmt.where(AuditLog.actor_id == f.actor_id)
+    if f.q:
+        pattern = f"%{like_escape(f.q)}%"
         stmt = stmt.where(
             AuditLog.action.ilike(pattern, escape="\\")
             | AuditLog.target.ilike(pattern, escape="\\")
         )
-    if since:
-        stmt = stmt.where(AuditLog.created_at >= since)
-    if until:
-        stmt = stmt.where(AuditLog.created_at < until)
+    if f.since:
+        stmt = stmt.where(AuditLog.created_at >= f.since)
+    if f.until:
+        stmt = stmt.where(AuditLog.created_at < f.until)
+    if f.category:
+        stmt = stmt.where(AuditLog.category.in_(f.category))
+    if f.action_key:
+        stmt = stmt.where(AuditLog.action_key == f.action_key)
+    if f.result == "ok":
+        stmt = stmt.where(AuditLog.result < 400)
+    elif f.result == "failed":
+        stmt = stmt.where(AuditLog.result >= 400)
+    if f.request_id:
+        stmt = stmt.where(AuditLog.request_id == f.request_id)
     return stmt
 
 
 def stream_audit_csv(
     session: AsyncSession,
+    filters: AuditFilters,
     *,
-    actor_type: str | None = None,
-    actor_id: str | None = None,
-    q: str | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
     tz_offset_minutes: int,
     lang: str = "zh-CN",
 ) -> AsyncIterator[str]:
     """Audit log CSV (descending, newest first; pulled by id in batches until the cap or the end, a
     truncation marker row when the cap is hit)."""
-    stmt = audit_filters(
-        select(AuditLog), actor_type=actor_type, actor_id=actor_id, q=q, since=since, until=until
-    )
+    stmt = audit_filters(select(AuditLog), filters)
 
     def row(r: AuditLog) -> list[object]:
         return [
@@ -134,6 +152,9 @@ def stream_audit_csv(
             r.result,
             json.dumps(r.detail, ensure_ascii=False) if r.detail else "",
             fmt_ts(r.created_at, tz_offset_minutes),
+            r.action_key or "",
+            r.category,
+            r.request_id or "",
         ]
 
     return stream_rows(
@@ -168,17 +189,13 @@ async def stream_reconciliation_csv(
 def stream_adjustments_csv(
     session: AsyncSession,
     *,
-    status: str | None = None,
     user_id: int | None = None,
     day_range: tuple[datetime, datetime] | None = None,
     tz_offset_minutes: int,
     lang: str = "zh-CN",
 ) -> AsyncIterator[str]:
-    """Export adjustments as CSV filtered by status, user and creation-day window, by id
-    descending."""
+    """Export adjustments as CSV filtered by user and creation-day window, by id descending."""
     stmt = select(AdminAdjustment)
-    if status:
-        stmt = stmt.where(AdminAdjustment.status == status)
     if user_id is not None:
         stmt = stmt.where(AdminAdjustment.user_id == user_id)
     if day_range is not None:
@@ -186,17 +203,14 @@ def stream_adjustments_csv(
             AdminAdjustment.created_at >= day_range[0],
             AdminAdjustment.created_at < day_range[1],
         )
-    status_labels = _ADJUSTMENT_STATUS_LABEL[lang]
 
     def row(r: AdminAdjustment) -> list[object]:
         return [
             r.id,
             r.user_id,
             fmt_money(r.amount),
-            status_labels.get(r.status, r.status),
             r.reason,
             r.created_by,
-            r.reviewed_by if r.reviewed_by is not None else "",
             fmt_ts(r.created_at, tz_offset_minutes),
         ]
 

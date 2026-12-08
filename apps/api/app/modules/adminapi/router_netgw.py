@@ -22,9 +22,10 @@ async def admin_list_gateways(
 
 @router.post("/netgw/gateways/{uuid}/delete", dependencies=[require_roles("ops")])
 async def admin_delete_gateway(
-    uuid: str, body: AdminGatewayDelete, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: AdminGatewayDelete | None = None
 ) -> AdminGatewayOut:
-    """Tear down a tenant's gateway (reason required)."""
+    """Tear down a tenant's gateway; an optional note goes to the record."""
     gw = await netgw_service.admin_delete_gateway(session, uuid)
-    set_audit_target(request, f"netgw:{uuid}", detail={"reason": body.reason})
+    reason = body.reason if body else None
+    set_audit_target(request, f"netgw:{uuid}", detail={"reason": reason} if reason else None)
     return (await netgw_service.admin_list_gateways(session, uuid=gw.uuid))[0]

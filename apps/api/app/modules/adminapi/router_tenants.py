@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,21 +18,22 @@ from app.core.params import Cursor, Limit, TzOffset
 from app.core.servercopy import copy as server_copy
 from app.modules.account import deletion as account_deletion, service as account_service
 from app.modules.account.schemas import (
-    AdminDeletionApprove,
     AdminDeletionReject,
     AdminDeletionRequestOut,
 )
 from app.modules.adminapi import auth_service, overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
 from app.modules.adminapi.models import AdminUser
-from app.modules.adminapi.router_shared import ExportLang
+from app.modules.adminapi.patrol import notify_deletion_rejected
+from app.modules.adminapi.router_shared import ExportLang, note_detail
 from app.modules.adminapi.schemas import (
-    REASON_MAX_LENGTH,
     AdjustContextOut,
-    ReasonBody,
+    NoteBody,
     TenantOut,
     TenantQuotaOut,
     TenantQuotaUpdate,
+    TenantRealNameOut,
+    TenantRealNameUpdate,
     TenantStatusOut,
 )
 from app.modules.billing import service as billing_service
@@ -50,7 +51,7 @@ from app.modules.orgs import service as orgs_service
 router = APIRouter(tags=["admin"])
 
 
-class TenantFreezeRequest(ReasonBody):
+class TenantFreezeRequest(NoteBody):
     pass
 
 
@@ -65,21 +66,16 @@ async def admin_list_tenants(
     limit: int | None = Limit,
     order: Literal["asc", "desc"] = "desc",
     reveal: bool = False,
-    reason: str | None = Query(default=None, max_length=REASON_MAX_LENGTH),
 ) -> Page[TenantOut]:
     """Tenants (cursor paged). q = email (exact when it contains `@`, prefix otherwise), E.164
     phone (exact with `+`, suffix for bare digits); bare digits also hit the tenant id exactly and
-    are pinned first on the first page. Handles are masked; every search writes an audit row.
+    are pinned first on the first page. Handles are masked.
     order = id ascending / descending; aggregate columns are assembled per page, no sorting.
-    KYC information is masked by default; reveal=true with a required reason returns plaintext (not
-    for readonly), audited each time with row count + reason.
+    The verified name is masked by default; reveal=true returns it in full (not for readonly) and
+    writes one audit row with the row count.
     """
-    reveal_reason = (
-        auth_service.ensure_reveal_allowed(role=admin.role, reason=reason) if reveal else ""
-    )
-    if q:
-        masked = mask_handle(q)
-        mark_audited_read(request, f"tenant-search:{masked}", detail={"query_len": len(q)})
+    if reveal:
+        auth_service.ensure_reveal_allowed(role=admin.role)
     page = await account_service.admin_list_users(
         session, q=q, status=status, cursor=cursor, limit=limit, order=order
     )
@@ -124,16 +120,15 @@ async def admin_list_tenants(
                 created_at=u.created_at.isoformat(),
                 kyc_status=kyc_status,
                 kyc_name=kyc_name,
+                kyc_identity_masked=u.kyc_identity_masked,
+                kyc_provider=u.kyc_provider,
+                kyc_verified_at=u.kyc_verified_at.isoformat() if u.kyc_verified_at else None,
                 org=orgs.get(u.id),
             )
         )
     if realname_hits:
         PII_REVEAL_ROWS_TOTAL.labels(kind="tenant_realname").inc(realname_hits)
-        mark_audited_read(
-            request,
-            "tenant-realname:reveal",
-            detail={"rows": realname_hits, "reason": reveal_reason},
-        )
+        mark_audited_read(request, "tenant-realname:reveal", detail={"rows": realname_hits})
     return Page[TenantOut](items=out, next_cursor=page.next_cursor)
 
 
@@ -211,8 +206,8 @@ async def admin_set_tenant_quota(
     user_id: int, body: TenantQuotaUpdate, session: DbSession, request: Request, admin: CurrentAdmin
 ) -> TenantQuotaOut:
     """Write quota overrides (an empty number = that dimension follows the default chain; all empty
-    =
-    clear the override). note required, the audit records old and new values."""
+    = clear the override). The note is optional; the record keeps old and new values."""
+    note = (body.note or "").strip()
     before = await account_service.get_quota_override(session, user_id)
     await account_service.set_quota_override(
         session,
@@ -220,7 +215,7 @@ async def admin_set_tenant_quota(
         max_gpus=body.max_gpus,
         max_instances=body.max_instances,
         max_disks=body.max_disks,
-        note=body.note,
+        note=note,
         updated_by=admin.id,
     )
     await session.commit()
@@ -228,7 +223,7 @@ async def admin_set_tenant_quota(
         request,
         f"user:{user_id}",
         detail={
-            "note": body.note,
+            **({"note": note} if note else {}),
             "before": (
                 None
                 if before is None
@@ -251,19 +246,15 @@ async def admin_set_tenant_quota(
 @router.get(
     "/tenants/{user_id}/adjust-context", dependencies=[require_roles("ops", "finance", "readonly")]
 )
-async def admin_adjust_context(
-    user_id: int, session: DbSession, request: Request
-) -> AdjustContextOut:
+async def admin_adjust_context(user_id: int, session: DbSession) -> AdjustContextOut:
     """Adjustment context (read-only): masked handles / current balance / last 3 ledger rows.
-    Missing
-    → 404."""
-    mark_audited_read(request, f"tenant-adjust-context:{user_id}")
+    Missing → 404."""
     return AdjustContextOut.model_validate(await overview.adjust_context(session, user_id))
 
 
 @router.post("/tenants/{user_id}/freeze", dependencies=[require_roles("ops")])
 async def admin_freeze_tenant(
-    user_id: int, body: TenantFreezeRequest, session: DbSession, request: Request
+    user_id: int, session: DbSession, request: Request, body: TenantFreezeRequest | None = None
 ) -> TenantStatusOut:
     user = await account_service.admin_set_user_status(session, user_id, "frozen")
     stopped = await orchestrator_transitions.stop_all_for_user(
@@ -271,14 +262,14 @@ async def admin_freeze_tenant(
     )
     await session.commit()
     set_audit_target(
-        request, f"user:{user_id}", detail={"reason": body.reason, "instances_stopped": stopped}
+        request, f"user:{user_id}", detail=note_detail(body, instances_stopped=stopped)
     )
     return TenantStatusOut(id=user.id, status=user.status, instances_stopped=stopped)
 
 
 @router.post("/tenants/{user_id}/unfreeze", dependencies=[require_roles("ops")])
 async def admin_unfreeze_tenant(
-    user_id: int, body: TenantFreezeRequest, session: DbSession, request: Request
+    user_id: int, session: DbSession, request: Request, body: TenantFreezeRequest | None = None
 ) -> TenantStatusOut:
     user = await account_service.admin_set_user_status(session, user_id, "active")
     await notify_service.notify(
@@ -291,39 +282,76 @@ async def admin_unfreeze_tenant(
         dedup_key=f"unfrozen:{user_id}",
     )
     await session.commit()
-    set_audit_target(request, f"user:{user_id}", detail={"reason": body.reason})
+    set_audit_target(request, f"user:{user_id}", detail=note_detail(body))
     return TenantStatusOut(id=user.id, status=user.status)
+
+
+async def _notify_real_name(session: AsyncSession, user_id: int, event: str) -> None:
+    await notify_service.notify(
+        session,
+        user_id,
+        type_="account",
+        title=server_copy(f"adminapi.real_name_{event}.title"),
+        content=server_copy(f"adminapi.real_name_{event}.content"),
+        severity="info" if event == "set" else "warning",
+    )
+
+
+@router.put("/tenants/{user_id}/real-name", dependencies=[require_roles("ops")])
+async def admin_set_tenant_real_name(
+    user_id: int,
+    body: TenantRealNameUpdate,
+    session: DbSession,
+    request: Request,
+    admin: CurrentAdmin,
+) -> TenantRealNameOut:
+    """Record the user's identity as verified by hand, without the provider: the name and the
+    identity number are validated as on the user's own form, the per-identity account limit
+    applies, only the masked number and its digest are stored. The user is notified; the audit
+    row carries the masked state before and after."""
+    before = account_service.kyc_audit_view(await account_service.get_user(session, user_id))
+    user = await account_service.admin_set_kyc(
+        session,
+        user_id,
+        full_name=body.full_name,
+        identity_number=body.identity_number,
+        admin_id=admin.id,
+    )
+    await _notify_real_name(session, user_id, "set")
+    await session.commit()
+    set_audit_target(
+        request,
+        f"user:{user_id}",
+        detail={"before": before, "after": account_service.kyc_audit_view(user)},
+    )
+    return TenantRealNameOut(user_id=user.id, **account_service.kyc_admin_view(user))
+
+
+@router.delete("/tenants/{user_id}/real-name", dependencies=[require_roles("ops")])
+async def admin_clear_tenant_real_name(
+    user_id: int, session: DbSession, request: Request, admin: CurrentAdmin
+) -> TenantRealNameOut:
+    """Withdraw the user's verification: the account reads unverified again and the identity's
+    account slot is freed. The user is notified."""
+    before = account_service.kyc_audit_view(await account_service.get_user(session, user_id))
+    user = await account_service.admin_clear_kyc(session, user_id, admin_id=admin.id)
+    await _notify_real_name(session, user_id, "cleared")
+    await session.commit()
+    set_audit_target(
+        request,
+        f"user:{user_id}",
+        detail={"before": before, "after": account_service.kyc_audit_view(user)},
+    )
+    return TenantRealNameOut(user_id=user.id, **account_service.kyc_admin_view(user))
 
 
 @router.get("/deletion-requests", dependencies=[require_roles("ops", "finance", "readonly")])
 async def admin_list_deletion_requests(
     session: DbSession, status: str | None = None
 ) -> list[AdminDeletionRequestOut]:
-    """Deletion request list (fixed cap 200), each row with the pre-execution check counts."""
+    """Deletion request list (fixed cap 200), each row with the leftover counts that decide it. A
+    pending request is completed or rejected by the deletion patrol once its cooling-off ends."""
     return await account_deletion.admin_list_deletion_requests(session, status)
-
-
-@router.post("/deletion-requests/{request_id}/approve")
-async def admin_approve_deletion(
-    request_id: int,
-    body: AdminDeletionApprove,
-    session: DbSession,
-    request: Request,
-    admin: AdminUser = require_roles(),
-) -> AdminDeletionRequestOut:
-    """Execute the deletion (operator reason required): cooling-off not over → 409; leftover
-    instances / data disks or a non-zero balance → auto-reject + 409
-    (detail lists them); everything passing anonymises in one transaction and writes the reason to
-    note."""
-    req = await account_deletion.approve_deletion(
-        session, request_id, admin_id=admin.id, note=body.note
-    )
-    set_audit_target(
-        request,
-        f"user:{req.user_id}",
-        detail={"action": "account_deletion_approve", "request_id": req.id, "note": body.note},
-    )
-    return await account_deletion.admin_get_deletion_out(session, req.id)
 
 
 @router.post("/deletion-requests/{request_id}/reject")
@@ -334,10 +362,13 @@ async def admin_reject_deletion(
     request: Request,
     admin: AdminUser = require_roles(),
 ) -> AdminDeletionRequestOut:
-    """Reject a deletion request (reason required, not bound by the cooling-off period)."""
+    """Reject a deletion request (reason required, not bound by the cooling-off period); the user
+    is told the reason."""
     req = await account_deletion.reject_deletion(
         session, request_id, admin_id=admin.id, note=body.note
     )
+    await notify_deletion_rejected(session, req.user_id, body.note)
+    await session.commit()
     set_audit_target(
         request,
         f"user:{req.user_id}",

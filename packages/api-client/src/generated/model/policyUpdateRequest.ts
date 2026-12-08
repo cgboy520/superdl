@@ -7,10 +7,5 @@
 import type { PolicyUpdateRequestUpdates } from './policyUpdateRequestUpdates';
 
 export interface PolicyUpdateRequest {
-  /**
-     * @minLength 2
-     * @maxLength 200
-     */
-  reason: string;
   updates: PolicyUpdateRequestUpdates;
 }

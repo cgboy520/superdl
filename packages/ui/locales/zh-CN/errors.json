@@ -9,10 +9,7 @@
     "codeTooFrequent": "发送过于频繁,请 {{seconds}} 秒后再试",
     "credentialRequired": "需提供验证码或密码",
     "currentPasswordWrong": "当前密码不正确",
-    "deletionBalanceRemaining": "余额 {{balance}} 尚未提现:请先经退款流程提现,到账后再执行注销",
-    "deletionCooldown": "注销冷静期未满(剩余约 {{hours}} 小时),暂不可执行",
     "deletionHandleMismatch": "输入的账号与当前登录账号不一致,请核对后重试",
-    "deletionLeftovers": "名下仍有未释放实例 {{instances}} 台、未删除数据盘 {{disks}} 块:请先清空资源后再注销",
     "deletionManaged": "该账号由租户创建,请联系租户管理员注销",
     "deletionNotCancellable": "注销申请状态为 {{status}},不可撤销",
     "deletionNotPending": "注销申请状态为 {{status}},不可处理",
@@ -23,6 +20,7 @@
     "handleTaken": "该联系方式已绑定其他账号",
     "kycIdentityInvalid": "证件号码格式或校验位不正确",
     "kycNotAvailable": "当前站点未开放实名认证",
+    "kycNotVerified": "该账号尚未实名",
     "kycRegionUnsupported": "当前实名渠道需要账号绑定 +86 手机号",
     "loginDisabled": "租户管理员已停用该账号的登录",
     "loginFailed": "账号或凭证错误",
@@ -43,10 +41,7 @@
     "usernameNoCode": "租户用户名没有邮箱或短信通道:请用密码登录,或请租户管理员重置密码"
   },
   "adminapi": {
-    "adjustAlreadyProcessed": "调账单已处理",
     "adjustNotZero": "调账金额不能为 0",
-    "adjustReviewerTooNew": "复核账号创建时间不早于调账发起前 24 小时,不构成双人复核",
-    "adjustSecondReviewer": "调账必须由第二位管理员复核",
     "adminUsernameTaken": "该用户名已存在",
     "alertAlreadyAcked": "该告警已确认",
     "announcementAlreadyRevoked": "公告已撤回,无需重复操作",
@@ -58,7 +53,6 @@
     "mfaNotBound": "该账号未绑定动态口令",
     "mfaResetSelfForbidden": "不能重置本人的动态口令:请用恢复码登录或找另一位超管",
     "mfaTicketInvalid": "登录票据已过期,请重新输入账号密码",
-    "reviewerNotIndependent": "复核账号在调账发起前没有任何管理操作记录,不构成独立复核",
     "roleRequired": "需要角色:{{roles}}",
     "roleRequiredAdmin": "需要超级管理员权限",
     "smsTestFailed": "发送失败:{{message}}",
@@ -225,7 +219,8 @@
   "metering": {
     "badNodeName": "节点名不合法",
     "badRange": "range 须为 1h/6h/24h",
-    "unavailable": "监控数据暂不可用,不影响计费"
+    "unavailable": "监控数据暂不可用,不影响计费",
+    "unknownPanel": "没有这张监控图表"
   },
   "netgw": {
     "attachmentNotFound": "该实例未接入此网关",

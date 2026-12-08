@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.outbox import reap_stuck_running, report_pending_metrics
 from app.core.timeutil import billing_zone
+from app.modules.adminapi.patrol import deletion_patrol
 from app.modules.billing.patrol import balance_patrol
 from app.modules.billing.payment_service import close_expired_orders, reconcile_pending_orders
 from app.modules.billing.reconcile import reconcile_funds
@@ -16,6 +17,7 @@ from app.modules.billing.subscriptions import subscription_patrol
 from app.modules.catalog.prewarm import prewarm_patrol
 from app.modules.catalog.sizes import image_size_patrol
 from app.modules.customimages.patrol import custom_image_patrol
+from app.modules.health.patrol import health_sweep
 from app.modules.metering.service import aggregate_previous_hour
 from app.modules.netgw.patrol import netgw_patrol
 from app.modules.nodes.patrol import node_spec_patrol
@@ -117,6 +119,9 @@ JOBS: tuple[ScheduledJob, ...] = (
     ),
     ScheduledJob("close_expired_orders", close_expired_orders, CORE, 600, _interval(minutes=10)),
     ScheduledJob(
+        "deletion_patrol", deletion_patrol, CORE, 600, _interval(minutes=10), max_instances=1
+    ),
+    ScheduledJob(
         "payment_reconcile",
         reconcile_pending_orders,
         CORE,
@@ -179,6 +184,7 @@ JOBS: tuple[ScheduledJob, ...] = (
         _interval(minutes=30),
         max_instances=1,
     ),
+    ScheduledJob("health_sweep", health_sweep, CORE, 60, _interval(seconds=60), max_instances=1),
     ScheduledJob(
         "ticket_stale_patrol",
         stale_ticket_patrol,

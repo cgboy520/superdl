@@ -89,6 +89,7 @@
         "type": "object"
       },
       "AdjustmentOut": {
+        "description": "A balance adjustment; it took effect when it was made.",
         "properties": {
           "amount": {
             "title": "Amount",
@@ -110,32 +111,6 @@
             "title": "Reason",
             "type": "string"
           },
-          "review_comment": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review Comment"
-          },
-          "reviewed_by": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reviewed By"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
           "user_id": {
             "title": "User Id",
             "type": "integer"
@@ -146,56 +121,10 @@
           "user_id",
           "amount",
           "reason",
-          "status",
           "created_by",
-          "reviewed_by",
-          "review_comment",
           "created_at"
         ],
         "title": "AdjustmentOut",
-        "type": "object"
-      },
-      "AdjustmentReview": {
-        "properties": {
-          "approve": {
-            "title": "Approve",
-            "type": "boolean"
-          },
-          "comment": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comment"
-          }
-        },
-        "required": [
-          "approve"
-        ],
-        "title": "AdjustmentReview",
-        "type": "object"
-      },
-      "AdjustmentStatusOut": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "status"
-        ],
-        "title": "AdjustmentStatusOut",
         "type": "object"
       },
       "AdminAccountOut": {
@@ -239,6 +168,7 @@
         "type": "object"
       },
       "AdminAlertOut": {
+        "description": "One ongoing or closed problem. journey is None for rules outside the catalogue and for\nrules that belong to no journey; known tells the two apart.",
         "properties": {
           "acked_at": {
             "anyOf": [
@@ -273,20 +203,120 @@
             ],
             "title": "Acked By Username"
           },
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "created_at": {
-            "title": "Created At",
+          "first_seen_at": {
+            "title": "First Seen At",
             "type": "string"
           },
           "id": {
             "title": "Id",
             "type": "integer"
           },
+          "journey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journey"
+          },
+          "kind": {
+            "enum": [
+              "condition",
+              "notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "known": {
+            "title": "Known",
+            "type": "boolean"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "last_fired_at": {
+            "title": "Last Fired At",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "occurrences": {
+            "title": "Occurrences",
+            "type": "integer"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Reason"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "runbook_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runbook Url"
+          },
           "severity": {
             "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "alertmanager",
+              "platform"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "firing",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
             "type": "string"
           },
           "target_id": {
@@ -314,19 +344,22 @@
           "title": {
             "title": "Title",
             "type": "string"
-          },
-          "type": {
-            "title": "Type",
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "type",
-          "title",
-          "content",
+          "source",
+          "kind",
+          "rule",
+          "known",
           "severity",
-          "created_at"
+          "state",
+          "title",
+          "summary",
+          "first_seen_at",
+          "last_fired_at",
+          "last_seen_at",
+          "occurrences"
         ],
         "title": "AdminAlertOut",
         "type": "object"
@@ -337,12 +370,6 @@
             "maxLength": 128,
             "minLength": 12,
             "title": "Password",
-            "type": "string"
-          },
-          "reason": {
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Reason",
             "type": "string"
           },
           "role": {
@@ -366,8 +393,7 @@
         "required": [
           "username",
           "password",
-          "role",
-          "reason"
+          "role"
         ],
         "title": "AdminCreateRequest",
         "type": "object"
@@ -660,24 +686,8 @@
         "title": "AdminCustomImageOut",
         "type": "object"
       },
-      "AdminDeletionApprove": {
-        "description": "Execute the deletion (operator reason required, written to note and the audit detail;\nirreversible actions always leave a trace).",
-        "properties": {
-          "note": {
-            "maxLength": 512,
-            "minLength": 2,
-            "title": "Note",
-            "type": "string"
-          }
-        },
-        "required": [
-          "note"
-        ],
-        "title": "AdminDeletionApprove",
-        "type": "object"
-      },
       "AdminDeletionReject": {
-        "description": "Reject a deletion request (reason required, written to note).",
+        "description": "Reject a deletion request (reason required, written to note and sent to the user).",
         "properties": {
           "note": {
             "maxLength": 512,
@@ -810,32 +820,40 @@
         "type": "object"
       },
       "AdminForceStopRequest": {
+        "description": "Optional reason of an admin stop or reclaim, shown to the user.",
         "properties": {
           "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
-        "required": [
-          "reason"
-        ],
         "title": "AdminForceStopRequest",
         "type": "object"
       },
       "AdminGatewayDelete": {
+        "description": "Optional note of an admin gateway deletion.",
         "properties": {
           "reason": {
-            "maxLength": 500,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
-        "required": [
-          "reason"
-        ],
         "title": "AdminGatewayDelete",
         "type": "object"
       },
@@ -2094,17 +2112,10 @@
             "minLength": 12,
             "title": "Password",
             "type": "string"
-          },
-          "reason": {
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
           }
         },
         "required": [
-          "password",
-          "reason"
+          "password"
         ],
         "title": "AdminResetPasswordRequest",
         "type": "object"
@@ -2526,12 +2537,6 @@
       },
       "AdminUpdateRequest": {
         "properties": {
-          "reason": {
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          },
           "role": {
             "anyOf": [
               {
@@ -2565,29 +2570,160 @@
             "title": "Status"
           }
         },
-        "required": [
-          "reason"
-        ],
         "title": "AdminUpdateRequest",
         "type": "object"
       },
-      "AlertUnreadCountOut": {
-        "description": "Unacknowledged alert count; critical_count given separately (exact).",
+      "AlertBulkAck": {
+        "description": "Acknowledge every open alert of a rule (optionally one severity), or the listed ids.",
         "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 200,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
           },
-          "critical_count": {
-            "default": 0,
-            "title": "Critical Count",
+          "rule": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "critical",
+                  "warning",
+                  "info"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          }
+        },
+        "title": "AlertBulkAck",
+        "type": "object"
+      },
+      "AlertBulkAckOut": {
+        "properties": {
+          "acked": {
+            "title": "Acked",
             "type": "integer"
           }
         },
         "required": [
-          "count"
+          "acked"
         ],
-        "title": "AlertUnreadCountOut",
+        "title": "AlertBulkAckOut",
+        "type": "object"
+      },
+      "AlertCountsOut": {
+        "properties": {
+          "critical": {
+            "default": 0,
+            "title": "Critical",
+            "type": "integer"
+          },
+          "warning": {
+            "default": 0,
+            "title": "Warning",
+            "type": "integer"
+          }
+        },
+        "title": "AlertCountsOut",
+        "type": "object"
+      },
+      "AlertGroupOut": {
+        "description": "Open alerts of one rule and severity.",
+        "properties": {
+          "first_seen_at": {
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "journey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journey"
+          },
+          "known": {
+            "title": "Known",
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "unacked": {
+            "title": "Unacked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "known",
+          "severity",
+          "open",
+          "unacked",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "AlertGroupOut",
+        "type": "object"
+      },
+      "AlertSummaryOut": {
+        "description": "Open and unacknowledged alert counts; resolved alerts never count.",
+        "properties": {
+          "open": {
+            "$ref": "#/components/schemas/AlertCountsOut"
+          },
+          "unacked": {
+            "$ref": "#/components/schemas/AlertCountsOut"
+          }
+        },
+        "required": [
+          "open",
+          "unacked"
+        ],
+        "title": "AlertSummaryOut",
         "type": "object"
       },
       "AnnouncementCreate": {
@@ -2634,17 +2770,6 @@
             "title": "Reached",
             "type": "integer"
           },
-          "revoke_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revoke Reason"
-          },
           "revoked_at": {
             "anyOf": [
               {
@@ -2688,21 +2813,6 @@
           "reached"
         ],
         "title": "AnnouncementResultOut",
-        "type": "object"
-      },
-      "AnnouncementRevoke": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "AnnouncementRevoke",
         "type": "object"
       },
       "ApiKeyCreate": {
@@ -2909,10 +3019,22 @@
         "type": "object"
       },
       "AuditLogOut": {
+        "description": "One audited request. action_key names the operation for the consoles' copy (None on rows\nwritten before it existed: show action); actor_label is the admin username or the user's\nmasked contact.",
         "properties": {
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "action_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Key"
           },
           "actor_id": {
             "anyOf": [
@@ -2925,8 +3047,29 @@
             ],
             "title": "Actor Id"
           },
+          "actor_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Label"
+          },
           "actor_type": {
             "title": "Actor Type",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "operator",
+              "auth",
+              "tenant",
+              "system"
+            ],
+            "title": "Category",
             "type": "string"
           },
           "created_at": {
@@ -2960,6 +3103,17 @@
             ],
             "title": "Ip"
           },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
           "result": {
             "title": "Result",
             "type": "integer"
@@ -2981,6 +3135,7 @@
           "actor_type",
           "actor_id",
           "action",
+          "category",
           "target",
           "ip",
           "result",
@@ -4219,10 +4374,61 @@
         "type": "object"
       },
       "DeadTaskOut": {
+        "description": "A task that exhausted its retries. error_* summarise last_error; payload and last_error\nstay for the diagnostics view.",
         "properties": {
+          "component": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "worker_lost",
+                  "no_handler",
+                  "exception"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Summary"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Type"
           },
           "id": {
             "title": "Id",
@@ -4244,9 +4450,30 @@
             "title": "Payload",
             "type": "object"
           },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
           "retries": {
             "title": "Retries",
             "type": "integer"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskSubjectOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "type": {
             "title": "Type",
@@ -5294,6 +5521,291 @@
         "title": "HandleConfirmRequest",
         "type": "object"
       },
+      "HealthCauseOut": {
+        "description": "code names the sentence in the consoles' copy; params fill it.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "down",
+              "degraded",
+              "unknown",
+              "info"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "level"
+        ],
+        "title": "HealthCauseOut",
+        "type": "object"
+      },
+      "HealthCheckOut": {
+        "properties": {
+          "causes": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCauseOut"
+            },
+            "title": "Causes",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down",
+              "unknown",
+              "disabled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "key",
+          "state",
+          "since",
+          "observed_at",
+          "source"
+        ],
+        "title": "HealthCheckOut",
+        "type": "object"
+      },
+      "HealthHistoryOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HealthTransitionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "HealthHistoryOut",
+        "type": "object"
+      },
+      "HealthJourneyOut": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down",
+              "unknown",
+              "disabled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "state"
+        ],
+        "title": "HealthJourneyOut",
+        "type": "object"
+      },
+      "HealthOut": {
+        "description": "Platform verdict. stale = the sweep has not written for longer than the freshness window;\nthe verdict then reads unknown, never ok.",
+        "properties": {
+          "attention": {
+            "default": 0,
+            "title": "Attention",
+            "type": "integer"
+          },
+          "background": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheckOut"
+            },
+            "title": "Background",
+            "type": "array"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheckOut"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated At"
+          },
+          "journeys": {
+            "items": {
+              "$ref": "#/components/schemas/HealthJourneyOut"
+            },
+            "title": "Journeys",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down",
+              "unknown",
+              "disabled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "HealthOut",
+        "type": "object"
+      },
+      "HealthTransitionOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthCauseOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_key": {
+            "title": "Check Key",
+            "type": "string"
+          },
+          "from_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From State"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "journeys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Journeys",
+            "type": "array"
+          },
+          "to_state": {
+            "title": "To State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "check_key",
+          "to_state",
+          "at"
+        ],
+        "title": "HealthTransitionOut",
+        "type": "object"
+      },
       "ImageCoverageOut": {
         "description": "Prewarm coverage: cached/total node counts and percentage (total = target nodes registered by\nthe patrol).",
         "properties": {
@@ -5371,21 +5883,6 @@
           "image_ref"
         ],
         "title": "ImageCreate",
-        "type": "object"
-      },
-      "ImageDeleteRequest": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "ImageDeleteRequest",
         "type": "object"
       },
       "ImageNodeCacheOut": {
@@ -6965,22 +7462,6 @@
         "title": "LegalDocOut",
         "type": "object"
       },
-      "LegalDocVersionArchive": {
-        "description": "Request body for archiving a draft: reason required.",
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "LegalDocVersionArchive",
-        "type": "object"
-      },
       "LegalDocVersionBrief": {
         "properties": {
           "id": {
@@ -7179,6 +7660,90 @@
         "title": "LegalDocVersionUpdate",
         "type": "object"
       },
+      "LogEntryOut": {
+        "description": "One log line. Structured lines carry level, event, request_id and fields; line is the raw\ntext with bearer tokens and private keys hidden.",
+        "properties": {
+          "container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "line": {
+            "title": "Line",
+            "type": "string"
+          },
+          "pod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pod"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "ts_ns": {
+            "title": "Ts Ns",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts",
+          "ts_ns",
+          "line"
+        ],
+        "title": "LogEntryOut",
+        "type": "object"
+      },
       "LoginRequest": {
         "properties": {
           "code": {
@@ -7223,6 +7788,53 @@
           "handle"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "LogsOut": {
+        "description": "Newest-first log lines. available=False with reason not_configured / unreachable when the\nlog service cannot answer; next_cursor pages to older lines.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LogEntryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_configured",
+                  "unreachable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "LogsOut",
         "type": "object"
       },
       "ManagedPasswordOut": {
@@ -7606,21 +8218,6 @@
         "title": "MfaLoginOut",
         "type": "object"
       },
-      "MfaResetRequest": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "MfaResetRequest",
-        "type": "object"
-      },
       "MfaSetupConfirmOut": {
         "description": "Enrolment succeeded: recovery codes returned this once, 10 of them.",
         "properties": {
@@ -7741,6 +8338,66 @@
           "options"
         ],
         "title": "MigPlacementOut",
+        "type": "object"
+      },
+      "MonitoringPanelOut": {
+        "description": "One chart of the monitoring page. available=False when the metrics service cannot answer;\ncoverage is set on panels folded by node type; a bucketed panel's points each count one\nstep.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bucketed": {
+            "default": false,
+            "title": "Bucketed",
+            "type": "boolean"
+          },
+          "coverage": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PanelCoverageOut"
+            },
+            "default": {},
+            "title": "Coverage",
+            "type": "object"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "panel": {
+            "title": "Panel",
+            "type": "string"
+          },
+          "range": {
+            "title": "Range",
+            "type": "string"
+          },
+          "series": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PanelSeriesOut"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "step_seconds": {
+            "title": "Step Seconds",
+            "type": "integer"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "panel",
+          "range",
+          "step_seconds",
+          "available",
+          "unit",
+          "generated_at"
+        ],
+        "title": "MonitoringPanelOut",
         "type": "object"
       },
       "MyAttachmentOut": {
@@ -8510,6 +9167,25 @@
           "pool"
         ],
         "title": "NodeTypeOptionOut",
+        "type": "object"
+      },
+      "NoteBody": {
+        "description": "An optional note on an action that affects a user; kept in the operation record.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "NoteBody",
         "type": "object"
       },
       "NotificationOut": {
@@ -9564,13 +10240,19 @@
         "title": "OrgTransfer",
         "type": "object"
       },
-      "OrgUserReason": {
+      "OrgUserNote": {
         "properties": {
           "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "user_id": {
             "title": "User Id",
@@ -9578,40 +10260,35 @@
           }
         },
         "required": [
-          "reason",
           "user_id"
         ],
-        "title": "OrgUserReason",
+        "title": "OrgUserNote",
         "type": "object"
       },
-      "OutboxDiscardRequest": {
+      "OutboxSummaryOut": {
+        "description": "Queue level per task type; types without live rows are listed with zeros.",
         "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
+          "generated_at": {
+            "title": "Generated At",
             "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/OutboxTotalsOut"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/OutboxTypeOut"
+            },
+            "title": "Types",
+            "type": "array"
           }
         },
         "required": [
-          "reason"
+          "generated_at",
+          "totals",
+          "types"
         ],
-        "title": "OutboxDiscardRequest",
-        "type": "object"
-      },
-      "OutboxRetryRequest": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "OutboxRetryRequest",
+        "title": "OutboxSummaryOut",
         "type": "object"
       },
       "OutboxTaskStatusOut": {
@@ -9630,6 +10307,86 @@
           "status"
         ],
         "title": "OutboxTaskStatusOut",
+        "type": "object"
+      },
+      "OutboxTotalsOut": {
+        "properties": {
+          "dead": {
+            "default": 0,
+            "title": "Dead",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "running": {
+            "default": 0,
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "title": "OutboxTotalsOut",
+        "type": "object"
+      },
+      "OutboxTypeOut": {
+        "properties": {
+          "component": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
+          "dead": {
+            "title": "Dead",
+            "type": "integer"
+          },
+          "oldest_pending_age_seconds": {
+            "title": "Oldest Pending Age Seconds",
+            "type": "number"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "retrying": {
+            "title": "Retrying",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "stuck",
+              "dead"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "pending",
+          "retrying",
+          "running",
+          "dead",
+          "oldest_pending_age_seconds",
+          "state"
+        ],
+        "title": "OutboxTypeOut",
         "type": "object"
       },
       "OversellPoolOut": {
@@ -9707,6 +10464,13 @@
           "tenants_total": {
             "title": "Tenants Total",
             "type": "integer"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/TierOverviewOut"
+            },
+            "title": "Tiers",
+            "type": "array"
           }
         },
         "required": [
@@ -9717,7 +10481,8 @@
           "nodes_total",
           "nodes_ready",
           "nodes_missing",
-          "pools"
+          "pools",
+          "tiers"
         ],
         "title": "OverviewOut",
         "type": "object"
@@ -10516,6 +11281,56 @@
         "title": "Page[TicketOut]",
         "type": "object"
       },
+      "PanelCoverageOut": {
+        "description": "Nodes of a type and how many of them report the panel's metric.",
+        "properties": {
+          "nodes_reporting": {
+            "title": "Nodes Reporting",
+            "type": "integer"
+          },
+          "nodes_total": {
+            "title": "Nodes Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nodes_total",
+          "nodes_reporting"
+        ],
+        "title": "PanelCoverageOut",
+        "type": "object"
+      },
+      "PanelSeriesOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "points"
+        ],
+        "title": "PanelSeriesOut",
+        "type": "object"
+      },
       "PasswordChange": {
         "description": "Change the password of the signed-in account with the current one.",
         "properties": {
@@ -10791,12 +11606,6 @@
       },
       "PlatformConfigUpdateRequest": {
         "properties": {
-          "reason": {
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          },
           "updates": {
             "additionalProperties": {
               "type": "string"
@@ -10807,14 +11616,19 @@
           }
         },
         "required": [
-          "updates",
-          "reason"
+          "updates"
         ],
         "title": "PlatformConfigUpdateRequest",
         "type": "object"
       },
       "PlatformConfigWarningOut": {
+        "description": "code names the finding for the consoles' copy; message is the English log sentence.",
         "properties": {
+          "code": {
+            "default": "",
+            "title": "Code",
+            "type": "string"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -10830,6 +11644,13 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Params",
+            "type": "object"
           }
         },
         "required": [
@@ -11038,12 +11859,6 @@
       },
       "PolicyUpdateRequest": {
         "properties": {
-          "reason": {
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          },
           "updates": {
             "additionalProperties": {
               "type": "string"
@@ -11055,8 +11870,7 @@
           }
         },
         "required": [
-          "updates",
-          "reason"
+          "updates"
         ],
         "title": "PolicyUpdateRequest",
         "type": "object"
@@ -11187,22 +12001,6 @@
           "state"
         ],
         "title": "ProgressRequest",
-        "type": "object"
-      },
-      "ReasonBody": {
-        "description": "Request body carrying only the operator reason (into the audit detail); every admin \"reason\nrequired\" action derives from it.",
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "ReasonBody",
         "type": "object"
       },
       "ReceivedInvitationOut": {
@@ -11910,6 +12708,122 @@
           "reason"
         ],
         "title": "ReversalResolve",
+        "type": "object"
+      },
+      "ScheduledJobOut": {
+        "properties": {
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Duration Ms"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "last_error_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Type"
+          },
+          "last_finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Finished At"
+          },
+          "last_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Started At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "period_seconds": {
+            "title": "Period Seconds",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "failing",
+              "overdue",
+              "never_ran"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "component",
+          "period_seconds",
+          "state"
+        ],
+        "title": "ScheduledJobOut",
         "type": "object"
       },
       "ServiceContainerOut": {
@@ -13581,18 +14495,40 @@
         "title": "SubscriptionQuoteOut",
         "type": "object"
       },
-      "TenantFreezeRequest": {
+      "TaskSubjectOut": {
+        "description": "What a task acts on, read from its payload.",
         "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
             "type": "string"
           }
         },
         "required": [
-          "reason"
+          "kind",
+          "id"
         ],
+        "title": "TaskSubjectOut",
+        "type": "object"
+      },
+      "TenantFreezeRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
         "title": "TenantFreezeRequest",
         "type": "object"
       },
@@ -13630,6 +14566,17 @@
             "title": "Instances",
             "type": "integer"
           },
+          "kyc_identity_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Identity Masked"
+          },
           "kyc_name": {
             "anyOf": [
               {
@@ -13641,10 +14588,32 @@
             ],
             "title": "Kyc Name"
           },
+          "kyc_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Provider"
+          },
           "kyc_status": {
             "default": "unverified",
             "title": "Kyc Status",
             "type": "string"
+          },
+          "kyc_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Verified At"
           },
           "org": {
             "anyOf": [
@@ -13800,7 +14769,7 @@
         "type": "object"
       },
       "TenantQuotaUpdate": {
-        "description": "Write overrides: numbers may be empty (= that dimension follows the default); all empty =\nclear the override. note required.",
+        "description": "Write overrides: numbers may be empty (= that dimension follows the default); all empty =\nclear the override. note optional.",
         "properties": {
           "max_disks": {
             "anyOf": [
@@ -13842,16 +14811,105 @@
             "title": "Max Instances"
           },
           "note": {
-            "maxLength": 200,
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "TenantQuotaUpdate",
+        "type": "object"
+      },
+      "TenantRealNameOut": {
+        "description": "Identity state after an admin edit: name and number masked; kyc_provider is manual for an\nidentity recorded by an operator.",
+        "properties": {
+          "kyc_identity_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Identity Masked"
+          },
+          "kyc_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Name"
+          },
+          "kyc_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Provider"
+          },
+          "kyc_status": {
+            "title": "Kyc Status",
+            "type": "string"
+          },
+          "kyc_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Verified At"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "kyc_status"
+        ],
+        "title": "TenantRealNameOut",
+        "type": "object"
+      },
+      "TenantRealNameUpdate": {
+        "description": "Identity an operator records as verified. The number is validated and digested, never\nstored.",
+        "properties": {
+          "full_name": {
+            "maxLength": 128,
             "minLength": 2,
-            "title": "Note",
+            "title": "Full Name",
+            "type": "string"
+          },
+          "identity_number": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Identity Number",
             "type": "string"
           }
         },
         "required": [
-          "note"
+          "full_name",
+          "identity_number"
         ],
-        "title": "TenantQuotaUpdate",
+        "title": "TenantRealNameUpdate",
         "type": "object"
       },
       "TenantStatusOut": {
@@ -14122,6 +15180,67 @@
           "closed_at"
         ],
         "title": "TicketOut",
+        "type": "object"
+      },
+      "TierOverviewOut": {
+        "description": "One type on the admin overview: nodes and cards (gpu_ready = cards on Ready nodes) with\nthe sale state.",
+        "properties": {
+          "blocker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthCauseOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_ready": {
+            "default": 0,
+            "title": "Gpu Ready",
+            "type": "integer"
+          },
+          "gpu_total": {
+            "default": 0,
+            "title": "Gpu Total",
+            "type": "integer"
+          },
+          "gpu_used": {
+            "default": 0,
+            "title": "Gpu Used",
+            "type": "integer"
+          },
+          "nodes_ready": {
+            "default": 0,
+            "title": "Nodes Ready",
+            "type": "integer"
+          },
+          "nodes_total": {
+            "default": 0,
+            "title": "Nodes Total",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down",
+              "unknown",
+              "disabled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
+          "state"
+        ],
+        "title": "TierOverviewOut",
         "type": "object"
       },
       "TokenPairOut": {
@@ -14464,6 +15583,122 @@
         ],
         "title": "WireGuardOut",
         "type": "object"
+      },
+      "WorkerComponentOut": {
+        "description": "Liveness of the API or one worker component: alive counts processes seen within the\nheartbeat window.",
+        "properties": {
+          "alive": {
+            "title": "Alive",
+            "type": "integer"
+          },
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerInstanceOut"
+            },
+            "title": "Instances",
+            "type": "array"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "role": {
+            "enum": [
+              "api",
+              "worker"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "down",
+              "never_seen"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "component",
+          "role",
+          "alive",
+          "state"
+        ],
+        "title": "WorkerComponentOut",
+        "type": "object"
+      },
+      "WorkerInstanceOut": {
+        "properties": {
+          "alive": {
+            "title": "Alive",
+            "type": "boolean"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "startup_warnings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Startup Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "instance_id",
+          "started_at",
+          "last_seen_at",
+          "alive"
+        ],
+        "title": "WorkerInstanceOut",
+        "type": "object"
+      },
+      "WorkersOut": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerComponentOut"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledJobOut"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "components",
+          "jobs"
+        ],
+        "title": "WorkersOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -14481,25 +15716,9 @@
   "paths": {
     "/api/admin/v1/adjustments": {
       "get": {
-        "description": "Adjustment list (cursor pagination, descending). status/user_id exact filters; day=YYYY-MM-DD\nfilters by initiation day.",
+        "description": "Adjustment list (cursor pagination, descending). user_id exact filter; day=YYYY-MM-DD\nfilters by the day it was made.",
         "operationId": "admin_list_adjustments_api_admin_v1_adjustments_get",
         "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
           {
             "in": "query",
             "name": "user_id",
@@ -14599,7 +15818,7 @@
         ]
       },
       "post": {
-        "description": "Initiate an adjustment (two-person review follows). An Idempotency-Key replay returns the\naccepted request (200 + X-Idempotent-Replay).",
+        "description": "Adjust a balance; it takes effect at once. The ledger row, the notice to super admins and\nthe audit row share the transaction (write_audit_sync). An Idempotency-Key replay returns the\nadjustment already made (X-Idempotent-Replay).",
         "operationId": "admin_create_adjustment_api_admin_v1_adjustments_post",
         "parameters": [
           {
@@ -14635,7 +15854,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdjustmentStatusOut"
+                  "$ref": "#/components/schemas/AdjustmentOut"
                 }
               }
             },
@@ -14665,25 +15884,9 @@
     },
     "/api/admin/v1/adjustments/export": {
       "get": {
-        "description": "Adjustment CSV (streamed): the same filters as GET /adjustments; hard row cap + truncation\nmarker row.\nMust be registered before /adjustments/{adjustment_id}.",
+        "description": "Adjustment CSV (streamed): the same filters as GET /adjustments; hard row cap + truncation\nmarker row.",
         "operationId": "admin_adjustments_export_api_admin_v1_adjustments_export_get",
         "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
           {
             "in": "query",
             "name": "user_id",
@@ -14779,64 +15982,6 @@
           }
         ],
         "summary": "Admin Adjustments Export",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
-    "/api/admin/v1/adjustments/{adjustment_id}/review": {
-      "post": {
-        "description": "Review an adjustment (approve takes effect at once): the audit row and the effect share one\ntransaction (write_audit_sync).",
-        "operationId": "admin_review_adjustment_api_admin_v1_adjustments__adjustment_id__review_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "adjustment_id",
-            "required": true,
-            "schema": {
-              "title": "Adjustment Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdjustmentReview"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdjustmentStatusOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Admin Review Adjustment",
         "tags": [
           "admin"
         ]
@@ -14989,16 +16134,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MfaResetRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -15091,9 +16226,24 @@
     },
     "/api/admin/v1/alerts": {
       "get": {
-        "description": "Admin alert feed (cursor pagination, descending): severity / type / ack exact filters.",
+        "description": "Alerts, newest first: one row per ongoing problem. state=open lists what is still firing or\nunacknowledged notices; resolved lists what recovered, expired or was acknowledged.",
         "operationId": "admin_alerts_api_admin_v1_alerts_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "severity",
@@ -15101,6 +16251,11 @@
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "critical",
+                    "warning",
+                    "info"
+                  ],
                   "type": "string"
                 },
                 {
@@ -15112,14 +16267,31 @@
           },
           {
             "in": "query",
-            "name": "type",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
             "required": false,
             "schema": {
               "anyOf": [
                 {
                   "enum": [
-                    "admin_alert",
-                    "gpu_fault"
+                    "alertmanager",
+                    "platform"
                   ],
                   "type": "string"
                 },
@@ -15127,7 +16299,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Type"
+              "title": "Source"
             }
           },
           {
@@ -15213,16 +16385,67 @@
         ]
       }
     },
-    "/api/admin/v1/alerts/unread-count": {
-      "get": {
-        "description": "Unacknowledged alert count (separate endpoint); critical_count feeds the overview KPI.",
-        "operationId": "admin_alerts_unread_count_api_admin_v1_alerts_unread_count_get",
+    "/api/admin/v1/alerts/ack": {
+      "post": {
+        "description": "Acknowledge every open alert of a rule, or the listed alerts.",
+        "operationId": "admin_ack_alerts_api_admin_v1_alerts_ack_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertBulkAck"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AlertUnreadCountOut"
+                  "$ref": "#/components/schemas/AlertBulkAckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Ack Alerts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/alerts/groups": {
+      "get": {
+        "description": "Open alerts folded by rule and severity, most severe first.",
+        "operationId": "admin_alert_groups_api_admin_v1_alerts_groups_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AlertGroupOut"
+                  },
+                  "title": "Response Admin Alert Groups Api Admin V1 Alerts Groups Get",
+                  "type": "array"
                 }
               }
             },
@@ -15234,7 +16457,34 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Admin Alerts Unread Count",
+        "summary": "Admin Alert Groups",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/alerts/summary": {
+      "get": {
+        "description": "Open and unacknowledged alert counts by severity (top-bar badge, overview).",
+        "operationId": "admin_alerts_summary_api_admin_v1_alerts_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Alerts Summary",
         "tags": [
           "admin"
         ]
@@ -15242,7 +16492,7 @@
     },
     "/api/admin/v1/alerts/{alert_id}/ack": {
       "post": {
-        "description": "Acknowledge an alert (roles: ops/admin): records who and when; repeating → 409.",
+        "description": "Acknowledge an alert: records who and when; a platform notice closes with it. Repeating →\n409.",
         "operationId": "admin_ack_alert_api_admin_v1_alerts__alert_id__ack_post",
         "parameters": [
           {
@@ -15385,7 +16635,7 @@
     },
     "/api/admin/v1/announcements/{announcement_id}/revoke": {
       "post": {
-        "description": "Withdraw an announcement (reason required): tenants no longer see it. Repeating → 409.",
+        "description": "Withdraw an announcement: tenants no longer see it. Repeating → 409.",
         "operationId": "admin_revoke_announcement_api_admin_v1_announcements__announcement_id__revoke_post",
         "parameters": [
           {
@@ -15398,16 +16648,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnnouncementRevoke"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -15443,9 +16683,37 @@
     },
     "/api/admin/v1/audit": {
       "get": {
-        "description": "Audit search: actor_id / action prefix / time range; cursor pages backwards (a full page\nmeans\nolder rows exist).",
+        "description": "Operation records, newest first: filter by actor, category, operation, result, request id,\naction or target substring and time range; cursor pages backwards (a full page means older\nrows exist).",
         "operationId": "admin_audit_log_api_admin_v1_audit_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
           {
             "in": "query",
             "name": "actor_type",
@@ -15453,6 +16721,12 @@
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "admin",
+                    "user",
+                    "anonymous",
+                    "system"
+                  ],
                   "type": "string"
                 },
                 {
@@ -15469,6 +16743,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -15480,11 +16755,29 @@
           },
           {
             "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
             "name": "q",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -15530,30 +16823,81 @@
           },
           {
             "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 100,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
+            "name": "category",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "items": {
+                    "enum": [
+                      "operator",
+                      "auth",
+                      "tenant",
+                      "system"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 96,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Cursor"
+              "title": "Action Key"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ok",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
             }
           }
         ],
@@ -15596,7 +16940,7 @@
     },
     "/api/admin/v1/audit/export": {
       "get": {
-        "description": "Audit search CSV (streamed): the same filters as GET /audit; hard row cap + truncation marker\nrow.\nWrites one search audit row (filter parameters only).",
+        "description": "Operation records CSV (streamed): the same filters as GET /audit; hard row cap + truncation\nmarker row. Writes one record of the export (filter parameters only).",
         "operationId": "admin_audit_export_api_admin_v1_audit_export_get",
         "parameters": [
           {
@@ -15606,6 +16950,12 @@
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "admin",
+                    "user",
+                    "anonymous",
+                    "system"
+                  ],
                   "type": "string"
                 },
                 {
@@ -15622,6 +16972,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -15633,11 +16984,29 @@
           },
           {
             "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
             "name": "q",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -15679,6 +17048,85 @@
                 }
               ],
               "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "operator",
+                      "auth",
+                      "tenant",
+                      "system"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 96,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action Key"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ok",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
             }
           },
           {
@@ -16232,7 +17680,7 @@
     },
     "/api/admin/v1/custom-images/{uuid}": {
       "delete": {
-        "description": "Remove an uploaded image (abuse, policy): its registry artifact is deleted even while\ninstances use it; their next start cannot pull it. reason required.",
+        "description": "Remove an uploaded image (abuse, policy): its registry artifact is deleted even while\ninstances use it; their next start cannot pull it. An optional note goes to the record.",
         "operationId": "admin_delete_custom_image_api_admin_v1_custom_images__uuid__delete",
         "parameters": [
           {
@@ -16249,11 +17697,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ImageDeleteRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoteBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "204": {
@@ -16283,7 +17738,7 @@
     },
     "/api/admin/v1/deletion-requests": {
       "get": {
-        "description": "Deletion request list (fixed cap 200), each row with the pre-execution check counts.",
+        "description": "Deletion request list (fixed cap 200), each row with the leftover counts that decide it. A\npending request is completed or rejected by the deletion patrol once its cooling-off ends.",
         "operationId": "admin_list_deletion_requests_api_admin_v1_deletion_requests_get",
         "parameters": [
           {
@@ -16340,67 +17795,9 @@
         ]
       }
     },
-    "/api/admin/v1/deletion-requests/{request_id}/approve": {
-      "post": {
-        "description": "Execute the deletion (operator reason required): cooling-off not over → 409; leftover\ninstances / data disks or a non-zero balance → auto-reject + 409\n(detail lists them); everything passing anonymises in one transaction and writes the reason to\nnote.",
-        "operationId": "admin_approve_deletion_api_admin_v1_deletion_requests__request_id__approve_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "request_id",
-            "required": true,
-            "schema": {
-              "title": "Request Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminDeletionApprove"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminDeletionRequestOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Admin Approve Deletion",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/admin/v1/deletion-requests/{request_id}/reject": {
       "post": {
-        "description": "Reject a deletion request (reason required, not bound by the cooling-off period).",
+        "description": "Reject a deletion request (reason required, not bound by the cooling-off period); the user\nis told the reason.",
         "operationId": "admin_reject_deletion_api_admin_v1_deletion_requests__request_id__reject_post",
         "parameters": [
           {
@@ -16923,6 +18320,156 @@
         ]
       }
     },
+    "/api/admin/v1/health": {
+      "get": {
+        "description": "Platform verdict: six journeys, the cluster components and the background processes, read\nfrom the snapshot the health sweep stores every minute. A missing or stale snapshot reads\nunknown.",
+        "operationId": "admin_health_api_admin_v1_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Health",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/health/history": {
+      "get": {
+        "description": "State changes of the checks, newest first.",
+        "operationId": "admin_health_history_api_admin_v1_health_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Check"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journey",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journey"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthHistoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Health History",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/images": {
       "get": {
         "description": "Image catalog + prewarm coverage per image (pure DB aggregate, no K8s call).",
@@ -17000,7 +18547,7 @@
     },
     "/api/admin/v1/images/{image_id}": {
       "delete": {
-        "description": "Delete the catalog entry (cache rows CASCADE; the image_ref snapshot of running instances is\nunaffected). reason required.",
+        "description": "Delete the catalog entry (cache rows CASCADE; the image_ref snapshot of running instances is\nunaffected).",
         "operationId": "admin_delete_image_api_admin_v1_images__image_id__delete",
         "parameters": [
           {
@@ -17013,16 +18560,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ImageDeleteRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -17423,7 +18960,7 @@
     },
     "/api/admin/v1/instances/{uuid}/force-stop": {
       "post": {
-        "description": "Force stop (reason required).",
+        "description": "Force stop; an optional reason is shown to the user.",
         "operationId": "admin_force_stop_api_admin_v1_instances__uuid__force_stop_post",
         "parameters": [
           {
@@ -17440,11 +18977,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AdminForceStopRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdminForceStopRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -17479,9 +19023,137 @@
         ]
       }
     },
+    "/api/admin/v1/instances/{uuid}/logs": {
+      "get": {
+        "description": "Output of one tenant instance. Every call writes an operation record; 30 calls an hour per\nadmin. The content is the tenant's own and is not masked beyond bearer tokens and private\nkeys.",
+        "operationId": "admin_instance_logs_api_admin_v1_instances__uuid__logs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "title": "Uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Instance Logs",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/instances/{uuid}/preempt": {
       "post": {
-        "description": "Force-reclaim one spot instance (reason required). Same path as automatic preemption: grace\nwindow + notification + tail bill by actual seconds.",
+        "description": "Force-reclaim one spot instance (optional reason). Same path as automatic preemption: grace\nwindow + notification + tail bill by actual seconds.",
         "operationId": "admin_preempt_api_admin_v1_instances__uuid__preempt_post",
         "parameters": [
           {
@@ -17498,11 +19170,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AdminForceStopRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdminForceStopRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -17539,7 +19218,7 @@
     },
     "/api/admin/v1/invoices": {
       "get": {
-        "description": "Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.\n\nTitle and email are masked by default; reveal=true + reason returns plaintext, audited with row\ncount and reason.",
+        "description": "Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.\n\nTitle and email are masked by default; reveal=true returns plaintext and writes one audit row\nwith the row count.",
         "operationId": "admin_list_invoices_api_admin_v1_invoices_get",
         "parameters": [
           {
@@ -17583,23 +19262,6 @@
               "title": "Reveal",
               "type": "boolean"
             }
-          },
-          {
-            "in": "query",
-            "name": "reason",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Reason"
-            }
           }
         ],
         "responses": {
@@ -17641,7 +19303,7 @@
     },
     "/api/admin/v1/invoices/export": {
       "get": {
-        "description": "Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation\nmarker row.\nMust be registered before /invoices/{invoice_id}. Masked by default, plaintext needs reveal + a\nreason; every export is audited.",
+        "description": "Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation\nmarker row.\nMust be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports\nplaintext; every export is audited.",
         "operationId": "admin_invoices_export_api_admin_v1_invoices_export_get",
         "parameters": [
           {
@@ -17684,23 +19346,6 @@
               "default": false,
               "title": "Reveal",
               "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "reason",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Reason"
             }
           },
           {
@@ -17978,7 +19623,7 @@
     },
     "/api/admin/v1/legal-docs/versions/{version_id}/archive": {
       "post": {
-        "description": "Archive a draft (draft → archived, reason required); published cannot be archived directly\n(409).",
+        "description": "Archive a draft (draft → archived); published cannot be archived directly (409).",
         "operationId": "admin_archive_legal_doc_version_api_admin_v1_legal_docs_versions__version_id__archive_post",
         "parameters": [
           {
@@ -17991,16 +19636,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegalDocVersionArchive"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -18203,6 +19838,198 @@
         ]
       }
     },
+    "/api/admin/v1/logs": {
+      "get": {
+        "description": "Runtime logs of the platform: API, task processes (optionally one component), the gateway\nor cluster events. One call spans at most 24 hours (7 days with a request id) and 500 lines;\n60 calls a minute per admin.",
+        "operationId": "admin_runtime_logs_api_admin_v1_logs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "api",
+              "enum": [
+                "api",
+                "worker",
+                "gateway",
+                "events"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "component",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Component"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "debug",
+                    "info",
+                    "warning",
+                    "error",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Runtime Logs",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/me": {
       "get": {
         "operationId": "admin_me_api_admin_v1_me_get",
@@ -18296,6 +20123,70 @@
         ]
       }
     },
+    "/api/admin/v1/monitoring/panels/{panel}": {
+      "get": {
+        "description": "One chart of the monitoring page from the fixed panel catalogue; unknown panel → 404. Panels\ngrouped by type fold per-node series through each node's type.",
+        "operationId": "admin_monitoring_panel_api_admin_v1_monitoring_panels__panel__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "panel",
+            "required": true,
+            "schema": {
+              "title": "Panel",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "6h",
+                "24h",
+                "7d"
+              ],
+              "title": "Range",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringPanelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Monitoring Panel",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/netgw/gateways": {
       "get": {
         "description": "Every tenant's gateways, personal and organization (newest first, at most 500); user_id is\nthe owner or the creator, org_uuid narrows to one organization; secrets never included.",
@@ -18373,7 +20264,7 @@
     },
     "/api/admin/v1/netgw/gateways/{uuid}/delete": {
       "post": {
-        "description": "Tear down a tenant's gateway (reason required).",
+        "description": "Tear down a tenant's gateway; an optional note goes to the record.",
         "operationId": "admin_delete_gateway_api_admin_v1_netgw_gateways__uuid__delete_post",
         "parameters": [
           {
@@ -18390,11 +20281,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AdminGatewayDelete"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AdminGatewayDelete"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -19254,7 +21152,7 @@
     },
     "/api/admin/v1/orgs": {
       "get": {
-        "description": "Organizations, newest first (cursor paged). q = organization uuid, a member's user id or a\nname fragment; every search writes an audit row.",
+        "description": "Organizations, newest first (cursor paged). q = organization uuid, a member's user id or a\nname fragment.",
         "operationId": "admin_list_orgs_api_admin_v1_orgs_get",
         "parameters": [
           {
@@ -19423,11 +21321,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReasonBody"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoteBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -19481,7 +21386,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrgUserReason"
+                "$ref": "#/components/schemas/OrgUserNote"
               }
             }
           },
@@ -19539,7 +21444,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrgUserReason"
+                "$ref": "#/components/schemas/OrgUserNote"
               }
             }
           },
@@ -19609,9 +21514,36 @@
         ]
       }
     },
+    "/api/admin/v1/outbox/summary": {
+      "get": {
+        "description": "Queue level per task type: waiting, retrying, running, failed for good, and how long the\noldest has waited.",
+        "operationId": "admin_outbox_summary_api_admin_v1_outbox_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Outbox Summary",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/outbox/{task_id}/discard": {
       "post": {
-        "description": "Discard a dead letter (reason required).",
+        "description": "Discard a dead letter.",
         "operationId": "admin_discard_dead_task_api_admin_v1_outbox__task_id__discard_post",
         "parameters": [
           {
@@ -19624,16 +21556,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OutboxDiscardRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -19669,7 +21591,7 @@
     },
     "/api/admin/v1/outbox/{task_id}/retry": {
       "post": {
-        "description": "Replay a dead letter (reason required): back to pending for the worker (handlers are\nidempotent).",
+        "description": "Replay a dead letter: back to pending for the worker (handlers are idempotent).",
         "operationId": "admin_retry_dead_task_api_admin_v1_outbox__task_id__retry_post",
         "parameters": [
           {
@@ -19682,16 +21604,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OutboxRetryRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -19972,7 +21884,7 @@
         ]
       },
       "put": {
-        "description": "Adjust policy parameters online (admin only, 20 per admin per hour; effective at once; policy\ngroup keys only).\nThe audit detail records the old and new values and the reason; a sensitive key changing ≥ 50 %\nwrites a critical admin alert in the same transaction.",
+        "description": "Adjust policy parameters online (admin only, 20 per admin per hour; effective at once; policy\ngroup keys only).\nThe audit detail records the old and new values; a sensitive key changing ≥ 50 % writes a\ncritical admin notice in the same transaction.",
         "operationId": "admin_update_policies_api_admin_v1_policies_put",
         "requestBody": {
           "content": {
@@ -21142,7 +23054,7 @@
     },
     "/api/admin/v1/tenants": {
       "get": {
-        "description": "Tenants (cursor paged). q = email (exact when it contains `@`, prefix otherwise), E.164\nphone (exact with `+`, suffix for bare digits); bare digits also hit the tenant id exactly and\nare pinned first on the first page. Handles are masked; every search writes an audit row.\norder = id ascending / descending; aggregate columns are assembled per page, no sorting.\nKYC information is masked by default; reveal=true with a required reason returns plaintext (not\nfor readonly), audited each time with row count + reason.",
+        "description": "Tenants (cursor paged). q = email (exact when it contains `@`, prefix otherwise), E.164\nphone (exact with `+`, suffix for bare digits); bare digits also hit the tenant id exactly and\nare pinned first on the first page. Handles are masked.\norder = id ascending / descending; aggregate columns are assembled per page, no sorting.\nThe verified name is masked by default; reveal=true returns it in full (not for readonly) and\nwrites one audit row with the row count.",
         "operationId": "admin_list_tenants_api_admin_v1_tenants_get",
         "parameters": [
           {
@@ -21233,23 +23145,6 @@
               "title": "Reveal",
               "type": "boolean"
             }
-          },
-          {
-            "in": "query",
-            "name": "reason",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Reason"
-            }
           }
         ],
         "responses": {
@@ -21287,7 +23182,7 @@
     },
     "/api/admin/v1/tenants/{user_id}/adjust-context": {
       "get": {
-        "description": "Adjustment context (read-only): masked handles / current balance / last 3 ledger rows.\nMissing\n→ 404.",
+        "description": "Adjustment context (read-only): masked handles / current balance / last 3 ledger rows.\nMissing → 404.",
         "operationId": "admin_adjust_context_api_admin_v1_tenants__user_id__adjust_context_get",
         "parameters": [
           {
@@ -21448,11 +23343,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TenantFreezeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TenantFreezeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -21698,7 +23600,7 @@
         ]
       },
       "put": {
-        "description": "Write quota overrides (an empty number = that dimension follows the default chain; all empty\n=\nclear the override). note required, the audit records old and new values.",
+        "description": "Write quota overrides (an empty number = that dimension follows the default chain; all empty\n= clear the override). The note is optional; the record keeps old and new values.",
         "operationId": "admin_set_tenant_quota_api_admin_v1_tenants__user_id__quota_put",
         "parameters": [
           {
@@ -21754,6 +23656,110 @@
         ]
       }
     },
+    "/api/admin/v1/tenants/{user_id}/real-name": {
+      "delete": {
+        "description": "Withdraw the user's verification: the account reads unverified again and the identity's\naccount slot is freed. The user is notified.",
+        "operationId": "admin_clear_tenant_real_name_api_admin_v1_tenants__user_id__real_name_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantRealNameOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Clear Tenant Real Name",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Record the user's identity as verified by hand, without the provider: the name and the\nidentity number are validated as on the user's own form, the per-identity account limit\napplies, only the masked number and its digest are stored. The user is notified; the audit\nrow carries the masked state before and after.",
+        "operationId": "admin_set_tenant_real_name_api_admin_v1_tenants__user_id__real_name_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantRealNameUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantRealNameOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Set Tenant Real Name",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/tenants/{user_id}/unfreeze": {
       "post": {
         "operationId": "admin_unfreeze_tenant_api_admin_v1_tenants__user_id__unfreeze_post",
@@ -21772,11 +23778,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TenantFreezeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TenantFreezeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -22171,6 +24184,33 @@
           }
         ],
         "summary": "Admin Update Ticket Status",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/workers": {
+      "get": {
+        "description": "The API and each worker component with their processes, and the latest run of every\nscheduled job that ran at least once.",
+        "operationId": "admin_workers_api_admin_v1_workers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Workers",
         "tags": [
           "admin"
         ]

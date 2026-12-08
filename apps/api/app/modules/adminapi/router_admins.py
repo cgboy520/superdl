@@ -29,7 +29,7 @@ async def admin_create_admin(
     set_audit_target(
         request,
         f"admin:{created.id}",
-        detail={"username": created.username, "role": created.role, "reason": body.reason},
+        detail={"username": created.username, "role": created.role},
     )
     return AdminAccountOut.model_validate(created)
 
@@ -52,8 +52,7 @@ async def admin_update_admin(
         f"admin:{admin_id}",
         detail={
             "before": before,
-            "after": body.model_dump(exclude_unset=True, exclude={"reason"}, mode="json"),
-            "reason": body.reason,
+            "after": body.model_dump(exclude_unset=True, mode="json"),
         },
     )
     return AdminAccountOut.model_validate(updated)
@@ -64,7 +63,5 @@ async def admin_reset_password(
     admin_id: int, body: AdminResetPasswordRequest, session: DbSession, request: Request
 ) -> AdminAccountOut:
     updated = await auth_service.reset_admin_password(session, admin_id, body.password)
-    set_audit_target(
-        request, f"admin:{admin_id}", detail={"action": "reset_password", "reason": body.reason}
-    )
+    set_audit_target(request, f"admin:{admin_id}", detail={"action": "reset_password"})
     return AdminAccountOut.model_validate(updated)

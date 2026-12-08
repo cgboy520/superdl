@@ -20,18 +20,7 @@ MESSAGES: dict[str, str] = {
     "account.codeTooFrequent": "Too many requests, try again in {seconds} s",
     "account.credentialRequired": "Provide an SMS code or password",
     "account.currentPasswordWrong": "The current password is incorrect",
-    "account.deletionBalanceRemaining": (
-        "Balance {balance} not withdrawn — withdraw it via the refund process first, then "
-        "delete the account after it arrives"
-    ),
-    "account.deletionCooldown": (
-        "Deletion cooling-off period not over (about {hours} hours left) — cannot execute yet"
-    ),
     "account.deletionHandleMismatch": "The account you typed does not match the signed-in account",
-    "account.deletionLeftovers": (
-        "You still have {instances} unreleased instance(s) and {disks} undeleted data disk(s) "
-        "— clear all resources before deleting your account"
-    ),
     "account.deletionManaged": (
         "This account was created by your tenant; ask the tenant's admins to delete it"
     ),
@@ -48,6 +37,7 @@ MESSAGES: dict[str, str] = {
     "account.handleTaken": "This contact is already bound to another account",
     "account.kycIdentityInvalid": "The identity number is malformed or fails its checksum",
     "account.kycNotAvailable": "Identity verification is not available on this site",
+    "account.kycNotVerified": "This account has no verified identity",
     "account.kycRegionUnsupported": (
         "The identity-verification provider needs a +86 phone number on the account"
     ),
@@ -85,13 +75,7 @@ MESSAGES: dict[str, str] = {
         "Tenant usernames have no email or SMS channel: sign in with the password, or ask "
         "the tenant's admins to reset it"
     ),
-    "adminapi.adjustAlreadyProcessed": "Adjustment already processed",
     "adminapi.adjustNotZero": "Adjustment amount cannot be 0",
-    "adminapi.adjustReviewerTooNew": (
-        "The reviewer account must be at least 24 hours older than the adjustment — not a "
-        "valid second review"
-    ),
-    "adminapi.adjustSecondReviewer": "Adjustments must be reviewed by a second administrator",
     "adminapi.adminUsernameTaken": "That username already exists",
     "adminapi.alertAlreadyAcked": "This alert has already been acknowledged",
     "adminapi.announcementAlreadyRevoked": "Announcement already revoked — no need to repeat",
@@ -107,10 +91,6 @@ MESSAGES: dict[str, str] = {
         "You cannot reset your own 2FA — use a recovery code or ask another super admin"
     ),
     "adminapi.mfaTicketInvalid": "Login ticket expired — sign in with username and password again",
-    "adminapi.reviewerNotIndependent": (
-        "The reviewer account has no administrative actions on record before this adjustment "
-        "— not an independent review"
-    ),
     "adminapi.roleRequired": "Required role: {roles}",
     "adminapi.roleRequiredAdmin": "Super admin privileges required",
     "adminapi.smsTestFailed": "Send failed: {message}",
@@ -419,6 +399,7 @@ MESSAGES: dict[str, str] = {
     "legal.versionNotDraft": "Version is in status {status} — only drafts allow this operation",
     "metering.badNodeName": "Invalid node name",
     "metering.badRange": "range must be one of 1h/6h/24h",
+    "metering.unknownPanel": "Unknown monitoring panel",
     "metering.unavailable": "Metrics are temporarily unavailable; billing is unaffected",
     "netgw.cidrForbidden": "Network {cidr} overlaps a reserved range ({range})",
     "netgw.cidrInvalid": "{cidr} is not an IPv4 network",

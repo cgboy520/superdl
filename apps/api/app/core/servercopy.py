@@ -14,6 +14,10 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "实例已被管理员强制停止",  # cjk-ok
     },
     "orchestrator.admin_force_stop.content": {
+        "en-US": 'Instance "{name}" was force-stopped and its tail bill settled.',
+        "zh-CN": "实例「{name}」已被强制停止并结算尾账。",  # cjk-ok
+    },
+    "orchestrator.admin_force_stop.content_reason": {
         "en-US": 'Instance "{name}" was force-stopped and its tail bill settled. Reason: {reason}',
         "zh-CN": "实例「{name}」已被强制停止并结算尾账。原因:{reason}",  # cjk-ok
     },
@@ -259,7 +263,6 @@ _COPY: dict[str, dict[str, str]] = {
         "en-US": "[platform critical] {alertname}",
         "zh-CN": "[平台critical]{alertname}",  # cjk-ok
     },
-    "tickets.created.title": {"en-US": "New ticket", "zh-CN": "新工单"},  # cjk-ok
     "tickets.reply.title": {"en-US": "New reply on a ticket", "zh-CN": "工单有新回复"},  # cjk-ok
     "tickets.staff_reply.content": {
         "en-US": "Support replied to your ticket {ticket_no} ({subject}); open Support to read it.",
@@ -297,8 +300,8 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "策略参数大幅调整",  # cjk-ok
     },
     "adminapi.policy_moves.content": {
-        "en-US": "{moves}; reason: {reason}",
-        "zh-CN": "{moves};原因:{reason}",  # cjk-ok
+        "en-US": "{moves}",
+        "zh-CN": "{moves}",
     },
     "adminapi.unfrozen.title": {
         "en-US": "Account restored",
@@ -313,6 +316,33 @@ _COPY: dict[str, dict[str, str]] = {
             "您的账号已解除冻结。"  # cjk-ok
             "冻结期间被停止的实例需要您手动开机(实例盘数据保留)。"  # cjk-ok
         ),
+    },
+    "adminapi.real_name_set.title": {
+        "en-US": "Identity verified",
+        "zh-CN": "实名认证已通过",  # cjk-ok
+    },
+    "adminapi.real_name_set.content": {
+        "en-US": "The platform has recorded your identity as verified.",
+        "zh-CN": "平台已为您的账号完成实名认证。",  # cjk-ok
+    },
+    "adminapi.real_name_cleared.title": {
+        "en-US": "Identity verification withdrawn",
+        "zh-CN": "实名认证已撤销",  # cjk-ok
+    },
+    "adminapi.real_name_cleared.content": {
+        "en-US": (
+            "The platform has withdrawn your identity verification. Verify again to use the"
+            " features that need it."
+        ),
+        "zh-CN": "平台已撤销您账号的实名认证,需要实名的功能请重新认证后使用。",  # cjk-ok
+    },
+    "adminapi.adjust_notice.title": {
+        "en-US": "Balance adjusted",
+        "zh-CN": "余额调账",  # cjk-ok
+    },
+    "adminapi.adjust_notice.content": {
+        "en-US": "{admin} adjusted user {user_id} by {amount}. Reason: {reason}",
+        "zh-CN": "{admin} 为用户 {user_id} 调账 {amount}。原因:{reason}",  # cjk-ok
     },
     "adminapi.adjust.remark": {
         "en-US": "Adjustment: {reason}",
@@ -336,6 +366,10 @@ _COPY: dict[str, dict[str, str]] = {
             "您的账号近 15 分钟内有 {hits} 次登录失败记录,本次登录成功。"  # cjk-ok
             "若非本人操作,请立即修改密码并检查账号安全。"  # cjk-ok
         ),
+    },
+    "account.deletion_rejected.title": {
+        "en-US": "Account deletion request rejected",
+        "zh-CN": "注销申请未通过",  # cjk-ok
     },
     "account.deletion_reject.leftovers": {
         "en-US": (

@@ -2,12 +2,12 @@
 dead letters)."""
 
 import secrets
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select as sa_select
@@ -22,7 +22,7 @@ from app.core.email import EmailError, ensure_email_platform_quota, get_email_ch
 from app.core.errors import AppError, ErrorCode, conflict
 from app.core.handles import NormalizedEmail, NormalizedPhone, mask_handle
 from app.core.http import mark_idempotent_replay
-from app.core.outbox import OutboxTask
+from app.core.outbox import REQUEST_ID_KEY, OutboxTask, parse_task_error
 from app.core.pagination import Page, decode_cursor_int
 from app.core.params import Cursor, IdempotencyKey, Limit, TzOffset
 from app.core.platform_config import (
@@ -44,6 +44,7 @@ from app.core.servercopy import copy as server_copy
 from app.core.sms import SmsError, ensure_sms_platform_quota, get_sms_channel
 from app.core.timeutil import now_utc
 from app.core.verification import code_email
+from app.modules.account import service as account_service
 from app.modules.adminapi import export as admin_export, overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
 from app.modules.adminapi.models import AdminUser
@@ -62,9 +63,9 @@ from app.modules.adminapi.schemas import (
     PlatformConfigWarningOut,
     PoliciesAdminOut,
     PolicySpecOut,
-    ReasonBody,
     RegistryTestOut,
     SmsTestOut,
+    TaskSubjectOut,
     UpdatedKeysOut,
 )
 from app.modules.billing import service as billing_service
@@ -77,6 +78,7 @@ from app.modules.tickets.schemas import (
     AdminTicketReply,
     AdminTicketStatusUpdate,
 )
+from app.workers.components import TASK_COMPONENT
 
 router = APIRouter(tags=["admin"])
 
@@ -159,42 +161,98 @@ async def admin_update_ticket_status(
     return AdminTicketOut.model_validate(ticket)
 
 
-@router.get("/audit", dependencies=[require_roles("readonly", "ops", "finance")])
-async def admin_audit_log(
+AuditCategory = Literal["operator", "auth", "tenant", "system"]
+
+
+async def _audit_filter_params(
     session: DbSession,
-    actor_type: str | None = None,
-    actor_id: str | None = None,
-    q: str | None = None,
+    actor_type: Literal["admin", "user", "anonymous", "system"] | None = None,
+    actor_id: str | None = Query(default=None, max_length=64),
+    actor: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=128),
     since: datetime | None = None,
     until: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    cursor: str | None = None,
-) -> list[AuditLogOut]:
-    """Audit search: actor_id / action prefix / time range; cursor pages backwards (a full page
-    means
-    older rows exist)."""
-    stmt = admin_export.audit_filters(
-        sa_select(AuditLog).order_by(AuditLog.id.desc()).limit(limit),
+    category: Annotated[list[AuditCategory] | None, Query()] = None,
+    action_key: str | None = Query(default=None, max_length=96),
+    result: Literal["ok", "failed"] | None = None,
+    request_id: str | None = Query(default=None, max_length=64),
+) -> admin_export.AuditFilters:
+    """Audit search parameters. actor is an admin username; an unknown one matches nothing."""
+    if actor:
+        admin_id = (
+            await session.execute(sa_select(AdminUser.id).where(AdminUser.username == actor))
+        ).scalar_one_or_none()
+        actor_type, actor_id = "admin", str(admin_id) if admin_id is not None else "-"
+    return admin_export.AuditFilters(
         actor_type=actor_type,
         actor_id=actor_id,
         q=q,
         since=since,
         until=until,
+        category=tuple(category or ()),
+        action_key=action_key,
+        result=result,
+        request_id=request_id,
+    )
+
+
+AuditFilterParams = Annotated[admin_export.AuditFilters, Depends(_audit_filter_params)]
+
+
+async def _actor_labels(session: AsyncSession, rows: Sequence[AuditLog]) -> dict[int, str]:
+    """Audit row id → admin username or masked user contact."""
+    admin_ids = {int(r.actor_id) for r in rows if r.actor_type == "admin" and r.actor_id}
+    user_ids = {int(r.actor_id) for r in rows if r.actor_type == "user" and r.actor_id}
+    usernames: dict[int, str] = {}
+    if admin_ids:
+        pairs = await session.execute(
+            sa_select(AdminUser.id, AdminUser.username).where(AdminUser.id.in_(admin_ids))
+        )
+        usernames = {row.id: row.username for row in pairs.all()}
+    contacts = await account_service.contacts_by_user(session, user_ids)
+    labels: dict[int, str] = {}
+    for r in rows:
+        if not r.actor_id:
+            continue
+        if r.actor_type == "admin" and int(r.actor_id) in usernames:
+            labels[r.id] = usernames[int(r.actor_id)]
+        elif r.actor_type == "user" and contacts.get(int(r.actor_id)):
+            labels[r.id] = mask_handle(contacts[int(r.actor_id)] or "")
+    return labels
+
+
+@router.get("/audit", dependencies=[require_roles("readonly", "ops", "finance")])
+async def admin_audit_log(
+    session: DbSession,
+    filters: AuditFilterParams,
+    limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = None,
+) -> list[AuditLogOut]:
+    """Operation records, newest first: filter by actor, category, operation, result, request id,
+    action or target substring and time range; cursor pages backwards (a full page means older
+    rows exist)."""
+    stmt = admin_export.audit_filters(
+        sa_select(AuditLog).order_by(AuditLog.id.desc()).limit(limit), filters
     )
     last_id = decode_cursor_int(cursor)
     if last_id is not None:
         stmt = stmt.where(AuditLog.id < last_id)
     rows = (await session.execute(stmt)).scalars().all()
+    labels = await _actor_labels(session, rows)
     return [
         AuditLogOut(
             id=r.id,
             actor_type=r.actor_type,
             actor_id=r.actor_id,
+            actor_label=labels.get(r.id),
             action=r.action,
+            action_key=r.action_key,
+            category=r.category,
             target=r.target,
             ip=str(r.ip) if r.ip else None,
             result=r.result,
             detail=r.detail,
+            request_id=r.request_id,
             created_at=r.created_at.isoformat(),
         )
         for r in rows
@@ -209,32 +267,25 @@ async def admin_audit_log(
 async def admin_audit_export(
     session: DbSession,
     request: Request,
-    actor_type: str | None = None,
-    actor_id: str | None = None,
-    q: str | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
+    filters: AuditFilterParams,
     tz_offset_minutes: int = TzOffset,
     lang: str = ExportLang,
 ) -> StreamingResponse:
-    """Audit search CSV (streamed): the same filters as GET /audit; hard row cap + truncation marker
-    row.
-    Writes one search audit row (filter parameters only)."""
+    """Operation records CSV (streamed): the same filters as GET /audit; hard row cap + truncation
+    marker row. Writes one record of the export (filter parameters only)."""
     mark_audited_read(
         request,
         "audit:export",
-        detail={"actor_type": actor_type, "actor_id": actor_id, "q": bool(q)},
+        detail={
+            "actor_type": filters.actor_type,
+            "actor_id": filters.actor_id,
+            "category": list(filters.category),
+            "q": bool(filters.q),
+        },
     )
     return csv_response(
         admin_export.stream_audit_csv(
-            session,
-            actor_type=actor_type,
-            actor_id=actor_id,
-            q=q,
-            since=since,
-            until=until,
-            tz_offset_minutes=tz_offset_minutes,
-            lang=lang,
+            session, filters, tz_offset_minutes=tz_offset_minutes, lang=lang
         ),
         "superdl-audit.csv",
     )
@@ -262,7 +313,6 @@ async def admin_get_policies(session: DbSession) -> PoliciesAdminOut:
 
 class PolicyUpdateRequest(BaseModel):
     updates: dict[str, str] = Field(min_length=1, max_length=64)
-    reason: str = Field(min_length=2, max_length=200)
 
 
 POLICY_ALERT_KEYS: frozenset[str] = frozenset(
@@ -302,8 +352,8 @@ async def admin_update_policies(
 ) -> UpdatedKeysOut:
     """Adjust policy parameters online (admin only, 20 per admin per hour; effective at once; policy
     group keys only).
-    The audit detail records the old and new values and the reason; a sensitive key changing ≥ 50 %
-    writes a critical admin alert in the same transaction."""
+    The audit detail records the old and new values; a sensitive key changing ≥ 50 % writes a
+    critical admin notice in the same transaction."""
     await check_rate_limit(f"admin-pricing:{admin.id}", max_attempts=20, window_seconds=3600.0)
     before_all = await effective_strings(session)
     try:
@@ -314,15 +364,13 @@ async def admin_update_policies(
         raise AppError(ErrorCode.VALIDATION_ERROR, str(exc)) from exc
     moves = large_policy_moves(before_all, await effective_strings(session), body.updates)
     if moves:
-        await notify_service.notify(
+        await notify_service.admin_notice(
             session,
-            None,
-            type_="admin_alert",
-            title=server_copy("adminapi.policy_moves.title"),
-            content=server_copy(
-                "adminapi.policy_moves.content", moves="; ".join(moves), reason=body.reason
-            ),
+            "policy.large_move",
             severity="critical",
+            title=server_copy("adminapi.policy_moves.title"),
+            summary=server_copy("adminapi.policy_moves.content", moves="; ".join(moves)),
+            params={"moves": moves},
         )
     await session.commit()
     set_audit_target(
@@ -331,7 +379,6 @@ async def admin_update_policies(
         detail={
             "before": {k: before_all.get(k) for k in body.updates},
             "after": body.updates,
-            "reason": body.reason,
         },
     )
     return UpdatedKeysOut(updated=sorted(body.updates))
@@ -365,7 +412,9 @@ async def admin_get_platform_config(session: DbSession) -> PlatformConfigOut:
         )
     effective_cfg = runtime_config_from_strings(eff)
     warnings = [
-        PlatformConfigWarningOut(key=w.key, level=w.level, message=w.message)
+        PlatformConfigWarningOut(
+            key=w.key, level=w.level, message=w.message, code=w.code, params=w.params
+        )
         for w in (
             *compute_config_warnings(effective_cfg, get_settings().environment),
             *billing_service.payment_config_warnings(effective_cfg, get_settings().environment),
@@ -392,7 +441,6 @@ async def admin_get_deployment() -> DeploymentIdentityOut:
 
 class PlatformConfigUpdateRequest(BaseModel):
     updates: dict[str, str] = Field(min_length=1)
-    reason: str = Field(min_length=2, max_length=200)
 
 
 @router.put("/platform-config")
@@ -422,7 +470,6 @@ async def admin_update_platform_config(
         "platform_config",
         detail={
             "keys": {k: ("clear" if v.strip() == "" else "set") for k, v in body.updates.items()},
-            "reason": body.reason,
         },
     )
     return UpdatedKeysOut(updated=sorted(body.updates))
@@ -515,10 +562,6 @@ class AnnouncementCreate(BaseModel):
     content: str = Field(min_length=2, max_length=2000)
 
 
-class AnnouncementRevoke(ReasonBody):
-    pass
-
-
 def _announcement_out(a: Any) -> AnnouncementOut:
     return AnnouncementOut(
         id=a.id,
@@ -529,7 +572,6 @@ def _announcement_out(a: Any) -> AnnouncementOut:
         created_by=a.created_by,
         created_at=a.created_at.isoformat(),
         revoked_at=a.revoked_at.isoformat() if a.revoked_at else None,
-        revoke_reason=a.revoke_reason,
     )
 
 
@@ -567,16 +609,15 @@ async def admin_list_announcements(session: DbSession) -> list[AnnouncementOut]:
 @router.post("/announcements/{announcement_id}/revoke", dependencies=[require_roles("ops")])
 async def admin_revoke_announcement(
     announcement_id: int,
-    body: AnnouncementRevoke,
     admin: CurrentAdmin,
     session: DbSession,
     request: Request,
 ) -> AnnouncementOut:
-    """Withdraw an announcement (reason required): tenants no longer see it. Repeating → 409."""
+    """Withdraw an announcement: tenants no longer see it. Repeating → 409."""
     announcement = await notify_service.revoke_announcement(
-        session, announcement_id, revoked_by=admin.id, reason=body.reason
+        session, announcement_id, revoked_by=admin.id
     )
-    set_audit_target(request, f"announcement:{announcement_id}", detail={"reason": body.reason})
+    set_audit_target(request, f"announcement:{announcement_id}")
     return _announcement_out(announcement)
 
 
@@ -595,26 +636,50 @@ async def admin_list_dead_tasks(session: DbSession) -> list[DeadTaskOut]:
         .scalars()
         .all()
     )
-    return [
-        DeadTaskOut(
-            id=r.id,
-            type=r.type,
-            payload=r.payload,
-            retries=r.retries,
-            last_error=r.last_error,
-            created_at=r.created_at.isoformat(),
-            updated_at=r.updated_at.isoformat(),
-        )
-        for r in rows
-    ]
+    return [dead_task_out(r) for r in rows]
 
 
-class OutboxDiscardRequest(ReasonBody):
-    pass
+SUBJECT_KEYS: tuple[tuple[str, str], ...] = (
+    ("instance_id", "instance"),
+    ("disk_id", "disk"),
+    ("node_name", "node"),
+    ("image_id", "image"),
+    ("gateway_id", "gateway"),
+    ("service_id", "service"),
+    ("invitation_id", "invitation"),
+    ("mount_id", "mount"),
+    ("user_id", "user"),
+)
 
 
-class OutboxRetryRequest(ReasonBody):
-    pass
+def dead_task_out(task: OutboxTask) -> DeadTaskOut:
+    """Summarise a dead task: owning component, subject from the payload, classified error."""
+    payload = task.payload or {}
+    subject = next(
+        (
+            TaskSubjectOut(kind=kind, id=str(payload[key]))
+            for key, kind in SUBJECT_KEYS
+            if payload.get(key) is not None
+        ),
+        None,
+    )
+    error = parse_task_error(task.last_error)
+    request_id = payload.get(REQUEST_ID_KEY)
+    return DeadTaskOut(
+        id=task.id,
+        type=task.type,
+        component=TASK_COMPONENT.get(task.type),
+        subject=subject,
+        error_kind=error.kind if error else None,
+        error_type=error.error_type if error else None,
+        error_summary=error.summary if error else None,
+        request_id=str(request_id) if request_id else None,
+        payload=payload,
+        retries=task.retries,
+        last_error=task.last_error,
+        created_at=task.created_at.isoformat(),
+        updated_at=task.updated_at.isoformat(),
+    )
 
 
 async def _load_dead_task(session: AsyncSession, task_id: int, *, conflict_key: str) -> OutboxTask:
@@ -629,10 +694,9 @@ async def _load_dead_task(session: AsyncSession, task_id: int, *, conflict_key: 
 
 @router.post("/outbox/{task_id}/retry", dependencies=[require_roles("ops")])
 async def admin_retry_dead_task(
-    task_id: int, body: OutboxRetryRequest, session: DbSession, request: Request
+    task_id: int, session: DbSession, request: Request
 ) -> OutboxTaskStatusOut:
-    """Replay a dead letter (reason required): back to pending for the worker (handlers are
-    idempotent)."""
+    """Replay a dead letter: back to pending for the worker (handlers are idempotent)."""
     task = await _load_dead_task(session, task_id, conflict_key="adminapi.taskStateNotReplayable")
     task.status = "pending"
     task.retries = 0
@@ -640,19 +704,17 @@ async def admin_retry_dead_task(
     task.locked_by = None
     task.locked_at = None
     await session.commit()
-    set_audit_target(
-        request, f"outbox:{task_id}", detail={"type": task.type, "reason": body.reason}
-    )
+    set_audit_target(request, f"outbox:{task_id}", detail={"type": task.type})
     return OutboxTaskStatusOut(id=task.id, status=task.status)
 
 
 @router.post("/outbox/{task_id}/discard", dependencies=[require_roles("ops")])
 async def admin_discard_dead_task(
-    task_id: int, body: OutboxDiscardRequest, session: DbSession, request: Request
+    task_id: int, session: DbSession, request: Request
 ) -> OutboxTaskStatusOut:
-    """Discard a dead letter (reason required)."""
+    """Discard a dead letter."""
     task = await _load_dead_task(session, task_id, conflict_key="adminapi.taskStateNotIgnorable")
     task.status = "discarded"
     await session.commit()
-    set_audit_target(request, f"outbox:{task_id}", detail={"reason": body.reason})
+    set_audit_target(request, f"outbox:{task_id}", detail={"type": task.type})
     return OutboxTaskStatusOut(id=task.id, status=task.status)

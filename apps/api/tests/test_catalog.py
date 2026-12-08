@@ -10,7 +10,7 @@ from app.core.audit import AuditLog
 from app.core.errors import AppError
 from app.core.money import price_label
 from app.core.timeutil import now_utc
-from app.modules.notify.models import Notification
+from app.modules.notify.models import AdminAlert
 from tests.helpers import admin_headers, seed_node_spec, seed_skus
 
 _SKU_BODY = {
@@ -23,18 +23,15 @@ _SKU_BODY = {
 }
 
 
-async def _admin_alerts(sm) -> list[Notification]:
+async def _admin_alerts(sm) -> list[AdminAlert]:
     """Only the price-change alerts (other admin_alerts such as MFA enrolment are excluded)."""
     async with sm() as session:
         return list(
             (
                 await session.execute(
-                    select(Notification)
-                    .where(
-                        Notification.type == "admin_alert",
-                        Notification.title.like("Price changed%"),
-                    )
-                    .order_by(Notification.id)
+                    select(AdminAlert)
+                    .where(AdminAlert.rule.like("sku.price_move%"))
+                    .order_by(AdminAlert.id)
                 )
             ).scalars()
         )
@@ -67,8 +64,8 @@ class TestPriceChangeAlerts:
         assert [a.severity for a in alerts] == ["critical"]
         assert alerts[0].title == "Price changed sharply within 24 hours: A100 dedicated"
         expected = f"{price_label('10')}/h 24 hours ago → {price_label('16')}/h now"
-        assert expected in alerts[0].content and "60%" in alerts[0].content
-        assert f"this change {price_label('13')} → {price_label('16')}" in alerts[0].content
+        assert expected in alerts[0].summary and "60%" in alerts[0].summary
+        assert f"this change {price_label('13')} → {price_label('16')}" in alerts[0].summary
 
         async with sm() as session:
             await session.execute(
@@ -92,7 +89,7 @@ class TestPriceChangeAlerts:
         alerts = await _admin_alerts(sm)
         assert [a.severity for a in alerts] == ["critical", "warning"]
         assert alerts[1].title == "Price changed sharply: A100 dedicated"
-        assert "100%" in alerts[1].content
+        assert "100%" in alerts[1].summary
 
     async def test_pricing_writes_rate_limited_per_admin(self, client: AsyncClient, sm):
         """SKU create / update share the per-admin 20-per-hour bucket: the 21st is 429."""

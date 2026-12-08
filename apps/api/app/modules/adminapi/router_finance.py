@@ -22,15 +22,16 @@ from app.core.ratelimit import check_rate_limit
 from app.modules.account import service as account_service
 from app.modules.adminapi import auth_service, export as admin_export, finance_service
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
-from app.modules.adminapi.models import AdminUser
+from app.modules.adminapi.models import AdminAdjustment, AdminUser
 from app.modules.adminapi.router_shared import DayRange, ExportLang, day_suffix, parse_day
 from app.modules.adminapi.schemas import (
-    REASON_MAX_LENGTH,
     AdjustmentOut,
-    AdjustmentStatusOut,
     AdminAlertOut,
     AdminOrderOut,
-    AlertUnreadCountOut,
+    AlertBulkAck,
+    AlertBulkAckOut,
+    AlertGroupOut,
+    AlertSummaryOut,
     OrderBackfillOut,
     OrderVerifyOut,
     PaymentAnomalyOut,
@@ -52,9 +53,10 @@ from app.modules.billing.schemas import (
 from app.modules.metering import service as metering_service
 from app.modules.metering.schemas import ReconciliationOut
 from app.modules.notify import service as notify_service
+from app.modules.notify.schemas import ALERT_CATALOG, journey_of
 
 if TYPE_CHECKING:
-    from app.modules.notify.models import Notification
+    from app.modules.notify.models import AdminAlert
 
 router = APIRouter(tags=["admin"])
 
@@ -86,23 +88,40 @@ async def reconciliation_export(
     )
 
 
-def _alert_out(r: "Notification", usernames: dict[int, str]) -> AdminAlertOut:
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _alert_out(r: "AdminAlert", usernames: dict[int, str]) -> AdminAlertOut:
     return AdminAlertOut(
         id=r.id,
-        type=r.type,
-        title=r.title,
-        content=r.content,
+        source=r.source,  # type: ignore[arg-type]
+        kind=r.kind,  # type: ignore[arg-type]
+        rule=r.rule,
+        known=r.rule in ALERT_CATALOG,
+        journey=journey_of(r.rule),
         severity=r.severity,
-        created_at=r.created_at.isoformat(),
-        acked_by=r.acked_by,
-        acked_by_username=usernames.get(r.acked_by) if r.acked_by is not None else None,
-        acked_at=r.acked_at.isoformat() if r.acked_at else None,
+        state=r.state,  # type: ignore[arg-type]
+        title=r.title,
+        summary=r.summary,
+        labels=r.labels or {},
+        params=r.params or {},
+        runbook_url=r.runbook_url,
         target_kind=r.target_kind,
         target_id=r.target_id,
+        first_seen_at=r.first_seen_at.isoformat(),
+        last_fired_at=r.last_fired_at.isoformat(),
+        last_seen_at=r.last_seen_at.isoformat(),
+        resolved_at=_iso(r.resolved_at),
+        resolved_reason=r.resolved_reason,
+        occurrences=r.occurrences,
+        acked_by=r.acked_by,
+        acked_by_username=usernames.get(r.acked_by) if r.acked_by is not None else None,
+        acked_at=_iso(r.acked_at),
     )
 
 
-async def _ack_usernames(session: AsyncSession, rows: "list[Notification]") -> dict[int, str]:
+async def _ack_usernames(session: AsyncSession, rows: "list[AdminAlert]") -> dict[int, str]:
     """Acknowledger id → username."""
     ids = {r.acked_by for r in rows if r.acked_by is not None}
     if not ids:
@@ -118,17 +137,24 @@ async def _ack_usernames(session: AsyncSession, rows: "list[Notification]") -> d
 @router.get("/alerts", dependencies=[require_roles("ops", "finance", "readonly")])
 async def admin_alerts(
     session: DbSession,
-    severity: str | None = None,
-    alert_type: Literal["admin_alert", "gpu_fault"] | None = Query(default=None, alias="type"),
+    admin: CurrentAdmin,
+    state: Literal["open", "resolved", "all"] = "open",
+    severity: Literal["critical", "warning", "info"] | None = None,
+    rule: str | None = Query(default=None, max_length=128),
+    source: Literal["alertmanager", "platform"] | None = None,
     acked: bool | None = None,
     cursor: str | None = Cursor,
     limit: int | None = Limit,
 ) -> Page[AdminAlertOut]:
-    """Admin alert feed (cursor pagination, descending): severity / type / ack exact filters."""
-    page = await notify_service.admin_alert_stream(
+    """Alerts, newest first: one row per ongoing problem. state=open lists what is still firing or
+    unacknowledged notices; resolved lists what recovered, expired or was acknowledged."""
+    page = await notify_service.list_alerts(
         session,
+        role=admin.role,
+        state=state,
         severity=severity,
-        alert_type=alert_type,
+        rule=rule,
+        source=source,
         acked=acked,
         cursor=cursor,
         limit=limit,
@@ -139,19 +165,57 @@ async def admin_alerts(
     )
 
 
-@router.get("/alerts/unread-count", dependencies=[require_roles("ops", "finance", "readonly")])
-async def admin_alerts_unread_count(session: DbSession) -> AlertUnreadCountOut:
-    """Unacknowledged alert count (separate endpoint); critical_count feeds the overview KPI."""
-    total, critical = await notify_service.unread_alert_count(session)
-    return AlertUnreadCountOut(count=total, critical_count=critical)
+@router.get("/alerts/groups", dependencies=[require_roles("ops", "finance", "readonly")])
+async def admin_alert_groups(session: DbSession, admin: CurrentAdmin) -> list[AlertGroupOut]:
+    """Open alerts folded by rule and severity, most severe first."""
+    return [
+        AlertGroupOut(
+            rule=g["rule"],
+            known=g["rule"] in ALERT_CATALOG,
+            journey=journey_of(g["rule"]),
+            severity=g["severity"],
+            open=g["open"],
+            unacked=g["unacked"],
+            first_seen_at=g["first_seen_at"].isoformat(),
+            last_seen_at=g["last_seen_at"].isoformat(),
+        )
+        for g in await notify_service.alert_groups(session, role=admin.role)
+    ]
+
+
+@router.get("/alerts/summary", dependencies=[require_roles("ops", "finance", "readonly")])
+async def admin_alerts_summary(session: DbSession, admin: CurrentAdmin) -> AlertSummaryOut:
+    """Open and unacknowledged alert counts by severity (top-bar badge, overview)."""
+    return AlertSummaryOut.model_validate(
+        await notify_service.alert_summary(session, role=admin.role)
+    )
+
+
+@router.post("/alerts/ack", dependencies=[require_roles("ops")])
+async def admin_ack_alerts(
+    body: AlertBulkAck, admin: CurrentAdmin, session: DbSession, request: Request
+) -> AlertBulkAckOut:
+    """Acknowledge every open alert of a rule, or the listed alerts."""
+    acked = await notify_service.ack_alerts(
+        session,
+        acked_by=admin.id,
+        role=admin.role,
+        rule=body.rule,
+        severity=body.severity,
+        ids=body.ids,
+    )
+    target = f"alert_rule:{body.rule}" if body.rule else "alerts"
+    set_audit_target(request, target, detail={"acked": acked})
+    return AlertBulkAckOut(acked=acked)
 
 
 @router.post("/alerts/{alert_id}/ack", dependencies=[require_roles("ops")])
 async def admin_ack_alert(
     alert_id: int, admin: CurrentAdmin, session: DbSession, request: Request
 ) -> AdminAlertOut:
-    """Acknowledge an alert (roles: ops/admin): records who and when; repeating → 409."""
-    row = await notify_service.ack_admin_alert(session, alert_id, acked_by=admin.id)
+    """Acknowledge an alert: records who and when; a platform notice closes with it. Repeating →
+    409."""
+    row = await notify_service.ack_alert(session, alert_id, acked_by=admin.id, role=admin.role)
     set_audit_target(request, f"alert:{alert_id}")
     usernames = await _ack_usernames(session, [row])
     return _alert_out(row, usernames)
@@ -161,11 +225,6 @@ class AdjustmentCreate(BaseModel):
     user_id: int
     amount: str = Field(pattern=r"^-?(0|[1-9]\d{0,11})(\.\d{1,2})?$")
     reason: str = Field(min_length=2, max_length=256)
-
-
-class AdjustmentReview(BaseModel):
-    approve: bool
-    comment: str | None = Field(default=None, max_length=256)
 
 
 class ReversalResolve(BaseModel):
@@ -179,17 +238,15 @@ class ReversalResolve(BaseModel):
 @router.get("/adjustments", dependencies=[require_roles("finance", "readonly")])
 async def admin_list_adjustments(
     session: DbSession,
-    status: str | None = None,
     user_id: int | None = None,
     day_range: DayRange = None,
     cursor: str | None = Cursor,
     limit: int | None = Limit,
 ) -> Page[AdjustmentOut]:
-    """Adjustment list (cursor pagination, descending). status/user_id exact filters; day=YYYY-MM-DD
-    filters by initiation day."""
+    """Adjustment list (cursor pagination, descending). user_id exact filter; day=YYYY-MM-DD
+    filters by the day it was made."""
     return await finance_service.list_adjustments(
         session,
-        status=status,
         user_id=user_id,
         day_range=day_range,
         cursor=cursor,
@@ -204,19 +261,16 @@ async def admin_list_adjustments(
 )
 async def admin_adjustments_export(
     session: DbSession,
-    status: str | None = None,
     user_id: int | None = None,
     day_range: DayRange = None,
     tz_offset_minutes: int = TzOffset,
     lang: str = ExportLang,
 ) -> StreamingResponse:
     """Adjustment CSV (streamed): the same filters as GET /adjustments; hard row cap + truncation
-    marker row.
-    Must be registered before /adjustments/{adjustment_id}."""
+    marker row."""
     return csv_response(
         admin_export.stream_adjustments_csv(
             session,
-            status=status,
             user_id=user_id,
             day_range=day_range,
             tz_offset_minutes=tz_offset_minutes,
@@ -234,44 +288,31 @@ async def admin_create_adjustment(
     response: Response,
     idempotency_key: IdempotencyKey = None,
     admin: AdminUser = require_roles("finance"),
-) -> AdjustmentStatusOut:
-    """Initiate an adjustment (two-person review follows). An Idempotency-Key replay returns the
-    accepted request (200 + X-Idempotent-Replay)."""
+) -> AdjustmentOut:
+    """Adjust a balance; it takes effect at once. The ledger row, the notice to super admins and
+    the audit row share the transaction (write_audit_sync). An Idempotency-Key replay returns the
+    adjustment already made (X-Idempotent-Replay)."""
     await check_rate_limit(f"admin-adjust:{admin.id}", max_attempts=20, window_seconds=3600.0)
+    detail: dict[str, Any] = {"amount": body.amount, "reason": body.reason}
+    set_audit_target(request, f"user:{body.user_id}", detail=detail)
+
+    async def audit(s: AsyncSession, made: AdminAdjustment) -> None:
+        detail["adjustment_id"] = made.id
+        await write_audit_sync(request, s)
+
     adj, created = await finance_service.create_adjustment(
         session,
         user_id=body.user_id,
         amount=body.amount,
         reason=body.reason,
         created_by=admin.id,
+        created_by_name=admin.username,
         idempotency_key=idempotency_key,
+        audit_writer=audit,
     )
     if not created:
         mark_idempotent_replay(response)
-    set_audit_target(request, f"adjustment:{adj.id}", detail={"amount": str(adj.amount)})
-    return AdjustmentStatusOut(id=adj.id, status=adj.status)
-
-
-@router.post("/adjustments/{adjustment_id}/review")
-async def admin_review_adjustment(
-    adjustment_id: int,
-    body: AdjustmentReview,
-    session: DbSession,
-    request: Request,
-    admin: AdminUser = require_roles("finance"),
-) -> AdjustmentStatusOut:
-    """Review an adjustment (approve takes effect at once): the audit row and the effect share one
-    transaction (write_audit_sync)."""
-    set_audit_target(request, f"adjustment:{adjustment_id}", detail={"approve": body.approve})
-    adj = await finance_service.review_adjustment(
-        session,
-        adjustment_id,
-        approve=body.approve,
-        reviewer_id=admin.id,
-        comment=body.comment,
-        audit_writer=lambda s: write_audit_sync(request, s),
-    )
-    return AdjustmentStatusOut(id=adj.id, status=adj.status)
+    return finance_service.adjustment_out(adj)
 
 
 @router.post("/finance/reversals/{order_no}/resolve", status_code=200)
@@ -411,12 +452,6 @@ async def admin_cancel_refund(
     return await billing_service.admin_refund_out(session, req)
 
 
-def _invoice_reveal(admin: AdminUser, reveal: bool, reason: str | None) -> str:
-    """With reveal, check role and reason and return the normalised reason, otherwise the empty
-    string."""
-    return auth_service.ensure_reveal_allowed(role=admin.role, reason=reason) if reveal else ""
-
-
 @router.get("/invoices")
 async def admin_list_invoices(
     session: DbSession,
@@ -424,15 +459,15 @@ async def admin_list_invoices(
     status: str | None = None,
     period: str | None = None,
     reveal: bool = False,
-    reason: str | None = Query(default=None, max_length=REASON_MAX_LENGTH),
     admin: AdminUser = require_roles("finance"),
 ) -> list[AdminInvoiceOut]:
     """Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.
 
-    Title and email are masked by default; reveal=true + reason returns plaintext, audited with row
-    count and reason.
+    Title and email are masked by default; reveal=true returns plaintext and writes one audit row
+    with the row count.
     """
-    reveal_reason = _invoice_reveal(admin, reveal, reason)
+    if reveal:
+        auth_service.ensure_reveal_allowed(role=admin.role)
     rows = await billing_service.admin_list_invoices(session, status=status, period=period)
     if not reveal:
         return [
@@ -450,7 +485,6 @@ async def admin_list_invoices(
         "invoice-identity:reveal",
         detail={
             "rows": len(rows),
-            "reason": reveal_reason,
             "status": status,
             "period": period,
             "format": "json",
@@ -471,19 +505,18 @@ async def admin_invoices_export(
     tz_offset_minutes: int = TzOffset,
     lang: str = ExportLang,
     reveal: bool = False,
-    reason: str | None = Query(default=None, max_length=REASON_MAX_LENGTH),
     admin: AdminUser = require_roles("finance"),
 ) -> StreamingResponse:
     """Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation
     marker row.
-    Must be registered before /invoices/{invoice_id}. Masked by default, plaintext needs reveal + a
-    reason; every export is audited.
+    Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports
+    plaintext; every export is audited.
     """
-    reveal_reason = _invoice_reveal(admin, reveal, reason)
+    if reveal:
+        auth_service.ensure_reveal_allowed(role=admin.role)
     detail: dict[str, Any] = {
         "rows": 0,
         "reveal": reveal,
-        "reason": reveal_reason,
         "status": status,
         "period": period,
         "format": "csv",

@@ -50,28 +50,24 @@ class TestImageCrud:
         assert resp.status_code == 409
         assert resp.json()["code"] == "CONFLICT"
 
-    async def test_delete_cascades_and_audits_reason(self, client, sm) -> None:
+    async def test_delete_cascades_and_is_audited(self, client, sm) -> None:
         ah = await admin_headers(sm, client, role="ops")
         image_id = await create_image(client, ah)
         await prewarm_patrol(sm)
-        resp = await client.request(
-            "DELETE",
-            f"/api/admin/v1/images/{image_id}",
-            json={"reason": "retiring the old version"},
-            headers=ah,
-        )
+        resp = await client.delete(f"/api/admin/v1/images/{image_id}", headers=ah)
         assert resp.status_code == 204
         async with sm() as session:
             rows = list((await session.execute(select(ImageNodeCache))).scalars())
             assert rows == []
             logs = (
                 await session.execute(
-                    select(AuditLog).where(AuditLog.target == f"image:{image_id}")
+                    select(AuditLog).where(
+                        AuditLog.target == f"image:{image_id}",
+                        AuditLog.action_key == "admin_delete_image",
+                    )
                 )
             ).scalars()
-            assert any(
-                (log.detail or {}).get("reason") == "retiring the old version" for log in logs
-            )
+            assert [(log.category, log.result) for log in logs] == [("operator", 204)]
 
     async def test_update_ref_change_clears_cache_rows(self, client, sm) -> None:
         ah = await admin_headers(sm, client, role="ops")

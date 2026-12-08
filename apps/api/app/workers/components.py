@@ -44,6 +44,25 @@ COMPONENT_OUTBOX_TYPES: dict[WorkerComponent, frozenset[str]] = {
 }
 
 
+#: Components a deployment runs; ALL is one process serving every one of them.
+SPLIT_COMPONENTS: tuple[WorkerComponent, ...] = tuple(
+    c for c in WorkerComponent if c is not WorkerComponent.ALL
+)
+
+TASK_COMPONENT: dict[str, str] = {
+    task_type: component.value
+    for component, task_types in COMPONENT_OUTBOX_TYPES.items()
+    for task_type in task_types
+}
+
+
+def served_components(component: WorkerComponent) -> tuple[str, ...]:
+    """Component names the process answers for: ALL serves every split component."""
+    if component is WorkerComponent.ALL:
+        return tuple(c.value for c in SPLIT_COMPONENTS)
+    return (component.value,)
+
+
 def current_component() -> WorkerComponent:
     """Parse SUPERDL_WORKER_COMPONENT; default ALL, an invalid value refuses to start."""
     raw = get_settings().worker_component.strip() or "all"

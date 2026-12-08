@@ -1,75 +1,95 @@
-"""Admin money actions: adjustments (two-person review), channel reversal handling, adjustment
-list."""
+"""Admin money actions: adjustments, channel reversal handling, adjustment list."""
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import exists, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.audit import AuditLog
 from app.core.errors import AppError, ErrorCode, conflict, not_found
 from app.core.idempotency import request_fingerprint
 from app.core.logging import get_logger
 from app.core.metrics import (
     PAYMENT_REVERSAL_RESOLVED_TOTAL,
 )
-from app.core.money import as_amount, money_str
+from app.core.money import as_amount, money_label, money_str
 from app.core.pagination import Page, paginate_by_id
 from app.core.servercopy import copy as server_copy
-from app.core.timeutil import ensure_utc, now_utc
+from app.core.timeutil import now_utc
 from app.modules.account import service as account_service
-from app.modules.adminapi.models import AdminAdjustment, AdminUser
+from app.modules.adminapi.models import AdminAdjustment
 from app.modules.adminapi.schemas import (
     AdjustmentOut,
 )
 from app.modules.billing import service as billing_service
+from app.modules.notify import service as notify_service
 
 logger = get_logger(__name__)
 
 ADJUST_MAX_ABS = Decimal("100000.00")
-REVIEWER_MIN_ACCOUNT_AGE = timedelta(hours=24)
-_FINANCE_REVIEW_ACTION_PATTERN = "admin.POST /api/admin/v1/adjustments/%/review"
+NOTICE_ADJUSTMENT = "billing.adjustment"
+#: Admin role the adjustment notice is addressed to.
+NOTICE_AUDIENCE = "admin"
 
 
-async def _assert_reviewer_independent(
-    session: AsyncSession, adj: AdminAdjustment, reviewer_id: int
-) -> None:
-    """Reviewer: not the initiator; account created more than 24 hours before the adjustment; a
-    successful non-review admin action before the adjustment was initiated."""
-    if adj.created_by == reviewer_id:
-        raise AppError(
-            ErrorCode.ADMIN_SECOND_REVIEW_REQUIRED,
-            key="adminapi.adjustSecondReviewer",
-            http_status=403,
+def adjustment_out(adj: AdminAdjustment) -> AdjustmentOut:
+    return AdjustmentOut(
+        id=adj.id,
+        user_id=adj.user_id,
+        amount=money_str(adj.amount),
+        reason=adj.reason,
+        created_by=adj.created_by,
+        created_at=adj.created_at.isoformat(),
+    )
+
+
+async def _apply_adjustment(session: AsyncSession, adj: AdminAdjustment) -> None:
+    """Move the balance under the wallet row lock and write the ledger row."""
+    remark = server_copy("adminapi.adjust.remark", reason=adj.reason)
+    if adj.amount > 0:
+        await billing_service.credit(
+            session,
+            adj.user_id,
+            adj.amount,
+            type_="adjust",
+            ref_type="adjustment",
+            ref_id=str(adj.id),
+            remark=remark,
         )
-    reviewer = await session.get(AdminUser, reviewer_id)
-    adj_created = ensure_utc(adj.created_at)
-    if reviewer is None or ensure_utc(reviewer.created_at) > adj_created - REVIEWER_MIN_ACCOUNT_AGE:
-        raise AppError(
-            ErrorCode.ADMIN_SECOND_REVIEW_REQUIRED,
-            key="adminapi.adjustReviewerTooNew",
-            http_status=403,
-        )
-    has_history = await session.scalar(
-        select(
-            exists().where(
-                AuditLog.actor_type == "admin",
-                AuditLog.actor_id == str(reviewer_id),
-                AuditLog.result < 400,
-                AuditLog.created_at < adj_created,
-                AuditLog.action.not_like(_FINANCE_REVIEW_ACTION_PATTERN),
+        return
+    await billing_service.debit(
+        session,
+        adj.user_id,
+        -adj.amount,
+        type_="adjust",
+        ref_type="adjustment",
+        ref_id=str(adj.id),
+        remark=remark,
+        allow_negative=True,
+    )
+
+
+async def _adjustment_replay(
+    session: AsyncSession, *, created_by: int, user_id: int, key: str | None, fingerprint: str
+) -> AdminAdjustment | None:
+    """The adjustment already made with this (initiator, tenant, key); different params → 409."""
+    if not key:
+        return None
+    existing = (
+        await session.execute(
+            select(AdminAdjustment).where(
+                AdminAdjustment.created_by == created_by,
+                AdminAdjustment.user_id == user_id,
+                AdminAdjustment.idempotency_key == key,
             )
         )
-    )
-    if not has_history:
-        raise AppError(
-            ErrorCode.ADMIN_SECOND_REVIEW_REQUIRED,
-            key="adminapi.reviewerNotIndependent",
-            http_status=403,
-        )
+    ).scalar_one_or_none()
+    if existing is not None and existing.request_fingerprint != fingerprint:
+        raise conflict(key="common.idempotencyKeyMismatch")
+    return existing
 
 
 async def create_adjustment(
@@ -79,31 +99,29 @@ async def create_adjustment(
     amount,
     reason: str,
     created_by: int,
+    created_by_name: str = "",
     idempotency_key: str | None = None,
+    audit_writer: Callable[[AsyncSession, AdminAdjustment], Awaitable[None]] | None = None,
 ) -> tuple["AdminAdjustment", bool]:
-    """Submit an adjustment request, returning (adjustment, created); created=False = idempotent
+    """Apply an adjustment at once, returning (adjustment, created); created=False = idempotent
     replay.
 
-    The idempotency key is scoped to (initiator, tenant, key); same key with different params → 409,
-    a concurrent unique conflict is not re-read.
+    The adjustment row, the wallet update, the ledger row, the notice to super admins and the
+    optional audit row share one transaction. The idempotency key is scoped to (initiator,
+    tenant, key); same key with different params → 409. A concurrent request with the same key
+    loses the unique constraint, rolls back and returns the winner's adjustment.
     """
     amount = as_amount(Decimal(str(amount)))
     fingerprint = request_fingerprint(user_id, amount, reason)
-
-    if idempotency_key:
-        existing = (
-            await session.execute(
-                select(AdminAdjustment).where(
-                    AdminAdjustment.created_by == created_by,
-                    AdminAdjustment.user_id == user_id,
-                    AdminAdjustment.idempotency_key == idempotency_key,
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            if existing.request_fingerprint != fingerprint:
-                raise conflict(key="common.idempotencyKeyMismatch")
-            return existing, False
+    scope: dict[str, Any] = {
+        "created_by": created_by,
+        "user_id": user_id,
+        "key": idempotency_key,
+        "fingerprint": fingerprint,
+    }
+    existing = await _adjustment_replay(session, **scope)
+    if existing is not None:
+        return existing, False
 
     await account_service.get_user(session, user_id)
     if amount == 0:
@@ -123,65 +141,39 @@ async def create_adjustment(
         request_fingerprint=fingerprint,
     )
     session.add(adj)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        winner = await _adjustment_replay(session, **scope)
+        if winner is None:
+            raise
+        return winner, False
+    await _apply_adjustment(session, adj)
+    await notify_service.admin_notice(
+        session,
+        NOTICE_ADJUSTMENT,
+        severity="info",
+        title=server_copy("adminapi.adjust_notice.title"),
+        summary=server_copy(
+            "adminapi.adjust_notice.content",
+            admin=created_by_name or str(created_by),
+            user_id=user_id,
+            amount=money_label(amount),
+            reason=reason,
+        ),
+        params={"user_id": user_id, "amount": money_str(amount), "created_by": created_by},
+        dedup_key=f"adjustment:{adj.id}",
+        target_kind="user",
+        target_id=str(user_id),
+        audience=NOTICE_AUDIENCE,
+    )
+    if audit_writer is not None:
+        await audit_writer(session, adj)
     await session.commit()
     await session.refresh(adj)
+    logger.info("adjustment_applied", adjustment_id=adj.id, user_id=user_id, amount=str(amount))
     return adj, True
-
-
-async def review_adjustment(
-    session: AsyncSession,
-    adjustment_id: int,
-    *,
-    approve: bool,
-    reviewer_id: int,
-    comment: str | None,
-    audit_writer: Callable[[AsyncSession], Awaitable[None]] | None = None,
-):
-    """Review under the adjustment row lock; the reviewer must not be the initiator, must be older
-    than 24 hours and must have a prior non-review admin action.
-
-    Approval updates the wallet and ledger in the same transaction and calls the optional
-    audit_writer before commit; failure does not commit.
-    """
-    adj = await session.get(AdminAdjustment, adjustment_id, with_for_update=True)
-    if adj is None:
-        raise not_found()
-    if adj.status != "pending":
-        raise conflict(key="adminapi.adjustAlreadyProcessed")
-    await _assert_reviewer_independent(session, adj, reviewer_id)
-    adj.reviewed_by = reviewer_id
-    adj.review_comment = comment
-    adj.reviewed_at = now_utc()
-    if not approve:
-        adj.status = "rejected"
-        await session.commit()
-        return adj
-    adj.status = "approved"
-    if adj.amount > 0:
-        await billing_service.credit(
-            session,
-            adj.user_id,
-            adj.amount,
-            type_="adjust",
-            ref_type="adjustment",
-            ref_id=str(adj.id),
-            remark=server_copy("adminapi.adjust.remark", reason=adj.reason),
-        )
-    else:
-        await billing_service.debit(
-            session,
-            adj.user_id,
-            -adj.amount,
-            type_="adjust",
-            ref_type="adjustment",
-            ref_id=str(adj.id),
-            remark=server_copy("adminapi.adjust.remark", reason=adj.reason),
-            allow_negative=True,
-        )
-    if audit_writer is not None:
-        await audit_writer(session)
-    await session.commit()
-    return adj
 
 
 async def resolve_reversal(
@@ -241,17 +233,14 @@ async def resolve_reversal(
 async def list_adjustments(
     session: AsyncSession,
     *,
-    status: str | None = None,
     user_id: int | None = None,
     day_range: tuple[datetime, datetime] | None = None,
     cursor: str | None = None,
     limit: int | None = None,
 ) -> Page[AdjustmentOut]:
-    """Adjustment list (cursor pagination, descending). status/user_id exact; day_range filters by
+    """Adjustment list (cursor pagination, descending). user_id exact; day_range filters by
     created_at."""
     stmt = select(AdminAdjustment).order_by(AdminAdjustment.id.desc())
-    if status:
-        stmt = stmt.where(AdminAdjustment.status == status)
     if user_id is not None:
         stmt = stmt.where(AdminAdjustment.user_id == user_id)
     if day_range is not None:
@@ -262,19 +251,5 @@ async def list_adjustments(
         session, stmt, id_col=AdminAdjustment.id, cursor=cursor, limit=limit
     )
     return Page[AdjustmentOut](
-        items=[
-            AdjustmentOut(
-                id=r.id,
-                user_id=r.user_id,
-                amount=money_str(r.amount),
-                reason=r.reason,
-                status=r.status,
-                created_by=r.created_by,
-                reviewed_by=r.reviewed_by,
-                review_comment=r.review_comment,
-                created_at=r.created_at.isoformat(),
-            )
-            for r in page_items
-        ],
-        next_cursor=next_cursor,
+        items=[adjustment_out(r) for r in page_items], next_cursor=next_cursor
     )

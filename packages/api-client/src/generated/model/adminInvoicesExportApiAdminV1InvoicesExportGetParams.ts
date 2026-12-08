@@ -10,7 +10,6 @@ export type AdminInvoicesExportApiAdminV1InvoicesExportGetParams = {
   status?: string | null;
   period?: string | null;
   reveal?: boolean;
-  reason?: string | null;
   /**
    * @minimum -720
    * @maximum 840

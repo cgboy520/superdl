@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel
 
-from app.core.audit import set_audit_target
+from app.core.audit import set_audit_actor, set_audit_target
 from app.core.config import get_settings
 from app.core.db import DbSession
 from app.core.errors import AppError, ErrorCode
@@ -136,6 +136,7 @@ async def register(
         accept_terms=body.accept_terms,
         client_ip=client_ip(request),
     )
+    set_audit_actor(request, "user", pair.user.id)
     set_audit_target(request, f"user:{pair.user.id}", detail={"action": "register"})
     _set_refresh_cookie(response, pair.refresh_token)
     return _token_pair_out(pair)
@@ -149,6 +150,7 @@ async def login(
     pair = await service.login(
         session, parse_handle(body.handle), body.code, body.password, client_ip=client_ip(request)
     )
+    set_audit_actor(request, "user", pair.user.id)
     set_audit_target(request, f"user:{pair.user.id}", detail={"action": "login"})
     _set_refresh_cookie(response, pair.refresh_token)
     return _token_pair_out(pair)
@@ -168,6 +170,7 @@ async def reset_password(
         body.new_password,
         client_ip=client_ip(request),
     )
+    set_audit_actor(request, "user", pair.user.id)
     set_audit_target(request, f"user:{pair.user.id}", detail={"action": "password_reset"})
     _set_refresh_cookie(response, pair.refresh_token)
     return _token_pair_out(pair)

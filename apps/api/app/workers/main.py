@@ -24,15 +24,18 @@ from app.core.logging import get_logger, setup_logging
 from app.core.metrics import WORKER_HEARTBEAT_TS
 from app.core.outbox import process_one
 from app.core.timeutil import now_utc
+from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
 from app.wiring import wire_modules
-from app.workers.components import current_component, outbox_types_for
+from app.workers.components import current_component, outbox_types_for, served_components
 from app.workers.jobs import scheduled_jobs_for
 
 logger = get_logger(__name__)
 
 POLL_INTERVAL_SECONDS = 1.0
 HEARTBEAT_INTERVAL_SECONDS = 10.0
+#: The database heartbeat row is written every Nth tick of the heartbeat loop.
+DB_HEARTBEAT_EVERY = 3
 OUTBOX_CONCURRENCY = get_settings().worker_outbox_concurrency
 
 MAX_WORKER_ID_LEN = 120
@@ -57,16 +60,37 @@ METRICS_PORT = get_settings().worker_metrics_port
 _stop = asyncio.Event()
 
 
-def _touch_heartbeat() -> None:
-    WORKER_HEARTBEAT_TS.set(now_utc().timestamp())
+def _touch_heartbeat(components: tuple[str, ...]) -> None:
+    now = now_utc()
+    for component in components:
+        WORKER_HEARTBEAT_TS.labels(component=component).set(now.timestamp())
     with contextlib.suppress(OSError):
-        HEARTBEAT_FILE.write_text(now_utc().isoformat())
+        HEARTBEAT_FILE.write_text(now.isoformat())
 
 
-async def heartbeat_loop() -> None:
+async def _db_heartbeat(worker_id: str, components: tuple[str, ...], started_at: Any) -> None:
+    """Write the heartbeat rows; the file and metric heartbeat never depend on the database."""
+    try:
+        await write_heartbeats(
+            get_sessionmaker(),
+            instance_id=worker_id,
+            role=ROLE_WORKER,
+            components=components,
+            started_at=started_at,
+        )
+    except Exception:
+        logger.warning("worker_db_heartbeat_failed", worker_id=worker_id)
+
+
+async def heartbeat_loop(worker_id: str = "", components: tuple[str, ...] = ()) -> None:
     """Independent heartbeat: only proves the event loop is alive, unrelated to task duration."""
+    started_at = now_utc()
+    tick = 0
     while not _stop.is_set():
-        _touch_heartbeat()
+        _touch_heartbeat(components)
+        if worker_id and tick % DB_HEARTBEAT_EVERY == 0:
+            await _db_heartbeat(worker_id, components, started_at)
+        tick += 1
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_stop.wait(), timeout=HEARTBEAT_INTERVAL_SECONDS)
 
@@ -129,14 +153,25 @@ def _start_metrics_server(port: int, token: str | None) -> None:
 
 
 def _timed_job(
-    job_id: str, fn: Callable[..., Awaitable[Any]], period_seconds: float
+    job_id: str,
+    fn: Callable[..., Awaitable[Any]],
+    period_seconds: float,
+    *,
+    component: str = "",
+    worker_id: str = "",
 ) -> Callable[..., Awaitable[Any]]:
-    """Wrap with duration observation: one round above 80 % of the period logs a warning."""
+    """Wrap with duration observation and the run record: one round above 80 % of the period logs
+    a warning; the outcome is stored in scheduled_job_runs and the exception re-raised."""
 
     async def wrapped(*args: Any) -> Any:
         started = time.monotonic()
+        started_at = now_utc()
+        error: BaseException | None = None
         try:
             return await fn(*args)
+        except Exception as exc:
+            error = exc
+            raise
         finally:
             elapsed = time.monotonic() - started
             if elapsed > 0.8 * period_seconds:
@@ -146,11 +181,35 @@ def _timed_job(
                     elapsed_seconds=round(elapsed, 1),
                     period_seconds=period_seconds,
                 )
+            if component:
+                await _record_run(job_id, component, period_seconds, started_at, elapsed, error)
+
+    async def _record_run(
+        job_id: str,
+        component: str,
+        period_seconds: float,
+        started_at: Any,
+        elapsed: float,
+        error: BaseException | None,
+    ) -> None:
+        try:
+            await record_job_run(
+                get_sessionmaker(),
+                job_id=job_id,
+                component=component,
+                period_seconds=period_seconds,
+                started_at=started_at,
+                duration_ms=int(elapsed * 1000),
+                worker_id=worker_id,
+                error=error,
+            )
+        except Exception:
+            logger.warning("scheduled_job_run_record_failed", job=job_id)
 
     return wrapped
 
 
-def register_scheduled_jobs(scheduler: AsyncIOScheduler) -> None:
+def register_scheduled_jobs(scheduler: AsyncIOScheduler, worker_id: str = "") -> None:
     """Register the current component's scheduled jobs and record runs above 80 % of the period."""
     sm = get_sessionmaker()
     for job in scheduled_jobs_for(current_component()):
@@ -166,7 +225,16 @@ def register_scheduled_jobs(scheduler: AsyncIOScheduler) -> None:
             kwargs["misfire_grace_time"] = job.misfire_grace_time
         if job.run_immediately:
             kwargs["next_run_time"] = now_utc()
-        scheduler.add_job(_timed_job(job.id, job.fn, job.period_seconds), **kwargs)
+        scheduler.add_job(
+            _timed_job(
+                job.id,
+                job.fn,
+                job.period_seconds,
+                component=job.component.value,
+                worker_id=worker_id,
+            ),
+            **kwargs,
+        )
 
 
 async def main() -> None:
@@ -187,10 +255,11 @@ async def main() -> None:
             loop.add_signal_handler(sig, _stop.set)
 
     scheduler = AsyncIOScheduler(timezone="UTC")
-    register_scheduled_jobs(scheduler)
+    register_scheduled_jobs(scheduler, worker_id)
     scheduler.start()
-    _touch_heartbeat()
-    heartbeat = asyncio.create_task(heartbeat_loop())
+    components = served_components(component)
+    _touch_heartbeat(components)
+    heartbeat = asyncio.create_task(heartbeat_loop(worker_id, components))
     try:
         await outbox_loop(worker_id, outbox_types_for(component))
     finally:

@@ -5,9 +5,15 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PlatformConfigWarningOutLevel } from './platformConfigWarningOutLevel';
+import type { PlatformConfigWarningOutParams } from './platformConfigWarningOutParams';
 
+/**
+ * code names the finding for the consoles' copy; message is the English log sentence.
+ */
 export interface PlatformConfigWarningOut {
+  code?: string;
   key: string;
   level: PlatformConfigWarningOutLevel;
   message: string;
+  params?: PlatformConfigWarningOutParams;
 }

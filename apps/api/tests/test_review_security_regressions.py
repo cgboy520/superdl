@@ -17,7 +17,7 @@ from app.modules.adminapi import auth_service
 from app.modules.adminapi.models import AdminUser
 from app.modules.metering import service as metering
 from app.modules.tickets import service as tickets
-from app.modules.tickets.models import Ticket, TicketMessage
+from app.modules.tickets.models import Ticket
 
 
 def _session() -> MagicMock:
@@ -248,7 +248,7 @@ async def test_current_setup_ticket_binds_and_revokes_in_same_commit(monkeypatch
         assert admin.token_version == 5
         return True
 
-    monkeypatch.setattr(auth_service.notify_service, "notify", notify)
+    monkeypatch.setattr(auth_service.notify_service, "admin_notice", notify)
     monkeypatch.setattr(auth_service, "create_token", Mock(return_value="unused"))
     _, result, _ = await auth_service.confirm_totp_setup(session, "unused", "000000")
     assert result is admin
@@ -256,89 +256,12 @@ async def test_current_setup_ticket_binds_and_revokes_in_same_commit(monkeypatch
     session.commit.assert_awaited_once()
 
 
-@pytest.mark.parametrize("alert_fails", [False, True])
-async def test_ticket_creation_commits_only_after_alert(monkeypatch, alert_fails):
-    session = _session()
-    session.execute.return_value.scalar_one.return_value = 0
-    monkeypatch.setattr(tickets, "check_rate_limit", AsyncMock())
-    monkeypatch.setattr(tickets, "find_replay", AsyncMock(return_value=None))
-    monkeypatch.setattr(tickets, "next_daily_seq", AsyncMock(return_value=1))
-
-    async def insert(_session, row, **_kwargs):
-        row.id = 12
-        return row
-
-    async def alert(_session, **kwargs):
-        session.commit.assert_not_awaited()
-        assert kwargs["dedup_key"] == "ticket:created:12"
-        message = session.add.call_args.args[0]
-        assert isinstance(message, TicketMessage)
-        assert message.ticket_id == 12
-        if alert_fails:
-            raise RuntimeError("admin alert failed")
-
-    monkeypatch.setattr(tickets, "insert_idempotent", insert)
-    notify = AsyncMock(side_effect=alert)
-    monkeypatch.setattr(tickets, "_admin_alert", notify)
-    kwargs: dict = {
-        "category": "other",
-        "subject": "review ticket",
-        "body": "first message",
-        "instance_uuid": None,
-        "idempotency_key": "review-ticket",
-    }
-    if alert_fails:
-        with pytest.raises(RuntimeError, match="admin alert failed"):
-            await tickets.create_ticket(session, 3, **kwargs)
-        session.commit.assert_not_awaited()
-    else:
-        ticket, created = await tickets.create_ticket(session, 3, **kwargs)
-        assert created and ticket.id == 12
-        session.commit.assert_awaited_once()
-    notify.assert_awaited_once()
-
-
-@pytest.mark.parametrize("alert_fails", [False, True])
-async def test_ticket_reply_commits_status_message_and_alert_together(monkeypatch, alert_fails):
-    session = _session()
-    session.execute.return_value.scalar_one.return_value = 1
-    ticket = Ticket(id=12, ticket_no="T20260101-01", subject="review", status="open")
-    monkeypatch.setattr(tickets, "check_rate_limit", AsyncMock())
-    monkeypatch.setattr(tickets, "_get_my_for_update", AsyncMock(return_value=ticket))
-
-    async def flush():
-        session.add.call_args.args[0].id = 31
-
-    async def alert(_session, **kwargs):
-        session.flush.assert_awaited_once()
-        session.commit.assert_not_awaited()
-        assert ticket.status == "pending_staff"
-        assert kwargs["dedup_key"] == "ticket:user-reply:31"
-        if alert_fails:
-            raise RuntimeError("admin alert failed")
-
-    session.flush.side_effect = flush
-    notify = AsyncMock(side_effect=alert)
-    monkeypatch.setattr(tickets, "_admin_alert", notify)
-    if alert_fails:
-        with pytest.raises(RuntimeError, match="admin alert failed"):
-            await tickets.append_message(session, 3, 12, body="reply")
-        session.commit.assert_not_awaited()
-    else:
-        message = await tickets.append_message(session, 3, 12, body="reply")
-        assert message.id == 31
-        session.commit.assert_awaited_once()
-    notify.assert_awaited_once()
-
-
-async def test_ticket_replay_has_no_extra_message_or_alert(monkeypatch):
+async def test_ticket_replay_adds_no_message(monkeypatch):
     session = _session()
     existing = Ticket(id=12)
     monkeypatch.setattr(tickets, "find_replay", AsyncMock(return_value=existing))
     quota = AsyncMock()
-    alert = AsyncMock()
     monkeypatch.setattr(tickets, "check_rate_limit", quota)
-    monkeypatch.setattr(tickets, "_admin_alert", alert)
 
     assert await tickets.create_ticket(
         session,
@@ -350,7 +273,6 @@ async def test_ticket_replay_has_no_extra_message_or_alert(monkeypatch):
         idempotency_key="review-ticket",
     ) == (existing, False)
     quota.assert_not_awaited()
-    alert.assert_not_awaited()
     session.add.assert_not_called()
     session.commit.assert_not_awaited()
 

@@ -3,6 +3,7 @@ import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import status
 from sqlalchemy import ColumnElement, and_, func, or_, select
@@ -649,6 +650,24 @@ async def submit_kyc(
         raise AppError(ErrorCode.REAL_NAME_MISMATCH, key="account.realNameMismatch")
     identity_key = result.identity_key or identity_number or f"user:{user.id}"
     digest_candidates = hash_kyc_identity_candidates(identity_key)
+    await _ensure_identity_capacity(session, user, digest_candidates)
+    user.kyc_name = full_name
+    user.kyc_identity_masked = mask_identity(identity_number) if identity_number else None
+    user.kyc_identity_hmac = digest_candidates[0]
+    user.kyc_provider = result.provider
+    user.kyc_ref = result.ref
+    user.kyc_verified_at = now_utc()
+    user.kyc_status = "verified"
+    await session.commit()
+    logger.info("kyc_verified", user_id=user.id, provider=result.provider)
+    return user
+
+
+async def _ensure_identity_capacity(
+    session: AsyncSession, user: User, digest_candidates: list[str]
+) -> None:
+    """409 when the identity is already bound to the per-identity maximum of other live
+    accounts."""
     bound = (
         await session.execute(
             select(func.count()).where(
@@ -662,15 +681,84 @@ async def submit_kyc(
     if bound >= max_accounts:
         logger.warning("kyc_identity_limit", user_id=user.id, bound=bound)
         raise conflict(key="account.realNameIdentityLimit", params={"max": max_accounts})
-    user.kyc_name = full_name
-    user.kyc_identity_masked = mask_identity(identity_number) if identity_number else None
+
+
+#: kyc_provider of an identity an operator recorded by hand.
+KYC_PROVIDER_MANUAL = "manual"
+
+
+def kyc_admin_view(user: User) -> dict[str, Any]:
+    """Identity state for the admin console: name and number masked."""
+    return {
+        "kyc_status": user.kyc_status,
+        "kyc_name": mask_id_name(user.kyc_name) if user.kyc_name else None,
+        "kyc_identity_masked": user.kyc_identity_masked,
+        "kyc_provider": user.kyc_provider,
+        "kyc_verified_at": user.kyc_verified_at.isoformat() if user.kyc_verified_at else None,
+    }
+
+
+def kyc_audit_view(user: User) -> dict[str, Any]:
+    """Identity state for an audit row: status, masked name, masked identity, provider — never
+    plaintext."""
+    return {
+        "status": user.kyc_status,
+        "name": mask_id_name(user.kyc_name) if user.kyc_name else None,
+        "identity": user.kyc_identity_masked,
+        "provider": user.kyc_provider,
+    }
+
+
+async def _kyc_editable_user(session: AsyncSession, user_id: int) -> User:
+    """The account an operator may edit the identity of: the deployment has an identity form and
+    the account is not deleted."""
+    if current_profile().kyc_form is None:
+        raise conflict(key="account.kycNotAvailable")
+    user = await get_user(session, user_id)
+    if user.status == "deleted":
+        raise conflict(key="account.accountDeleted")
+    return user
+
+
+async def admin_set_kyc(
+    session: AsyncSession, user_id: int, *, full_name: str, identity_number: str, admin_id: int
+) -> User:
+    """An operator records the identity as verified, without the provider and whether or not
+    verification is switched on. The form validation and the per-identity account limit of
+    submit_kyc apply; only the masked identity and its digest are stored. No commit."""
+    user = await _kyc_editable_user(session, user_id)
+    if not cn.validate_id_number(identity_number):
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
+    identity_number = identity_number.strip().upper()
+    digest_candidates = hash_kyc_identity_candidates(identity_number)
+    await _ensure_identity_capacity(session, user, digest_candidates)
+    user.kyc_name = full_name.strip()
+    user.kyc_identity_masked = mask_identity(identity_number)
     user.kyc_identity_hmac = digest_candidates[0]
-    user.kyc_provider = result.provider
-    user.kyc_ref = result.ref
+    user.kyc_provider = KYC_PROVIDER_MANUAL
+    user.kyc_ref = f"admin:{admin_id}"
     user.kyc_verified_at = now_utc()
     user.kyc_status = "verified"
-    await session.commit()
-    logger.info("kyc_verified", user_id=user.id, provider=result.provider)
+    await session.flush()
+    logger.info("kyc_set_by_admin", user_id=user.id, admin_id=admin_id)
+    return user
+
+
+async def admin_clear_kyc(session: AsyncSession, user_id: int, *, admin_id: int) -> User:
+    """An operator withdraws the verification: the identity fields and the digest are cleared,
+    which frees the identity's account slot. No commit."""
+    user = await _kyc_editable_user(session, user_id)
+    if user.kyc_status != "verified":
+        raise conflict(key="account.kycNotVerified")
+    user.kyc_name = None
+    user.kyc_identity_masked = None
+    user.kyc_identity_hmac = None
+    user.kyc_provider = None
+    user.kyc_ref = None
+    user.kyc_verified_at = None
+    user.kyc_status = "unverified"
+    await session.flush()
+    logger.info("kyc_cleared_by_admin", user_id=user.id, admin_id=admin_id)
     return user
 
 

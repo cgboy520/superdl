@@ -1,13 +1,15 @@
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import BigInteger, CheckConstraint, String, Text, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 
 
 class Notification(Base):
-    """In-app notification. user_id empty = platform-level alert (admin alert feed)."""
+    """In-app notification of one user."""
 
     __tablename__ = "notifications"
 
@@ -22,6 +24,45 @@ class Notification(Base):
     status: Mapped[str] = mapped_column(String(16), default="published", server_default="published")
     dedup_key: Mapped[str | None] = mapped_column(String(128), unique=True)
     read_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AdminAlert(Base):
+    """One row per ongoing problem. source=alertmanager rows are conditions keyed by the alert
+    fingerprint: firing until a resolve arrives or the row expires. source=platform rows are
+    notices raised by the platform: open until acknowledged."""
+
+    __tablename__ = "admin_alerts"
+    __table_args__ = (
+        CheckConstraint("source IN ('alertmanager', 'platform')", name="source"),
+        CheckConstraint("kind IN ('condition', 'notice')", name="kind"),
+        CheckConstraint("state IN ('firing', 'resolved')", name="state"),
+        Index("ix_admin_alerts_state_severity_id", "state", "severity", "id"),
+        Index("ix_admin_alerts_rule", "rule"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(16))
+    dedup_key: Mapped[str] = mapped_column(String(160), unique=True)
+    rule: Mapped[str] = mapped_column(String(128))
+    severity: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(16), default="firing")
+    title: Mapped[str] = mapped_column(String(160))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    labels: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    runbook_url: Mapped[str | None] = mapped_column(String(512))
+    target_kind: Mapped[str | None] = mapped_column(String(16))
+    target_id: Mapped[str | None] = mapped_column(String(128))
+    #: Admin role that sees the row; NULL = every role with access to alerts.
+    audience: Mapped[str | None] = mapped_column(String(16))
+    first_seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_fired_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    resolved_at: Mapped[datetime | None]
+    resolved_reason: Mapped[str | None] = mapped_column(String(16))
+    occurrences: Mapped[int] = mapped_column(default=1, server_default="1")
     acked_by: Mapped[int | None]
     acked_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -44,4 +85,3 @@ class Announcement(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     revoked_by: Mapped[int | None]
     revoked_at: Mapped[datetime | None]
-    revoke_reason: Mapped[str | None] = mapped_column(String(256))

@@ -14,6 +14,7 @@ flowchart LR
     PAY[Payment channels: Stripe / WeChat Pay / Alipay] -- callbacks --> API
     API --> PG[(PostgreSQL 18)]
     API -- queries --> PROM[Prometheus + dcgm-exporter]
+    API -- reads logs --> LOKI[Loki]
     API -- outbox, async orchestration --> K8S[RKE2 / k3s]
     K8S --> P1[kata pool: whole-GPU passthrough] & P2[hami pool: runc + userns, oversold] & P3[mig pool]
     P1 & P2 & P3 --- CSI[ceph-csi static CephFS volumes: instance disks, data disks, tenant storage]
@@ -53,7 +54,8 @@ GPU resource request syntax is centralised in `app/core/gpu_adapter`; moving to 
 
 ```
 apps/api/app/
-├─ core/            # config, DB, JWT, audit, error body, money, time, outbox, rate limits, policies and platform config
+├─ core/            # config, DB, JWT, audit, error body, money, time, outbox, rate limits, policies and platform config,
+│  │                # process heartbeats and job run records (workerstate), Loki client (loki), operator copy catalogue (opscopy)
 │  ├─ gpu_adapter/  # GPU resource request abstraction
 │  └─ k8s/          # base (interface) / real (kubernetes client) / fake (dev and tests)
 ├─ modules/
@@ -65,16 +67,17 @@ apps/api/app/
 │  ├─ services/     # online-service aggregate: deploy / stop / delete / keys, gateway auth callback, derived state
 │  ├─ netgw/        # private-network gateways: tenant VPN tunnels, forwards, SOCKS, L3 attachments, gateway patrol
 │  ├─ billing/      # wallet, ledger, hourly settlement, daily disk settlement, balance patrol, payment channels and callbacks, fund reconciliation
-│  ├─ metering/     # Prometheus proxy queries, usage_hourly aggregation
+│  ├─ metering/     # Prometheus proxy queries, admin monitoring panels, usage_hourly aggregation
 │  ├─ nodes/        # node enrollment (node-join.sh), spec patrol, cluster status
-│  ├─ notify/       # SMS / in-app messages / announcements / Alertmanager webhook
+│  ├─ notify/       # SMS / in-app messages / announcements / admin alerts (Alertmanager webhook, platform notices)
+│  ├─ health/       # platform verdict: one sweep evaluates every check into a stored snapshot the admin API reads
 │  ├─ legal/        # legal document version flow and registration consents
 │  ├─ tickets/      # ticket conversation flow and stale-ticket patrol
 │  └─ adminapi/     # admin API, separate JWT audience and audit action prefix
 └─ workers/         # second entry point of the same image: outbox worker + APScheduler jobs
 ```
 
-Modules import only each other's public surface (`service.py` / `schemas.py`; `account/deps.py`, `account/deletion.py`; `orchestrator`'s `queries.py` / `transitions.py` / `statemachine.py` / `ports.py`). Dependency direction: `orchestrator/service.py → billing/service.py`; billing's settlement and patrols reach orchestration only through `orchestrator/queries.py` (read-only) and `orchestrator/transitions.py` (system-side stop / freeze / reclaim, data-disk arrears chain), neither of which depends on billing. Three import-linter contracts (`apps/api/pyproject.toml`) lock this; in-function imports appear only in `wiring.py`, process entry points and the payment adapters' on-demand third-party SDK loading (`payment_channels/alipay.py` / `wechat.py` / `stripe.py`, the only PLC0415 exemptions).
+Modules import only each other's public surface (`service.py` / `schemas.py`; `account/deps.py`, `account/deletion.py`; `orchestrator`'s `queries.py` / `transitions.py` / `statemachine.py` / `ports.py`). Dependency direction: `orchestrator/service.py → billing/service.py`; billing's settlement and patrols reach orchestration only through `orchestrator/queries.py` (read-only) and `orchestrator/transitions.py` (system-side stop / freeze / reclaim, data-disk arrears chain), neither of which depends on billing. `health` gathers its facts through the other modules' public surfaces; only `adminapi` and the worker import it. Three import-linter contracts (`apps/api/pyproject.toml`) lock this; in-function imports appear only in `wiring.py`, process entry points and the payment adapters' on-demand third-party SDK loading (`payment_channels/alipay.py` / `wechat.py` / `stripe.py`, the only PLC0415 exemptions).
 
 OpenAPI-first: the FastAPI schema is exported to `openapi.json` and orval generates `packages/api-client`. The user API `/api/v1/*` and the admin API `/api/admin/v1/*` are physically separate, with their own JWT audience, rate limits and audit action prefix.
 
@@ -84,7 +87,7 @@ OpenAPI-first: the FastAPI schema is exported to `openapi.json` and orval genera
 
 **Reconciler.** Every 30 s it compares the desired state in the DB with the actual state in K8s (listing by tenant namespace prefix): Pod gone while the DB says running → `failed`, billing stops and an alert fires; Pod present while the DB says released → force-deleted and alerted; `creating` timed out → failed and refunded. The reconciler must never be switched off.
 
-Other scheduled worker jobs: stuck-outbox reaping, hourly settlement, daily disk settlement, fund reconciliation, usage aggregation, balance patrol, subscription expiry patrol, payment lookup and order expiry, image prewarm patrol, image size patrol (registry download size of platform images), node spec patrol and enrollment reconciler, storage patrol (Ceph reachability and volume usage), uploaded-image patrol, stale-ticket patrol, data cleanup. Each job first takes a PG advisory lock so it runs on one instance; the list and periods are in `apps/api/app/workers/jobs.py` (every job declares its worker component).
+Other scheduled worker jobs: stuck-outbox reaping, hourly settlement, daily disk settlement, fund reconciliation, usage aggregation, balance patrol, subscription expiry patrol, payment lookup and order expiry, image prewarm patrol, image size patrol (registry download size of platform images), node spec patrol and enrollment reconciler, storage patrol (Ceph reachability and volume usage), uploaded-image patrol, stale-ticket patrol, deletion patrol (account deletion requests past their cooling-off), health sweep (the platform verdict, every 60 s), outbox metrics, data cleanup. Each job first takes a PG advisory lock so it runs on one instance; the list and periods are in `apps/api/app/workers/jobs.py` (every job declares its worker component). Every run is recorded in `scheduled_job_runs`, and the API and every worker process write `service_heartbeats` (`core/workerstate.py`, [reference/observability.md](./reference/observability.md)).
 
 ## 5. Access layer
 
@@ -130,11 +133,12 @@ Invariant: every hop on this path (Envoy data-plane Pod CIDR, front-proxy egress
 | billing      | `wallets` `balance_ledger` `bills_hourly` `bills_daily_disk` `subscriptions` `settlement_watermarks` `settlement_gaps` `reconcile_checkpoints` `orders` `invoice_requests` `refund_requests` `billing_identity` |
 | metering     | `usage_hourly`                                                                                                                                                                                                  |
 | nodes        | `node_enrollments` `node_specs` `cluster_status` (`storage_status`, written by the storage patrol, lives in `core/ceph`)                                                                                        |
-| notify       | `notifications` `announcements`                                                                                                                                                                                 |
+| notify       | `notifications` `announcements` `admin_alerts`                                                                                                                                                                  |
+| health       | `health_checks` `health_transitions`                                                                                                                                                                            |
 | legal        | `legal_doc_versions` `user_consents`                                                                                                                                                                            |
 | tickets      | `tickets` `ticket_messages`                                                                                                                                                                                     |
 | adminapi     | `admin_users` `admin_adjustments`                                                                                                                                                                               |
-| core         | `outbox_tasks` `audit_log` `platform_settings` `rate_limit_counters`                                                                                                                                            |
+| core         | `outbox_tasks` `audit_log` `platform_settings` `rate_limit_counters` `service_heartbeats` `scheduled_job_runs`                                                                                                  |
 
 - Money columns are always `numeric`: unit prices `numeric(12,4)`, booked amounts `numeric(14,2)`.
 - Settlement idempotency keys: `bills_hourly` UNIQUE(instance_id, hour_start), `bills_daily_disk` UNIQUE(disk_id, day), `usage_hourly` UNIQUE(instance_id, hour_start).

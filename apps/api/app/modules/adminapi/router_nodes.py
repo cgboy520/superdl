@@ -101,22 +101,24 @@ async def admin_list_services(
 
 @router.post("/instances/{uuid}/force-stop", dependencies=[require_roles("ops")])
 async def admin_force_stop(
-    uuid: str, body: AdminForceStopRequest, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: AdminForceStopRequest | None = None
 ) -> InstanceOut:
-    """Force stop (reason required)."""
-    instance = await orchestrator_service.admin_force_stop(session, uuid, reason=body.reason)
-    set_audit_target(request, f"instance:{uuid}", detail={"reason": body.reason})
+    """Force stop; an optional reason is shown to the user."""
+    reason = body.reason if body else None
+    instance = await orchestrator_service.admin_force_stop(session, uuid, reason=reason)
+    set_audit_target(request, f"instance:{uuid}", detail={"reason": reason} if reason else None)
     return await orchestrator_service.instance_view(session, instance)
 
 
 @router.post("/instances/{uuid}/preempt", dependencies=[require_roles("ops")])
 async def admin_preempt(
-    uuid: str, body: AdminForceStopRequest, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: AdminForceStopRequest | None = None
 ) -> InstanceOut:
-    """Force-reclaim one spot instance (reason required). Same path as automatic preemption: grace
+    """Force-reclaim one spot instance (optional reason). Same path as automatic preemption: grace
     window + notification + tail bill by actual seconds."""
-    instance = await orchestrator_service.admin_preempt(session, uuid, reason=body.reason)
-    set_audit_target(request, f"instance:{uuid}", detail={"reason": body.reason})
+    reason = body.reason if body else None
+    instance = await orchestrator_service.admin_preempt(session, uuid, reason=reason)
+    set_audit_target(request, f"instance:{uuid}", detail={"reason": reason} if reason else None)
     return await orchestrator_service.instance_view(session, instance)
 
 

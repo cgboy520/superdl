@@ -260,6 +260,11 @@ class Settings(BaseSettings):
 
     prometheus_url: str = "http://localhost:9090"
     prometheus_timeout_seconds: float = 5.0
+    #: Log service (Loki) the admin console reads through the API; empty = runtime logs are off.
+    loki_url: str = ""
+    loki_timeout_seconds: float = 10.0
+    #: Days of health state history kept.
+    health_history_retention_days: int = 90
 
     payment_mock: bool = True
     public_base_url: str = "https://api.superdl.example.com"

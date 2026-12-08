@@ -56,3 +56,31 @@ class ReconciliationOut(BaseModel):
     estimated_total: str
     diff_pct: float
     outliers: list[ReconciliationOutlier]
+
+
+class PanelSeriesOut(BaseModel):
+    key: str
+    points: list[tuple[float, float]]
+
+
+class PanelCoverageOut(BaseModel):
+    """Nodes of a type and how many of them report the panel's metric."""
+
+    nodes_total: int
+    nodes_reporting: int
+
+
+class MonitoringPanelOut(BaseModel):
+    """One chart of the monitoring page. available=False when the metrics service cannot answer;
+    coverage is set on panels folded by node type; a bucketed panel's points each count one
+    step."""
+
+    panel: str
+    range: str
+    step_seconds: int
+    available: bool
+    unit: str
+    bucketed: bool = False
+    series: list[PanelSeriesOut] = []
+    coverage: dict[str, PanelCoverageOut] = {}
+    generated_at: str

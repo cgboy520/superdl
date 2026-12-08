@@ -60,23 +60,13 @@ MFA_MAX_ATTEMPTS = 5
 MFA_WINDOW_SECONDS = 600.0
 RECOVERY_CODE_COUNT = 10
 
-REVEAL_REASON_MIN_LENGTH = 2
 
-
-def ensure_reveal_allowed(*, role: str, reason: str | None) -> str:
-    """Every PII plaintext outlet calls this: rejects readonly, requires a reason and returns it
-    stripped."""
+def ensure_reveal_allowed(*, role: str) -> None:
+    """Every PII plaintext outlet calls this: readonly is refused; the caller writes the audit
+    row."""
     if role == "readonly":
         AUTHZ_DENIED_TOTAL.labels(actor_type="admin").inc()
         raise AppError(ErrorCode.FORBIDDEN, key="common.forbidden", http_status=403)
-    normalized = (reason or "").strip()
-    if len(normalized) < REVEAL_REASON_MIN_LENGTH:
-        raise AppError(
-            ErrorCode.VALIDATION_ERROR,
-            key="common.validation",
-            detail={"field": "reason", "constraint": "required_when_reveal"},
-        )
-    return normalized
 
 
 def _login_buckets(client_ip: str | None, username: str) -> list[LoginBucket]:
@@ -312,13 +302,15 @@ async def confirm_totp_setup(
     locked.totp_recovery = await _hash_recovery_codes(plain)
     locked.totp_enabled = True
     locked.token_version += 1
-    await notify_service.notify(
+    await notify_service.admin_notice(
         session,
-        None,
-        type_="admin_alert",
-        title=server_copy("adminapi.mfa_bound.title"),
-        content=server_copy("adminapi.mfa_bound.content", username=locked.username),
+        "admin.mfa_bound",
         severity="warning",
+        title=server_copy("adminapi.mfa_bound.title"),
+        summary=server_copy("adminapi.mfa_bound.content", username=locked.username),
+        params={"username": locked.username},
+        target_kind="admin",
+        target_id=locked.username,
     )
     await session.commit()
     logger.info("mfa_bound", admin_id=locked.id)

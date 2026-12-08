@@ -5,14 +5,14 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * A balance adjustment; it took effect when it was made.
+ */
 export interface AdjustmentOut {
   amount: string;
   created_at: string;
   created_by: number;
   id: number;
   reason: string;
-  review_comment: string | null;
-  reviewed_by: number | null;
-  status: string;
   user_id: number;
 }

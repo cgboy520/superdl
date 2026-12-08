@@ -1,10 +1,12 @@
-"""Audit every write request and explicitly marked read requests except excluded paths.
+"""Audit every write request a person makes and explicitly marked read requests; machine calls
+(token refresh, payment and alert webhooks, the node installer) are excluded by path.
 
 The middleware commits independently; once consecutive failures reach the threshold, audited write
 requests must pass a committed audit insert probe or get 503. Synchronous audits commit in the
 caller's business transaction; admin actions carry the admin. prefix.
 """
 
+import re
 from datetime import datetime
 from typing import Any
 
@@ -31,7 +33,41 @@ AUDIT_EXCLUDE_PREFIXES = (
     "/docs",
     "/openapi.json",
     "/api/internal/v1/endpoint-auth",
+    "/api/v1/webhooks/",
+    "/api/v1/node-enroll/",
 )
+#: Token refresh of both consoles: a machine call made on the person's behalf.
+AUDIT_EXCLUDE_PATHS = frozenset({"/api/v1/auth/refresh", "/api/admin/v1/auth/refresh"})
+#: Bookkeeping the console does while a person works: read marks on notifications and the chunks
+#: of an image upload (its start and completion are recorded).
+AUDIT_EXCLUDE_BOOKKEEPING = re.compile(r"^/api/v1/(notifications/|custom-images/[^/]+/chunks/)")
+
+CATEGORY_OPERATOR = "operator"
+CATEGORY_AUTH = "auth"
+CATEGORY_TENANT = "tenant"
+CATEGORY_SYSTEM = "system"
+AUDIT_CATEGORIES = (CATEGORY_OPERATOR, CATEGORY_AUTH, CATEGORY_TENANT, CATEGORY_SYSTEM)
+
+
+def audit_excluded(path: str) -> bool:
+    return (
+        path in AUDIT_EXCLUDE_PATHS
+        or path.startswith(AUDIT_EXCLUDE_PREFIXES)
+        or AUDIT_EXCLUDE_BOOKKEEPING.match(path) is not None
+    )
+
+
+def audit_category(path: str) -> str:
+    """auth: sign-in, sign-up, password and two-step routes of either console; operator: every
+    other admin route; tenant: the rest."""
+    if (
+        path.startswith(("/api/admin/v1/auth/", "/api/v1/auth/"))
+        or path.endswith("/me/password")
+        or "/me/mfa/" in path
+    ):
+        return CATEGORY_AUTH
+    return CATEGORY_OPERATOR if path.startswith("/api/admin/") else CATEGORY_TENANT
+
 
 AUDIT_FAIL_CLOSED_THRESHOLD = 10
 _audit_consecutive_failures = 0
@@ -56,7 +92,14 @@ async def audit_probe_ok() -> bool:
     """
     try:
         async with get_sessionmaker()() as session:
-            session.add(AuditLog(actor_type="system", action="audit.recovery_probe", result=200))
+            session.add(
+                AuditLog(
+                    actor_type="system",
+                    action="audit.recovery_probe",
+                    category=CATEGORY_SYSTEM,
+                    result=200,
+                )
+            )
             await session.commit()
         return True
     except Exception:
@@ -64,6 +107,7 @@ async def audit_probe_ok() -> bool:
 
 
 ACTION_MAX_LENGTH = 128
+ACTION_KEY_MAX_LENGTH = 96
 TARGET_MAX_LENGTH = 256
 REQUEST_ID_MAX_LENGTH = 64
 USER_AGENT_MAX_LENGTH = 256
@@ -71,12 +115,21 @@ USER_AGENT_MAX_LENGTH = 256
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_log_actor_id_id", "actor_id", "id"),)
+    __table_args__ = (
+        Index("ix_audit_log_actor_id_id", "actor_id", "id"),
+        Index("ix_audit_log_category_id", "category", "id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     actor_type: Mapped[str] = mapped_column(String(16))
     actor_id: Mapped[str | None] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(String(ACTION_MAX_LENGTH), index=True)
+    #: Name of the route function: the stable key the consoles translate. NULL for unmatched
+    #: routes and for rows written before the column existed.
+    action_key: Mapped[str | None] = mapped_column(String(ACTION_KEY_MAX_LENGTH))
+    category: Mapped[str] = mapped_column(
+        String(16), default=CATEGORY_TENANT, server_default=CATEGORY_TENANT
+    )
     target: Mapped[str | None] = mapped_column(String(TARGET_MAX_LENGTH))
     ip: Mapped[str | None] = mapped_column(INET)
     result: Mapped[int]
@@ -110,7 +163,7 @@ class AuditMiddleware:
 
         if (
             request.method in AUDIT_METHODS
-            and not request.url.path.startswith(AUDIT_EXCLUDE_PREFIXES)
+            and not audit_excluded(request.url.path)
             and not audit_gate_open()
         ):
             if await audit_probe_ok():
@@ -147,10 +200,13 @@ def _build_audit_row(request: Request, result: int) -> AuditLog:
     actor: AuditActor | None = getattr(request.state, "audit_actor", None)
     path = request.url.path
     action_prefix = "admin." if path.startswith("/api/admin/") else ""
+    route_name = getattr(request.scope.get("route"), "name", None)
     return AuditLog(
         actor_type=actor.actor_type if actor else "anonymous",
         actor_id=actor.actor_id if actor else None,
         action=f"{action_prefix}{request.method} {path}"[:ACTION_MAX_LENGTH],
+        action_key=_clip(route_name, ACTION_KEY_MAX_LENGTH),
+        category=audit_category(path),
         target=_clip(getattr(request.state, "audit_target", None), TARGET_MAX_LENGTH),
         ip=client_ip(request),
         result=result,
@@ -166,7 +222,7 @@ async def _write_audit_row(request: Request, result: int) -> None:
     if getattr(request.state, "audit_synced", False):
         return
     path = request.url.path
-    if path.startswith(AUDIT_EXCLUDE_PREFIXES):
+    if audit_excluded(path):
         return
     try:
         async with get_sessionmaker()() as session:
@@ -193,6 +249,12 @@ def set_audit_target(request: Request, target: str, detail: dict[str, Any] | Non
     request.state.audit_target = target
     if detail is not None:
         request.state.audit_detail = detail
+
+
+def set_audit_actor(request: Request, actor_type: str, actor_id: str | int) -> None:
+    """Name the actor of a request that authenticates in its own handler (sign-in, two-step
+    verification); requests behind the auth dependencies get it from there."""
+    request.state.audit_actor = AuditActor(actor_type, str(actor_id))
 
 
 def mark_audited_read(request: Request, target: str, detail: dict[str, Any] | None = None) -> None:

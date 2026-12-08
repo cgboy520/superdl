@@ -10,7 +10,8 @@ from app.core.db import DbSession
 from app.core.ratelimit import check_rate_limit
 from app.modules.adminapi import overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
-from app.modules.adminapi.schemas import ReasonBody
+from app.modules.adminapi.router_shared import note_detail
+from app.modules.adminapi.schemas import NoteBody
 from app.modules.catalog import service as catalog_service
 from app.modules.catalog.schemas import (
     AdminImageOut,
@@ -129,10 +130,6 @@ async def admin_update_sku(
     return SkuAdminOut.model_validate(sku)
 
 
-class ImageDeleteRequest(ReasonBody):
-    pass
-
-
 @router.get("/images", dependencies=[require_roles("ops", "readonly")])
 async def admin_list_images(session: DbSession) -> list[AdminImageOut]:
     """Image catalog + prewarm coverage per image (pure DB aggregate, no K8s call)."""
@@ -160,15 +157,11 @@ async def admin_update_image(
 
 
 @router.delete("/images/{image_id}", dependencies=[require_roles("ops")], status_code=204)
-async def admin_delete_image(
-    image_id: int, body: ImageDeleteRequest, session: DbSession, request: Request
-) -> None:
+async def admin_delete_image(image_id: int, session: DbSession, request: Request) -> None:
     """Delete the catalog entry (cache rows CASCADE; the image_ref snapshot of running instances is
-    unaffected). reason required."""
+    unaffected)."""
     img = await catalog_service.get_image(session, image_id)
-    set_audit_target(
-        request, f"image:{image_id}", detail={"image_ref": img.image_ref, "reason": body.reason}
-    )
+    set_audit_target(request, f"image:{image_id}", detail={"image_ref": img.image_ref})
     await catalog_service.admin_delete_image(session, image_id)
 
 
@@ -210,9 +203,9 @@ async def admin_custom_image_usage(session: DbSession) -> CustomImageUsageListOu
 
 @router.delete("/custom-images/{uuid}", dependencies=[require_roles("ops")], status_code=204)
 async def admin_delete_custom_image(
-    uuid: str, body: ImageDeleteRequest, session: DbSession, request: Request
+    uuid: str, session: DbSession, request: Request, body: NoteBody | None = None
 ) -> None:
     """Remove an uploaded image (abuse, policy): its registry artifact is deleted even while
-    instances use it; their next start cannot pull it. reason required."""
-    set_audit_target(request, f"custom-image:{uuid}", detail={"reason": body.reason})
+    instances use it; their next start cannot pull it. An optional note goes to the record."""
+    set_audit_target(request, f"custom-image:{uuid}", detail=note_detail(body))
     await customimages_service.admin_delete(session, uuid)

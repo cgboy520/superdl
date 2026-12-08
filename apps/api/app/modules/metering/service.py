@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.errors import AppError, ErrorCode
+from app.core.errors import AppError, ErrorCode, not_found
 from app.core.k8s.base import ComponentFact
 from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
@@ -25,8 +25,11 @@ from app.modules.metering.schemas import (
     InstanceGpuSeries,
     InstanceMetricsOut,
     InstanceMetricsSummaryOut,
+    MonitoringPanelOut,
     NodeGpuSeriesOut,
     NodeMetricsOut,
+    PanelCoverageOut,
+    PanelSeriesOut,
     ReconciliationOut,
     ReconciliationOutlier,
 )
@@ -249,6 +252,109 @@ async def node_gpu_metrics(node_name: str, range_key: str) -> NodeMetricsOut:
     return NodeMetricsOut(
         available=True, range=range_key, gpus=list(gpus.values()), xid_count_24h=int(xid or 0)
     )
+
+
+PANEL_RANGES = RANGES | {"7d": 7 * 24 * 3600}
+
+
+def _fold_by_tier(
+    series: list[tuple[tuple[str, ...], list[tuple[float, float]]]],
+    tier_by_node: dict[str, str],
+    how: str,
+) -> tuple[list[PanelSeriesOut], dict[str, PanelCoverageOut]]:
+    """Collapse per-node series into one per node type; nodes unknown to the inventory are left
+    out. coverage counts the inventory nodes of each type and those that reported."""
+    buckets: dict[str, dict[float, list[float]]] = {}
+    reporting: dict[str, set[str]] = {}
+    for labels, points in series:
+        tier = tier_by_node.get(labels[0])
+        if tier is None:
+            continue
+        reporting.setdefault(tier, set()).add(labels[0])
+        at = buckets.setdefault(tier, {})
+        for ts, value in points:
+            at.setdefault(ts, []).append(value)
+    out = [
+        PanelSeriesOut(
+            key=tier,
+            points=[
+                (ts, sum(vals) if how == "sum" else sum(vals) / len(vals))
+                for ts, vals in sorted(at.items())
+            ],
+        )
+        for tier, at in sorted(buckets.items())
+    ]
+    totals: dict[str, int] = {}
+    for tier in tier_by_node.values():
+        totals[tier] = totals.get(tier, 0) + 1
+    coverage = {
+        tier: PanelCoverageOut(nodes_total=total, nodes_reporting=len(reporting.get(tier, ())))
+        for tier, total in sorted(totals.items())
+    }
+    return out, coverage
+
+
+def _top_series(series: list[PanelSeriesOut], limit: int) -> list[PanelSeriesOut]:
+    ranked = sorted(series, key=lambda s: s.points[-1][1] if s.points else float("-inf"))
+    return list(reversed(ranked[-limit:]))
+
+
+async def monitoring_panel(
+    panel: str, range_key: str, *, tier_by_node: dict[str, str]
+) -> MonitoringPanelOut:
+    """Run one panel of prom.PANELS over the range. Unknown panel → 404; a down source returns
+    available=False."""
+    spec = prom.PANELS.get(panel)
+    if spec is None:
+        raise not_found(key="metering.unknownPanel")
+    if range_key not in PANEL_RANGES:
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="metering.badRange")
+    window = prom.RANGE_WINDOWS[range_key]
+    step = window if spec.bucketed else prom.RANGE_STEPS[range_key]
+    end = now_utc().timestamp()
+    start = end - PANEL_RANGES[range_key]
+    out = MonitoringPanelOut(
+        panel=panel,
+        range=range_key,
+        step_seconds=prom.duration_seconds(step),
+        available=True,
+        unit=spec.unit,
+        bucketed=spec.bucketed,
+        generated_at=now_utc().isoformat(),
+    )
+    raw: list[tuple[tuple[str, ...], list[tuple[float, float]]]] = []
+    try:
+        for name, template in spec.queries.items():
+            rows = await prom.query_range_series(
+                prom.panel_query(template, window),
+                start=start,
+                end=end,
+                step=f"{prom.duration_seconds(step)}s",
+                labels=spec.group_by,
+            )
+            raw.extend((labels or (name,), points) for labels, points in rows)
+    except prom.PrometheusUnavailable:
+        out.available = False
+        return out
+    if spec.fold:
+        out.series, out.coverage = _fold_by_tier(raw, tier_by_node, spec.fold)
+        return out
+    series = [PanelSeriesOut(key="/".join(labels), points=points) for labels, points in raw]
+    out.series = _top_series(series, spec.top) if spec.top else sorted(series, key=lambda s: s.key)
+    return out
+
+
+async def platform_signals() -> dict[str, float | None] | None:
+    """Instant values of prom.HEALTH_QUERIES (None = no data for that query); None as a whole
+    when Prometheus is unavailable."""
+    names = list(prom.HEALTH_QUERIES)
+    try:
+        values = await asyncio.gather(
+            *(prom.query_instant(prom.HEALTH_QUERIES[name]) for name in names)
+        )
+    except prom.PrometheusUnavailable:
+        return None
+    return dict(zip(names, values, strict=True))
 
 
 async def cluster_component_metrics() -> dict[str, ComponentFact]:

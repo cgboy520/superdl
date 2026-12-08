@@ -4,17 +4,39 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminAlertOutKind } from './adminAlertOutKind';
+import type { AdminAlertOutLabels } from './adminAlertOutLabels';
+import type { AdminAlertOutParams } from './adminAlertOutParams';
+import type { AdminAlertOutSource } from './adminAlertOutSource';
+import type { AdminAlertOutState } from './adminAlertOutState';
 
+/**
+ * One ongoing or closed problem. journey is None for rules outside the catalogue and for
+ * rules that belong to no journey; known tells the two apart.
+ */
 export interface AdminAlertOut {
   acked_at?: string | null;
   acked_by?: number | null;
   acked_by_username?: string | null;
-  content: string;
-  created_at: string;
+  first_seen_at: string;
   id: number;
+  journey?: string | null;
+  kind: AdminAlertOutKind;
+  known: boolean;
+  labels?: AdminAlertOutLabels;
+  last_fired_at: string;
+  last_seen_at: string;
+  occurrences: number;
+  params?: AdminAlertOutParams;
+  resolved_at?: string | null;
+  resolved_reason?: string | null;
+  rule: string;
+  runbook_url?: string | null;
   severity: string;
+  source: AdminAlertOutSource;
+  state: AdminAlertOutState;
+  summary: string;
   target_id?: string | null;
   target_kind?: string | null;
   title: string;
-  type: string;
 }

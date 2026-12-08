@@ -9,10 +9,7 @@
     "codeTooFrequent": "Too many requests, try again in {{seconds}} s",
     "credentialRequired": "Provide an SMS code or password",
     "currentPasswordWrong": "The current password is incorrect",
-    "deletionBalanceRemaining": "Balance {{balance}} not withdrawn — withdraw it via the refund process first, then delete the account after it arrives",
-    "deletionCooldown": "Deletion cooling-off period not over (about {{hours}} hours left) — cannot execute yet",
     "deletionHandleMismatch": "The account you typed does not match the signed-in account",
-    "deletionLeftovers": "You still have {{instances}} unreleased instance(s) and {{disks}} undeleted data disk(s) — clear all resources before deleting your account",
     "deletionManaged": "This account was created by your tenant; ask the tenant's admins to delete it",
     "deletionNotCancellable": "Deletion request is {{status}} and cannot be cancelled",
     "deletionNotPending": "Deletion request is {{status}} and cannot be processed",
@@ -23,6 +20,7 @@
     "handleTaken": "This contact is already bound to another account",
     "kycIdentityInvalid": "The identity number is malformed or fails its checksum",
     "kycNotAvailable": "Identity verification is not available on this site",
+    "kycNotVerified": "This account has no verified identity",
     "kycRegionUnsupported": "The identity-verification provider needs a +86 phone number on the account",
     "loginDisabled": "Sign-in to this account is turned off by your tenant's admins",
     "loginFailed": "Incorrect account or credentials",
@@ -43,10 +41,7 @@
     "usernameNoCode": "Tenant usernames have no email or SMS channel: sign in with the password, or ask the tenant's admins to reset it"
   },
   "adminapi": {
-    "adjustAlreadyProcessed": "Adjustment already processed",
     "adjustNotZero": "Adjustment amount cannot be 0",
-    "adjustReviewerTooNew": "The reviewer account must be at least 24 hours older than the adjustment — not a valid second review",
-    "adjustSecondReviewer": "Adjustments must be reviewed by a second administrator",
     "adminUsernameTaken": "That username already exists",
     "alertAlreadyAcked": "This alert has already been acknowledged",
     "announcementAlreadyRevoked": "Announcement already revoked — no need to repeat",
@@ -58,7 +53,6 @@
     "mfaNotBound": "This account has no authenticator bound",
     "mfaResetSelfForbidden": "You cannot reset your own 2FA — use a recovery code or ask another super admin",
     "mfaTicketInvalid": "Login ticket expired — sign in with username and password again",
-    "reviewerNotIndependent": "The reviewer account has no administrative actions on record before this adjustment — not an independent review",
     "roleRequired": "Required role: {{roles}}",
     "roleRequiredAdmin": "Super admin privileges required",
     "smsTestFailed": "Send failed: {{message}}",
@@ -225,7 +219,8 @@
   "metering": {
     "badNodeName": "Invalid node name",
     "badRange": "range must be one of 1h/6h/24h",
-    "unavailable": "Metrics are temporarily unavailable; billing is unaffected"
+    "unavailable": "Metrics are temporarily unavailable; billing is unaffected",
+    "unknownPanel": "Unknown monitoring panel"
   },
   "netgw": {
     "attachmentNotFound": "This instance is not attached to the gateway",

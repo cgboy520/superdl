@@ -53,11 +53,11 @@ export const getAdminDeleteGatewayApiAdminV1NetgwGatewaysUuidDeletePostUrl = (uu
 }
 
 /**
- * Tear down a tenant's gateway (reason required).
+ * Tear down a tenant's gateway; an optional note goes to the record.
  * @summary Admin Delete Gateway
  */
 export const adminDeleteGatewayApiAdminV1NetgwGatewaysUuidDeletePost = async (uuid: string,
-    adminGatewayDelete: AdminGatewayDelete, options?: Parameters<typeof customFetch>[1]): Promise<AdminGatewayOut> => {
+    adminGatewayDeleteNull?: AdminGatewayDelete | null, options?: Parameters<typeof customFetch>[1]): Promise<AdminGatewayOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -78,7 +78,7 @@ return customFetch<AdminGatewayOut>(getAdminDeleteGatewayApiAdminV1NetgwGateways
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(adminGatewayDelete)
+    body: JSON.stringify(adminGatewayDeleteNull)
   }
 );}
 
