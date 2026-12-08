@@ -15,7 +15,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import zhCNShared from "@superdl/ui/locales/zh-CN/shared.json";
+import enUSShared from "@superdl/ui/locales/en-US/shared.json";
 import { openHelp } from "../../lib/helpBus";
 import { AdminQuickHelp } from "./AdminQuickHelp";
 import { helpArticles } from "./articles";
@@ -27,8 +27,8 @@ beforeAll(async () => {
   // the router restores scroll on navigation; jsdom has no scrollTo
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   await i18n.use(initReactI18next).init({
-    lng: "zh-CN",
-    resources: { "zh-CN": { shared: zhCNShared } },
+    lng: "en-US",
+    resources: { "en-US": { shared: enUSShared } },
     defaultNS: "shared",
     returnNull: false,
   });
@@ -80,7 +80,7 @@ async function mount(path: string) {
 }
 
 const panel = () => document.querySelector<HTMLElement>('[role="dialog"]');
-const toggle = () => document.querySelector<HTMLButtonElement>('button[aria-label="帮助"]');
+const toggle = () => document.querySelector<HTMLButtonElement>('button[aria-label="Help"]');
 const button = (label: string) =>
   [...(panel()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.includes(label));
 
@@ -102,7 +102,7 @@ async function open(send: () => void) {
 function sectionTitle(id: string): string {
   const [group, section] = id.split(".");
   return (
-    helpArticles("zh-CN")
+    helpArticles("en-US")
       .find((a) => a.topic === group)
       ?.sections.find((s) => s.id === section)?.title ?? ""
   );
@@ -116,23 +116,23 @@ describe("AdminQuickHelp", () => {
     const rows = [...(panel()?.querySelectorAll("button") ?? [])].map((b) => b.textContent).filter(Boolean);
     expect(rows).toEqual(PAGE_TOPICS["/nodes"].map(sectionTitle));
 
-    await click(button("添加节点的步骤"));
-    expect(panel()?.querySelector("h2")?.textContent).toBe("添加节点的步骤");
-    expect(panel()?.textContent).toContain("生成安装命令");
+    await click(button("Steps to add a node"));
+    expect(panel()?.querySelector("h2")?.textContent).toBe("Steps to add a node");
+    expect(panel()?.textContent).toContain("generate the install command");
     expect(panel()?.querySelector("ol")?.children.length).toBe(3);
 
-    await click(button("返回"));
+    await click(button("Back"));
     expect(panel()?.querySelector("h2")).toBeNull();
-    expect(button("添加节点的步骤")).toBeTruthy();
+    expect(button("Steps to add a node")).toBeTruthy();
   });
 
   it("openHelp opens the panel on that topic from any page; without a topic it shows the page list", async () => {
     await mount("/users");
     await open(() => openHelp("alerts.node-down"));
-    expect(panel()?.querySelector("h2")?.textContent).toBe("处理说明：节点离线");
+    expect(panel()?.querySelector("h2")?.textContent).toBe("Runbook: node offline");
     await open(() => openHelp());
     expect(panel()?.querySelector("h2")).toBeNull();
-    expect(button("修改用户的实名")).toBeTruthy();
+    expect(button("Editing a user's identity verification")).toBeTruthy();
   });
 
   it("the list follows the page when the route changes", async () => {
@@ -141,15 +141,15 @@ describe("AdminQuickHelp", () => {
     await act(async () => {
       await router.navigate({ to: "/users" });
     });
-    expect(button("冻结和解冻")).toBeTruthy();
-    expect(button("添加节点的步骤")).toBeUndefined();
+    expect(button("Freezing and unfreezing")).toBeTruthy();
+    expect(button("Steps to add a node")).toBeUndefined();
   });
 
   it("on a settings section the list starts with that section's topics", async () => {
     await mount("/settings?s=captcha");
     await click(toggle());
     const rows = [...(panel()?.querySelectorAll("button") ?? [])].map((b) => b.textContent).filter(Boolean);
-    expect(rows[0]).toBe("如何获取人机验证凭据");
+    expect(rows[0]).toBe("Getting CAPTCHA credentials");
     expect(rows).toHaveLength(4);
   });
 
@@ -170,6 +170,6 @@ describe("AdminQuickHelp", () => {
     await open(() => openHelp("help.start"));
     await click(panel()?.querySelector('.help-article a[href="/nodes"]'));
     expect(router.state.location.pathname).toBe("/nodes");
-    expect(panel()?.querySelector("h2")?.textContent).toBe("上手清单");
+    expect(panel()?.querySelector("h2")?.textContent).toBe("Getting-started checklist");
   });
 });

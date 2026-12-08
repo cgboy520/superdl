@@ -56,7 +56,7 @@ describe("admin help article files", () => {
 
   it("the English files carry no Chinese text and no file uses a value token", () => {
     for (const group of HELP_GROUPS) {
-      expect(raw("en-US", group), group).not.toMatch(/[㐀-鿿]/);
+      expect(raw("en-US", group), group).not.toMatch(/[\u3400-\u9fff]/);
       for (const lang of LANGS) {
         expect(raw(lang, group).replaceAll("{{console}}", ""), `${lang}/${group}`).not.toMatch(/\{\{/);
       }
@@ -119,7 +119,7 @@ describe("admin help lookups", () => {
 
   it("search finds a topic by its text and names its group", () => {
     const zh = helpArticles("zh-CN");
-    const hits = searchHelp(zh, (group) => groupTitle(zh, group), "值班手机号");
+    const hits = searchHelp(zh, (group) => groupTitle(zh, group), "值班手机号"); // cjk-ok
     expect(hits.map((h) => `${h.topic}.${h.sectionId}`)).toContain("alerts.oncall");
     const en = helpArticles("en-US");
     const found = searchHelp(en, (group) => groupTitle(en, group), "cooling-off");
