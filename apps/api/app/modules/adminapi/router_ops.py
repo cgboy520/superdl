@@ -15,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import (
     AuditLog,
+    AuditRoute,
     action_key_resolver,
     audit_route_table,
+    legacy_action_patterns,
     mark_audited_read,
     set_audit_target,
 )
@@ -172,6 +174,7 @@ AuditCategory = Literal["operator", "auth", "tenant", "system"]
 
 async def _audit_filter_params(
     session: DbSession,
+    request: Request,
     actor_type: Literal["admin", "user", "anonymous", "system"] | None = None,
     actor_id: str | None = Query(default=None, max_length=64),
     actor: str | None = Query(default=None, max_length=64),
@@ -197,6 +200,9 @@ async def _audit_filter_params(
         until=until,
         category=tuple(category or ()),
         action_key=action_key,
+        legacy_actions=(
+            legacy_action_patterns(_route_table(request), action_key) if action_key else None
+        ),
         result=result,
         request_id=request_id,
     )
@@ -227,12 +233,17 @@ async def _actor_labels(session: AsyncSession, rows: Sequence[AuditLog]) -> dict
     return labels
 
 
-def _action_keys(request: Request) -> Callable[[AuditLog], str | None]:
-    """Resolver of the operation a record names; the route table is built once per process."""
+def _route_table(request: Request) -> list[AuditRoute]:
+    """Routes of this process with their function names, built once."""
     table = getattr(request.app.state, "audit_route_table", None)
     if table is None:
         table = request.app.state.audit_route_table = audit_route_table(request.app.openapi())
-    return action_key_resolver(table)
+    return table
+
+
+def _action_keys(request: Request) -> Callable[[AuditLog], str | None]:
+    """Resolver of the operation a record names."""
+    return action_key_resolver(_route_table(request))
 
 
 @router.get("/audit", dependencies=[require_roles("readonly", "ops", "finance")])

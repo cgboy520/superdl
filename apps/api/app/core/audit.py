@@ -162,6 +162,39 @@ def audit_route_table(openapi: dict[str, Any]) -> list[AuditRoute]:
     return table
 
 
+def _sample_path(route: AuditRoute) -> str:
+    """One concrete path the route serves."""
+    return re.sub(r"\\(.)", r"\1", route[1].pattern.removesuffix("$").replace("[^/]+", "x"))
+
+
+def legacy_action_patterns(
+    table: Sequence[AuditRoute], action_key: str
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """Patterns over the stored action of rows written without action_key: such a row names
+    action_key when it matches one of the first and none of the second (routes that win the same
+    method and path, ranked as action_key_resolver ranks them). None when no route has the key."""
+
+    def named(route: AuditRoute) -> str:
+        return _clip(route[3], ACTION_KEY_MAX_LENGTH) or ""
+
+    def stored(route: AuditRoute) -> str:
+        return rf"^(admin\.)?{route[0]} {route[1].pattern}"
+
+    own = [route for route in table if named(route) == action_key]
+    if not own:
+        return None
+    shadowing = {
+        stored(other)
+        for route in own
+        for other in table
+        if other[0] == route[0]
+        and (other[2], other[3]) < (route[2], route[3])
+        and named(other) != action_key
+        and (route[1].match(_sample_path(other)) or other[1].match(_sample_path(route)))
+    }
+    return tuple(sorted({stored(route) for route in own})), tuple(sorted(shadowing))
+
+
 def action_key_resolver(table: Sequence[AuditRoute]) -> Callable[[AuditLog], str | None]:
     """The operation a row names: its stored action_key, or for a row written without one the
     route its method and path match today (the route with the fewest path parameters wins).

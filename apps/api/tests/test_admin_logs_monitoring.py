@@ -50,12 +50,41 @@ class TestQueryBuilder:
                 '{namespace="superdl", container="api"} |= "req-1.a_b"'
                 ' | json level="level" | level="error"',
             ),
-            ({"source": "gateway", "level": "error"}, '{namespace="envoy-gateway-system"}'),
         ],
     )
     def test_only_catalogue_selectors(self, over, logql):
         query = _platform(**over)
         assert (query.logql, query.org) == (logql, "platform")
+
+    @pytest.mark.parametrize(
+        ("over", "stage"),
+        [
+            (
+                {"source": "gateway", "level": "error"},
+                ' | json level="level", response_code="response_code"'
+                ' | level="error" or response_code=~"5.."',
+            ),
+            (
+                {"source": "gateway", "level": "warning"},
+                ' | json level="level", response_code="response_code"'
+                ' | level="warning" or response_code=~"4..|0"',
+            ),
+            (
+                {"source": "events", "level": "warning"},
+                ' | json level="level", type="type" | level="warning" or type="Warning"',
+            ),
+            (
+                {"source": "events", "level": "info"},
+                ' | json level="level", type="type" | level="info" or type="Normal"',
+            ),
+            ({"source": "gateway", "level": "debug"}, ' | json level="level" | level="debug"'),
+        ],
+    )
+    def test_level_filter_follows_the_level_each_line_is_shown_at(self, over, stage):
+        """Access lines carry a status and cluster events a type, not a level: filtering by level
+        keeps the lines the console shows at that level. Broken = the level filter does nothing,
+        or hides every line, for the gateway and for cluster events."""
+        assert _platform(**over).logql.endswith(stage)
 
     def test_keyword_cannot_leave_its_string(self):
         """A quote or backslash in the keyword stays inside the line filter: otherwise the caller
