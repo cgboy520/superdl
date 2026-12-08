@@ -198,3 +198,12 @@ releases:
     needs:
       - monitoring/loki
     values: [values/alloy.yaml]
+
+  - name: alloy-events
+    condition: logCollector.enabled
+    namespace: monitoring
+    chart: grafana/alloy
+    version: "1.15.0"
+    needs:
+      - monitoring/loki
+    values: [values/alloy-events.yaml]

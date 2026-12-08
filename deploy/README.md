@@ -34,6 +34,7 @@ Before releasing, set `FORWARDED_ALLOW_IPS` in `app/k8s/00-namespace-config.yaml
 
 - **Stop-the-world releases**: migrations and code share one tag. Stop and drain all application writers before `alembic upgrade head`, then replace code and restart. Old Pods answering 503 does not stop background work or in-flight transactions; Pod termination is required.
 - **No release rollback**: fix forward; the baseline migration's downgrade always raises.
+- **Application before cluster**: when a release also changes `cluster/` (alert rules, Alertmanager routing, the log path), run `scripts/release.sh` first and `cluster/apply.sh` second; what the admin status page reads in between is in `cluster/README.md`.
 - Migrations need no forward compatibility and destructive DDL is allowed (the commit message states the data impact); the migration Job carries `PGOPTIONS` (`lock_timeout=3s` / `statement_timeout=60s`), large-table changes beyond that budget run by hand in a maintenance window.
 
 ### Release signer identity
@@ -59,6 +60,7 @@ Hard go-live checks (must pass at every first release and after any change to th
 - [ ] `curl -s https://<api-domain>/api/v1/webhooks/mock -X POST` returns 404
 - [ ] `curl -s https://<api-domain>/api/admin/v1/auth/login -X POST` returns 404
 - [ ] `curl -s https://<api-domain>/metrics` returns 404 or 401
+- [ ] `SUPERDL_LOKI_URL` in `00-namespace-config.yaml` points at the log service (default `http://loki.monitoring.svc:3100`; empty when the cluster runs without the log stack, which switches the admin runtime-log page off)
 - [ ] One end-to-end test of an Alertmanager critical alert (admin alert stream and the on-call mailbox reaching a person; also verify any enabled Slack / PagerDuty / DingTalk receiver or `oncall_phone`)
 
 ## Production database requirements (read first)

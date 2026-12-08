@@ -34,7 +34,7 @@ Alerts with a dedicated runbook carry a `runbook_url` annotation on the rule; th
 | DiskProvisionFailed | Data disk subvolume create/resize dead-lettered | Check the tenant-mgr worker logs and Ceph reachability; unready disks cannot be mounted | [ceph-storage.md](./ceph-storage.md#unreachable) |
 | HamiSchedulerDown | Shared pool scheduler metrics missing | Check the `hami-scheduler` Pod; shared-tier orders report CLUSTER_NOT_READY meanwhile | [cluster-validation.md](./cluster-validation.md) section C |
 | CertExpiringSoon / CertExpiringCritical / CertNotReady / CertManagerMetricsMissing | Certificate renewal chain abnormal | `kubectl describe certificate`; full tier checks the DNS01 delegation and the acme-dns account, light tier confirms the manually loaded wildcard certificate has not expired | [acme-dns.md](./acme-dns.md) |
-| OutboxTaskDead | Orchestration task dead-lettered | Admin overview dead-letter card: read the reason, then replay or ignore (reason required) | `docs/reference/orchestrator.md` |
+| OutboxTaskDead | Orchestration task dead-lettered | Admin failed-task list: read the error, then replay or discard | `docs/reference/orchestrator.md` |
 | OutboxTaskTimeout | Outbox task execution timed out | Find the stuck task type in the worker logs | [loki-logging.md](./loki-logging.md) query 3 |
 | SettlementFailed / SettlementLagging | Settlement failed / watermark lagging | Find the failing instances in the worker logs; settlement is idempotent and can be re-run | `docs/reference/billing.md` |
 | SettlementGapUnresolved | Settlement gap unresolved for over 15 minutes (DB gauge) | Admin Finance › Settlement gaps: replay or write off manually | `docs/reference/billing.md` |
@@ -47,7 +47,11 @@ Alerts with a dedicated runbook carry a `runbook_url` annotation on the rule; th
 | LeakedPodsReclaimed / ReconcileLeakAborted | Leaked Pods reclaimed in bulk / reclamation circuit broken | Compare leftover Pods on the nodes with the DB records | `docs/reference/orchestrator.md` |
 | ReconcileStuckInstances | Instances stuck for over 15 minutes | Intervene from the admin instance detail (force stop / release) | `docs/reference/orchestrator.md` |
 | ApiHighErrorRate | API 5xx >5% for 5 minutes | Find the unhandled exceptions by request_id | [loki-logging.md](./loki-logging.md) query 2 |
-| WorkerDown | Worker heartbeat missing >2 minutes | `kubectl -n superdl rollout status` on the five worker Deployments | `../../README.md`, release and migration conventions |
+| WorkerDown | A worker component (`component` label) has no heartbeat for over 2 minutes | `kubectl -n superdl rollout status` on that component's Deployment; the admin status page lists its last heartbeat and the jobs it serves | `../../README.md`, release and migration conventions |
+| ApiDown | No API replica answers its metrics scrape; the webhook is down with it, only the mail channel carries this alert | `kubectl -n superdl get pods -l app=superdl-api`, then the API logs | `../../README.md`, release and migration conventions |
+| OutboxBacklogStale | The oldest pending task of a type has waited over 10 minutes while its worker is alive | Find `outbox_loop_error` in that component's worker logs; the admin status page shows the queue per task type | [loki-logging.md](./loki-logging.md) query 3 |
+| InstanceCreateFailureRateHigh | More than half of the instance creations of the last 30 minutes failed | Admin status page (instance creation), then the failed instances' events | `docs/reference/orchestrator.md` |
+| VerificationSendFailing | Verification codes cannot be sent over one channel (`channel` label) | Check the provider credentials and balance; admin `test-sms` / `test-email` | `docs/reference/platform-config.md` |
 | PgBackupFailed / PgBackupStale | Daily backup failed / no success for over 28 h | Check the CronJob logs and the S3 credentials; the RPO is growing | [pg-backup-restore.md](./pg-backup-restore.md) |
 | AuditWriteFailed | Audit row write failed | Check the DB and the audit write path; fail-open operations may leave no trace meanwhile | `docs/reference/security.md` |
 | PatrolFailed | A balance patrol stage failed | Check the stage label in the worker logs | `docs/reference/billing.md` |

@@ -26,14 +26,26 @@ The full tier also needs `cert-manager/acme-dns-account` (the DNS01 account, see
 
 With cnpg enabled, also pre-create `cnpg-backup-s3` in the `superdl` namespace with the keys `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`, and replace the object storage placeholders in `values/cnpg-cluster.yaml`. Feed credentials from files with restricted permissions, not on the command line.
 
-The monitoring stack's RBAC is narrowed in two places: `values/` (alloy `rbac.rules` keeps only read on pods / pods/log / namespaces / services / endpoints / nodes; loki turns the ruler sidecar off and mounts no token; kps sets `global.rbac.create=false` and removes the secrets collector from kube-state-metrics) and `monitoring-rbac.yaml` (the hand-written RBAC of prometheus-operator / Prometheus / the admission Job; the operator's configmaps / secrets are a Role in the `monitoring` ns only; shipped by the kube-prometheus-stack release presync). ServiceMonitors / PodMonitors that reference credentials always live in the `monitoring` ns (`../app/k8s/08-monitoring.yaml`, Bearer from the `superdl-metrics-token` above). The invariant "no SA outside monitoring can read secrets" is guarded three times: the CI `monitoring-rbac` job (helm render assertion), the kind smoke's `auth can-i`, and `./preflight.sh`.
+The monitoring stack's RBAC is narrowed in two places: `values/` (alloy `rbac.rules` keeps only read on pods / pods/log / namespaces / services / endpoints / nodes; `alloy-events` reads events only; loki turns the ruler sidecar off and mounts no token; kps sets `global.rbac.create=false` and removes the secrets collector from kube-state-metrics) and `monitoring-rbac.yaml` (the hand-written RBAC of prometheus-operator / Prometheus / the admission Job; the operator's configmaps / secrets are a Role in the `monitoring` ns only; shipped by the kube-prometheus-stack release presync). ServiceMonitors / PodMonitors that reference credentials always live in the `monitoring` ns (`../app/k8s/08-monitoring.yaml`, Bearer from the `superdl-metrics-token` above). The invariant "no SA outside monitoring can read secrets" is guarded three times: the CI `monitoring-rbac` job (helm render assertion), the kind smoke's `auth can-i`, and `./preflight.sh`.
 
 Check before storage and monitoring changes:
 
 - Tenant storage is the external Ceph cluster: fill `values/ceph-csi-cephfs.yaml` (fsid + monitors), give every node a route to the Ceph public network (monitors 3300 / 6789, OSD / MDS 6800-7300) and the `ceph` kernel module, create the platform's uploads volume and set the storage group in the admin console — `runbooks/ceph-storage.md`.
 - Platform components keep TopoLVM volumes on the nodes labelled `superdl.io/infra-storage=true`, which carry the VG `superdl-infra` (`runbooks/ceph-storage.md` section 1); GPU nodes need neither.
 - Before changing Prometheus storage parameters, delete the StatefulSet `prometheus-kube-prometheus-stack-prometheus` in `monitoring` with `--cascade=orphan` (keeping Pods/PVCs), then rebuild the StatefulSet through `./apply.sh <full|light>`.
+- Alert routing (`values/kps.yaml`): the `Watchdog` goes to the platform webhook every 5 minutes as the delivery heartbeat; severity `none` / `info` is dropped; `critical` goes to external SMTP and on to the webhook; every other severity goes to the webhook, with resolves. A critical alert hides the warning of the same name and namespace; a node that is NotReady or unreachable hides the DaemonSet / Pod / kubelet / target alerts it causes outside the `superdl` namespace. The default kube rules leave `tenant-*` namespaces out, and `KubeCPUOvercommit` / `KubeMemoryOvercommit` are disabled. Rule list and counts: `docs/reference/observability.md`.
 - Critical alerts use two channels by default: the platform webhook + external SMTP. An optional third channel is given as commented examples in `values/kps.yaml` (Slack incoming webhook / PagerDuty Events v2 / DingTalk group robot); to enable one, uncomment the matching route, receiver and `alertmanagerSpec.secrets` and create the Secret; DingTalk additionally needs the `prometheus-webhook-dingtalk` sidecar configured under `alertmanager.alertmanagerSpec.containers` with a fixed image version, profile `oncall`, and the robot credential referencing the `token` key of `monitoring/superdl-dingtalk-token`. When robot signing is on, also configure the signing parameters and Secret supported by the converter.
+
+## Order with an application release
+
+When one change touches both the application and this directory (alert rules, routing, the log path), release the application first (`scripts/release.sh`, see `../README.md`), then run `./preflight.sh <full|light> && ./apply.sh <full|light>`: the per-component `WorkerDown` rule reads the `component` label only the new workers export.
+
+Between the two steps the admin status page reads:
+
+- overall `unknown` until the first health sweep has run (about a minute after the `core` worker starts);
+- `obs.alert_delivery` `unknown` until the first `Watchdog` arrives through the new route;
+- runtime logs `unreachable` until `loki-access` in `monitoring-netpol.yaml` admits the API (applied by the Loki release presync; with no release diff apply it by hand: `kubectl apply -f monitoring-netpol.yaml`);
+- the cluster-events source empty until the `alloy-events` release runs.
 
 ## North-south entry: Envoy Gateway and the Gateway API CRDs (both tiers, read before the first install)
 
@@ -139,7 +151,7 @@ kubectl label nodes -l node-role.kubernetes.io/control-plane \
 
    - HAMi pins the k3s scheduler image (key `kubeScheduler.image.tag`, change it when upgrading k3s) + `devices.nvidia.runtimeClassName=nvidia`; the chart default `nvidiaNodeSelector: {gpu: "on"}` is removed with `null`.
    - gpu-operator turns the toolkit off (the host toolkit is installed by node-join, k3s detects it and generates the RuntimeClass nvidia itself). `nvidia.com/gpu.count` is provided by the GFD bundled with gpu-operator.
-   - kps / Loki trimmed (with tight disks the log stack can be turned off in `environments/light.yaml`); releases with ServiceMonitors enabled must `needs: [monitoring/kube-prometheus-stack]`.
+   - kps / Loki trimmed (Prometheus keeps 15 days capped at 4GB; the kube-scheduler, kube-controller-manager, etcd and kube-proxy monitors are off; with tight disks the log stack can be turned off in `environments/light.yaml`, which also takes the admin runtime-log page offline); releases with ServiceMonitors enabled must `needs: [monitoring/kube-prometheus-stack]`.
    - Envoy Gateway control plane down to 1 replica with the PDB off.
    - Cilium installs alike and takes over kube-proxy; `values/light/cilium-light.yaml` overrides only `k8sServiceHost` (the server's real IP) and turns `l2announcements` off; the north-south LoadBalancer still belongs to k3s ServiceLB, pinned to the server by the node label `svccontroller.k3s.cattle.io/enablelb=true` (applied by `../ansible/site.yml`; without it every agent that joins also runs a svclb Pod for 80/443). An existing server gets it by hand: `kubectl label nodes -l node-role.kubernetes.io/control-plane svccontroller.k3s.cattle.io/enablelb=true --overwrite`.
    - acme-dns is not installed; the tenant Jupyter wildcard certificate is loaded from an existing wildcard certificate as `superdl/superdl-jupyter-wildcard-tls`.

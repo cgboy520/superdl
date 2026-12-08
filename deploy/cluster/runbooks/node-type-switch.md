@@ -17,7 +17,7 @@ Endpoints and invariants are in [`docs/reference/nodes.md`](../../../docs/refere
 
 - The node has **no unreleased instances**, stopped / frozen / failed included. Emptying a node is steps 2–3 of [gpu-fault-sop.md](./gpu-fault-sop.md).
 - The target pool's runtime is ready: kata checks `kubectl get runtimeclass kata-qemu-nvidia-gpu`, hami checks `hami-scheduler`,
-  mig checks gpu-operator. The admin cluster page's component health uses the same criteria.
+  mig checks gpu-operator. The component checks of the admin platform status page use the same criteria.
 - Switching to dedicated requires a recognised model that can be passed through whole (`core/gpu_models.PASSTHROUGH_CAPABLE_FAMILIES`: discrete PCIe / SXM boards).
   The integrated GPU of Grace superchips (GB10 / GB200) has a firmware-enforced 1:1 IOMMU mapping, the kernel refuses to bind it to `vfio-pci`, and the platform answers 409 directly (hardware facts in [hardware-notes.md](./hardware-notes.md)).
 - Switching to dedicated also requires **no NVIDIA driver on the node host**; do the next section first. The model gate appears in the admin console as a greyed type.

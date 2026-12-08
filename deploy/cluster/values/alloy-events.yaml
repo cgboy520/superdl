@@ -1,0 +1,46 @@
+# Cluster events → Loki, one replica. Kept apart from the per-node log collector (values/alloy.yaml):
+# that DaemonSet runs unclustered on every node and would store each event once per node.
+alloy:
+  configMap:
+    content: |
+      loki.source.kubernetes_events "cluster" {
+        job_name   = "kubernetes-events"
+        log_format = "json"
+        forward_to = [loki.process.events.receiver]
+      }
+
+      loki.process "events" {
+        forward_to = [loki.write.default.receiver]
+        stage.tenant {
+          value = "platform"
+        }
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
+        }
+      }
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 192Mi}
+# Events only: no pods, logs, secrets or configmaps. The chart renders rules and clusterRules into
+# one ClusterRole and needs both lists non-empty.
+rbac:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: ["events"]
+      verbs: ["get", "list", "watch"]
+  clusterRules:
+    - apiGroups: ["events.k8s.io"]
+      resources: ["events"]
+      verbs: ["get", "list", "watch"]
+controller:
+  type: deployment
+  replicas: 1
+  nodeSelector:
+    node-restriction.kubernetes.io/superdl-infra: "true"
+  tolerations:
+    - {key: CriticalAddonsOnly, operator: Exists, effect: NoExecute}
+    - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}

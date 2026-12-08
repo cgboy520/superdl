@@ -43,6 +43,8 @@ data:
   SUPERDL_K8S_BACKEND: "real"
   SUPERDL_K8S_NAMESPACE_PREFIX: "tenant-"
   SUPERDL_PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"
+  # Log service behind the admin console's runtime logs; empty switches the page off.
+  SUPERDL_LOKI_URL: "http://loki.monitoring.svc:3100"
   SUPERDL_LOG_LEVEL: "INFO"
   SUPERDL_PUBLIC_BASE_URL: "https://api.superdl.example.com"
   # User console origin; payment return URLs (`/billing?recharge=`) are built from it.
