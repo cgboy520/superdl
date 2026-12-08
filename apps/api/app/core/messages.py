@@ -41,6 +41,9 @@ MESSAGES: dict[str, str] = {
         "You own a tenant with {members} other member(s) — transfer ownership or dissolve it first"
     ),
     "account.emailRequiredFirst": "Add an email address before removing the phone number",
+    "account.emailRequired": (
+        "This site requires an email address: enter it together with the email code"
+    ),
     "account.emailTaken": "This email is already registered — sign in instead",
     "account.handleTaken": "This contact is already bound to another account",
     "account.kycIdentityInvalid": "The identity number is malformed or fails its checksum",
@@ -330,7 +333,7 @@ MESSAGES: dict[str, str] = {
     "common.retryableConflict": "Conflicts with another operation in progress — please retry",
     "common.unauthorized": "Not signed in or session expired",
     "common.validation": "Request validation failed",
-    "customImages.archUnavailable": "This image is built for {arch}; the spec's nodes run {archs}",
+    "customImages.archUnavailable": "This image is built for {arch}; this spec runs {archs}",
     "customImages.chunkIndex": "Chunk index out of range",
     "customImages.chunkMismatch": "The chunk's size or checksum does not match; send it again",
     "customImages.chunksMissing": "Some chunks have not arrived yet; upload them before completing",
@@ -402,10 +405,7 @@ MESSAGES: dict[str, str] = {
     "legal.versionNotDraft": "Version is in status {status} — only drafts allow this operation",
     "metering.badNodeName": "Invalid node name",
     "metering.badRange": "range must be one of 1h/6h/24h",
-    "metering.unavailable": (
-        "Metrics are temporarily unavailable; billing is unaffected (it relies on the "
-        "instance event log)"
-    ),
+    "metering.unavailable": "Metrics are temporarily unavailable; billing is unaffected",
     "netgw.cidrForbidden": "Network {cidr} overlaps a reserved range ({range})",
     "netgw.cidrInvalid": "{cidr} is not an IPv4 network",
     "netgw.cidrOverlap": "Network {cidr} overlaps {other}",
@@ -564,8 +564,8 @@ MESSAGES: dict[str, str] = {
         "This image registry is not allowed. Use a platform image or one of: {registries}"
     ),
     "orchestrator.imageRefNotPinned": (
-        "Service images must pin a version; latest is not accepted. Use a fixed tag or "
-        "digest, e.g. registry.example.com/vllm:v0.6.3"
+        "Service images must pin a version; latest is not accepted. Example: "
+        "registry.example.com/vllm:v0.6.3"
     ),
     "orchestrator.instanceNotFound": "Instance not found",
     "orchestrator.instanceQuota": (
@@ -575,17 +575,14 @@ MESSAGES: dict[str, str] = {
         "The instance's current state ({from}) does not allow this operation"
     ),
     "orchestrator.logsNeedsRunning": (
-        "Logs are available only while the instance is running or stopping — a stopped "
-        "instance has no pod logs; start it first"
+        "Logs are available only while the instance is running or stopping; start it first"
     ),
     "orchestrator.logsUnavailable": "Failed to read logs — please retry shortly",
     "orchestrator.noCapacity": (
-        "No allocatable capacity in “{model} × {pool} pool” right now — retry later or pick "
-        "another spec"
+        "{model} has no capacity left right now — retry later or pick another spec"
     ),
     "orchestrator.noCapacityCpu": (
-        "The {pool} pool has no allocatable CPU capacity right now. Try again later or pick "
-        "another spec"
+        "No CPU capacity left right now — retry later or pick another spec"
     ),
     "orchestrator.periodNotEnabled": (
         "This spec does not support subscriptions; choose pay-as-you-go"

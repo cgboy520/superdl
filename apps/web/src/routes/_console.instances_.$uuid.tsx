@@ -1,36 +1,28 @@
-/** Instance detail: connect, monitoring, logs, events, storage, bills and settings; the default tab follows the instance status. */
+/** Instance detail: connect (with storage usage), monitoring, logs, events and bills; the default tab follows the instance status. */
 
 import { type InstanceOut } from "@superdl/api-client";
 import { formatDateTime, isTransientInstanceStatus, localToday, POLL, space } from "@superdl/ui";
-import {
-  CopyField,
-  DangerZone,
-  DataErrorAlert,
-  EntityHeader,
-  moneyOr,
-  PageContainer,
-  useConfirm,
-} from "@superdl/ui/components";
+import { CopyField, DataErrorAlert, EntityHeader, moneyOr, PageContainer, useConfirm } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Alert, App, Breadcrumb, Button, Card, Skeleton, Space, Tabs, Typography } from "antd";
 import { useFormat } from "@superdl/ui";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRenameInstance, useResetJupyterToken } from "../api/mutations";
 import { useDailySummary, useHourlyBillPages, useInstance, useInstanceAccess } from "../api/queries";
-import { InstanceStatusBadge, SpotTag, SubscriptionTag, TierTag } from "../components/common";
+import { GpuTypeTag, InstanceStatusBadge, SpotTag, SubscriptionTag } from "../components/common";
 import { HourlyBillsTable } from "../components/HourlyBillsTable";
 import { EventsTab } from "../components/instance/EventsTab";
 import { LogsTab } from "../components/instance/LogsTab";
 import { MetricsPanel } from "../components/instance/MetricsPanel";
-import { StorageTab } from "../components/instance/StorageTab";
-import { InstanceActions, ReleaseModal, canReleaseStatus } from "../components/InstanceActions";
+import { InstanceStorageCard } from "../components/instance/StorageCard";
+import { InstanceActions } from "../components/InstanceActions";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
 import { useRememberedListSearch } from "../stores/listSearch";
-import { specGpuModel } from "../lib/instanceSpec";
+import { useSkuTitle } from "../lib/useSkuTitle";
 
-const DETAIL_TABS = ["access", "metrics", "logs", "events", "storage", "bills", "settings"] as const;
+const DETAIL_TABS = ["access", "metrics", "logs", "events", "bills"] as const;
 
 export const Route = createFileRoute("/_console/instances_/$uuid")({
   beforeLoad: requireAuth,
@@ -41,7 +33,7 @@ export const Route = createFileRoute("/_console/instances_/$uuid")({
   component: InstanceDetail,
 });
 
-/** Connect: the SSH card follows with_ssh, the Jupyter card only for dev boxes; access fields may be empty, render whatever is present. */
+/** Connect: the SSH card follows with_ssh, the Jupyter card only for dev boxes; access fields may be empty, render whatever is present. Storage usage sits below in every status. */
 function AccessTab({ instance, running }: { instance: InstanceOut; running: boolean }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -49,83 +41,63 @@ function AccessTab({ instance, running }: { instance: InstanceOut; running: bool
   const { data: access } = useInstanceAccess(instance.uuid, { enabled: running });
   const reset = useResetJupyterToken();
   const isService = instance.workload_type === "service";
-  if (!running) {
-    return <Alert type="info" showIcon title={t("instances.accessNotRunning")} />;
-  }
-  if (isService && !instance.with_ssh) {
-    return <Alert type="info" showIcon title={t("instances.accessServiceOnly")} />;
-  }
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-      {instance.with_ssh && (
-        <Card size="small" title="SSH">
-          <Space orientation="vertical">
-            {access?.ssh_command ? (
-              <CopyField value={access.ssh_command} code label={t("instances.copyCommand")} />
-            ) : (
-              <Typography.Text code>…</Typography.Text>
-            )}
-            <Typography.Text type="secondary">{t("copy.sshKeyOnly")}</Typography.Text>
-          </Space>
-        </Card>
+      {!running ? (
+        <Alert type="info" showIcon title={t("instances.accessNotRunning")} />
+      ) : isService && !instance.with_ssh ? (
+        <Alert type="info" showIcon title={t("instances.accessServiceOnly")} />
+      ) : (
+        <>
+          {instance.with_ssh && (
+            <Card size="small" title="SSH" extra={<HelpLink topic="connect" anchor="ssh" />}>
+              {access?.ssh_command ? (
+                <CopyField value={access.ssh_command} code label={t("instances.copyCommand")} />
+              ) : (
+                <Typography.Text code>…</Typography.Text>
+              )}
+            </Card>
+          )}
+          {!isService && (
+            <Card size="small" title="JupyterLab">
+              <Space wrap>
+                <Button
+                  type="primary"
+                  disabled={!access?.jupyter_url}
+                  onClick={() => {
+                    if (access?.jupyter_url) {
+                      window.open(access.jupyter_url, "_blank", "noopener,noreferrer");
+                    }
+                  }}
+                >
+                  {t("instances.openJupyter")}
+                </Button>
+                <Button
+                  onClick={() =>
+                    confirm({
+                      title: t("instances.resetTokenConfirmTitle"),
+                      consequences: [t("instances.resetTokenConfirmBody")],
+                      onOk: async () => {
+                        await reset.mutateAsync(instance.uuid);
+                        message.success(t("instances.tokenReset"));
+                      },
+                    })
+                  }
+                >
+                  {t("instances.resetToken")}
+                </Button>
+              </Space>
+            </Card>
+          )}
+        </>
       )}
-      {!isService && (
-        <Card size="small" title="JupyterLab">
-          <Space>
-            <Button
-              type="primary"
-              disabled={!access?.jupyter_url}
-              onClick={() => {
-                if (access?.jupyter_url) {
-                  window.open(access.jupyter_url, "_blank", "noopener,noreferrer");
-                }
-              }}
-            >
-              {t("instances.openJupyter")}
-            </Button>
-            <Button
-              onClick={() =>
-                confirm({
-                  title: t("instances.resetTokenConfirmTitle"),
-                  consequences: [t("instances.resetTokenConfirmBody")],
-                  onOk: async () => {
-                    await reset.mutateAsync(instance.uuid);
-                    message.success(t("instances.tokenReset"));
-                  },
-                })
-              }
-            >
-              {t("instances.resetToken")}
-            </Button>
-          </Space>
-        </Card>
-      )}
+      <InstanceStorageCard instance={instance} />
     </Space>
   );
 }
 
 function BillsTab({ instanceId }: { instanceId: number }) {
   return <HourlyBillsTable query={useHourlyBillPages({ instance_id: instanceId })} />;
-}
-
-/** Settings tab: the danger zone only (renaming happens in the header, ui-ux-spec §3.3). */
-function SettingsTab({ canRelease, onRelease }: { canRelease: boolean; onRelease: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <DangerZone
-      title={t("instances.dangerZone")}
-      description={t("instances.dangerNote")}
-      actions={[
-        {
-          key: "release",
-          label: t("instances.release"),
-          onClick: onRelease,
-          disabled: !canRelease,
-          disabledReason: t("copy.releaseNeedsStopped"),
-        },
-      ]}
-    />
-  );
 }
 
 function InstanceDetail() {
@@ -136,7 +108,7 @@ function InstanceDetail() {
   const { uuid } = Route.useParams();
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
-  const [releaseOpen, setReleaseOpen] = useState(false);
+  const skuTitle = useSkuTitle();
   const listSearch = useRememberedListSearch("/instances") as { q?: string; status?: string };
   const {
     data: instance,
@@ -172,7 +144,6 @@ function InstanceDetail() {
     );
   }
   const running = instance.status === "running";
-  const canRelease = canReleaseStatus(instance.status);
   const activeTab = tab ?? (running ? "access" : "events");
 
   return (
@@ -194,20 +165,25 @@ function InstanceDetail() {
           name={instance.name}
           status={<InstanceStatusBadge status={instance.status} frozenDeadline={instance.frozen_deadline} />}
           tags={
-            <>
-              <TierTag tier={instance.spec.tier as string} pool={instance.spec.pool_label as string} />
-              <SubscriptionTag market={instance.market} subscription={instance.subscription} />
-              <SpotTag market={instance.market} />
-            </>
+            instance.market !== "on_demand" && (
+              <>
+                <SubscriptionTag market={instance.market} subscription={instance.subscription} />
+                <SpotTag market={instance.market} />
+              </>
+            )
           }
           meta={[
-            { label: t("instances.labelId"), value: instance.uuid, mono: true, copy: instance.uuid },
+            { label: t("instances.labelId"), value: instance.uuid.slice(0, 12), mono: true, copy: instance.uuid },
             {
               label: t("instances.labelSpec"),
-              value: t("instances.specLine", {
-                model: specGpuModel(instance.spec),
-                count: instance.gpu_count,
-              }),
+              value: (
+                <Space size={space.sm}>
+                  {instance.gpu_count > 0
+                    ? t("instances.specLine", { model: skuTitle(instance.spec), count: instance.gpu_count })
+                    : skuTitle(instance.spec)}
+                  <GpuTypeTag tier={instance.spec.tier as string} />
+                </Space>
+              ),
             },
             {
               label: t("instances.labelBilling"),
@@ -217,10 +193,12 @@ function InstanceDetail() {
                     instance.subscription.period,
                     instance.subscription.period_count,
                   )
-                : t("instances.pricePerCard", {
-                    price: formatHourlyPrice(instance.price_hourly),
-                    count: instance.gpu_count,
-                  }),
+                : instance.gpu_count > 0
+                  ? t("instances.pricePerCard", {
+                      price: formatHourlyPrice(instance.price_hourly),
+                      count: instance.gpu_count,
+                    })
+                  : formatHourlyPrice(instance.price_hourly),
             },
             instance.subscription
               ? {
@@ -248,6 +226,7 @@ function InstanceDetail() {
               onShowEvents={() =>
                 void navigate({ to: "/instances/$uuid", params: { uuid }, search: { tab: "events" } })
               }
+              onReleased={() => void navigate({ to: "/instances", search: listSearch })}
             />
           }
         />
@@ -281,30 +260,20 @@ function InstanceDetail() {
             {
               key: "events",
               label: t("instances.tabEvents"),
-              children: <EventsTab subject={{ kind: "instance", uuid }} status={instance.status} />,
-            },
-            {
-              key: "storage",
-              label: t("instances.tabStorage"),
-              children: <StorageTab instance={instance} />,
+              children: (
+                <EventsTab
+                  subject={{ kind: "instance", uuid }}
+                  status={instance.status}
+                  metered={instance.market !== "subscription"}
+                />
+              ),
             },
             {
               key: "bills",
               label: t("instances.tabBills"),
               children: <BillsTab instanceId={instance.id} />,
             },
-            {
-              key: "settings",
-              label: t("instances.tabSettings"),
-              children: <SettingsTab canRelease={canRelease} onRelease={() => setReleaseOpen(true)} />,
-            },
           ]}
-        />
-        <ReleaseModal
-          instance={instance}
-          open={releaseOpen}
-          onClose={() => setReleaseOpen(false)}
-          onReleased={() => void navigate({ to: "/instances", search: listSearch })}
         />
       </Space>
     </PageContainer>

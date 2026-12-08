@@ -15,11 +15,12 @@ import {
   refundStatusMap,
   space,
 } from "@superdl/ui";
-import { CursorTable, DataErrorAlert, EmptyState, GatedButton } from "@superdl/ui/components";
+import { DataErrorAlert, EmptyState, GatedButton } from "@superdl/ui/components";
 import { useFormat } from "@superdl/ui";
 
 import { useCreateRefund } from "../api/mutations";
 import { useRefundPages, useRefundableOrders } from "../api/queries";
+import { ResponsiveCursorTable } from "../components/ResponsiveTable";
 
 /** Refunds: request form (orders under the refundable definition only) + my refund list. */
 export const REFUND_REASON_CODE = {
@@ -143,7 +144,7 @@ export function RefundTab() {
           </Space>
         )}
       </Card>
-      <CursorTable
+      <ResponsiveCursorTable
         query={refunds}
         rows={rows}
         empty={t("billing.refundNone")}
@@ -151,8 +152,8 @@ export function RefundTab() {
         size="small"
         scroll={{ x: 860 }}
         columns={[
-          { title: t("billing.colTime"), dataIndex: "created_at", render: formatDateTime },
           { title: t("billing.colRefundNo"), dataIndex: "refund_no" },
+          { title: t("billing.colTime"), dataIndex: "created_at", render: formatDateTime },
           { title: t("billing.colOrderNo"), dataIndex: "order_no" },
           {
             title: t("billing.colAmount"),

@@ -2,12 +2,13 @@
 
 import type { MemberOut } from "@superdl/api-client";
 import { compareAmounts, idemKeyOf, space, useFormat } from "@superdl/ui";
-import { Alert, App, InputNumber, Modal, Segmented, Space, Typography } from "antd";
+import { App, InputNumber, Modal, Segmented, Space, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useMoveMemberBalance } from "../../api/mutations";
 import { useWallet } from "../../api/queries";
+import { HelpLink } from "../../features/help/HelpLink";
 import { Field } from "../Field";
 
 type Kind = "allocate" | "reclaim";
@@ -47,7 +48,7 @@ export function BalanceMoveModal({
   const valid = amount != null && Number(amount) > 0 && !over;
   return (
     <Modal
-      title={t("org.balance.title", { name: member?.label ?? "" })}
+      title={t("org.balance.title", { name: member?.username ?? member?.label ?? "" })}
       open={member != null}
       onCancel={onClose}
       onOk={() =>
@@ -98,10 +99,13 @@ export function BalanceMoveModal({
             aria-label={t("org.balance.amount")}
           />
         </Field>
-        <Typography.Text type="secondary">
-          {effectiveKind === "allocate" ? t("org.balance.allocateNote") : t("org.balance.reclaimNote")}
-        </Typography.Text>
-        {effectiveKind === "allocate" && <Alert type="info" showIcon title={t("org.balance.spendOnly")} />}
+        {effectiveKind === "allocate" && (
+          <Typography.Text type="secondary">
+            {t("org.balance.spendOnly")}
+            {" · "}
+            <HelpLink topic="org" anchor="balance" />
+          </Typography.Text>
+        )}
       </Space>
     </Modal>
   );

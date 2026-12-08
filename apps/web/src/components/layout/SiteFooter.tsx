@@ -56,7 +56,6 @@ export function SiteFooter() {
   const productLinks: FooterLink[] = [
     { label: t("footer.linkMarket"), to: "/market" },
     { label: t("footer.linkPricing"), to: "/", hash: "pricing" },
-    { label: t("footer.linkRanking"), to: "/", hash: "ranking" },
   ];
   const supportLinks: FooterLink[] = [
     { label: t("footer.linkHelp"), to: "/help" },

@@ -1,33 +1,28 @@
-/** 竞价实例的折后价、知情同意、可回收标记与转按量冒烟。 */
+/** 竞价实例的须知确认、可回收标记与转按量冒烟。 */
 import { expect, test } from "@playwright/test";
 
-import { fillCustomImageForm, pickSharedStandardSku, setupUser, waitFirstRowRunning } from "./helpers";
+import {
+  fillCustomImageForm,
+  openCreateForSharedSku,
+  pickBillingMode,
+  setupUser,
+  waitFirstRowRunning,
+} from "./helpers";
 
 test("买竞价并转按量", async ({ page }) => {
   await setupUser(page, "500");
 
-  await pickSharedStandardSku(page);
-  await page
-    .getByRole("group", { name: "计费方式" })
-    .getByRole("button", { name: /^竞\s*价/ })
-    .click();
-  await expect(page.getByText(/可被平台回收|可被回收/).first()).toBeVisible();
-  await page.getByRole("button", { name: "配置实例" }).click();
-  await expect(page).toHaveURL(/market=spot/);
+  await openCreateForSharedSku(page);
+  await pickBillingMode(page, /^竞\s*价/);
+  await expect(page.getByText(/可能被回收/).first()).toBeVisible();
 
   await fillCustomImageForm(page);
-  await page
-    .getByRole("button", { name: /创建并开机|支付并创建/ })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "立即创建" }).click();
 
-  const consent = page.getByRole("dialog").filter({ hasText: /回收/ }).first();
-  await expect(consent).toBeVisible({ timeout: 15_000 });
-  const proceed = consent.getByRole("button", { name: /继续创建|继续|确认/ }).last();
-  await expect(proceed).toBeDisabled();
-  await consent.getByRole("checkbox").first().check();
-  await expect(proceed).toBeEnabled();
-  await proceed.click();
+  const notice = page.getByRole("dialog", { name: "竞价实例须知" });
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await notice.getByRole("button", { name: "知道了,创建" }).click();
+  await expect(page).toHaveURL(/\/instances\/[0-9a-f]{32}/, { timeout: 20_000 });
 
   await page.goto("/instances");
   const row = await waitFirstRowRunning(page);

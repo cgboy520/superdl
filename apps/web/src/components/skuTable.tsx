@@ -1,293 +1,346 @@
-/** SKU table columns and "billing mode" selection shared by the market / create / deploy pages (the market page puts the chips into the table toolbar, create and deploy use a card). */
+/** Spec list shared by the market and the deploy form: kind / type / model filters, a table on wide screens and one card per spec on narrow ones. */
 
 import type { SkuMarketOut } from "@superdl/api-client";
 import {
-  BILLING_PERIODS,
   compareAmounts,
   fontSize,
-  isBillingPeriod,
-  marketMap,
-  MAX_PERIOD_COUNT,
-  mulPrice,
-  periodMap,
+  fontWeight,
+  gpuTypeOf,
+  gpuTypeMap,
+  quoteSubscription,
   space,
   statusColors,
+  useFormat,
   type BillingPeriod,
-  type Formatters,
+  type GpuType,
 } from "@superdl/ui";
-import type { TFunction } from "i18next";
-import { Card, InputNumber, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { ChipRow, TableErrorEmpty, type ChipOption } from "@superdl/ui/components";
+import { Button, Card, Grid, Segmented, Skeleton, Space, Table, Typography } from "antd";
 import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ChipRow, CHIP_LABEL_WIDTH } from "@superdl/ui/components";
-import { skuVariant } from "@superdl/ui";
+import { useSkuTitle } from "../lib/useSkuTitle";
+import { GpuTypeTag } from "./common";
+import { usePeriodDiscounts } from "./periodBilling";
 
-import { TierTag } from "./common";
-import { discountOff, PeriodCountUnit, usePeriodDiscounts } from "./periodBilling";
-import { SpotOffLabel, SpotPriceInline, spotPriceOf, useSpotPolicy, type SpotPolicy } from "./spotBilling";
+export type SkuKind = "gpu" | "cpu";
 
-/** GPU / VRAM column copy: the shared tier reports the compute share, MIG the slice spec, the rest whole cards; the CPU tier reports "no GPU". */
-function formatSkuGpu(s: SkuMarketOut, t: TFunction<readonly ["web", "shared"]>): string {
-  const variant = skuVariant(s.tier, s.pool_label);
-  if (variant === "cpu") {
-    return t("sku.gpuCpuNone", { vcpu: s.vcpu, mem: s.mem_gb });
-  }
-  if (variant === "shared_mig") {
-    return t("sku.gpuMig", {
-      model: s.display_model,
-      vram: s.vram_gb,
-      profile: s.mig_profile ?? t("sku.sliceFallback"),
-    });
-  }
-  if (variant === "shared_hami") {
-    return t("sku.gpuShared", { model: s.display_model, vram: s.vram_gb, pct: s.gpu_cores_pct });
-  }
-  return t("sku.gpuDedicated", { model: s.display_model, vram: s.vram_gb });
+/** Spec filter state; null = unrestricted. */
+export interface SkuFilters {
+  kind: SkuKind;
+  type: GpuType | null;
+  model: string | null;
 }
 
-/** SKU table columns: spec, stock and price; the total is shown when several cards are selected. */
-export function skuColumns(opts: {
-  fmt: Formatters;
-  t: TFunction<readonly ["web", "shared"]>;
-  availability?: boolean;
-  priceFontSize?: number;
-  /** CPU spec table: the price is the whole-machine hourly price, the header says "whole machine" */
-  cpu?: boolean;
-  /** Passed while the spot tier is selected: specs with spot show "list price struck + discounted", the rest show the list price with a marker. */
-  spot?: SpotPolicy;
-  /** Selected card count (GPU column); >1 adds a total sub-row to the price column and the available column judges "short" by it */
-  units?: number;
-}): NonNullable<ComponentProps<typeof Table<SkuMarketOut>>["columns"]> {
-  const { t } = opts;
-  const units = opts.cpu ? 1 : Math.max(1, opts.units ?? 1);
-  const availability = [
-    {
-      title: t("sku.colFree"),
-      width: 120,
-      sorter: (a: SkuMarketOut, b: SkuMarketOut) => (a.available_count ?? 0) - (b.available_count ?? 0),
-      render: (_: unknown, s: SkuMarketOut) => {
-        const n = s.available_count ?? 0;
-        if (n === 0) return <Tag>{opts.t("copy.outOfStock")}</Tag>;
-        if (n < units) {
-          return (
-            <Tooltip title={t("copy.noStockForGpuCount")}>
-              <Tag color="orange">{t("sku.shortOfCards", { count: units })}</Tag>
-            </Tooltip>
-          );
-        }
-        return <span style={{ color: statusColors.green, fontWeight: 600 }}>{n}</span>;
-      },
-    },
-  ];
-  const priceCell = (s: SkuMarketOut) => {
-    const unit =
-      opts.spot && s.spot_enabled ? (
-        <SpotPriceInline baseHourly={s.price_hourly} units={1} policy={opts.spot} />
-      ) : (
-        opts.fmt.formatHourlyPrice(s.price_hourly)
-      );
-    return (
-      <Space orientation="vertical" size={0} align="end">
-        <Space size={space.sm} align="baseline">
-          <span style={{ fontSize: opts.priceFontSize, fontWeight: 700 }}>{unit}</span>
-          {opts.spot && !s.spot_enabled && <Tag style={{ marginInlineEnd: 0 }}>{t("sku.spotUnavailable")}</Tag>}
-        </Space>
-        {units > 1 && (
-          <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-            {t("sku.priceTimesUnits", {
-              count: units,
-              total: opts.fmt.formatHourlyPrice(
-                mulPrice(
-                  opts.spot && s.spot_enabled
-                    ? (spotPriceOf(s.price_hourly, opts.spot) ?? s.price_hourly)
-                    : s.price_hourly,
-                  units,
-                ),
-              ),
-            })}
-          </Typography.Text>
-        )}
-      </Space>
-    );
+export const DEFAULT_SKU_FILTERS: SkuFilters = { kind: "gpu", type: null, model: null };
+
+export function matchesSkuFilters(s: SkuMarketOut, f: SkuFilters): boolean {
+  if ((s.tier === "cpu") !== (f.kind === "cpu")) return false;
+  if (f.kind === "cpu") return true;
+  return (!f.type || gpuTypeOf(s.tier) === f.type) && (!f.model || s.display_model === f.model);
+}
+
+/** Filters that can match something: the kind falls back to the one on sale, a type / model no spec has is dropped. */
+export function normalizeSkuFilters(skus: readonly SkuMarketOut[], f: SkuFilters): SkuFilters {
+  const hasKind = (kind: SkuKind) => skus.some((s) => (s.tier === "cpu") === (kind === "cpu"));
+  const kind: SkuKind =
+    hasKind(f.kind) || !hasKind(f.kind === "cpu" ? "gpu" : "cpu") ? f.kind : f.kind === "cpu" ? "gpu" : "cpu";
+  if (kind === "cpu") return { kind, type: null, model: null };
+  const gpu = skus.filter((s) => s.tier !== "cpu");
+  return {
+    kind,
+    type: f.type && gpu.some((s) => gpuTypeOf(s.tier) === f.type) ? f.type : null,
+    model: f.model && gpu.some((s) => s.display_model === f.model) ? f.model : null,
   };
-  return [
-    {
-      title: t("sku.colSpec"),
-      width: 220,
-      render: (_: unknown, s: SkuMarketOut) => (
-        <Space>
-          <Typography.Text strong>{s.name}</Typography.Text>
-          <TierTag tier={s.tier} pool={s.pool_label} />
-        </Space>
-      ),
-    },
-    {
-      title: opts.cpu ? t("sku.colGpuCpu") : t("sku.colGpu"),
-      render: (_: unknown, s: SkuMarketOut) => formatSkuGpu(s, t),
-    },
-    ...(opts.availability ? availability : []),
-    {
-      title: t("sku.colHost"),
-      render: (_: unknown, s: SkuMarketOut) => t("sku.hostShort", { vcpu: s.vcpu, mem: s.mem_gb }),
-    },
-    { title: t("sku.colDisk"), render: (_: unknown, s: SkuMarketOut) => t("sku.diskWithBase", { disk: s.disk_gb }) },
-    ...(opts.cpu
-      ? []
-      : [
-          {
-            title: (
-              <Tooltip title={t("sku.cudaTooltip")}>
-                <span>{t("sku.colCuda")}</span>
-              </Tooltip>
-            ),
-            render: (_: unknown, s: SkuMarketOut) => s.cuda_max ?? "-",
-          },
-        ]),
-    {
-      title: opts.cpu ? t("sku.colPriceCpu") : t("sku.colPrice"),
-      fixed: "right" as const,
-      align: "right" as const,
-      width: opts.spot ? 210 : 160,
-      sorter: (a: SkuMarketOut, b: SkuMarketOut) => compareAmounts(a.price_hourly, b.price_hourly),
-      render: (_: unknown, s: SkuMarketOut) => priceCell(s),
-    },
-  ];
 }
 
-/** Row selectability: enough stock for the selected cards and (in the spot tier) spot enabled on the spec. */
-export function skuSelectable(s: SkuMarketOut, needed: number, spot: boolean): boolean {
-  return (s.available_count ?? 0) >= needed && (!spot || s.spot_enabled);
+/** In stock first, then cheapest first. */
+export function sortSkus(skus: readonly SkuMarketOut[]): SkuMarketOut[] {
+  return [...skus].sort(
+    (a, b) =>
+      Number((b.available_count ?? 0) > 0) - Number((a.available_count ?? 0) > 0) ||
+      compareAmounts(a.price_hourly, b.price_hourly),
+  );
 }
 
-/** Reason copy of an unselectable row (tooltip / empty state). */
-export function skuDisabledReason(
-  s: SkuMarketOut,
-  needed: number,
-  spot: boolean,
-  t: TFunction<readonly ["web", "shared"]>,
+/** Hourly price under the monthly discount; undefined when the spec has no period billing or the month carries no discount. */
+export function monthlyHourlyPrice(
+  sku: Pick<SkuMarketOut, "price_hourly" | "period_enabled">,
+  discounts: Record<BillingPeriod, number> | undefined,
 ): string | undefined {
-  if ((s.available_count ?? 0) === 0) return t("copy.outOfStock");
-  if ((s.available_count ?? 0) < needed) return t("copy.noStockForGpuCount");
-  if (spot && !s.spot_enabled) return t("sku.spotUnavailable");
-  return undefined;
+  if (!sku.period_enabled || !discounts || discounts.month >= 100) return undefined;
+  return quoteSubscription(sku.price_hourly, {
+    units: 1,
+    period: "month",
+    periodCount: 1,
+    discountPct: discounts.month,
+  }).unitPrice;
 }
 
-/** Muted style class of unselectable spec rows. */
-export const SKU_ROW_DISABLED_CLASS = "sku-row--disabled";
-
-/** Billing mode: on-demand + spot + the four periods, orthogonal to the tier; spot and periods exclude each other (market is single-valued), single select in one row. */
-export type BillingMode = "on_demand" | "spot" | BillingPeriod;
-
-interface BillingModeProps {
-  value: BillingMode;
-  onChange: (v: BillingMode) => void;
-  periodEnabled?: boolean;
-  spotEnabled?: boolean;
-  count?: number;
-  onCountChange?: (n: number) => void;
-  extra?: ReactNode;
+/** Configuration line of a spec ("16 vCPU · 64G RAM · 100G disk"); vCPU and memory scale with the card count, shared specs lead with their compute share. */
+export function useSkuConfig(): (sku: SkuMarketOut, cards?: number) => string {
+  const { t } = useTranslation();
+  return (sku, cards = 1) => {
+    if (sku.tier === "cpu") return t("sku.configCpu", { disk: sku.disk_gb });
+    const base = { vcpu: sku.vcpu * cards, mem: sku.mem_gb * cards, disk: sku.disk_gb };
+    return sku.tier === "shared" && sku.gpu_cores_pct < 100
+      ? t("sku.configShared", { ...base, pct: sku.gpu_cores_pct })
+      : t("sku.config", base);
+  };
 }
 
-/** Billing-mode chips: policy discounts, spec gating and the optional period count selector. */
-export function BillingModeChips({
+/** Kind switch and type / model chips; a filter with fewer than two values is not rendered. */
+export function SkuFilterBar({
+  skus,
   value,
   onChange,
-  periodEnabled = true,
-  spotEnabled = true,
-  count,
-  onCountChange,
-  extra,
-}: BillingModeProps) {
+}: {
+  skus: readonly SkuMarketOut[];
+  value: SkuFilters;
+  onChange: (next: SkuFilters) => void;
+}) {
   const { t } = useTranslation(["web", "shared"]);
-  const { t: tErr } = useTranslation("errors");
-  const discounts = usePeriodDiscounts();
-  const spotPolicy = useSpotPolicy();
-  const showCount = count != null && onCountChange != null && isBillingPeriod(value);
+  const hasGpu = skus.some((s) => s.tier !== "cpu");
+  const hasCpu = skus.some((s) => s.tier === "cpu");
+  const gpuSkus = skus.filter((s) => s.tier !== "cpu");
+  const types = (["dedicated", "shared"] as const).filter((ty) => gpuSkus.some((s) => gpuTypeOf(s.tier) === ty));
+  const models = Array.from(new Set(gpuSkus.map((s) => s.display_model))).sort();
+  const isGpu = value.kind === "gpu";
+  const showKind = hasGpu && hasCpu;
+  const showType = isGpu && types.length > 1;
+  const showModel = isGpu && models.length > 1;
+  if (!showKind && !showType && !showModel) return null;
+  const typeOptions: ChipOption<string>[] = [
+    { value: "", label: t("market.all") },
+    ...types.map((ty) => ({ value: ty, label: t(gpuTypeMap[ty].labelKey) })),
+  ];
+  const modelOptions: ChipOption<string>[] = [
+    { value: "", label: t("market.all") },
+    ...models.map((m) => ({ value: m, label: m })),
+  ];
   return (
-    <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-      <ChipRow<BillingMode>
-        label={t("sku.billingModeTitle")}
-        value={value}
-        onChange={onChange}
-        options={[
-          { value: "on_demand", label: t("sku.modeHourly") },
-          {
-            value: "spot",
-            label: (
-              <span>
-                {t(marketMap.spot.labelKey)}
-                <SpotOffLabel policy={spotPolicy} />
-              </span>
-            ),
-            disabled: !spotEnabled || spotPolicy == null,
-            disabledReason: !spotEnabled
-              ? tErr("orchestrator.spotNotEnabled")
-              : spotPolicy == null
-                ? t("period.quotePending")
-                : undefined,
-          },
-          ...BILLING_PERIODS.map((p) => {
-            const off = discounts ? discountOff(discounts[p]) : 0;
-            return {
-              value: p,
-              label: (
-                <span>
-                  {t(periodMap[p].labelKey)}
-                  {off > 0 && (
-                    <Typography.Text type="secondary" style={{ marginInlineStart: 4 }}>
-                      {t("period.offPct", { off })}
-                    </Typography.Text>
-                  )}
-                </span>
-              ),
-              disabled: !periodEnabled,
-              disabledReason: periodEnabled ? undefined : tErr("orchestrator.periodNotEnabled"),
-            };
-          }),
-        ]}
-        extra={extra}
-      />
-      {showCount && (
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <Typography.Text
-            type="secondary"
-            style={{ flexShrink: 0, width: CHIP_LABEL_WIDTH, lineHeight: "32px", textAlign: "right" }}
-          >
-            {t("period.countLabel")}
-          </Typography.Text>
-          <Space size={space.sm}>
-            <InputNumber
-              min={1}
-              max={MAX_PERIOD_COUNT}
-              value={count}
-              aria-label={t("period.countLabel")}
-              onChange={(v) => onCountChange(typeof v === "number" ? v : 1)}
-              style={{ width: 96 }}
-            />
-            <PeriodCountUnit period={value} />
-          </Space>
-        </div>
+    <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: `${space.md}px ${space.xl}px` }}>
+      {showKind && (
+        <Segmented<SkuKind>
+          aria-label={t("market.kindLabel")}
+          value={value.kind}
+          options={[
+            { value: "gpu", label: t("market.kindGpu") },
+            { value: "cpu", label: t("market.kindCpu") },
+          ]}
+          onChange={(kind) => onChange({ ...DEFAULT_SKU_FILTERS, kind })}
+        />
       )}
-      {isBillingPeriod(value) && (
-        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-          {t("copy.periodPrepaid")}
-        </Typography.Text>
+      {showType && (
+        <FilterChips
+          label={t("market.filterType")}
+          value={value.type ?? ""}
+          options={typeOptions}
+          onChange={(v) => onChange({ ...value, type: gpuTypeOf(v) })}
+        />
       )}
-      {value === "spot" && spotPolicy && (
-        <Typography.Text type="warning" style={{ fontSize: fontSize.caption }}>
-          {t("copy.spotReclaimNotice", { seconds: spotPolicy.graceSeconds })}
-        </Typography.Text>
+      {showModel && (
+        <FilterChips
+          label={t("market.filterModel")}
+          value={value.model ?? ""}
+          options={modelOptions}
+          onChange={(v) => onChange({ ...value, model: v || null })}
+        />
       )}
+    </div>
+  );
+}
+
+function FilterChips({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: ChipOption<string>[];
+  onChange: (v: string) => void;
+}) {
+  return (
+    <Space size={space.sm} align="center" wrap>
+      <Typography.Text type="secondary">{label}</Typography.Text>
+      <ChipRow hideLabel label={label} value={value} options={options} onChange={onChange} />
     </Space>
   );
 }
 
-/** Billing-mode card (create and deploy pages): BillingModeChips in a card. The market page uses no card, the chips sit in the table toolbar. */
-export function BillingModeCard(props: BillingModeProps) {
+function Availability({ sku }: { sku: SkuMarketOut }) {
+  const n = sku.available_count ?? 0;
+  if (n === 0) return <Typography.Text type="secondary">0</Typography.Text>;
+  return <span style={{ color: statusColors.green, fontWeight: fontWeight.semibold }}>{n}</span>;
+}
+
+function PriceCell({ sku, align }: { sku: SkuMarketOut; align: "left" | "right" }) {
+  const { t } = useTranslation();
+  const { formatHourlyPrice } = useFormat();
+  const monthly = monthlyHourlyPrice(sku, usePeriodDiscounts());
   return (
-    <Card styles={{ body: { paddingBlock: 16 } }}>
-      <BillingModeChips {...props} />
-    </Card>
+    <div style={{ textAlign: align }}>
+      <div style={{ fontSize: fontSize.sectionTitle + 2, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+        {formatHourlyPrice(sku.price_hourly)}
+      </div>
+      {monthly && (
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+          {t("sku.monthlyFrom", { price: formatHourlyPrice(monthly) })}
+        </Typography.Text>
+      )}
+    </div>
+  );
+}
+
+/** Spec rows: spec | type | configuration | available | price | action; `action` renders the row's button (rent / select). `compact` folds type and configuration into the spec cell for a narrow container. */
+export function SkuList({
+  skus,
+  kind,
+  isLoading,
+  isError,
+  onRetry,
+  onClearFilters,
+  action,
+  compact,
+}: {
+  skus: readonly SkuMarketOut[];
+  kind: SkuKind;
+  isLoading: boolean;
+  isError: boolean;
+  onRetry: () => void;
+  /** Passed while a filter is active: the empty state offers to clear it. */
+  onClearFilters?: () => void;
+  action: (sku: SkuMarketOut) => ReactNode;
+  compact?: boolean;
+}) {
+  const { t } = useTranslation(["web", "shared"]);
+  const wide = Grid.useBreakpoint().md ?? false;
+  const title = useSkuTitle();
+  const config = useSkuConfig();
+  const empty = isError ? (
+    <TableErrorEmpty isError onRetry={onRetry} />
+  ) : (
+    <Space orientation="vertical" size={space.sm} align="center">
+      <Typography.Text type="secondary">{t("market.noMatch")}</Typography.Text>
+      {onClearFilters && (
+        <Button type="link" onClick={onClearFilters}>
+          {t("market.clearFilters")}
+        </Button>
+      )}
+    </Space>
+  );
+
+  if (!wide) {
+    if (isLoading) {
+      return (
+        <Card>
+          <Skeleton active paragraph={{ rows: 3 }} />
+        </Card>
+      );
+    }
+    if (skus.length === 0) {
+      return (
+        <Card>
+          <div style={{ display: "flex", justifyContent: "center", padding: space.lg }}>{empty}</div>
+        </Card>
+      );
+    }
+    return (
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: space.md }}>
+        {skus.map((s) => (
+          <li key={s.id}>
+            <Card data-sku-id={s.id} styles={{ body: { padding: space.lg } }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: space.sm }}>
+                <div style={{ display: "flex", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
+                  <Typography.Text strong style={{ fontSize: fontSize.sectionTitle + 2 }}>
+                    {title(s)}
+                  </Typography.Text>
+                  <GpuTypeTag tier={s.tier} />
+                  {(s.available_count ?? 0) > 0 && (
+                    <span
+                      style={{
+                        marginInlineStart: "auto",
+                        fontSize: fontSize.caption + 1,
+                        color: statusColors.green,
+                        fontWeight: fontWeight.semibold,
+                      }}
+                    >
+                      {t("sku.availableCount", { n: s.available_count ?? 0 })}
+                    </span>
+                  )}
+                </div>
+                <Typography.Text type="secondary">{config(s)}</Typography.Text>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
+                  <PriceCell sku={s} align="left" />
+                  {action(s)}
+                </div>
+              </div>
+            </Card>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  const columns: NonNullable<ComponentProps<typeof Table<SkuMarketOut>>["columns"]> = [
+    {
+      title: t("sku.colSpec"),
+      render: (_: unknown, s: SkuMarketOut) =>
+        compact ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <Space size={space.sm} wrap>
+              <Typography.Text strong style={{ fontSize: fontSize.sectionTitle }}>
+                {title(s)}
+              </Typography.Text>
+              <GpuTypeTag tier={s.tier} />
+            </Space>
+            <Typography.Text type="secondary">{config(s)}</Typography.Text>
+          </div>
+        ) : (
+          <Typography.Text strong style={{ fontSize: fontSize.sectionTitle, whiteSpace: "nowrap" }}>
+            {title(s)}
+          </Typography.Text>
+        ),
+    },
+    ...(compact || kind === "cpu"
+      ? []
+      : [
+          {
+            title: t("sku.colType"),
+            width: 110,
+            render: (_: unknown, s: SkuMarketOut) => <GpuTypeTag tier={s.tier} />,
+          },
+        ]),
+    ...(compact ? [] : [{ title: t("sku.colConfig"), render: (_: unknown, s: SkuMarketOut) => config(s) }]),
+    {
+      title: t("sku.colAvailable"),
+      width: 90,
+      render: (_: unknown, s: SkuMarketOut) => <Availability sku={s} />,
+    },
+    {
+      title: t("sku.colPrice"),
+      align: "right" as const,
+      width: 190,
+      render: (_: unknown, s: SkuMarketOut) => <PriceCell sku={s} align="right" />,
+    },
+    {
+      key: "action",
+      align: "right" as const,
+      width: 120,
+      render: (_: unknown, s: SkuMarketOut) => action(s),
+    },
+  ];
+  return (
+    <Table<SkuMarketOut>
+      rowKey="id"
+      loading={isLoading}
+      dataSource={[...skus]}
+      columns={columns}
+      pagination={false}
+      scroll={{ x: compact ? 520 : 760 }}
+      locale={{ emptyText: empty }}
+    />
   );
 }

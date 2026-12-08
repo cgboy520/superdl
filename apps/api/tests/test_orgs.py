@@ -20,7 +20,7 @@ from app.modules.account.models import AccountDeletionRequest, User
 from app.modules.notify.models import Notification
 from app.modules.orgs import service as orgs_service
 from app.modules.orgs.models import Organization, OrgInvitation, OrgMember
-from tests.helpers import admin_headers, drain, user_headers_with_id
+from tests.helpers import admin_headers, drain, issue_code, user_headers_with_id
 
 pytestmark = pytest.mark.usefixtures("fake")
 
@@ -48,10 +48,10 @@ async def create_org(
 
 
 async def invite_email(
-    client: AsyncClient, headers: dict[str, str], email: str, role: str = "member"
+    client: AsyncClient, headers: dict[str, str], handle: str, role: str = "member"
 ) -> Any:
     resp = await client.post(
-        "/api/v1/org/invitations", json={"email": email, "role": role}, headers=headers
+        "/api/v1/org/invitations", json={"handle": handle, "role": role}, headers=headers
     )
     assert resp.status_code == 201, resp.text
     return resp.json()
@@ -76,6 +76,20 @@ async def join_org(
     resp = await accept_invitation(client, headers, inv["uuid"])
     assert resp.status_code == 200, resp.text
     return headers, user_id, resp.json()["member_id"]
+
+
+async def phone_user(
+    client: AsyncClient, sm: async_sessionmaker[AsyncSession], phone: str
+) -> tuple[dict[str, str], int]:
+    """An account registered with a phone alone (profile cn)."""
+    await issue_code(sm, phone, "register")
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={"phone": phone, "phone_code": "123456", "accept_terms": True},
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    return {"Authorization": f"Bearer {data['access_token']}"}, data["user"]["id"]
 
 
 async def org_notices(sm: async_sessionmaker[AsyncSession], user_id: int) -> list[str]:
@@ -181,6 +195,58 @@ class TestInvitations:
             await session.commit()
         assert (await client.get("/api/v1/org/invitations/received", headers=invitee)).json() == []
 
+    async def test_phone_invitation_reaches_the_phone_only_account(
+        self, client: AsyncClient, sm: async_sessionmaker[AsyncSession], monkeypatch
+    ):
+        """Fails when an account that signed up with a phone alone (profile cn) cannot be invited,
+        or when its phone leaks unmasked into the member list."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        owner_phone, invitee_phone = "+8613800000011", "+8613800000012"
+        owner, _ = await phone_user(client, sm, owner_phone)
+        await create_org(client, owner)
+        invitee, invitee_id = await phone_user(client, sm, invitee_phone)
+        other, _ = await phone_user(client, sm, "+8613800000013")
+        inv = await invite_email(client, owner, "+86 138 0000 0012")
+        assert inv["handle"] == invitee_phone
+        await drain(sm)
+        assert len(await org_notices(sm, invitee_id)) == 1
+        assert (await client.get("/api/v1/org/invitations/received", headers=other)).json() == []
+        received = (await client.get("/api/v1/org/invitations/received", headers=invitee)).json()
+        assert [r["uuid"] for r in received] == [inv["uuid"]]
+        assert received[0]["invited_by"] == "+86****0011"
+        assert (await accept_invitation(client, invitee, inv["uuid"])).status_code == 200
+        members = (await client.get("/api/v1/org/members", headers=owner)).json()
+        assert sorted(m["contact_masked"] for m in members) == ["+86****0011", "+86****0012"]
+        assert invitee_phone not in str(members)
+
+    async def test_members_with_an_email_never_show_their_phone(
+        self, client: AsyncClient, sm: async_sessionmaker[AsyncSession], monkeypatch
+    ):
+        """Fails when owners see the masked phone of a member who has an email: the disclosure
+        promises the phone only for accounts without one."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        owner, _ = await phone_user(client, sm, "+8613800000021")
+        await create_org(client, owner)
+        phone, email = "+8613800000022", "both-handles@test.local"
+        member, _ = await phone_user(client, sm, phone)
+        await issue_code(sm, email, "bind_handle")
+        bound = await client.post(
+            "/api/v1/me/handles/confirm", json={"handle": email, "code": "123456"}, headers=member
+        )
+        assert bound.status_code < 300, bound.text
+        inv = await invite_email(client, owner, phone)
+        assert (await accept_invitation(client, member, inv["uuid"])).status_code == 200
+        members = (await client.get("/api/v1/org/members", headers=owner)).json()
+        assert sorted(m["contact_masked"] for m in members) == ["+86****0021", "b***@test.local"]
+
+    async def test_tenant_usernames_cannot_be_invited(self, client: AsyncClient):
+        owner, _ = await org_user(client, 1)
+        await create_org(client, owner)
+        resp = await client.post(
+            "/api/v1/org/invitations", json={"handle": "lab.alice", "role": "member"}, headers=owner
+        )
+        assert resp.status_code == 422
+
     async def test_answered_invitations_mask_the_email(self, client: AsyncClient):
         """Fails when admins can read a member's full email from the invitation history."""
         owner, _ = await org_user(client, 1)
@@ -191,9 +257,9 @@ class TestInvitations:
             i["uuid"]: i
             for i in (await client.get("/api/v1/org/invitations", headers=owner)).json()
         }
-        assert listed[pending["uuid"]]["email"] == org_email(3)
+        assert listed[pending["uuid"]]["handle"] == org_email(3)
         accepted = [i for i in listed.values() if i["status"] == "accepted"]
-        assert [i["email"] for i in accepted] == ["o***@test.local"]
+        assert [i["handle"] for i in accepted] == ["o***@test.local"]
 
     async def test_same_email_returns_the_pending_invitation(self, client: AsyncClient):
         owner, _ = await org_user(client, 1)
@@ -261,7 +327,7 @@ class TestInvitations:
         admin, _, _ = await join_org(client, owner, 2, role="admin")
         resp = await client.post(
             "/api/v1/org/invitations",
-            json={"email": org_email(3), "role": "admin"},
+            json={"handle": org_email(3), "role": "admin"},
             headers=admin,
         )
         assert resp.status_code == 403

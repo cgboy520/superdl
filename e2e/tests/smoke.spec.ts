@@ -5,7 +5,7 @@ import {
   addSshKeyViaUi,
   fillCustomImageForm,
   moneyText,
-  pickSharedStandardSku,
+  openCreateForSharedSku,
   rechargeViaUi,
   registerViaUi,
   uniqueEmail,
@@ -22,12 +22,10 @@ test("全生命周期冒烟", async ({ page }) => {
 
   await addSshKeyViaUi(page);
 
-  await pickSharedStandardSku(page);
-  await page.getByRole("button", { name: "配置实例" }).click();
-  await expect(page).toHaveURL(/market\/create/);
+  await openCreateForSharedSku(page);
 
   await fillCustomImageForm(page);
-  await page.getByRole("button", { name: "创建并开机" }).click();
+  await page.getByRole("button", { name: "立即创建" }).click();
   await expect(page).toHaveURL(/\/instances\/[0-9a-f]{32}\?tab=access/, { timeout: 20_000 });
 
   await page.goto("/instances");

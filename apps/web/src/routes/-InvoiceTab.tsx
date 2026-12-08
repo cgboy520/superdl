@@ -1,7 +1,7 @@
 /** Invoice tab: request an invoice (title / tax id / email validation) + my invoices. */
 
 import { useTranslation } from "react-i18next";
-import { Alert, App, Button, Card, Input, Modal, Radio, Select, Space, Statistic, Tag, Typography } from "antd";
+import { App, Button, Card, Input, Modal, Radio, Select, Space, Statistic, Tag, Typography } from "antd";
 import { useMemo, useState } from "react";
 
 import { type InvoiceEligibleOut } from "@superdl/api-client";
@@ -15,11 +15,12 @@ import {
   metaOf,
   space,
 } from "@superdl/ui";
-import { CursorTable, DataErrorAlert, moneyOr } from "@superdl/ui/components";
+import { DataErrorAlert, moneyOr } from "@superdl/ui/components";
 import { useFormat } from "@superdl/ui";
 
 import { useCreateInvoice } from "../api/mutations";
 import { useInvoiceEligible, useInvoicePages, useSiteConfig } from "../api/queries";
+import { ResponsiveCursorTable } from "../components/ResponsiveTable";
 
 /** Invoice request dialog: period (eligible list only) + title information; the amount is computed server-side per period. */
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -92,7 +93,6 @@ export function InvoiceApplyModal({
       }}
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Alert type="info" showIcon title={t("billing.invoiceManualNote")} />
         <Select
           style={{ width: "100%" }}
           placeholder={t("billing.invoicePeriodSelect")}
@@ -200,11 +200,9 @@ export function InvoiceTab() {
         )}
         <Typography.Text type="secondary" style={{ display: "block", marginTop: 8, fontSize: fontSize.caption }}>
           {t("billing.invoiceEligibleHint")}
-          {" · "}
-          {t("billing.invoiceManualNote")}
         </Typography.Text>
       </Card>
-      <CursorTable
+      <ResponsiveCursorTable
         query={invoices}
         rows={rows}
         empty={t("billing.invoiceNone")}

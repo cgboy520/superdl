@@ -1,4 +1,4 @@
-/** Environment-variable row editor (RowsEditor specialisation): name + value (password box for secret rows) + secret checkbox; name issues reported inline; bulk paste of KEY=VALUE with preview and skip count. Secret values are not echoed after creation and can only be overwritten whole. */
+/** Environment-variable row editor (RowsEditor specialisation): name + value (password box for secret rows) + secret checkbox; name issues reported inline; bulk paste of KEY=VALUE with preview and skip count. Secret values are not echoed after creation and can only be overwritten whole (noted once a row is marked secret). */
 
 import { Checkbox, Input } from "antd";
 import { useTranslation } from "react-i18next";
@@ -33,7 +33,7 @@ export function EnvRowsEditor({
       newRowId={newRowId}
       newRow={(id) => ({ id, name: "", value: "", secret: false })}
       addLabel={t("services.form.addEnv")}
-      hint={t("services.form.envSecretHint")}
+      hint={rows.some((r) => r.secret) ? t("services.form.envSecretHint") : undefined}
       collapsible={collapsible}
       rowIssue={(row) => {
         const issue = envRowIssue(row, rows);
@@ -44,7 +44,7 @@ export function EnvRowsEditor({
         return (
           <>
             <Input
-              style={{ flex: "1 1 180px", minWidth: 140 }}
+              style={{ flex: "1 1 140px", minWidth: 0 }}
               placeholder={t("services.form.envNamePlaceholder")}
               aria-label={t("services.form.envNameAria", { index: i + 1 })}
               autoFocus={autoFocus}
@@ -55,7 +55,7 @@ export function EnvRowsEditor({
             />
             {row.secret ? (
               <Input.Password
-                style={{ flex: "2 1 240px", minWidth: 180 }}
+                style={{ flex: "2 1 180px", minWidth: 0 }}
                 placeholder={t("services.form.envValuePlaceholder")}
                 aria-label={t("services.form.envValueAria", { index: i + 1 })}
                 value={row.value}
@@ -63,7 +63,7 @@ export function EnvRowsEditor({
               />
             ) : (
               <Input
-                style={{ flex: "2 1 240px", minWidth: 180 }}
+                style={{ flex: "2 1 180px", minWidth: 0 }}
                 placeholder={t("services.form.envValuePlaceholder")}
                 aria-label={t("services.form.envValueAria", { index: i + 1 })}
                 value={row.value}

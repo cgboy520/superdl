@@ -125,7 +125,7 @@ def _mark_credential_attempt(request: Request, handle: str, action: str) -> None
 async def register(
     body: RegisterRequest, session: DbSession, request: Request, response: Response
 ) -> TokenPairOut:
-    _mark_credential_attempt(request, body.email, "register")
+    _mark_credential_attempt(request, body.email or body.phone or "", "register")
     pair = await service.register(
         session,
         email=body.email,

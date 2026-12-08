@@ -8,14 +8,14 @@ import type { InvitationOutRole } from './invitationOutRole';
 import type { InvitationOutStatus } from './invitationOutStatus';
 
 /**
- * Sent invitation. A pending one shows the email the inviter typed (the list never tells
- * whether an account exists for it); once answered, revoked or expired it is masked like any
- * member's.
+ * Sent invitation. A pending one shows the email or phone the inviter typed (the list never
+ * tells whether an account exists for it); once answered, revoked or expired it is masked like
+ * any member's.
  */
 export interface InvitationOut {
   created_at: string;
-  email: string;
   expires_at: string;
+  handle: string;
   invited_by: string;
   remark: string | null;
   role: InvitationOutRole;

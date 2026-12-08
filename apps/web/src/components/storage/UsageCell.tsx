@@ -1,4 +1,4 @@
-/** Used space of a disk as last measured by the storage patrol (Ceph subvolume usage, refreshed every few minutes), with a bar against its size. */
+/** Used space of a disk as last measured (refreshed every few minutes), with a bar against its size; the size alone until the first measurement. */
 
 import { fontSize, formatBytes, formatDateTime, formatSizeGb } from "@superdl/ui";
 import { Progress, Space, Tooltip, Typography } from "antd";
@@ -16,9 +16,7 @@ export function UsageCell({
   checkedAt?: string | null;
 }) {
   const { t } = useTranslation();
-  if (usedBytes == null) {
-    return <Typography.Text type="secondary">{t("storage.usageUnknown")}</Typography.Text>;
-  }
+  if (usedBytes == null) return <span>{formatSizeGb(sizeGb)}</span>;
   const pct = Math.min(100, Math.round((usedBytes / (sizeGb * GIB)) * 100));
   return (
     <Tooltip title={checkedAt ? t("storage.usageCheckedAt", { time: formatDateTime(checkedAt) }) : undefined}>

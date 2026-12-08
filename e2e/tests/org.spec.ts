@@ -29,7 +29,7 @@ test("tenant: create, invite, accept, member spending, remove", async ({ page, b
   await page.getByRole("tab", { name: "成员", exact: true }).click();
   await page.getByRole("button", { name: "邀请成员" }).click();
   const invite = page.getByRole("dialog", { name: "邀请成员" });
-  await invite.getByLabel("邮箱").fill(memberEmail);
+  await invite.getByLabel("邮箱或手机号").fill(memberEmail);
   await invite.getByLabel("备注").fill("e2e member");
   await invite.getByRole("button", { name: "发送邀请" }).click();
   await expect(page.getByText("邀请已发出")).toBeVisible();
@@ -97,7 +97,7 @@ test("tenant gateway: an admin attaches a member's instance, the member detaches
   });
   expect(org.status(), await org.text()).toBe(201);
   const me = (await (await page.request.get("/api/v1/me", { headers: member })).json()) as { email: string };
-  const inv = await page.request.post("/api/v1/org/invitations", { headers: owner, data: { email: me.email } });
+  const inv = await page.request.post("/api/v1/org/invitations", { headers: owner, data: { handle: me.email } });
   const { uuid } = (await inv.json()) as { uuid: string };
   const disclosure = (await (await page.request.get("/api/v1/org/disclosure", { headers: member })).json()) as {
     version: string;
@@ -118,7 +118,7 @@ test("tenant gateway: an admin attaches a member's instance, the member detaches
   await form.getByLabel("网关隧道地址").fill("10.250.0.2");
   await form.getByLabel("服务器地址").fill("vpn.example.com:51820");
   await form.getByLabel("服务器公钥").fill(PEER_KEY);
-  await expect(form.getByRole("switch", { name: "开启子网互通" })).toBeDisabled();
+  await expect(form.getByRole("switch", { name: "开启子网互通" })).toHaveCount(0);
   await form.getByLabel("实例网段").fill("192.168.251.0/24");
   await form.getByRole("button", { name: "创建网关" }).click();
 

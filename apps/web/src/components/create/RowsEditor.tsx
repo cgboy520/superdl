@@ -95,8 +95,12 @@ export function RowsEditor<T extends { id: string }>({
               borderBottom: i < rows.length - 1 ? `1px dashed ${token.colorBorderSecondary}` : undefined,
             }}
           >
-            <div style={{ display: "flex", gap: space.sm, alignItems: "center", flexWrap: "wrap" }}>
-              {renderRow(row, i, row.id === lastId)}
+            <div style={{ display: "flex", gap: space.sm, alignItems: "flex-start" }}>
+              <div
+                style={{ display: "flex", gap: space.sm, alignItems: "center", flexWrap: "wrap", flex: 1, minWidth: 0 }}
+              >
+                {renderRow(row, i, row.id === lastId)}
+              </div>
               <Button
                 type="text"
                 aria-label={t("rowsEditor.removeAria", { index: i + 1 })}

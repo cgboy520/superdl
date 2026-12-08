@@ -27,8 +27,12 @@ export const gpuSpecs: Record<string, GpuSpec> = {
 /** Selectable card-count tiers (shared by the market filter and the create page); the create page adds a tier when the SKU cap is not among them. */
 export const GPU_COUNT_STEPS: readonly number[] = [1, 2, 4, 8];
 
+/** Key of `gpuSpecs` for a model name: spacing and hyphens dropped, a trailing capacity ("V100-32G", "A100 80G") ignored. */
 export function normalizeGpuModel(model: string): string {
-  return model.replace(/[\s-]/g, "").toUpperCase();
+  return model
+    .replace(/[\s-]+\d+\s*GB?$/i, "")
+    .replace(/[\s-]/g, "")
+    .toUpperCase();
 }
 
 /** Lookup after normalisation; undefined when not found. */

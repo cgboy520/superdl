@@ -12,7 +12,7 @@ export interface AdminOrgOut {
   dissolved_at: string | null;
   members: number;
   name: string;
-  owner_email_masked: string | null;
+  owner_contact_masked: string | null;
   owner_user_id: number | null;
   pending_invitations: number;
   status: AdminOrgOutStatus;

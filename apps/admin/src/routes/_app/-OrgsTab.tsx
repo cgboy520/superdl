@@ -111,7 +111,7 @@ export function OrgsTab() {
             render: (_, o) =>
               o.owner_user_id ? (
                 <span onClick={(e) => e.stopPropagation()}>
-                  <TenantLink id={o.owner_user_id} /> {o.owner_email_masked}
+                  <TenantLink id={o.owner_user_id} /> {o.owner_contact_masked}
                 </span>
               ) : (
                 "—"

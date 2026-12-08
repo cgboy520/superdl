@@ -196,7 +196,6 @@ export function RechargeModal({
             aria-label={t("billing.rechargeAmount")}
           />
           <Typography.Text type="secondary">{t("billing.balanceAfter", { amount: balanceAfter })}</Typography.Text>
-          {redirect && <Typography.Text type="secondary">{t("billing.redirectNote")}</Typography.Text>}
           <Button
             type="primary"
             block
@@ -235,16 +234,13 @@ export function RechargeModal({
             description={<PayCountdown expiresAt={shown.expires_at} />}
           />
           {shown.presentation === "redirect" ? (
-            <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-              <Typography.Text type="secondary">{t("billing.redirectNote")}</Typography.Text>
-              {shown.payment_url ? (
-                <Button type="primary" block onClick={() => window.location.assign(shown.payment_url ?? "")}>
-                  {t("billing.openCheckoutAgain")}
-                </Button>
-              ) : (
-                <Typography.Text type="danger">{t("billing.qrFailed")}</Typography.Text>
-              )}
-            </Space>
+            shown.payment_url ? (
+              <Button type="primary" block onClick={() => window.location.assign(shown.payment_url ?? "")}>
+                {t("billing.openCheckoutAgain")}
+              </Button>
+            ) : (
+              <Typography.Text type="danger">{t("billing.qrFailed")}</Typography.Text>
+            )
           ) : (
             <>
               <div style={{ display: "flex", justifyContent: "center" }}>

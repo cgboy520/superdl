@@ -1,4 +1,4 @@
-/** Source of truth of the console main navigation (shared by the sidebar / narrow-screen drawer / command palette). Groups: resources (instances / online services / storage / images / private network) · purchasing & billing (market / billing) · support.
+/** Source of truth of the console main navigation (shared by the sidebar / narrow-screen drawer / command palette). Groups: resources (instances / online services / storage / images / private network) · purchasing & billing (market / billing) · help and tickets (untitled).
  *  Notifications and account settings are not in the main navigation (reached via the top-bar bell and user menu); the selected state is the longest prefix match, no highlight without a match. */
 
 import {
@@ -7,6 +7,7 @@ import {
   AppstoreOutlined,
   CloudServerOutlined,
   ContainerOutlined,
+  CustomerServiceOutlined,
   HddOutlined,
   QuestionCircleOutlined,
   WalletOutlined,
@@ -34,8 +35,11 @@ export const CONSOLE_NAV_GROUPS = [
   },
   {
     key: "support",
-    labelKey: "nav.groupSupport",
-    items: [{ key: "/support", icon: <QuestionCircleOutlined />, labelKey: "support.title" }],
+    labelKey: null,
+    items: [
+      { key: "/help", icon: <QuestionCircleOutlined />, labelKey: "topbar.help" },
+      { key: "/support", icon: <CustomerServiceOutlined />, labelKey: "support.title" },
+    ],
   },
 ] as const;
 

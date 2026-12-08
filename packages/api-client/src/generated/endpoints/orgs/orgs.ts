@@ -260,9 +260,9 @@ export const getInviteApiV1OrgInvitationsPostUrl = () => {
 }
 
 /**
- * Invite an email address (admins invite members, the owner also admins). The answer never
- * tells whether an account exists; a pending invitation for the same address is returned
- * unchanged.
+ * Invite an email address or a phone number (admins invite members, the owner also admins).
+ * The answer never tells whether an account exists; a pending invitation for the same handle is
+ * returned unchanged.
  * @summary Invite
  */
 export const inviteApiV1OrgInvitationsPost = async (invitationCreate: InvitationCreate, options?: Parameters<typeof customFetch>[1]): Promise<InvitationOut> => {
@@ -300,7 +300,7 @@ export const getReceivedInvitationsApiV1OrgInvitationsReceivedGetUrl = () => {
 }
 
 /**
- * Pending invitations addressed to the caller's verified email.
+ * Pending invitations addressed to the caller's verified email or phone.
  * @summary Received Invitations
  */
 export const receivedInvitationsApiV1OrgInvitationsReceivedGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<ReceivedInvitationOut[]> => {

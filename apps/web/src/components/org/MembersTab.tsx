@@ -1,9 +1,9 @@
-/** Tenant members (owners and admins): personal accounts that joined by invitation and accounts the tenant created (<code>.<name>). Remarks, roles (owner only), balance moves for everyone; password reset, sign-in switch and deletion for created accounts (owner: any, admin: members); removal for joined accounts, which detaches their instances from the tenant's gateways. */
+/** Tenant members (owners and admins): personal accounts that joined by invitation (shown by masked contact) and accounts the tenant created (shown by username <code>.<name>). Remarks, roles (owner only), balance moves for everyone; password reset, sign-in switch and deletion for created accounts (owner: any, admin: members); removal for joined accounts, which detaches their instances from the tenant's gateways. */
 
 import type { MemberOut, MyOrgOut } from "@superdl/api-client";
 import { formatDateTime, space } from "@superdl/ui";
-import { GatedButton, RowActions, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
-import { App, Card, Input, Modal, Segmented, Space, Table, Tag, Typography } from "antd";
+import { CopyButton, GatedButton, RowActions, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
+import { App, Card, Input, Modal, Segmented, Space, Tag, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,6 +16,7 @@ import {
 } from "../../api/mutations";
 import { useOrgFinance, useOrgMembers } from "../../api/queries";
 import { Field } from "../Field";
+import { ResponsiveTable } from "../ResponsiveTable";
 import { BalanceMoveModal } from "./BalanceMoveModal";
 import { CreateAccountsModal, CredentialsResult } from "./CreateAccountsModal";
 import { InviteModal } from "./InviteModal";
@@ -50,7 +51,7 @@ function ResetPasswordModal({ member, onClose }: { member: MemberOut | null; onC
   const short = mode === "set" && password.length < MIN_PASSWORD;
   return (
     <Modal
-      title={t("org.accounts.resetTitle", { name: member?.label ?? "" })}
+      title={t("org.accounts.resetTitle", { name: member?.username ?? member?.label ?? "" })}
       open={member != null}
       onCancel={close}
       onOk={() =>
@@ -115,6 +116,8 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
   const deleteAccount = useDeleteMemberAccount({ onSuccess: () => message.success(t("org.accounts.deleted")) });
   const owner = my.role === "owner";
   const code = my.org?.code ?? "";
+  /** What the member signs in with: the username of a created account, else the masked contact. */
+  const accountOf = (m: MemberOut) => (m.managed ? (m.username ?? m.label) : m.contact_masked);
   const balanceOf = (m: MemberOut) =>
     finance.data?.members.find((f) => f.member_id === m.member_id)?.available_balance ?? null;
   const removeReason = (m: MemberOut) =>
@@ -148,7 +151,7 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
         m.login_disabled
           ? setLogin.mutate({ memberId: m.member_id, disabled: false })
           : confirm({
-              title: t("org.accounts.disableTitle", { name: m.label }),
+              title: t("org.accounts.disableTitle", { name: accountOf(m) }),
               consequences: [t("org.accounts.disableConsequence")],
               okText: t("org.accounts.disableLogin"),
               cancelText: t("org.cancel"),
@@ -163,7 +166,7 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
       reason: manageReason(m),
       onClick: () =>
         confirm({
-          title: t("org.accounts.deleteTitle", { name: m.label }),
+          title: t("org.accounts.deleteTitle", { name: accountOf(m) }),
           consequences: [t("org.accounts.deleteConsequence"), t("org.accounts.deleteNeedsEmpty")],
           okText: t("org.accounts.delete"),
           cancelText: t("org.cancel"),
@@ -179,6 +182,13 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
       title={t("org.members.title", { n: members.data?.length ?? 0 })}
       extra={
         <Space size={space.xs}>
+          {code && members.data?.some((m) => m.managed) && (
+            <CopyButton
+              text={`${window.location.origin}/login?tenant=${code}`}
+              label={t("org.accounts.copyLoginLink")}
+              ariaLabel={t("org.accounts.copyLoginLink")}
+            />
+          )}
           <GatedButton size="small" type="primary" onClick={() => setCreating(true)}>
             {t("org.accounts.create")}
           </GatedButton>
@@ -191,19 +201,19 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
       {members.isError ? (
         <TableErrorEmpty isError compact onRetry={() => void members.refetch()} />
       ) : (
-        <Table<MemberOut>
+        <ResponsiveTable<MemberOut>
           rowKey="member_id"
           size="small"
           loading={members.isLoading}
           pagination={members.data && members.data.length > 50 ? { pageSize: 50 } : false}
-          scroll={{ x: 900 }}
+          scroll={{ x: 760 }}
           dataSource={members.data ?? []}
           columns={[
             {
               title: t("org.members.colMember"),
               render: (_, m) => (
                 <Space size={space.xs} wrap>
-                  <Typography.Text className={m.managed ? "mono" : undefined}>{m.label}</Typography.Text>
+                  <Typography.Text className={m.managed ? "mono" : undefined}>{accountOf(m)}</Typography.Text>
                   {m.managed && (
                     <Tag variant="filled" color="purple">
                       {t("org.accounts.tagManaged")}
@@ -214,38 +224,23 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
                       {t("org.accounts.tagLoginOff")}
                     </Tag>
                   )}
+                  {m.status !== "active" && (
+                    <Tag variant="filled" color="orange">
+                      {t(`org.members.status.${m.status}`)}
+                    </Tag>
+                  )}
                 </Space>
               ),
-            },
-            {
-              title: t("org.members.colEmail"),
-              render: (_, m) =>
-                m.managed ? (
-                  <Typography.Text type="secondary">{t("org.accounts.noContact")}</Typography.Text>
-                ) : (
-                  <Typography.Text type="secondary">{m.email_masked}</Typography.Text>
-                ),
             },
             {
               title: t("org.members.colRole"),
               render: (_, m) => <Tag color={m.role === "member" ? undefined : "blue"}>{t(`org.role.${m.role}`)}</Tag>,
             },
-            {
-              title: t("org.members.remark"),
-              render: (_, m) => m.remark || <Typography.Text type="secondary">—</Typography.Text>,
-            },
-            {
-              title: t("org.members.colStatus"),
-              render: (_, m) =>
-                m.status === "active" ? (
-                  t("org.members.statusActive")
-                ) : (
-                  <Typography.Text type="warning">{t(`org.members.status.${m.status}`)}</Typography.Text>
-                ),
-            },
+            { title: t("org.members.remark"), render: (_, m) => m.remark || "—" },
             { title: t("org.members.colJoined"), render: (_, m) => formatDateTime(m.joined_at) },
             {
               title: t("org.colActions"),
+              key: "actions",
               render: (_, m) => (
                 <RowActions
                   primary={
@@ -314,7 +309,7 @@ export function MembersTab({ my }: { my: MyOrgOut }) {
         okText={t("org.save")}
         confirmLoading={update.isPending}
       >
-        <Field label={t("org.members.remark")} hint={t("org.members.remarkHint")}>
+        <Field label={t("org.members.remark")}>
           <Input
             value={remark}
             maxLength={64}

@@ -318,7 +318,7 @@ class TestFailureModes:
         await reconcile_once(sm)
         assert (f"tenant-{user_id}", f"{uuid}-root") not in fake.ceph_volumes
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
-        assert any("scheduling timed out" in n["title"] for n in notes)
+        assert any("resources were not ready in time" in n["title"] for n in notes)
 
     async def test_leaked_pod_reclaimed(self, client, sm, fake):
         """A leaked Pod without a DB owner is reclaimed."""

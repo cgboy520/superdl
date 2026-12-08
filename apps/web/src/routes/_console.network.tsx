@@ -1,4 +1,4 @@
-/** Private network: gateways that connect the tenant's own network (VPN) to their instances. List + create / edit drawer + detail drawer (?gw=<uuid>: connection facts, usage, forwards, log). Organization owners and admins switch to the organization's gateways (?scope=org); members see their instances attached to organization gateways and can detach them. Availability, limits and the platform egress addresses come from /netgw/config. */
+/** Private network: gateways that connect the tenant's own network (VPN) to their instances. List (cards on a phone) + create / edit drawer + detail drawer (?gw=<uuid>: connection facts, usage, forwards, log). Organization owners and admins switch to the organization's gateways (?scope=org); members see their instances attached to organization gateways and can detach them. Availability, limits and the platform egress addresses come from /netgw/config. */
 
 import type { GatewayOut, MyAttachmentOut } from "@superdl/api-client";
 import { formatDateTime, isTransientNetgwState, netgwStateMap, POLL, space, useAutoRefresh } from "@superdl/ui";
@@ -15,7 +15,7 @@ import {
   useConfirm,
 } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { App, Button, Card, Segmented, Space, Table, Typography } from "antd";
+import { App, Button, Card, Segmented, Space, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -23,6 +23,8 @@ import { useDeleteGateway, useDeleteOrgGateway, useDetachOwn } from "../api/muta
 import { useGateways, useMyAttachments, useMyOrg, useNetgwConfig, useOrgGateways } from "../api/queries";
 import { GatewayDetailDrawer } from "../components/network/GatewayDetailDrawer";
 import { type AnyGateway, type GatewayScope, GatewayFormDrawer } from "../components/network/GatewayFormDrawer";
+import { ResponsiveTable } from "../components/ResponsiveTable";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
 
 interface NetworkSearch {
@@ -55,7 +57,7 @@ function MyOrgAttachmentsCard() {
   if (rows.length === 0) return null;
   return (
     <Card size="small" title={t("network.org.myAttachments")}>
-      <Table<MyAttachmentOut>
+      <ResponsiveTable<MyAttachmentOut>
         rowKey="instance_uuid"
         size="small"
         pagination={false}
@@ -76,6 +78,7 @@ function MyOrgAttachmentsCard() {
           },
           {
             title: t("network.col.actions"),
+            key: "actions",
             render: (_, a) => (
               <Button
                 size="small"
@@ -182,8 +185,12 @@ function NetworkPage() {
   return (
     <PageContainer
       title={t("network.title")}
-      description={t("network.description")}
-      extra={createButton}
+      extra={
+        <Space size={space.md}>
+          <HelpLink topic="network">{t("network.helpLink")}</HelpLink>
+          {createButton}
+        </Space>
+      }
       freshness={{
         updatedAt: list.dataUpdatedAt,
         intervalMs: auto.intervalMs,
@@ -225,7 +232,7 @@ function NetworkPage() {
               ) : gateways.length === 0 && !list.isLoading ? (
                 <EmptyState description={org ? t("network.org.empty") : t("network.empty")} action={createButton} />
               ) : (
-                <Table<AnyGateway>
+                <ResponsiveTable<AnyGateway>
                   rowKey="uuid"
                   loading={list.isLoading}
                   pagination={false}
@@ -268,6 +275,7 @@ function NetworkPage() {
                     { title: t("network.col.created"), render: (_, g) => formatDateTime(g.created_at) },
                     {
                       title: t("network.col.actions"),
+                      key: "actions",
                       render: (_, g) => {
                         const deleting = g.state === "deleting";
                         return (
@@ -318,7 +326,6 @@ function NetworkPage() {
         gateway={detail}
         scope={scope}
         egressIps={cfg.data?.egress_ips ?? []}
-        socksPort={cfg.data?.socks_port ?? 1080}
         maxForwards={cfg.data?.max_forwards ?? 0}
         onClose={() => openDetail(undefined)}
         onEdit={(g) => setForm({ open: true, gateway: g, scope })}
@@ -326,7 +333,7 @@ function NetworkPage() {
       <TypeConfirmModal
         open={Boolean(deleteTarget)}
         title={t("network.deleteTitle")}
-        body={t("network.deleteBody", { name: deleteTarget?.name ?? "" })}
+        body={t("network.deleteBody")}
         targetName={deleteTarget?.name ?? ""}
         confirmLabel={t("network.confirmDelete")}
         cancelLabel={t("network.cancel")}

@@ -204,6 +204,10 @@
       "instance": "Instance",
       "other": "Other"
     },
+    "gpuType": {
+      "dedicated": "Dedicated",
+      "shared": "Shared"
+    },
     "tier": {
       "cpu": "CPU instance",
       "dedicated": "Dedicated GPU",
@@ -280,7 +284,7 @@
       "retention_reclaim": "Reclaimed after retention window",
       "rollout": "Revision update: previous revision stopped",
       "rollout_retire": "Revision update: previous revision released",
-      "schedule_timeout": "Scheduling timed out",
+      "schedule_timeout": "Timed out preparing resources",
       "subscription_expired": "Stopped: subscription expired",
       "subscription_freeze": "Frozen: subscription expired",
       "subscription_renew": "Subscription renewed",

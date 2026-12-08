@@ -92,6 +92,13 @@ def _normalize_handle(raw: str) -> str:
     return parse_handle(raw).value
 
 
+def _normalize_contact(raw: str) -> str:
+    handle = parse_handle(raw)
+    if handle.kind == "username":
+        raise ValueError("contact must be an email address or an E.164 phone number")
+    return handle.value
+
+
 NormalizedEmail = Annotated[
     str,
     AfterValidator(normalize_email),
@@ -117,5 +124,14 @@ NormalizedHandle = Annotated[
         description="Login handle: an email address, an E.164 phone number or a tenant username"
         " (<tenant code>.<name>)",
         examples=["user@example.com", "+14155550123", "ailab.student01"],
+    ),
+]
+NormalizedContact = Annotated[
+    str,
+    AfterValidator(_normalize_contact),
+    Field(
+        max_length=EMAIL_MAX_LEN,
+        description="Email address or E.164 phone number",
+        examples=["user@example.com", "+14155550123"],
     ),
 ]

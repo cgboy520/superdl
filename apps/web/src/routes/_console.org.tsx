@@ -1,4 +1,4 @@
-/** Tenant management: outside a tenant, create one or answer invitations; inside, overview (everyone, with the tenant's storage mounts) and members (joined and created accounts) / invitations / finance / storage (owners and admins). `?tab=` and `?invite=<uuid>` (the acceptance drawer) are whitelisted in the URL. */
+/** Tenant management: outside a tenant, create one or answer invitations; inside, the tenant's name and the caller's role head the page, then overview (everyone, with the tenant's storage mounts) and members (joined and created accounts) / invitations / finance / storage (owners and admins). `?tab=` and `?invite=<uuid>` (the acceptance drawer) are whitelisted in the URL. */
 
 import type { MemberOut, MyOrgOut, ReceivedInvitationOut } from "@superdl/api-client";
 import { formatDateTime, idemKeyOf, orgMountStatusMap, space } from "@superdl/ui";
@@ -13,8 +13,8 @@ import {
   TypeConfirmModal,
   useConfirm,
 } from "@superdl/ui/components";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { App, Card, Input, Modal, Select, Skeleton, Space, Table, Tabs, Tag, Typography } from "antd";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { App, Card, Input, Modal, Select, Skeleton, Space, Tabs, Tag, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -36,11 +36,13 @@ import {
   useSiteConfig,
 } from "../api/queries";
 import { Field } from "../components/Field";
+import { ResponsiveTable } from "../components/ResponsiveTable";
 import { AcceptInvitationDrawer } from "../components/org/AcceptInvitationDrawer";
 import { FinanceTab } from "../components/org/FinanceTab";
 import { InvitationsTab } from "../components/org/InvitationsTab";
 import { MembersTab } from "../components/org/MembersTab";
 import { StorageTab } from "../components/org/StorageTab";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
 
 export const ORG_TABS = ["overview", "members", "invitations", "finance", "storage"] as const;
@@ -92,7 +94,7 @@ function ReceivedCard({ onOpen }: { onOpen: (uuid: string) => void }) {
       {received.isError ? (
         <TableErrorEmpty isError compact onRetry={() => void received.refetch()} />
       ) : (
-        <Table<ReceivedInvitationOut>
+        <ResponsiveTable<ReceivedInvitationOut>
           rowKey="uuid"
           size="small"
           pagination={false}
@@ -105,6 +107,7 @@ function ReceivedCard({ onOpen }: { onOpen: (uuid: string) => void }) {
             { title: t("org.received.colExpires"), render: (_, r) => formatDateTime(r.expires_at) },
             {
               title: t("org.colActions"),
+              key: "actions",
               render: (_, r) => (
                 <Space size={space.xs}>
                   <GatedButton
@@ -200,8 +203,7 @@ function CreateOrgModal({ open, onClose }: { open: boolean; onClose: () => void 
       confirmLoading={create.isPending}
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Typography.Text type="secondary">{t("org.createHint")}</Typography.Text>
-        <Field label={t("org.name")} required hint={t("org.nameHint")}>
+        <Field label={t("org.name")} required>
           <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("org.name")} />
         </Field>
         <CodeField value={code} onChange={setCode} />
@@ -238,16 +240,33 @@ function NoOrg({ onOpenInvite }: { onOpenInvite: (uuid: string) => void }) {
   const { t } = useTranslation();
   const [creating, setCreating] = useState(false);
   const realName = useRealNameReason();
-  const createButton = (
-    <GatedButton type="primary" reason={realName} onClick={() => setCreating(true)}>
-      {t("org.create")}
-    </GatedButton>
-  );
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
       <ReceivedCard onOpen={onOpenInvite} />
       <Card>
-        <EmptyState description={t("org.emptyDescription")} action={createButton} />
+        <EmptyState
+          description={
+            <>
+              {t("org.emptyDescription")} <HelpLink topic="org" />
+            </>
+          }
+          action={
+            <Space orientation="vertical" size={space.sm} align="center">
+              <GatedButton type="primary" reason={realName} onClick={() => setCreating(true)}>
+                {t("org.create")}
+              </GatedButton>
+              {realName && (
+                <Typography.Text type="secondary">
+                  {realName}
+                  {" · "}
+                  <Link to="/settings" search={{ tab: "realname" }}>
+                    {t("org.goVerify")}
+                  </Link>
+                </Typography.Text>
+              )}
+            </Space>
+          }
+        />
       </Card>
       <CreateOrgModal open={creating} onClose={() => setCreating(false)} />
     </Space>
@@ -346,9 +365,7 @@ function Overview({ my }: { my: MyOrgOut }) {
         <KeyValue
           columns={1}
           items={[
-            { label: t("org.name"), value: org.name },
             { label: t("org.code"), value: <Typography.Text code>{org.code}</Typography.Text> },
-            { label: t("org.myRole"), value: my.role ? t(`org.role.${my.role}`) : null },
             { label: t("org.memberCount"), value: String(my.member_count ?? 0) },
             {
               label: t("org.admins"),
@@ -359,6 +376,8 @@ function Overview({ my }: { my: MyOrgOut }) {
         />
         <Typography.Paragraph type="secondary" style={{ marginTop: space.md, marginBottom: 0 }}>
           {t("org.visibilityNote")}
+          {" · "}
+          <HelpLink topic="org" anchor="visibility" />
         </Typography.Paragraph>
       </Card>
       <MountsCard />
@@ -410,7 +429,7 @@ function Overview({ my }: { my: MyOrgOut }) {
         confirmLoading={rename.isPending}
       >
         <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-          <Field label={t("org.name")} required hint={t("org.nameHint")}>
+          <Field label={t("org.name")} required>
             <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("org.name")} />
           </Field>
           <CodeField
@@ -424,7 +443,7 @@ function Overview({ my }: { my: MyOrgOut }) {
       <TypeConfirmModal
         open={dissolving}
         title={t("org.dissolveTitle")}
-        body={t("org.dissolveBody", { name: org.name })}
+        body={t("org.dissolveBody")}
         targetName={org.name}
         confirmLabel={t("org.dissolve")}
         cancelLabel={t("org.cancel")}
@@ -461,9 +480,8 @@ function OrgPage() {
 
   return (
     <PageContainer
-      title={t("org.title")}
-      description={my?.org ? my.org.name : t("org.description")}
-      extra={my?.org && <Tag>{t(`org.role.${my.role ?? "member"}`)}</Tag>}
+      title={my?.org ? my.org.name : t("org.title")}
+      tags={my?.org && <Tag>{t(`org.role.${my.role ?? "member"}`)}</Tag>}
     >
       {myQ.isPending ? (
         <Skeleton active />

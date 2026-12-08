@@ -1,4 +1,4 @@
-/** HexTag rendering regression: tier / spot / subscription Tag backgrounds in dark mode must be the raw token values, not lightened by the antd dark algorithm. */
+/** HexTag rendering regression: GPU type / spot / subscription Tag backgrounds in dark mode must be the raw token values, not lightened by the antd dark algorithm. */
 import type { InstanceSubscriptionOut } from "@superdl/api-client";
 import { webDarkTheme, webTheme } from "@superdl/ui";
 import { ConfigProvider, theme as antdTheme } from "antd";
@@ -6,7 +6,7 @@ import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
 
-import { SpotTag, SubscriptionTag, TierTag } from "./common";
+import { GpuTypeTag, SpotTag, SubscriptionTag } from "./common";
 
 function renderThemed(node: ReactElement, dark: boolean) {
   return render(
@@ -29,10 +29,10 @@ const SUB: InstanceSubscriptionOut = {
 };
 
 describe("Tag rendering after the HexTag replacement", () => {
-  it("dark theme: TierTag/SpotTag/SubscriptionTag backgrounds are not lightened by the algorithm, white text", () => {
+  it("dark theme: GpuTypeTag/SpotTag/SubscriptionTag backgrounds are not lightened by the algorithm, white text", () => {
     const { container } = renderThemed(
       <>
-        <TierTag tier="dedicated" pool={null} />
+        <GpuTypeTag tier="dedicated" />
         <SpotTag market="spot" />
         <SubscriptionTag market="subscription" subscription={SUB} />
       </>,
@@ -46,6 +46,18 @@ describe("Tag rendering after the HexTag replacement", () => {
     for (const s of styles) {
       expect(s.color).toBe("rgb(255, 255, 255)");
     }
+  });
+
+  it("GPU type tag: dedicated and shared read as the two types, a CPU spec renders no tag", () => {
+    const { container } = renderThemed(
+      <>
+        <GpuTypeTag tier="dedicated" />
+        <GpuTypeTag tier="shared" />
+        <GpuTypeTag tier="cpu" />
+      </>,
+      false,
+    );
+    expect([...container.querySelectorAll(".ant-tag")].map((el) => el.textContent)).toEqual(["专用型", "共享型"]); // cjk-ok
   });
 
   it("an expired subscription marker turns orange (statusColors.orange)", () => {

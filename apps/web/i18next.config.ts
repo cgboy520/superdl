@@ -15,9 +15,7 @@ export default defineConfig({
     preservePatterns: [
       "app.title",
       "instances.series*",
-      "help.faq*",
-      "help.category.*",
-      "support.selfHelp.*",
+      "help.topic.*",
       "billing.refundOrder*",
       "nav.group*",
       "network.protocol*",

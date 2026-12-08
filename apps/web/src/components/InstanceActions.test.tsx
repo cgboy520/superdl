@@ -22,7 +22,13 @@ vi.mock("../api/mutations", () => ({
   useStartInstance: () => ({ mutate: startMutate, isPending: false }),
   useStopInstance: () => ({ mutateAsync: stopMutateAsync, isPending: false }),
   useRestartInstance: () => ({ mutateAsync: restartMutateAsync, isPending: false }),
-  useReleaseInstance: () => ({ mutate: releaseMutate, isPending: false }),
+  useReleaseInstance: (opts?: { onSuccess?: () => void }) => ({
+    mutate: (uuid: string) => {
+      releaseMutate(uuid);
+      opts?.onSuccess?.();
+    },
+    isPending: false,
+  }),
   useSetAutoRenew: () => ({ mutate: autoRenewMutate, isPending: false }),
   useConvertToOnDemand: () => ({ mutateAsync: toOnDemandMutateAsync, isPending: false }),
   useRenewInstance: () => ({ mutate: vi.fn(), isPending: false }),
@@ -164,9 +170,10 @@ describe("InstanceActions", () => {
     expect(startMutate).not.toHaveBeenCalled();
   });
 
-  it("release end to end: more → release instance (dangerous item last) → type the name + tick the wipe box to unlock → release fires", async () => {
+  it("release end to end: more → release instance (dangerous item last) → type the name + tick the wipe box to unlock → release fires and the page is told (the detail page leaves for the list)", async () => {
     const user = userEvent.setup();
-    renderWithApp(<InstanceActions instance={makeInstance("stopped")} />);
+    const onReleased = vi.fn();
+    renderWithApp(<InstanceActions instance={makeInstance("stopped")} onReleased={onReleased} />);
     await user.click(screen.getByRole("button", { name: BTN_MORE }));
     const items = await screen.findAllByRole("menuitem");
     expect(items.at(-1)).toHaveTextContent("释放实例"); // cjk-ok
@@ -178,8 +185,10 @@ describe("InstanceActions", () => {
     expect(confirm).toBeDisabled();
     await user.click(within(dialog).getByRole("checkbox"));
     expect(confirm).toBeEnabled();
+    expect(onReleased).not.toHaveBeenCalled();
     await user.click(confirm);
     expect(releaseMutate).toHaveBeenCalledWith("u-1");
+    expect(onReleased).toHaveBeenCalledTimes(1);
   });
 });
 

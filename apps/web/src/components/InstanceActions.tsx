@@ -19,7 +19,7 @@ import {
 import { ConnectMenu } from "./ConnectMenu";
 import { RenewModal } from "./RenewModal";
 
-export function canReleaseStatus(s: string): boolean {
+function canReleaseStatus(s: string): boolean {
   return s === "stopped" || s === "frozen" || s === "failed" || s === "creating";
 }
 
@@ -90,10 +90,13 @@ export function ReleaseModal({
 export function InstanceActions({
   instance,
   onShowEvents,
+  onReleased,
   size = "small",
 }: {
   instance: InstanceOut;
   onShowEvents?: () => void;
+  /** After a release or a cancelled creation is accepted (the detail page leaves for the list) */
+  onReleased?: () => void;
   /** Inline small / detail header middle */
   size?: "small" | "middle";
 }) {
@@ -255,7 +258,12 @@ export function InstanceActions({
   return (
     <>
       <RowActions primary={primary} secondary={secondary} more={more} size={size} />
-      <ReleaseModal instance={instance} open={releaseOpen} onClose={() => setReleaseOpen(false)} />
+      <ReleaseModal
+        instance={instance}
+        open={releaseOpen}
+        onClose={() => setReleaseOpen(false)}
+        onReleased={onReleased}
+      />
       {isSubscription && renewOpen && <RenewModal instance={instance} open onClose={() => setRenewOpen(false)} />}
       {canConvert && convertOpen && (
         <RenewModal instance={instance} mode="subscribe" open onClose={() => setConvertOpen(false)} />

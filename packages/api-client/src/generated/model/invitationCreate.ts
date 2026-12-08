@@ -6,12 +6,15 @@
  */
 import type { InvitationCreateRole } from './invitationCreateRole';
 
+/**
+ * `handle` is the invitee's email or E.164 phone.
+ */
 export interface InvitationCreate {
   /**
-     * Email address; trimmed and lower-cased
+     * Email address or E.164 phone number
      * @maxLength 254
      */
-  email: string;
+  handle: string;
   remark?: string | null;
   role?: InvitationCreateRole;
 }

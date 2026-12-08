@@ -52,7 +52,6 @@ export function ContainerFields({
         label={t("services.form.imageLabel")}
         required
         error={source === "registry" && !pinned ? tErr("orchestrator.imageRefNotPinned") : undefined}
-        hint={source === "registry" ? t("copy.serviceImagePinned") : undefined}
       >
         <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
           <Segmented<ImageSource>
@@ -85,7 +84,7 @@ export function ContainerFields({
           )}
         </Space>
       </Field>
-      <Field label={t("services.form.commandLabel")} hint={t("services.form.commandHint")}>
+      <Field label={t("services.form.commandLabel")}>
         <Input
           placeholder={t("services.form.commandPlaceholder")}
           aria-label={t("services.form.commandLabel")}

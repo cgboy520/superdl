@@ -41,6 +41,7 @@ async def get_site_config(session: DbSession) -> SiteConfigOut:
             for spec in billing_service.enabled_payment_channels(cfg)
         ],
         compliance_profile=profile.name,
+        primary_handle=profile.primary_handle,
         phone_required=profile.phone_required,
         phone_dial_codes=list(profile.phone_dial_codes),
         kyc_form=profile.kyc_form,

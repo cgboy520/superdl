@@ -1608,7 +1608,7 @@
             "title": "Name",
             "type": "string"
           },
-          "owner_email_masked": {
+          "owner_contact_masked": {
             "anyOf": [
               {
                 "type": "string"
@@ -1617,7 +1617,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Email Masked"
+            "title": "Owner Contact Masked"
           },
           "owner_user_id": {
             "anyOf": [
@@ -1653,7 +1653,7 @@
           "code",
           "status",
           "owner_user_id",
-          "owner_email_masked",
+          "owner_contact_masked",
           "members",
           "pending_invitations",
           "created_at",
@@ -1672,13 +1672,13 @@
             "title": "Created At",
             "type": "string"
           },
-          "email_masked": {
-            "title": "Email Masked",
-            "type": "string"
-          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
+            "type": "string"
+          },
+          "handle_masked": {
+            "title": "Handle Masked",
             "type": "string"
           },
           "role": {
@@ -1707,7 +1707,7 @@
         },
         "required": [
           "uuid",
-          "email_masked",
+          "handle_masked",
           "role",
           "status",
           "created_at",
@@ -1717,10 +1717,10 @@
         "type": "object"
       },
       "AdminOrgMemberOut": {
-        "description": "managed = created by the tenant (signs in with username, no email).",
+        "description": "managed = created by the tenant (signs in with username, no email or phone).",
         "properties": {
-          "email_masked": {
-            "title": "Email Masked",
+          "contact_masked": {
+            "title": "Contact Masked",
             "type": "string"
           },
           "joined_at": {
@@ -1775,7 +1775,7 @@
         "required": [
           "user_id",
           "role",
-          "email_masked",
+          "contact_masked",
           "status",
           "joined_at"
         ],
@@ -1813,7 +1813,7 @@
             "title": "Name",
             "type": "string"
           },
-          "owner_email_masked": {
+          "owner_contact_masked": {
             "anyOf": [
               {
                 "type": "string"
@@ -1822,7 +1822,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Email Masked"
+            "title": "Owner Contact Masked"
           },
           "owner_user_id": {
             "anyOf": [
@@ -1858,7 +1858,7 @@
           "code",
           "status",
           "owner_user_id",
-          "owner_email_masked",
+          "owner_contact_masked",
           "members",
           "pending_invitations",
           "created_at",
@@ -6299,14 +6299,16 @@
         "type": "object"
       },
       "InvitationCreate": {
+        "description": "`handle` is the invitee's email or E.164 phone.",
         "properties": {
-          "email": {
-            "description": "Email address; trimmed and lower-cased",
+          "handle": {
+            "description": "Email address or E.164 phone number",
             "examples": [
-              "user@example.com"
+              "user@example.com",
+              "+14155550123"
             ],
             "maxLength": 254,
-            "title": "Email",
+            "title": "Handle",
             "type": "string"
           },
           "remark": {
@@ -6332,26 +6334,26 @@
           }
         },
         "required": [
-          "email"
+          "handle"
         ],
         "title": "InvitationCreate",
         "type": "object"
       },
       "InvitationOut": {
-        "description": "Sent invitation. A pending one shows the email the inviter typed (the list never tells\nwhether an account exists for it); once answered, revoked or expired it is masked like any\nmember's.",
+        "description": "Sent invitation. A pending one shows the email or phone the inviter typed (the list never\ntells whether an account exists for it); once answered, revoked or expired it is masked like\nany member's.",
         "properties": {
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
           },
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
+            "type": "string"
+          },
+          "handle": {
+            "title": "Handle",
             "type": "string"
           },
           "invited_by": {
@@ -6395,7 +6397,7 @@
         },
         "required": [
           "uuid",
-          "email",
+          "handle",
           "role",
           "remark",
           "status",
@@ -7430,8 +7432,8 @@
       "MemberOut": {
         "description": "managed = an account this tenant created (username shown in full, password reset,\nsign-in switch, deletion and balance take-back by the tenant's admins).",
         "properties": {
-          "email_masked": {
-            "title": "Email Masked",
+          "contact_masked": {
+            "title": "Contact Masked",
             "type": "string"
           },
           "joined_at": {
@@ -7502,7 +7504,7 @@
           "member_id",
           "role",
           "label",
-          "email_masked",
+          "contact_masked",
           "remark",
           "status",
           "joined_at"
@@ -11547,7 +11549,7 @@
         "type": "object"
       },
       "RegisterRequest": {
-        "description": "Email + email code are always required; phone + SMS code only when the compliance profile\nrequires a phone number.",
+        "description": "The compliance profile's primary handle and its code are required (`primary_handle` of\n`GET /site-config`); the other handle is optional and comes with its own code.",
         "properties": {
           "accept_terms": {
             "default": false,
@@ -11555,19 +11557,33 @@
             "type": "boolean"
           },
           "email": {
-            "description": "Email address; trimmed and lower-cased",
-            "examples": [
-              "user@example.com"
+            "anyOf": [
+              {
+                "description": "Email address; trimmed and lower-cased",
+                "examples": [
+                  "user@example.com"
+                ],
+                "maxLength": 254,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "maxLength": 254,
-            "title": "Email",
-            "type": "string"
+            "title": "Email"
           },
           "email_code": {
-            "maxLength": 8,
-            "minLength": 4,
-            "title": "Email Code",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "minLength": 4,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Code"
           },
           "password": {
             "anyOf": [
@@ -11611,10 +11627,6 @@
             "title": "Phone Code"
           }
         },
-        "required": [
-          "email",
-          "email_code"
-        ],
         "title": "RegisterRequest",
         "type": "object"
       },
@@ -12540,6 +12552,14 @@
             ],
             "title": "Police Record Number"
           },
+          "primary_handle": {
+            "enum": [
+              "email",
+              "phone"
+            ],
+            "title": "Primary Handle",
+            "type": "string"
+          },
           "site_name": {
             "anyOf": [
               {
@@ -12594,6 +12614,7 @@
           "support_wechat",
           "payment_channels",
           "compliance_profile",
+          "primary_handle",
           "phone_required",
           "phone_dial_codes",
           "kyc_form",
@@ -26068,7 +26089,7 @@
         ]
       },
       "post": {
-        "description": "Invite an email address (admins invite members, the owner also admins). The answer never\ntells whether an account exists; a pending invitation for the same address is returned\nunchanged.",
+        "description": "Invite an email address or a phone number (admins invite members, the owner also admins).\nThe answer never tells whether an account exists; a pending invitation for the same handle is\nreturned unchanged.",
         "operationId": "invite_api_v1_org_invitations_post",
         "requestBody": {
           "content": {
@@ -26115,7 +26136,7 @@
     },
     "/api/v1/org/invitations/received": {
       "get": {
-        "description": "Pending invitations addressed to the caller's verified email.",
+        "description": "Pending invitations addressed to the caller's verified email or phone.",
         "operationId": "received_invitations_api_v1_org_invitations_received_get",
         "responses": {
           "200": {

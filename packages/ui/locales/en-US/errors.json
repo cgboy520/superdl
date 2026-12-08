@@ -17,6 +17,7 @@
     "deletionNotCancellable": "Deletion request is {{status}} and cannot be cancelled",
     "deletionNotPending": "Deletion request is {{status}} and cannot be processed",
     "deletionOrgOwner": "You own a tenant with {{members}} other member(s) — transfer ownership or dissolve it first",
+    "emailRequired": "This site requires an email address: enter it together with the email code",
     "emailRequiredFirst": "Add an email address before removing the phone number",
     "emailTaken": "This email is already registered — sign in instead",
     "handleTaken": "This contact is already bound to another account",
@@ -169,7 +170,7 @@
     "validation": "Request validation failed"
   },
   "customImages": {
-    "archUnavailable": "This image is built for {{arch}}; the spec's nodes run {{archs}}",
+    "archUnavailable": "This image is built for {{arch}}; this spec runs {{archs}}",
     "chunkIndex": "Chunk index out of range",
     "chunkMismatch": "The chunk's size or checksum does not match; send it again",
     "chunksMissing": "Some chunks have not arrived yet; upload them before completing",
@@ -219,7 +220,7 @@
   "metering": {
     "badNodeName": "Invalid node name",
     "badRange": "range must be one of 1h/6h/24h",
-    "unavailable": "Metrics are temporarily unavailable; billing is unaffected (it relies on the instance event log)"
+    "unavailable": "Metrics are temporarily unavailable; billing is unaffected"
   },
   "netgw": {
     "attachmentNotFound": "This instance is not attached to the gateway",
@@ -314,14 +315,14 @@
     "healthPathSlash": "The health check path has to start with /",
     "imageRefInvalid": "Invalid image reference. Example: registry.example.com/pytorch:2.9",
     "imageRefNotAllowed": "This image registry is not allowed. Use a platform image or one of: {{registries}}",
-    "imageRefNotPinned": "Service images must pin a version; latest is not accepted. Use a fixed tag or digest, e.g. registry.example.com/vllm:v0.6.3",
+    "imageRefNotPinned": "Service images must pin a version; latest is not accepted. Example: registry.example.com/vllm:v0.6.3",
     "instanceNotFound": "Instance not found",
     "instanceQuota": "Instance limit reached ({{max}}) — release some or contact support to raise it",
     "invalidTransition": "The instance's current state ({{from}}) does not allow this operation",
-    "logsNeedsRunning": "Logs are available only while the instance is running or stopping — a stopped instance has no pod logs; start it first",
+    "logsNeedsRunning": "Logs are available only while the instance is running or stopping; start it first",
     "logsUnavailable": "Failed to read logs — please retry shortly",
-    "noCapacity": "No allocatable capacity in “{{model}} × {{pool}} pool” right now — retry later or pick another spec",
-    "noCapacityCpu": "The {{pool}} pool has no allocatable CPU capacity right now. Try again later or pick another spec",
+    "noCapacity": "{{model}} has no capacity left right now — retry later or pick another spec",
+    "noCapacityCpu": "No CPU capacity left right now — retry later or pick another spec",
     "periodNotEnabled": "This spec does not support subscriptions; choose pay-as-you-go",
     "periodOnOnDemand": "Pay-as-you-go instances cannot carry a billing period",
     "periodRequired": "A subscription instance must have a billing period",

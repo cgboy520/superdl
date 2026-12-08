@@ -32,7 +32,7 @@ export function LandingSection({
         }}
       >
         {title && (
-          <Typography.Title level={2} style={{ textAlign: "center", marginBottom: space.xs }}>
+          <Typography.Title level={2} style={{ textAlign: "center", marginBottom: subtitle ? space.xs : space.xl }}>
             {title}
           </Typography.Title>
         )}

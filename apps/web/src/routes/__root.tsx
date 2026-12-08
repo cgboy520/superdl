@@ -1,12 +1,12 @@
 import { brand, cssVars, CurrencyProvider, ThemeProvider, webDarkColors, webDarkTheme, webTheme } from "@superdl/ui";
-import { NotFoundView, RouteErrorFallbackView } from "@superdl/ui/components";
+import { FreshnessCompact, NotFoundView, RouteErrorFallbackView } from "@superdl/ui/components";
 import { createRootRoute, Outlet, type ErrorComponentProps } from "@tanstack/react-router";
 import { App as AntApp, ConfigProvider, theme as antdTheme } from "antd";
 import { MotionConfig } from "motion/react";
 import { useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useAppLocale } from "@superdl/ui";
+import { applyDeploymentLocale, useAppLocale } from "@superdl/ui";
 import { useSiteConfig } from "../api/queries";
 import { siteBrand } from "../lib/brand";
 import { useThemeMode } from "../stores/theme";
@@ -17,7 +17,7 @@ export const Route = createRootRoute({
   notFoundComponent: NotFoundPage,
 });
 
-/** The single Provider linking locale + theme + deployment currency: shared by the main tree / error boundary / 404. Dark = darkAlgorithm + webDarkTheme overrides;
+/** The single Provider linking locale + theme + deployment currency + compact freshness: shared by the main tree / error boundary / 404. Dark = darkAlgorithm + webDarkTheme overrides;
  *  the currency and the site name (document title) come from /site-config, amounts show the number only until it is known. */
 function AppProviders({ children }: { children: ReactNode }) {
   const antdLocale = useAppLocale();
@@ -28,6 +28,9 @@ function AppProviders({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.title = t("app.title", { name: siteName });
   }, [t, siteName]);
+  useEffect(() => {
+    applyDeploymentLocale(site?.default_locale);
+  }, [site?.default_locale]);
   useEffect(() => {
     document.documentElement.dataset.theme = mode;
     document.documentElement.style.colorScheme = mode;
@@ -45,7 +48,9 @@ function AppProviders({ children }: { children: ReactNode }) {
       <ThemeProvider value={mode === "dark" ? "web-dark" : "web-light"}>
         <CurrencyProvider currency={site?.currency ?? null}>
           <MotionConfig reducedMotion="user">
-            <AntApp>{children}</AntApp>
+            <FreshnessCompact>
+              <AntApp>{children}</AntApp>
+            </FreshnessCompact>
           </MotionConfig>
         </CurrencyProvider>
       </ThemeProvider>

@@ -1,26 +1,27 @@
-/** SSH public key block: a failed query is retryable (never disguised as "you have no keys yet") / a single key is auto-selected / without keys inline add (multi-line key box + ssh-keygen hint) and auto-select / multi-select. Shared by the dev-box SSH card and the service "also enable SSH". */
+/** SSH key selection of the order forms: a single key is selected automatically, several are multi-select, and a key can be added in place. A failed query is retryable, never shown as "no keys". */
 
 import { controlWidth, fontSize, space } from "@superdl/ui";
-import { CopyField, DataErrorAlert } from "@superdl/ui/components";
-import { App, Button, Checkbox, Form, Input, Space, Typography } from "antd";
-import { useEffect } from "react";
+import { DataErrorAlert } from "@superdl/ui/components";
+import { App, Button, Checkbox, Form, Input, Space } from "antd";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAddSshKey } from "../../api/mutations";
 import { useSshKeys } from "../../api/queries";
-
-const KEYGEN_CMD = 'ssh-keygen -t ed25519 -C "you@example.com"';
+import { HelpLink } from "../../features/help/HelpLink";
 
 export function SshKeyPicker({ value, onChange }: { value: number[]; onChange: (ids: number[]) => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const keysQ = useSshKeys();
   const keys = keysQ.data ?? [];
+  const [adding, setAdding] = useState(false);
   const [keyForm] = Form.useForm<{ name: string; public_key: string }>();
   const addKey = useAddSshKey({
     onSuccess: (key) => {
       message.success(t("create.keyAdded"));
       keyForm.resetFields();
+      setAdding(false);
       if (!value.includes(key.id)) onChange([...value, key.id]);
     },
   });
@@ -33,19 +34,24 @@ export function SshKeyPicker({ value, onChange }: { value: number[]; onChange: (
   if (keysQ.isError) {
     return <DataErrorAlert onRetry={() => void keysQ.refetch()} />;
   }
-  if (keys.length === 0) {
-    return (
-      <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Typography.Text type="secondary">{t("copy.sshKeyOnly")}</Typography.Text>
-        <Space size={space.sm} wrap align="center">
-          <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-            {t("create.keygenHint")}
-          </Typography.Text>
-          <CopyField value={KEYGEN_CMD} code />
-          <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-            {t("create.keygenWhere")}
-          </Typography.Text>
+  const showForm = adding || (keysQ.isSuccess && keys.length === 0);
+  return (
+    <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+      {keys.length > 0 && (
+        <Space size={space.md} align="center" wrap>
+          <Checkbox.Group
+            value={value}
+            onChange={(v) => onChange(v)}
+            options={keys.map((k) => ({ value: k.id, label: k.name }))}
+          />
+          {!adding && (
+            <Button type="link" style={{ paddingInline: 0 }} onClick={() => setAdding(true)}>
+              {t("create.addKeyLink")}
+            </Button>
+          )}
         </Space>
+      )}
+      {showForm && (
         <Form
           form={keyForm}
           layout="vertical"
@@ -57,11 +63,11 @@ export function SshKeyPicker({ value, onChange }: { value: number[]; onChange: (
             label={t("create.keyNamePlaceholder")}
             rules={[{ required: true, message: t("create.keyNameRequired") }]}
           >
-            <Input placeholder={t("create.keyNamePlaceholder")} style={{ width: controlWidth.md }} maxLength={64} />
+            <Input style={{ width: controlWidth.md }} maxLength={64} />
           </Form.Item>
           <Form.Item
             name="public_key"
-            label={t("create.keyPlaceholder")}
+            label={t("create.keyContentLabel")}
             rules={[{ required: true, message: t("create.keyContentRequired") }]}
           >
             <Input.TextArea
@@ -72,22 +78,18 @@ export function SshKeyPicker({ value, onChange }: { value: number[]; onChange: (
             />
           </Form.Item>
           <Form.Item style={{ marginBottom: 0 }}>
-            <Button type="primary" htmlType="submit" loading={addKey.isPending}>
-              {t("create.addKey")}
-            </Button>
+            <Space size={space.md} align="center" wrap>
+              <Button type="primary" htmlType="submit" loading={addKey.isPending}>
+                {t("create.addKey")}
+              </Button>
+              {keys.length > 0 && <Button onClick={() => setAdding(false)}>{t("create.cancel")}</Button>}
+              <HelpLink topic="connect" anchor="generate-key">
+                {t("create.keyHelp")}
+              </HelpLink>
+            </Space>
           </Form.Item>
         </Form>
-      </Space>
-    );
-  }
-  return (
-    <Checkbox.Group
-      value={value}
-      onChange={(v) => onChange(v)}
-      options={keys.map((k) => ({
-        value: k.id,
-        label: `${k.name}(${k.fingerprint.slice(0, 20)}…)`,
-      }))}
-    />
+      )}
+    </Space>
   );
 }

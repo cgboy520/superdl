@@ -420,11 +420,7 @@ async def _soft_admit_capacity(
         raise AppError(
             ErrorCode.NO_CAPACITY,
             key="orchestrator.noCapacityCpu" if sku.tier == TIER_CPU else "orchestrator.noCapacity",
-            params=(
-                {"pool": sku.pool_label}
-                if sku.tier == TIER_CPU
-                else {"model": sku.display_model or sku.gpu_model, "pool": sku.pool_label}
-            ),
+            params=None if sku.tier == TIER_CPU else {"model": sku.display_model or sku.gpu_model},
             http_status=http_status.HTTP_409_CONFLICT,
         )
 

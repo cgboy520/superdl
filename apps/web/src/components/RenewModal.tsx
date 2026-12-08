@@ -22,6 +22,7 @@ import { useRenewInstance, useSubscribeInstance } from "../api/mutations";
 import { useWallet } from "../api/queries";
 import { useFormat } from "@superdl/ui";
 import { ChipRow, KeyValue } from "@superdl/ui/components";
+import { HelpLink } from "../features/help/HelpLink";
 import { discountOff, PeriodCountUnit, PeriodQuoteRows, periodQuoteOf, usePeriodDiscounts } from "./periodBilling";
 
 type PeriodPurchaseMode = "renew" | "subscribe";
@@ -114,10 +115,13 @@ export function RenewModal({
             isConvert
               ? {
                   label: t("period.currentBilling"),
-                  value: t("instances.pricePerCard", {
-                    price: fmt.formatHourlyPrice(instance.price_hourly),
-                    count: instance.gpu_count,
-                  }),
+                  value:
+                    instance.gpu_count > 0
+                      ? t("instances.pricePerCard", {
+                          price: fmt.formatHourlyPrice(instance.price_hourly),
+                          count: instance.gpu_count,
+                        })
+                      : fmt.formatHourlyPrice(instance.price_hourly),
                 }
               : {
                   label: t("period.currentPeriod"),
@@ -197,9 +201,9 @@ export function RenewModal({
           ]}
         />
 
-        {isConvert && <Typography.Text type="secondary">{t("copy.periodConvertSettles")}</Typography.Text>}
-        <Typography.Text type="secondary">{t("copy.periodPrepaid")}</Typography.Text>
-        <Typography.Text type="secondary">{t("copy.periodReserved")}</Typography.Text>
+        <Typography.Text type="secondary">
+          {t("instances.prepaidNote")} <HelpLink topic="billing" anchor="period" />
+        </Typography.Text>
       </Space>
     </Modal>
   );

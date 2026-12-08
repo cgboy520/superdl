@@ -1,22 +1,9 @@
-/** Gateway detail drawer: connection facts (what to configure on the tenant side), how instances use it, forwards (add / delete), whole-subnet attachments (L3) and the gateway log. scope="org": an organization gateway, whole-subnet access only; owners and admins attach members' instances. */
+/** Gateway detail drawer: connection facts (what to configure on the tenant side), the proxy line instances use, forwards (add / delete), whole-subnet attachments (L3) and the gateway log. scope="org": an organization gateway, whole-subnet access only; owners and admins attach members' instances. */
 
 import type { AttachmentOut, ForwardOut, GatewayOut, OrgInstanceOut } from "@superdl/api-client";
 import { drawerWidth, formatDateTime, netgwStateMap, space } from "@superdl/ui";
 import { CopyField, GatedButton, KeyValue, Mono, StatusTag, useConfirm } from "@superdl/ui/components";
-import {
-  App,
-  Button,
-  Card,
-  Drawer,
-  Input,
-  InputNumber,
-  Modal,
-  Segmented,
-  Select,
-  Space,
-  Table,
-  Typography,
-} from "antd";
+import { App, Button, Card, Drawer, Input, InputNumber, Modal, Segmented, Select, Space, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -29,7 +16,9 @@ import {
   useDetachOrgInstance,
 } from "../../api/mutations";
 import { useGatewayLogs, useInstances, useOrgGatewayLogs, useOrgInstances } from "../../api/queries";
+import { HelpLink } from "../../features/help/HelpLink";
 import { Field } from "../Field";
+import { ResponsiveTable } from "../ResponsiveTable";
 import type { AnyGateway, GatewayScope } from "./GatewayFormDrawer";
 
 type Kind = ForwardOut["kind"];
@@ -108,7 +97,7 @@ function AddForwardModal({ gateway, open, onClose }: { gateway: GatewayOut; open
         <Typography.Text type="secondary">
           {kind === "intranet" ? t("network.forward.intranetHint") : t("network.forward.instanceHint")}
         </Typography.Text>
-        <Field label={t("network.forward.name")} required hint={t("network.forward.nameHint")}>
+        <Field label={t("network.forward.name")} required>
           <Input
             value={name}
             maxLength={40}
@@ -125,7 +114,7 @@ function AddForwardModal({ gateway, open, onClose }: { gateway: GatewayOut; open
           <InputNumber min={1} max={65535} value={port} onChange={setPort} aria-label={t("network.forward.port")} />
         </Field>
         {kind === "intranet" ? (
-          <Field label={t("network.forward.targetHost")} required hint={t("network.forward.targetHostHint")}>
+          <Field label={t("network.forward.targetHost")} required>
             <Input
               value={host}
               onChange={(e) => setHost(e.target.value)}
@@ -319,7 +308,6 @@ export function GatewayDetailDrawer({
   gateway,
   scope = "personal",
   egressIps,
-  socksPort,
   maxForwards,
   onClose,
   onEdit,
@@ -327,7 +315,6 @@ export function GatewayDetailDrawer({
   gateway: AnyGateway | null;
   scope?: GatewayScope;
   egressIps: string[];
-  socksPort: number;
   maxForwards: number;
   onClose: () => void;
   onEdit: (g: AnyGateway) => void;
@@ -414,8 +401,7 @@ export function GatewayDetailDrawer({
               <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
                 <Typography.Text>{t("network.detail.socksLine")}</Typography.Text>
                 <CopyField value={`export ALL_PROXY=${personal.socks_url}`} mono />
-                <Typography.Text type="secondary">{t("network.detail.socksNote", { port: socksPort })}</Typography.Text>
-                <Typography.Text>{t("network.detail.forwardLine")}</Typography.Text>
+                <HelpLink topic="network">{t("network.detail.moreUsage")}</HelpLink>
               </Space>
             </Card>
             <Card
@@ -438,7 +424,7 @@ export function GatewayDetailDrawer({
                 </GatedButton>
               }
             >
-              <Table<ForwardOut>
+              <ResponsiveTable<ForwardOut>
                 rowKey="id"
                 size="small"
                 pagination={false}
@@ -458,6 +444,7 @@ export function GatewayDetailDrawer({
                   },
                   {
                     title: t("network.col.actions"),
+                    key: "actions",
                     render: (_, f) => (
                       <GatedButton
                         size="small"
@@ -513,12 +500,12 @@ export function GatewayDetailDrawer({
                   { label: t("network.l3.hub"), value: g.l3.address, copy: g.l3.address, mono: true },
                 ]}
               />
-              <Typography.Text type="secondary">
-                {g.l3.nat ? t("network.l3.natHint") : t(`network.l3.routedPeer.${g.protocol}`, { cidr: g.l3.cidr })}
-                {" · "}
-                {t("network.l3.hubHint")}
-              </Typography.Text>
-              <Table<AttachmentOut>
+              {!g.l3.nat && (
+                <Typography.Text type="secondary">
+                  {t(`network.l3.routedPeer.${g.protocol}`, { cidr: g.l3.cidr })}
+                </Typography.Text>
+              )}
+              <ResponsiveTable<AttachmentOut>
                 rowKey="instance_uuid"
                 size="small"
                 pagination={false}
@@ -547,6 +534,7 @@ export function GatewayDetailDrawer({
                   },
                   {
                     title: t("network.col.actions"),
+                    key: "actions",
                     render: (_, a) => (
                       <GatedButton
                         size="small"

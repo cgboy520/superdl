@@ -9,10 +9,10 @@ test("部署在线服务并拿到端点与 API Key", async ({ page }) => {
   await page.goto("/services");
   await page.getByRole("button", { name: "部署服务" }).first().click();
   await expect(page).toHaveURL(/\/services\/new$/);
-  const skuRow = page.locator("[data-row-key]", { hasText: "共享·标准" }).first();
+  const skuRow = page.locator("[data-row-key]", { hasText: "共享型" }).first();
   await expect(skuRow).toBeVisible({ timeout: 15_000 });
-  await skuRow.getByRole("radio").check();
-  await expect(page.getByText("GPU 数量")).toBeVisible();
+  await skuRow.getByRole("button", { name: /^选\s*择$/ }).click();
+  await expect(page.getByRole("button", { name: /^更\s*换$/ })).toBeVisible();
 
   const image = page.getByLabel("镜像地址");
   await image.fill("registry.superdl.local/vllm:latest");

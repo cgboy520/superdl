@@ -1,7 +1,6 @@
-/** Spot shared pieces: policy reading, discounted hourly price, discount badge; shared by the market / create pages and the instance list / detail. Consent lives in ConsentGate. Discount and grace window are always read from `/policies`. */
+/** Spot shared pieces: policy reading, discounted hourly price, discount label; used by the order forms. Discount and grace window are always read from `/policies`. */
 
-import { fontSize, mulPrice, space, spotHourlyPrice } from "@superdl/ui";
-import { Space, Typography } from "antd";
+import { spotHourlyPrice } from "@superdl/ui";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -30,36 +29,16 @@ export function spotPriceOf(baseHourly: string, policy: SpotPolicy | undefined):
   return policy ? spotHourlyPrice(baseHourly, policy.discountPct) : undefined;
 }
 
-/** Discounted hourly price + struck-through list price. `units` is "units per hour" (GPU card count; CPU always 1). */
-export function SpotPriceInline({
-  baseHourly,
-  units,
-  policy,
-}: {
-  baseHourly: string;
-  units: number;
-  policy: SpotPolicy | undefined;
-}) {
-  const { formatHourlyPrice } = useFormat();
-  const spot = spotPriceOf(baseHourly, policy);
-  if (!spot) return <>{formatHourlyPrice(mulPrice(baseHourly, units))}</>;
-  return (
-    <Space size={space.sm} align="baseline">
-      <Typography.Text type="secondary" delete style={{ fontSize: fontSize.body }}>
-        {formatHourlyPrice(mulPrice(baseHourly, units))}
-      </Typography.Text>
-      <span>{formatHourlyPrice(mulPrice(spot, units))}</span>
-    </Space>
-  );
-}
-
+/** Short spot discount for a chip: the tenths wording in zh, "-60%" elsewhere. */
 export function SpotOffLabel({ policy }: { policy: SpotPolicy | undefined }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { formatSpotDiscount } = useFormat();
   if (!policy) return null;
   return (
-    <Typography.Text type="secondary" style={{ marginInlineStart: 4 }}>
-      {t("market.spotOff", { discount: formatSpotDiscount(policy.discountPct) })}
-    </Typography.Text>
+    <>
+      {i18n.language.startsWith("zh")
+        ? formatSpotDiscount(policy.discountPct)
+        : t("period.offPct", { off: 100 - policy.discountPct })}
+    </>
   );
 }

@@ -3,22 +3,34 @@
 import type { BalanceTransferOut, MemberFinanceOut } from "@superdl/api-client";
 import { formatDateTime, space, useFormat } from "@superdl/ui";
 import { KpiGrid, StatCard, TableErrorEmpty } from "@superdl/ui/components";
-import { Card, Space, Table, Tag, Typography } from "antd";
+import { Card, Space, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
-import { useOrgFinance, useOrgTransfers } from "../../api/queries";
+import { useOrgFinance, useOrgMembers, useOrgTransfers } from "../../api/queries";
+import { HelpLink } from "../../features/help/HelpLink";
+import { ResponsiveTable } from "../ResponsiveTable";
+
+/** Created accounts are named by username (several can share one remark); the server label follows it. */
+function useMemberName(): (memberId: number | null, label: string) => string {
+  const members = useOrgMembers();
+  return (memberId, label) => {
+    const username = members.data?.find((m) => m.member_id === memberId)?.username;
+    return username && username !== label ? `${username} · ${label}` : label;
+  };
+}
 
 /** Allocations to and reclaims from members, newest first (spend-only money; the ledger of each side records the move). */
 function TransfersCard() {
   const { t } = useTranslation();
   const { formatMoney } = useFormat();
   const q = useOrgTransfers();
+  const memberName = useMemberName();
   return (
     <Card size="small" title={t("org.balance.historyTitle")}>
       {q.isError ? (
         <TableErrorEmpty isError compact onRetry={() => void q.refetch()} />
       ) : (
-        <Table<BalanceTransferOut>
+        <ResponsiveTable<BalanceTransferOut>
           rowKey="uuid"
           size="small"
           loading={q.isLoading}
@@ -39,7 +51,7 @@ function TransfersCard() {
                   <Tag variant="filled">{t("org.balance.reclaim")}</Tag>
                 ),
             },
-            { title: t("org.members.colMember"), render: (_, r) => r.member_label },
+            { title: t("org.members.colMember"), render: (_, r) => memberName(r.member_id, r.member_label) },
             { title: t("org.balance.amount"), align: "right", render: (_, r) => formatMoney(r.amount) },
             { title: t("org.balance.colBy"), render: (_, r) => r.actor_label },
           ]}
@@ -56,6 +68,7 @@ export function FinanceTab() {
   const { t } = useTranslation();
   const { formatMoney, formatHourlyPrice } = useFormat();
   const q = useOrgFinance();
+  const memberName = useMemberName();
   const data = q.data;
   if (q.isError) return <TableErrorEmpty isError onRetry={() => void q.refetch()} />;
   const hours = (r: MemberFinanceOut) => {
@@ -66,6 +79,7 @@ export function FinanceTab() {
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
       <KpiGrid
+        minWidth={150}
         loading={q.isLoading}
         items={[
           <StatCard
@@ -90,14 +104,17 @@ export function FinanceTab() {
         size="small"
         title={t("org.finance.title")}
         extra={
-          data && (
-            <Typography.Text type="secondary">
-              {t("org.finance.period", { period: data.period, tz: data.billing_timezone })}
-            </Typography.Text>
-          )
+          <Space size={space.md}>
+            {data && (
+              <Typography.Text type="secondary">{t("org.finance.period", { period: data.period })}</Typography.Text>
+            )}
+            <HelpLink topic="org" anchor="balance">
+              {t("org.finance.rulesLink")}
+            </HelpLink>
+          </Space>
         }
       >
-        <Table<MemberFinanceOut>
+        <ResponsiveTable<MemberFinanceOut>
           rowKey="member_id"
           size="small"
           loading={q.isLoading}
@@ -105,7 +122,7 @@ export function FinanceTab() {
           scroll={{ x: 820 }}
           dataSource={data?.members ?? []}
           columns={[
-            { title: t("org.members.colMember"), render: (_, r) => r.label },
+            { title: t("org.members.colMember"), render: (_, r) => memberName(r.member_id, r.label) },
             { title: t("org.members.colRole"), render: (_, r) => t(`org.role.${r.role}`) },
             {
               title: t("org.finance.available"),
@@ -124,9 +141,6 @@ export function FinanceTab() {
             { title: t("org.finance.since"), render: (_, r) => formatDateTime(r.window_start) },
           ]}
         />
-        <Typography.Paragraph type="secondary" style={{ marginTop: space.md, marginBottom: 0 }}>
-          {t("org.finance.note")}
-        </Typography.Paragraph>
       </Card>
       <TransfersCard />
     </Space>

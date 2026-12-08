@@ -35,6 +35,7 @@ class SiteConfigOut(BaseModel):
     business_license_url: str | None = None
     payment_channels: list[PaymentChannelOut]
     compliance_profile: str
+    primary_handle: Literal["email", "phone"]
     phone_required: bool
     phone_dial_codes: list[str]
     kyc_form: str | None

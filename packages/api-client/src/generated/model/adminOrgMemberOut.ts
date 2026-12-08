@@ -8,10 +8,10 @@ import type { AdminOrgMemberOutRole } from './adminOrgMemberOutRole';
 import type { AdminOrgMemberOutStatus } from './adminOrgMemberOutStatus';
 
 /**
- * managed = created by the tenant (signs in with username, no email).
+ * managed = created by the tenant (signs in with username, no email or phone).
  */
 export interface AdminOrgMemberOut {
-  email_masked: string;
+  contact_masked: string;
   joined_at: string;
   login_disabled?: boolean;
   managed?: boolean;

@@ -1,34 +1,33 @@
-/** My images: upload `docker save` archives (.tar / .tar.gz / .tgz / .zip) in resumable 8 MiB chunks, follow the import, share a ready image with the tenant, delete. Quotas come from /policies; dev-box readiness (the platform SSH / Jupyter entrypoint) and the architecture are read from the image config. */
+/** My images: upload image archives (.tar / .tar.gz / .tgz / .zip) in resumable 8 MiB chunks, follow the import, share a ready image with the tenant, delete. Quotas come from /policies; what an image can run as and its architecture are read from the image config. */
 
 import type { CustomImageOut } from "@superdl/api-client";
 import {
   customImageStatusMap,
   fontSize,
   formatBytes,
+  formatDate,
   formatDateTime,
   idemKeyOf,
   space,
   useApiErrorText,
 } from "@superdl/ui";
-import { CopyField, PageContainer, StatusTag, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
+import { CopyButton, EmptyState, PageContainer, StatusTag, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
 import { InboxOutlined } from "@ant-design/icons";
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  Alert,
   App,
   Button,
   Card,
   Checkbox,
-  Collapse,
-  Empty,
+  Grid,
   Input,
   Modal,
   Progress,
+  Skeleton,
   Space,
   Switch,
   Table,
   Tag,
-  Tooltip,
   Typography,
   Upload,
 } from "antd";
@@ -48,6 +47,7 @@ import { useCustomImages, useMyOrg, usePolicies } from "../api/queries";
 import { keys } from "../api/keys";
 import { Field } from "../components/Field";
 import { imageLabel } from "../components/create/MyImagePicker";
+import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
 import {
   cancelImageUpload,
@@ -64,14 +64,11 @@ export const Route = createFileRoute("/_console/images")({
   component: ImagesPage,
 });
 
-const GIB = 1024 ** 3;
 const QUOTA_STATUSES = new Set(["uploading", "importing", "ready", "failed"]);
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const REPO_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 
 const imageBytes = (img: CustomImageOut) => img.size_bytes ?? img.upload_bytes;
-/** registry/…/name:tag@sha256:<64 hex> → "sha256:<first 12 hex>" for the copy chip; the full reference is what gets copied. */
-const shortDigest = (ref: string) => (ref.split("@")[1] ?? ref).slice(0, 19);
 
 function useRefreshImages() {
   const queryClient = useQueryClient();
@@ -85,69 +82,22 @@ function useUploadErrorText() {
   return (err: unknown) => (err instanceof ChunkSizeMismatch ? t("images.reloadPage") : errText(err));
 }
 
-function QuotaCard({ images }: { images: CustomImageOut[] }) {
+/** Image count and space used against the /policies quotas, one line beside the page title. */
+function QuotaLine({ images }: { images: CustomImageOut[] }) {
   const { t } = useTranslation();
   const { data: policies } = usePolicies();
+  if (!policies) return null;
   const mine = images.filter((i) => i.owned && QUOTA_STATUSES.has(i.status));
   const usedBytes = mine.reduce((acc, i) => acc + imageBytes(i), 0);
-  if (!policies) return null;
-  const maxBytes = policies.custom_image_max_total_gb * GIB;
   return (
-    <Card size="small">
-      <Space size={space.xl} wrap style={{ width: "100%" }}>
-        <Space orientation="vertical" size={0} style={{ minWidth: 200 }}>
-          <Typography.Text type="secondary">{t("images.quotaCount")}</Typography.Text>
-          <Typography.Text strong>
-            {mine.length} / {policies.custom_image_max_count}
-          </Typography.Text>
-        </Space>
-        <Space orientation="vertical" size={0} style={{ minWidth: 240 }}>
-          <Typography.Text type="secondary">{t("images.quotaSpace")}</Typography.Text>
-          <Typography.Text strong>
-            {formatBytes(usedBytes)} / {policies.custom_image_max_total_gb} GB
-          </Typography.Text>
-          <Progress
-            percent={Math.min(100, Math.round((usedBytes / Math.max(1, maxBytes)) * 100))}
-            size="small"
-            showInfo={false}
-            aria-label={t("images.quotaSpace")}
-          />
-        </Space>
-        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption, maxWidth: 420 }}>
-          {t("images.quotaNote", { max: policies.custom_image_max_upload_gb })}
-        </Typography.Text>
-      </Space>
-    </Card>
-  );
-}
-
-function RecipeCard() {
-  const { t } = useTranslation();
-  return (
-    <Collapse
-      size="small"
-      items={[
-        {
-          key: "recipe",
-          label: t("images.recipeTitle"),
-          children: (
-            <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-              <Typography.Text>{t("images.recipeSave")}</Typography.Text>
-              <CopyField code value="docker save my-env:v1 | gzip > my-env.tar.gz" />
-              <Typography.Text>{t("images.recipeArch")}</Typography.Text>
-              <CopyField code value="docker buildx build --platform linux/arm64 -t my-env:v1 --load ." />
-              <Typography.Text>{t("images.recipeDev")}</Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                {t("images.recipeDevDetail")}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                {t("images.recipeService")}
-              </Typography.Text>
-            </Space>
-          ),
-        },
-      ]}
-    />
+    <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+      {t("images.quotaLine", {
+        n: mine.length,
+        max: policies.custom_image_max_count,
+        used: formatBytes(usedBytes),
+        total: policies.custom_image_max_total_gb,
+      })}
+    </Typography.Text>
   );
 }
 
@@ -157,6 +107,7 @@ function UploadModal({ open, onClose, inTenant }: { open: boolean; onClose: () =
   const { message } = App.useApp();
   const refresh = useRefreshImages();
   const uploadError = useUploadErrorText();
+  const { data: policies } = usePolicies();
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [tag, setTag] = useState("latest");
@@ -229,7 +180,9 @@ function UploadModal({ open, onClose, inTenant }: { open: boolean; onClose: () =
             <InboxOutlined />
           </p>
           <p className="ant-upload-text">{file ? `${file.name} · ${formatBytes(file.size)}` : t("images.dropHint")}</p>
-          <p className="ant-upload-hint">{t("images.formatHint")}</p>
+          <p className="ant-upload-hint">
+            {policies ? t("images.dropLimit", { max: policies.custom_image_max_upload_gb }) : t("images.formatHint")}
+          </p>
         </Upload.Dragger>
         <Space size={space.md} style={{ width: "100%" }} wrap>
           <Field label={t("images.nameLabel")} required error={nameError}>
@@ -342,14 +295,10 @@ function StatusCell({ image, upload }: { image: CustomImageOut; upload: UploadSt
   }
   if (image.status === "uploading") {
     return (
-      <Space orientation="vertical" size={0}>
+      <Space orientation="vertical" size={0} style={{ maxWidth: 240 }}>
         <StatusTag map={customImageStatusMap} value="uploading" variant="badge" />
         <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-          {t("images.uploadInterrupted", {
-            received: image.chunks_received,
-            total: image.chunks_total,
-            time: formatDateTime(image.upload_expires_at),
-          })}
+          {t("images.uploadInterrupted", { time: formatDateTime(image.upload_expires_at) })}
         </Typography.Text>
       </Space>
     );
@@ -379,10 +328,17 @@ function StatusCell({ image, upload }: { image: CustomImageOut; upload: UploadSt
   return <StatusTag map={customImageStatusMap} value={image.status} variant="badge" />;
 }
 
+function UsableFor({ image }: { image: CustomImageOut }) {
+  const { t } = useTranslation();
+  if (image.status !== "ready") return <>—</>;
+  return <>{image.dev_ready ? t("images.devReady") : t("images.serviceOnly")}</>;
+}
+
 function ImagesPage() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirm();
+  const screens = Grid.useBreakpoint();
   const q = useCustomImages();
   const { data: org } = useMyOrg();
   const inTenant = Boolean(org?.org);
@@ -392,6 +348,7 @@ function ImagesPage() {
   const update = useUpdateCustomImage();
   const del = useDeleteCustomImage({ onSuccess: () => message.success(t("images.deleted")) });
   const images = (q.data ?? []).filter((i) => i.status !== "deleting" || i.owned);
+  const showShared = inTenant || images.some((i) => i.shared_with_org);
 
   const askDelete = (img: CustomImageOut) => {
     const upload = uploads[img.uuid];
@@ -410,133 +367,152 @@ function ImagesPage() {
       },
     });
   };
+  const nameOf = (r: CustomImageOut) => (
+    <Space orientation="vertical" size={0} style={{ minWidth: 0 }}>
+      <Space size={space.xs}>
+        <Typography.Text strong className="mono" style={{ overflowWrap: "anywhere" }}>
+          {imageLabel(r)}
+        </Typography.Text>
+        {r.status === "ready" && r.image_ref && <CopyButton text={r.image_ref} ariaLabel={t("images.copyRef")} />}
+      </Space>
+      {r.description && (
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+          {r.description}
+        </Typography.Text>
+      )}
+      {!r.owned && (
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+          {t("images.sharedBy", { owner: r.owner_label ?? "" })}
+        </Typography.Text>
+      )}
+    </Space>
+  );
+  const sharedOf = (r: CustomImageOut) =>
+    r.owned && inTenant ? (
+      <Switch
+        size="small"
+        checked={r.shared_with_org}
+        aria-label={t("images.shareWithTenant")}
+        disabled={r.status === "deleting"}
+        loading={update.isPending && update.variables.uuid === r.uuid}
+        onChange={(v) => update.mutate({ uuid: r.uuid, body: { shared_with_org: v } })}
+      />
+    ) : r.shared_with_org ? (
+      <Tag variant="filled">{t("images.shared")}</Tag>
+    ) : (
+      "—"
+    );
+  const actionsOf = (r: CustomImageOut) => {
+    const upload = uploads[r.uuid];
+    if (!r.owned || r.status === "deleting") return null;
+    return (
+      <Space size={space.xs} wrap>
+        {r.status === "uploading" && isUploadActive(upload) && (
+          <Button size="small" onClick={() => cancelImageUpload(r.uuid)}>
+            {t("images.pause")}
+          </Button>
+        )}
+        {r.status === "uploading" && !isUploadActive(upload) && (
+          <Button size="small" onClick={() => setResumeTarget(r)}>
+            {t("images.resume")}
+          </Button>
+        )}
+        <Button size="small" danger disabled={r.status === "importing"} onClick={() => askDelete(r)}>
+          {t("images.delete")}
+        </Button>
+      </Space>
+    );
+  };
 
   return (
     <PageContainer
       title={t("images.title")}
-      description={t("images.description")}
+      tags={<QuotaLine images={q.data ?? []} />}
       extra={
-        <Button type="primary" onClick={() => setUploadOpen(true)}>
-          {t("images.upload")}
-        </Button>
+        <>
+          <HelpLink topic="images" anchor="upload">
+            {t("images.recipeTitle")}
+          </HelpLink>
+          <Button type="primary" onClick={() => setUploadOpen(true)}>
+            {t("images.upload")}
+          </Button>
+        </>
       }
     >
-      <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-        <QuotaCard images={q.data ?? []} />
-        <RecipeCard />
+      {q.isError ? (
         <Card>
-          {q.isError ? (
-            <TableErrorEmpty isError onRetry={() => void q.refetch()} />
-          ) : images.length === 0 && !q.isLoading ? (
-            <Empty description={t("images.empty")}>
+          <TableErrorEmpty isError onRetry={() => void q.refetch()} />
+        </Card>
+      ) : images.length === 0 && !q.isLoading ? (
+        <Card>
+          <EmptyState
+            description={t("images.empty")}
+            action={
               <Button type="primary" onClick={() => setUploadOpen(true)}>
                 {t("images.upload")}
               </Button>
-            </Empty>
-          ) : (
-            <Table<CustomImageOut>
-              rowKey="uuid"
-              loading={q.isLoading}
-              pagination={false}
-              scroll={{ x: 1100 }}
-              dataSource={images}
-              columns={[
-                {
-                  title: t("images.colImage"),
-                  render: (_, r) => (
-                    <Space orientation="vertical" size={0}>
-                      <Typography.Text strong className="mono">
-                        {imageLabel(r)}
-                      </Typography.Text>
-                      {r.description && (
-                        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                          {r.description}
-                        </Typography.Text>
-                      )}
-                      {!r.owned && (
-                        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                          {t("images.sharedBy", { owner: r.owner_label ?? "" })}
-                        </Typography.Text>
-                      )}
-                    </Space>
-                  ),
-                },
-                { title: t("images.colStatus"), render: (_, r) => <StatusCell image={r} upload={uploads[r.uuid]} /> },
-                {
-                  title: t("images.colArch"),
-                  render: (_, r) => (r.architecture ? <Tag variant="filled">{r.architecture}</Tag> : "—"),
-                },
-                { title: t("images.colSize"), render: (_, r) => formatBytes(imageBytes(r)) },
-                {
-                  title: t("images.colDev"),
-                  render: (_, r) =>
-                    r.status !== "ready" ? (
-                      "—"
-                    ) : r.dev_ready ? (
-                      <Tooltip title={t("images.devReadyTip")}>
-                        <Tag color="green" variant="filled">
-                          {t("images.devReady")}
-                        </Tag>
-                      </Tooltip>
-                    ) : (
-                      <Tooltip title={t("images.serviceOnlyTip")}>
-                        <Tag variant="filled">{t("images.serviceOnly")}</Tag>
-                      </Tooltip>
-                    ),
-                },
-                {
-                  title: t("images.colShared"),
-                  render: (_, r) =>
-                    r.owned && inTenant ? (
-                      <Switch
-                        size="small"
-                        checked={r.shared_with_org}
-                        aria-label={t("images.shareWithTenant")}
-                        disabled={r.status === "deleting"}
-                        loading={update.isPending && update.variables.uuid === r.uuid}
-                        onChange={(v) => update.mutate({ uuid: r.uuid, body: { shared_with_org: v } })}
-                      />
-                    ) : r.shared_with_org ? (
-                      <Tag variant="filled">{t("images.shared")}</Tag>
-                    ) : (
-                      "—"
-                    ),
-                },
-                { title: t("images.colCreated"), render: (_, r) => formatDateTime(r.created_at) },
-                {
-                  title: t("images.colActions"),
-                  render: (_, r) => {
-                    const upload = uploads[r.uuid];
-                    return (
-                      <Space size={space.xs} wrap>
-                        {r.status === "ready" && r.image_ref && (
-                          <CopyField value={r.image_ref} display={shortDigest(r.image_ref)} code />
-                        )}
-                        {r.owned && r.status === "uploading" && isUploadActive(upload) && (
-                          <Button size="small" onClick={() => cancelImageUpload(r.uuid)}>
-                            {t("images.pause")}
-                          </Button>
-                        )}
-                        {r.owned && r.status === "uploading" && !isUploadActive(upload) && (
-                          <Button size="small" onClick={() => setResumeTarget(r)}>
-                            {t("images.resume")}
-                          </Button>
-                        )}
-                        {r.owned && r.status !== "deleting" && (
-                          <Button size="small" danger disabled={r.status === "importing"} onClick={() => askDelete(r)}>
-                            {t("images.delete")}
-                          </Button>
-                        )}
-                      </Space>
-                    );
-                  },
-                },
-              ]}
-            />
-          )}
+            }
+          />
         </Card>
-        {!inTenant ? null : <Alert type="info" showIcon title={t("images.tenantShareNote")} />}
-      </Space>
+      ) : screens.md ? (
+        <Card>
+          <Table<CustomImageOut>
+            rowKey="uuid"
+            loading={q.isLoading}
+            pagination={false}
+            scroll={{ x: "max-content" }}
+            dataSource={images}
+            columns={[
+              { title: t("images.colImage"), render: (_, r) => nameOf(r) },
+              { title: t("images.colStatus"), render: (_, r) => <StatusCell image={r} upload={uploads[r.uuid]} /> },
+              {
+                title: t("images.colArch"),
+                render: (_, r) => (r.architecture ? <Tag variant="filled">{r.architecture}</Tag> : "—"),
+              },
+              { title: t("images.colSize"), render: (_, r) => formatBytes(imageBytes(r)) },
+              { title: t("images.colDev"), render: (_, r) => <UsableFor image={r} /> },
+              ...(showShared
+                ? [{ title: t("images.colShared"), render: (_: unknown, r: CustomImageOut) => sharedOf(r) }]
+                : []),
+              { title: t("images.colCreated"), render: (_, r) => formatDate(r.created_at) },
+              { title: t("images.colActions"), fixed: "right", render: (_, r) => actionsOf(r) },
+            ]}
+          />
+        </Card>
+      ) : q.isLoading ? (
+        <Card>
+          <Skeleton active title={false} paragraph={{ rows: 3 }} />
+        </Card>
+      ) : (
+        <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+          {images.map((r) => (
+            <Card key={r.uuid} size="small" data-row-key={r.uuid}>
+              <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+                {nameOf(r)}
+                <StatusCell image={r} upload={uploads[r.uuid]} />
+                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                  {[r.architecture, formatBytes(imageBytes(r)), formatDate(r.created_at)].filter(Boolean).join(" · ")}
+                </Typography.Text>
+                {r.status === "ready" && (
+                  <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                    {t("images.colDev")}: <UsableFor image={r} />
+                  </Typography.Text>
+                )}
+                {showShared &&
+                  (r.owned && inTenant ? (
+                    <Space size={space.sm}>
+                      {sharedOf(r)}
+                      <Typography.Text>{t("images.shareWithTenant")}</Typography.Text>
+                    </Space>
+                  ) : (
+                    r.shared_with_org && sharedOf(r)
+                  ))}
+                {actionsOf(r)}
+              </Space>
+            </Card>
+          ))}
+        </Space>
+      )}
       <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} inTenant={inTenant} />
       <ResumeModal image={resumeTarget} onClose={() => setResumeTarget(null)} />
     </PageContainer>

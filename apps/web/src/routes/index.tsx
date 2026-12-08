@@ -1,13 +1,10 @@
-/** Public home: prices, billing explainer, GPU prices and ranking, start guide and CTA. */
+/** Public home: hero, the price list and the start guide. */
 
 import { createFileRoute } from "@tanstack/react-router";
 import { theme } from "antd";
 
 import { AppTopBar } from "../components/layout/AppTopBar";
 import { SiteFooter } from "../components/layout/SiteFooter";
-import { BillingFacts } from "../features/landing/BillingFacts";
-import { CtaBanner } from "../features/landing/CtaBanner";
-import { GpuRankSection } from "../features/landing/GpuRankSection";
 import { HeroSection } from "../features/landing/HeroSection";
 import { PricingSection } from "../features/landing/PricingSection";
 import { QuickStartSection } from "../features/landing/QuickStartSection";
@@ -25,11 +22,8 @@ function LandingPage() {
       <AppTopBar variant="public" />
       <main id="main">
         <HeroSection />
-        <BillingFacts />
         <PricingSection />
-        <GpuRankSection />
         <QuickStartSection />
-        <CtaBanner />
       </main>
       <SiteFooter />
     </div>

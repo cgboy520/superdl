@@ -1,13 +1,14 @@
-/** Create / edit drawer of a private-network gateway: name, tunnelled networks, optional split DNS, the protocol card, then whole-subnet access (L3). Secrets are write-only: on edit an empty secret keeps the stored one. scope="org" edits an organization gateway: whole-subnet access is always on. */
+/** Create / edit drawer of a private-network gateway. Required fields come first (name, protocol and its connection fields, tunnelled networks); optional ones (extra protocol settings, split DNS, whole-subnet access) sit in a collapsed advanced section that opens by itself when any of them is set. Secrets are write-only: on edit an empty secret keeps the stored one. scope="org" edits an organization gateway: whole-subnet access is always on, so its fields are required. */
 
 import type { GatewayIn, GatewayOut, OrgGatewayOut } from "@superdl/api-client";
 import { drawerWidth, idemKeyOf, space } from "@superdl/ui";
 import { OptionTileGroup } from "@superdl/ui/components";
-import { App, Button, Card, Drawer, Input, InputNumber, Segmented, Select, Space, Switch, Typography } from "antd";
+import { App, Button, Collapse, Drawer, Input, InputNumber, Segmented, Select, Space, Switch, Typography } from "antd";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCreateGateway, useCreateOrgGateway, useUpdateGateway, useUpdateOrgGateway } from "../../api/mutations";
+import { HelpLink } from "../../features/help/HelpLink";
 import { useLeaveGuard } from "../../lib/useLeaveGuard";
 import { Field } from "../Field";
 
@@ -176,26 +177,52 @@ export function toBody(f: FormState): GatewayIn {
   }
 }
 
+/** An OpenVPN profile that asks for a username and password. */
+const AUTH_USER_PASS_RE = /^\s*auth-user-pass\b/m;
+
+/** True when an optional setting differs from its default: the advanced section then opens by itself. */
+export function hasAdvanced(f: FormState, org: boolean): boolean {
+  if (f.dnsServers.length > 0 || f.dnsDomains.length > 0) return true;
+  if (!org && f.l3) return true;
+  switch (f.protocol) {
+    case "wireguard":
+      return f.psk !== "" || f.mtu !== EMPTY.mtu;
+    case "ipsec":
+      return (
+        f.ipsecVersion !== EMPTY.ipsecVersion ||
+        f.localId !== "" ||
+        f.remoteId !== "" ||
+        f.proposals !== EMPTY.proposals
+      );
+    case "openvpn":
+      return false;
+    case "openconnect":
+      return f.servercert !== "" || f.authgroup !== "";
+  }
+}
+
 /** Tag input for lists (networks / DNS); no options, Enter or comma adds an item. */
 function TagsInput({
   value,
   onChange,
-  placeholder,
+  example,
   ariaLabel,
 }: {
   value: string[];
   onChange: (v: string[]) => void;
-  placeholder: string;
+  example: string;
   ariaLabel: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Select
       mode="tags"
       open={false}
+      suffix={null}
       tokenSeparators={[",", " "]}
       value={value}
       onChange={(v: string[]) => onChange(v.map((x) => x.trim()).filter(Boolean))}
-      placeholder={placeholder}
+      placeholder={t("network.form.tagsPlaceholder", { example })}
       aria-label={ariaLabel}
       style={{ width: "100%" }}
     />
@@ -224,11 +251,13 @@ export function GatewayFormDrawer({
     [gateway, org],
   );
   const [form, setForm] = useState<FormState>(initial);
+  const [advanced, setAdvanced] = useState(() => hasAdvanced(initial, org));
   const [seq, setSeq] = useState(() => Date.now());
   const [lastInitial, setLastInitial] = useState(initial);
   if (lastInitial !== initial) {
     setLastInitial(initial);
     setForm(initial);
+    setAdvanced(hasAdvanced(initial, org));
   }
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }));
   const dirty = open && JSON.stringify(form) !== JSON.stringify(initial);
@@ -258,17 +287,42 @@ export function GatewayFormDrawer({
     else (org ? createOrg : create).mutate({ body, idempotencyKey });
   };
   const close = () => (dirty ? leave.confirmLeave(onClose) : onClose());
-  const secretHint = editing ? t("network.form.secretKeep") : undefined;
+  /** On edit an empty secret keeps the stored one. */
+  const secretPlaceholder = editing ? t("network.form.secretKeep") : undefined;
   const needsLocal = form.protocol === "wireguard" || form.protocol === "ipsec";
   const natOnly = form.protocol === "openconnect";
   const l3Locked = (gateway?.l3?.attachments.length ?? 0) > 0;
+  /** OpenVPN sign-in fields are required-looking only when the profile asks for them (or the gateway already has a username). */
+  const loginFirst = AUTH_USER_PASS_RE.test(form.profile) || initial.username !== "";
 
-  const protocolCard = () => {
+  const openvpnLogin = (
+    <>
+      <Field label={t("network.form.username")}>
+        <Input
+          value={form.username}
+          onChange={(e) => set("username", e.target.value)}
+          autoComplete="off"
+          aria-label={t("network.form.username")}
+        />
+      </Field>
+      <Field label={t("network.form.password")}>
+        <Input.Password
+          value={form.password}
+          onChange={(e) => set("password", e.target.value)}
+          autoComplete="new-password"
+          placeholder={secretPlaceholder}
+          aria-label={t("network.form.password")}
+        />
+      </Field>
+    </>
+  );
+
+  const protocolBasic = () => {
     switch (form.protocol) {
       case "wireguard":
         return (
           <>
-            <Field label={t("network.form.endpoint")} required hint={t("network.form.endpointHint")}>
+            <Field label={t("network.form.endpoint")} required>
               <Input
                 value={form.endpoint}
                 onChange={(e) => set("endpoint", e.target.value)}
@@ -283,11 +337,110 @@ export function GatewayFormDrawer({
                 aria-label={t("network.form.peerKey")}
               />
             </Field>
-            <Field label={t("network.form.wgPsk")} hint={secretHint}>
+          </>
+        );
+      case "ipsec":
+        return (
+          <>
+            <Field label={t("network.form.peer")} required>
+              <Input
+                value={form.peer}
+                onChange={(e) => set("peer", e.target.value)}
+                placeholder="vpn.example.com"
+                aria-label={t("network.form.peer")}
+              />
+            </Field>
+            <Field label={t("network.form.psk")} required={!editing}>
               <Input.Password
                 value={form.psk}
                 onChange={(e) => set("psk", e.target.value)}
                 autoComplete="new-password"
+                placeholder={secretPlaceholder ?? t("network.form.pskHint")}
+                aria-label={t("network.form.psk")}
+              />
+            </Field>
+          </>
+        );
+      case "openvpn":
+        return (
+          <>
+            <Field label={t("network.form.profile")} required={!editing}>
+              <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
+                <Input.TextArea
+                  rows={8}
+                  value={form.profile}
+                  onChange={(e) => set("profile", e.target.value)}
+                  spellCheck={false}
+                  style={{ fontFamily: "var(--sdl-font-mono)" }}
+                  placeholder={editing ? t("network.form.profileKeep") : t("network.form.profileHint")}
+                  aria-label={t("network.form.profile")}
+                />
+                <input
+                  type="file"
+                  accept=".ovpn,.conf,text/plain"
+                  aria-label={t("network.form.profileFile")}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void file.text().then((text) => set("profile", text));
+                  }}
+                />
+              </Space>
+            </Field>
+            {loginFirst && openvpnLogin}
+          </>
+        );
+      case "openconnect":
+        return (
+          <>
+            <Field label={t("network.form.flavor")}>
+              <Select
+                value={form.flavor}
+                onChange={(v) => set("flavor", v)}
+                options={FLAVORS.map((f) => ({ value: f, label: t(`network.flavor.${f}`) }))}
+                aria-label={t("network.form.flavor")}
+              />
+            </Field>
+            <Field label={t("network.form.server")} required>
+              <Input
+                value={form.server}
+                onChange={(e) => set("server", e.target.value)}
+                placeholder="https://vpn.example.com"
+                aria-label={t("network.form.server")}
+              />
+            </Field>
+            <Field label={t("network.form.username")} required>
+              <Input
+                value={form.username}
+                onChange={(e) => set("username", e.target.value)}
+                autoComplete="off"
+                aria-label={t("network.form.username")}
+              />
+            </Field>
+            <Field label={t("network.form.password")} required={!editing}>
+              <Input.Password
+                value={form.password}
+                onChange={(e) => set("password", e.target.value)}
+                autoComplete="new-password"
+                placeholder={secretPlaceholder}
+                aria-label={t("network.form.password")}
+              />
+            </Field>
+          </>
+        );
+    }
+  };
+
+  const protocolAdvanced = () => {
+    switch (form.protocol) {
+      case "wireguard":
+        return (
+          <>
+            <Field label={t("network.form.wgPsk")}>
+              <Input.Password
+                value={form.psk}
+                onChange={(e) => set("psk", e.target.value)}
+                autoComplete="new-password"
+                placeholder={secretPlaceholder}
                 aria-label={t("network.form.wgPsk")}
               />
             </Field>
@@ -315,22 +468,7 @@ export function GatewayFormDrawer({
                 ]}
               />
             </Field>
-            <Field label={t("network.form.peer")} required hint={t("network.form.peerHint")}>
-              <Input
-                value={form.peer}
-                onChange={(e) => set("peer", e.target.value)}
-                aria-label={t("network.form.peer")}
-              />
-            </Field>
-            <Field label={t("network.form.psk")} required={!editing} hint={secretHint ?? t("network.form.pskHint")}>
-              <Input.Password
-                value={form.psk}
-                onChange={(e) => set("psk", e.target.value)}
-                autoComplete="new-password"
-                aria-label={t("network.form.psk")}
-              />
-            </Field>
-            <Field label={t("network.form.localId")} hint={t("network.form.localIdHint")}>
+            <Field label={t("network.form.localId")}>
               <Input
                 value={form.localId}
                 onChange={(e) => set("localId", e.target.value)}
@@ -344,7 +482,7 @@ export function GatewayFormDrawer({
                 aria-label={t("network.form.remoteId")}
               />
             </Field>
-            <Field label={t("network.form.proposals")} hint={t(`network.proposalHint.${form.proposals}`)}>
+            <Field label={t("network.form.proposals")}>
               <Select
                 value={form.proposals}
                 onChange={(v) => set("proposals", v)}
@@ -355,91 +493,11 @@ export function GatewayFormDrawer({
           </>
         );
       case "openvpn":
-        return (
-          <>
-            <Field
-              label={t("network.form.profile")}
-              required={!editing}
-              hint={editing ? t("network.form.profileKeep") : t("network.form.profileHint")}
-            >
-              <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
-                <Input.TextArea
-                  rows={8}
-                  value={form.profile}
-                  onChange={(e) => set("profile", e.target.value)}
-                  spellCheck={false}
-                  style={{ fontFamily: "var(--sdl-font-mono)" }}
-                  aria-label={t("network.form.profile")}
-                />
-                <input
-                  type="file"
-                  accept=".ovpn,.conf,text/plain"
-                  aria-label={t("network.form.profileFile")}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void file.text().then((text) => set("profile", text));
-                  }}
-                />
-              </Space>
-            </Field>
-            <Field label={t("network.form.username")} hint={t("network.form.usernameOptional")}>
-              <Input
-                value={form.username}
-                onChange={(e) => set("username", e.target.value)}
-                autoComplete="off"
-                aria-label={t("network.form.username")}
-              />
-            </Field>
-            <Field label={t("network.form.password")} hint={secretHint}>
-              <Input.Password
-                value={form.password}
-                onChange={(e) => set("password", e.target.value)}
-                autoComplete="new-password"
-                aria-label={t("network.form.password")}
-              />
-            </Field>
-          </>
-        );
+        return loginFirst ? null : openvpnLogin;
       case "openconnect":
         return (
           <>
-            <Field label={t("network.form.flavor")}>
-              <Select
-                value={form.flavor}
-                onChange={(v) => set("flavor", v)}
-                options={FLAVORS.map((f) => ({ value: f, label: t(`network.flavor.${f}`) }))}
-                aria-label={t("network.form.flavor")}
-              />
-            </Field>
-            <Field label={t("network.form.server")} required hint={t("network.form.serverHint")}>
-              <Input
-                value={form.server}
-                onChange={(e) => set("server", e.target.value)}
-                placeholder="https://vpn.example.com"
-                aria-label={t("network.form.server")}
-              />
-            </Field>
-            <Field label={t("network.form.username")} required>
-              <Input
-                value={form.username}
-                onChange={(e) => set("username", e.target.value)}
-                autoComplete="off"
-                aria-label={t("network.form.username")}
-              />
-            </Field>
-            <Field
-              label={t("network.form.password")}
-              required={!editing}
-              hint={secretHint ?? t("network.form.mfaNote")}
-            >
-              <Input.Password
-                value={form.password}
-                onChange={(e) => set("password", e.target.value)}
-                autoComplete="new-password"
-                aria-label={t("network.form.password")}
-              />
-            </Field>
-            <Field label={t("network.form.servercert")} hint={t("network.form.servercertHint")}>
+            <Field label={t("network.form.servercert")}>
               <Input
                 value={form.servercert}
                 onChange={(e) => set("servercert", e.target.value)}
@@ -458,6 +516,81 @@ export function GatewayFormDrawer({
         );
     }
   };
+
+  /** Whole-subnet access: the instances' network and how traffic is translated. */
+  const l3Fields = (
+    <>
+      <Field label={t("network.form.l3Cidr")} required>
+        <Input
+          value={form.l3Cidr}
+          disabled={l3Locked}
+          onChange={(e) => set("l3Cidr", e.target.value)}
+          placeholder="192.168.250.0/24"
+          aria-label={t("network.form.l3Cidr")}
+        />
+      </Field>
+      <Field
+        label={t("network.form.l3Mode")}
+        hint={
+          natOnly
+            ? t("network.form.l3NatOnly")
+            : form.l3Nat
+              ? t("network.form.l3NatHint")
+              : t("network.form.l3RoutedHint")
+        }
+      >
+        <div>
+          <Segmented<"routed" | "nat">
+            value={natOnly || form.l3Nat ? "nat" : "routed"}
+            onChange={(v) => set("l3Nat", v === "nat")}
+            options={[
+              { value: "routed", label: t("network.l3.routed"), disabled: natOnly },
+              { value: "nat", label: t("network.l3.nat") },
+            ]}
+          />
+        </div>
+      </Field>
+    </>
+  );
+
+  const advancedFields = (
+    <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+      {protocolAdvanced()}
+      <Field label={t("network.form.dnsServers")}>
+        <TagsInput
+          value={form.dnsServers}
+          onChange={(v) => set("dnsServers", v)}
+          example="10.1.0.53"
+          ariaLabel={t("network.form.dnsServers")}
+        />
+      </Field>
+      <Field label={t("network.form.dnsDomains")}>
+        <TagsInput
+          value={form.dnsDomains}
+          onChange={(v) => set("dnsDomains", v)}
+          example="corp.example.com"
+          ariaLabel={t("network.form.dnsDomains")}
+        />
+      </Field>
+      {!org && (
+        <>
+          <Field
+            label={t("network.form.sectionL3")}
+            inline
+            hint={l3Locked ? t("network.form.l3Locked") : t("network.form.l3Hint")}
+          >
+            <Switch
+              checked={form.l3}
+              disabled={l3Locked}
+              onChange={(v) => set("l3", v)}
+              aria-label={t("network.form.l3Enable")}
+            />
+          </Field>
+          {form.l3 && l3Fields}
+        </>
+      )}
+    </Space>
+  );
 
   return (
     <Drawer
@@ -481,127 +614,68 @@ export function GatewayFormDrawer({
         </Space>
       }
     >
-      <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-        <Card size="small" title={t("network.form.sectionNetwork")}>
-          <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-            <Field label={t("network.form.name")} required hint={t("network.form.nameHint")}>
-              <Input
-                value={form.name}
-                maxLength={40}
-                onChange={(e) => set("name", e.target.value.toLowerCase())}
-                placeholder="corp"
-                aria-label={t("network.form.name")}
-              />
-            </Field>
-            <Field label={t("network.form.remote")} required hint={t("network.form.remoteHint")}>
-              <TagsInput
-                value={form.remote}
-                onChange={(v) => set("remote", v)}
-                placeholder="10.1.0.0/16"
-                ariaLabel={t("network.form.remote")}
-              />
-            </Field>
-            {needsLocal && (
-              <Field label={t("network.form.local")} required hint={t("network.form.localHint")}>
-                <Input
-                  value={form.local}
-                  onChange={(e) => set("local", e.target.value)}
-                  placeholder="10.250.0.2"
-                  aria-label={t("network.form.local")}
-                />
-              </Field>
-            )}
-            <Field label={t("network.form.dnsServers")} hint={t("network.form.dnsHint")}>
-              <TagsInput
-                value={form.dnsServers}
-                onChange={(v) => set("dnsServers", v)}
-                placeholder="10.1.0.53"
-                ariaLabel={t("network.form.dnsServers")}
-              />
-            </Field>
-            <Field label={t("network.form.dnsDomains")}>
-              <TagsInput
-                value={form.dnsDomains}
-                onChange={(v) => set("dnsDomains", v)}
-                placeholder="corp.example.com"
-                ariaLabel={t("network.form.dnsDomains")}
-              />
-            </Field>
-          </Space>
-        </Card>
-        <Card size="small" title={t("network.form.sectionTunnel")}>
-          <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-            {editing ? (
-              <Typography.Text>{t(`network.protocol.${form.protocol}`)}</Typography.Text>
-            ) : (
-              <OptionTileGroup<GatewayProtocol>
-                label={t("network.form.protocol")}
-                value={form.protocol}
-                onChange={(v) => set("protocol", v)}
-                columns={2}
-                size="sm"
-                options={PROTOCOLS.map((p) => ({
-                  value: p,
-                  title: t(`network.protocol.${p}`),
-                  description: t(`network.protocolHint.${p}`),
-                }))}
-              />
-            )}
-            {protocolCard()}
-          </Space>
-        </Card>
-        <Card
-          size="small"
-          title={t("network.form.sectionL3")}
-          extra={
-            <Switch
-              checked={form.l3}
-              disabled={org || l3Locked}
-              onChange={(v) => set("l3", v)}
-              aria-label={t("network.form.l3Enable")}
+      <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+        <Field label={t("network.form.name")} required>
+          <Input
+            value={form.name}
+            maxLength={40}
+            onChange={(e) => set("name", e.target.value.toLowerCase())}
+            placeholder="corp"
+            aria-label={t("network.form.name")}
+          />
+        </Field>
+        {editing ? (
+          <Field label={t("network.form.protocol")} inline>
+            <Typography.Text>{t(`network.protocol.${form.protocol}`)}</Typography.Text>
+          </Field>
+        ) : (
+          <OptionTileGroup<GatewayProtocol>
+            label={t("network.form.protocol")}
+            value={form.protocol}
+            onChange={(v) => set("protocol", v)}
+            columns={2}
+            size="sm"
+            options={PROTOCOLS.map((p) => ({
+              value: p,
+              title: t(`network.protocol.${p}`),
+              description: t(`network.protocolHint.${p}`),
+            }))}
+          />
+        )}
+        {protocolBasic()}
+        <Field label={t("network.form.remote")} required>
+          <TagsInput
+            value={form.remote}
+            onChange={(v) => set("remote", v)}
+            example="10.1.0.0/16"
+            ariaLabel={t("network.form.remote")}
+          />
+        </Field>
+        {needsLocal && (
+          <Field label={t("network.form.local")} required>
+            <Input
+              value={form.local}
+              onChange={(e) => set("local", e.target.value)}
+              placeholder="10.250.0.2"
+              aria-label={t("network.form.local")}
             />
-          }
-        >
-          <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-            <Typography.Text type="secondary">
-              {org ? t("network.form.l3OrgRequired") : l3Locked ? t("network.form.l3Locked") : t("network.form.l3Hint")}
-            </Typography.Text>
-            {form.l3 && (
-              <>
-                <Field label={t("network.form.l3Cidr")} required hint={t("network.form.l3CidrHint")}>
-                  <Input
-                    value={form.l3Cidr}
-                    disabled={l3Locked}
-                    onChange={(e) => set("l3Cidr", e.target.value)}
-                    placeholder="192.168.250.0/24"
-                    aria-label={t("network.form.l3Cidr")}
-                  />
-                </Field>
-                <Field
-                  label={t("network.form.l3Mode")}
-                  hint={
-                    natOnly
-                      ? t("network.form.l3NatOnly")
-                      : form.l3Nat
-                        ? t("network.form.l3NatHint")
-                        : t("network.form.l3RoutedHint")
-                  }
-                >
-                  <div>
-                    <Segmented<"routed" | "nat">
-                      value={natOnly || form.l3Nat ? "nat" : "routed"}
-                      onChange={(v) => set("l3Nat", v === "nat")}
-                      options={[
-                        { value: "routed", label: t("network.l3.routed"), disabled: natOnly },
-                        { value: "nat", label: t("network.l3.nat") },
-                      ]}
-                    />
-                  </div>
-                </Field>
-              </>
-            )}
-          </Space>
-        </Card>
+          </Field>
+        )}
+        {org && l3Fields}
+        <Collapse
+          ghost
+          activeKey={advanced ? ["advanced"] : []}
+          onChange={(keys) => setAdvanced(([] as string[]).concat(keys).includes("advanced"))}
+          items={[
+            {
+              key: "advanced",
+              label: t("network.form.advanced"),
+              children: advancedFields,
+              styles: { header: { paddingInline: 0 }, body: { paddingInline: 0 } },
+            },
+          ]}
+        />
+        <HelpLink topic="network">{t("network.helpLink")}</HelpLink>
       </Space>
       {leave.modal}
     </Drawer>

@@ -54,7 +54,7 @@ export function OrgDrawer({
           value: org.owner_user_id ? (
             <Space size={space.xs}>
               <TenantLink id={org.owner_user_id} />
-              {org.owner_email_masked}
+              {org.owner_contact_masked}
             </Space>
           ) : null,
         },
@@ -135,7 +135,7 @@ export function OrgDrawer({
                         </Tag>
                       </Space>
                     ) : (
-                      m.email_masked
+                      m.contact_masked
                     ),
                 },
                 { title: t("orgs.colRole"), render: (_, m) => t(`orgs.role.${m.role}`) },
@@ -152,7 +152,7 @@ export function OrgDrawer({
                         label={t("orgs.makeOwner")}
                         title={t("orgs.transferTitle")}
                         confirmText={t("orgs.transferConfirm", { id: m.user_id, name: org.name })}
-                        target={`#${String(m.user_id)} · ${m.email_masked}`}
+                        target={`#${String(m.user_id)} · ${m.contact_masked}`}
                         triggerDanger={false}
                         disabled={!superAdmin || !active || m.role === "owner" || m.managed === true}
                         disabledReason={
@@ -171,7 +171,7 @@ export function OrgDrawer({
                         label={t("orgs.remove")}
                         title={t("orgs.removeTitle")}
                         confirmText={t("orgs.removeConfirm", { id: m.user_id, name: org.name })}
-                        target={`#${String(m.user_id)} · ${m.email_masked}`}
+                        target={`#${String(m.user_id)} · ${m.contact_masked}`}
                         danger
                         disabled={!ops || !active || m.role === "owner" || m.managed === true}
                         disabledReason={
@@ -241,7 +241,7 @@ export function OrgDrawer({
               dataSource={org.invitations}
               locale={{ emptyText: t("orgs.noInvitations") }}
               columns={[
-                { title: t("orgs.colEmail"), render: (_, i) => i.email_masked },
+                { title: t("orgs.colEmail"), render: (_, i) => i.handle_masked },
                 { title: t("orgs.colRole"), render: (_, i) => t(`orgs.role.${i.role}`) },
                 { title: t("orgs.colStatus"), render: (_, i) => t(`orgs.invitation.${i.status}`) },
                 { title: t("orgs.colCreated"), render: (_, i) => formatDateTime(i.created_at) },

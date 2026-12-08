@@ -1,4 +1,4 @@
-/** Every ITU-T E.164 country calling code offered by PhoneField; a code shared by several regions
+/** Every ITU-T E.164 country calling code offered by HandleField; a code shared by several regions
  *  (+1, +7) appears once under its largest member. The server validates the E.164 shape and the
  *  compliance profile's region rule; this list only drives the picker. */
 
@@ -236,4 +236,40 @@ export function composeE164(dial: string, national: string): string | null {
   if (digits === "") return null;
   const value = `+${dial}${digits}`;
   return E164_RE.test(value) ? value : null;
+}
+
+export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** How text typed into an account box reads: digits (with separators) are a national phone number,
+ *  a leading "+" an international one, anything else an email address or a username. */
+export function classifyHandleInput(text: string): "empty" | "national" | "international" | "text" {
+  const trimmed = text.trim();
+  if (trimmed === "") return "empty";
+  if (/^\+[\d\s\-().]*$/.test(trimmed)) return "international";
+  if (/^[\d\s\-().]+$/.test(trimmed) && /\d/.test(trimmed)) return "national";
+  return "text";
+}
+
+/** Value sent to the API for the typed text: E.164 for a phone number (a national number takes
+ *  `dial`), the trimmed text otherwise; an unfinished phone number stays as typed so validation
+ *  rejects it. */
+export function handleInputValue(text: string, dial: string): string | undefined {
+  const trimmed = text.trim();
+  const kind = classifyHandleInput(trimmed);
+  if (kind === "empty") return undefined;
+  if (kind === "national") return composeE164(dial, trimmed) ?? trimmed;
+  if (kind === "international") return `+${trimmed.replace(/\D/g, "")}`;
+  return trimmed;
+}
+
+/** Dial code a national number gets before the user picks one: +86 under a Chinese UI, else the
+ *  browser region's, else the first allowed code (+1 when any is allowed). Always an allowed one. */
+export function defaultDialCode(uiLang: string, allowed: readonly string[], browserLang?: string): string {
+  const ok = (dial: string | undefined): dial is string =>
+    dial !== undefined && (allowed.length === 0 || allowed.includes(dial));
+  if (uiLang.toLowerCase().startsWith("zh") && ok("86")) return "86";
+  const region = browserLang?.split("-")[1]?.toUpperCase();
+  const byRegion = DIAL_CODES.find((d) => d.iso === region)?.dial;
+  if (ok(byRegion)) return byRegion;
+  return allowed[0] ?? "1";
 }

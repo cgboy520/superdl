@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { useInstances, useServices } from "../api/queries";
 import { CONSOLE_NAV } from "./layout/consoleNav";
-import { specGpuModel } from "../lib/instanceSpec";
+import { useSkuTitle } from "../lib/useSkuTitle";
 
 export const COMMAND_PALETTE_OPEN_EVENT = "superdl:command-palette-open";
 
@@ -17,6 +17,7 @@ export { COMMAND_KBD_HINT };
 export function CommandPalette() {
   const { t } = useTranslation(["web", "shared"]);
   const navigate = useNavigate();
+  const skuTitle = useSkuTitle();
   const [open, setOpen] = useState(false);
   const { data: instances } = useInstances({ enabled: open });
   const { data: services } = useServices({ enabled: open });
@@ -49,12 +50,6 @@ export function CommandPalette() {
           keywords: ["organization", "team", "zuzhi", "members"],
           run: () => void navigate({ to: "/org" }),
         },
-        {
-          key: "/help",
-          label: t("topbar.help"),
-          keywords: ["help", "faq"],
-          run: () => void navigate({ to: "/help" }),
-        },
       ],
     },
     {
@@ -71,7 +66,7 @@ export function CommandPalette() {
               <CloudServerOutlined />
               <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{i.name}</span>
               <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                {meta ? t(meta.labelKey) : i.status} · {specGpuModel(i.spec)} × {i.gpu_count}
+                {meta ? t(meta.labelKey) : i.status} · {skuTitle(i.spec)}
               </Typography.Text>
             </>
           ),
@@ -94,7 +89,7 @@ export function CommandPalette() {
               <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
               <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
                 {meta ? t(meta.labelKey) : s.status}
-                {inst ? ` · ${specGpuModel(inst.spec)} × ${inst.gpu_count}` : ""}
+                {inst ? ` · ${skuTitle(inst.spec)}` : ""}
               </Typography.Text>
             </>
           ),

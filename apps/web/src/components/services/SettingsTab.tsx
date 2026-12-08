@@ -1,4 +1,4 @@
-/** Service settings tab: access-auth switch / debug SSH / danger zone (renaming happens in the EntityHeader). Auth only PATCHes the services row, no redeployment; turning auth off uses an L2 confirmation; auth on without a usable key shows a standing reminder; SSH is fixed per revision and only echoed. */
+/** Service settings tab: access-auth switch / debug SSH / danger zone (renaming happens in the EntityHeader). Auth only PATCHes the services row, no redeployment; turning auth off uses an L2 confirmation; auth on without a usable key shows a warning; SSH is fixed per revision and only echoed. */
 
 import type { ServiceOut } from "@superdl/api-client";
 import { CopyField, GatedButton, useConfirm } from "@superdl/ui/components";
@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { useUpdateService } from "../../api/mutations";
 import { useInstanceAccess, useServiceApiKeys } from "../../api/queries";
+import { HelpLink } from "../../features/help/HelpLink";
 import { DeleteServiceModal } from "./ServiceActions";
 import { space } from "@superdl/ui";
 
@@ -45,7 +46,7 @@ export function SettingsTab({
   };
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
-      <Card size="small" title={t("services.settings.authCard")}>
+      <Card size="small" title={t("services.settings.authCard")} extra={<HelpLink topic="services" anchor="auth" />}>
         <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
           <Space>
             <Switch
@@ -70,8 +71,6 @@ export function SettingsTab({
               {service.require_api_key ? t("services.authRequired") : t("services.authPublic")}
             </Typography.Text>
           </Space>
-          <Typography.Text type="secondary">{t("services.settings.authEffectNote")}</Typography.Text>
-          <Typography.Text type="secondary">{t("copy.serviceGatewayAuth")}</Typography.Text>
           {service.require_api_key && keysQ.isSuccess && liveKeys === 0 && !released && (
             <Alert
               type="warning"
@@ -92,18 +91,12 @@ export function SettingsTab({
           {!withSsh ? (
             <Typography.Text type="secondary">{t("services.settings.sshFixedNote")}</Typography.Text>
           ) : !live ? (
-            <Alert type="info" showIcon title={t("services.settings.sshNotRunning")} />
+            <Typography.Text type="secondary">{t("services.settings.sshNotRunning")}</Typography.Text>
+          ) : accessQ.data?.ssh_command ? (
+            <CopyField value={accessQ.data.ssh_command} code label={t("instances.copyCommand")} />
           ) : (
-            <>
-              {accessQ.data?.ssh_command ? (
-                <CopyField value={accessQ.data.ssh_command} code label={t("instances.copyCommand")} />
-              ) : (
-                <Typography.Text code>…</Typography.Text>
-              )}
-              <Typography.Text type="secondary">{t("copy.sshKeyOnly")}</Typography.Text>
-            </>
+            <Typography.Text code>…</Typography.Text>
           )}
-          {withSsh && <Typography.Text type="secondary">{t("services.settings.sshOpenNote")}</Typography.Text>}
         </Space>
       </Card>
 
