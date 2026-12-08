@@ -203,7 +203,7 @@ grafana:
                 "targets": [
                   {
                     "refId": "A",
-                    "expr": "superdl_settlement_lag_windows",
+                    "expr": "max by (kind) (superdl_settlement_lag_windows)",
                     "legendFormat": "settlement lag windows ({{kind}})"
                   },
                   {
