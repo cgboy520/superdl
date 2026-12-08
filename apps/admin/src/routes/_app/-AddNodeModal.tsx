@@ -1,7 +1,7 @@
 /** Add node: pick the use, name the host, get the install command and watch that enrollment join. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input, Modal, Popover, Select, Space, Typography } from "antd";
+import { App, Button, Form, Input, Modal, Select, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,6 +25,7 @@ import {
   useCreateEnrollment,
   useEnrollments,
 } from "../../api";
+import { FailureCause } from "../../components/FailureCause";
 import { HelpLink } from "../../components/HelpLink";
 import { useOps } from "../../lib/ops";
 
@@ -58,8 +59,8 @@ const TTL_HOURS = [24, 72, 168] as const;
 
 export const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
-/** Where an enrollment stands: state, the step it is on, and the failure the node reported. */
-/** Why an install failed, in words; the raw report of the machine stays behind "Details". */
+/** Where an enrollment stands: state, the step it is on, and why it failed; the machine's own
+ *  report opens from the cause. */
 export function EnrollStatus({ row }: { row: Pick<EnrollmentRow, "status" | "phase" | "error" | "error_code"> }) {
   const { t } = useTranslation();
   const ops = useOps();
@@ -70,23 +71,8 @@ export function EnrollStatus({ row }: { row: Pick<EnrollmentRow, "status" | "pha
     <Space size={space.sm} wrap>
       <StatusTag map={nodeEnrollStatusMap} value={row.status} variant="badge" />
       {step && <Typography.Text type="secondary">{step}</Typography.Text>}
-      {row.status === "failed" && cause && <Typography.Text type="danger">{cause}</Typography.Text>}
-      {row.status === "failed" && row.error && (
-        <Popover
-          trigger="click"
-          content={
-            <Typography.Paragraph
-              copyable
-              style={{ maxWidth: 480, maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", marginBottom: 0 }}
-            >
-              {row.error}
-            </Typography.Paragraph>
-          }
-        >
-          <Button type="link" size="small">
-            {t("nodes.failDetail")}
-          </Button>
-        </Popover>
+      {row.status === "failed" && (cause || row.error) && (
+        <FailureCause label={cause || t("nodes.failDetail")} raw={row.error} />
       )}
     </Space>
   );
