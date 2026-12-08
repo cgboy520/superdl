@@ -1,4 +1,9 @@
 kubeProxyReplacement: true
+# Kata pods: the guest's packets reach the Pod netns from a tap device, not from a socket, so the
+# socket-level load balancer never rewrites their ClusterIP; keep socket LB in the host netns and
+# let the tc programs translate Pod traffic per packet (Cilium's Kata requirement).
+socketLB:
+  hostNamespaceOnly: true
 ipam:
   mode: kubernetes
 policyCIDRMatchMode:
