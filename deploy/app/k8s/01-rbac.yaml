@@ -220,6 +220,39 @@ subjects:
     name: superdl-node-mgr
     namespace: superdl
 ---
+# Names of removed nodes, one key each, read by the admission policy superdl-node-registration.
+# Shipped without data: the node worker owns the keys, an apply of this file leaves them alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: superdl-removed-nodes
+  namespace: superdl
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: superdl-removed-nodes
+  namespace: superdl
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["superdl-removed-nodes"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: superdl-removed-nodes
+  namespace: superdl
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: superdl-removed-nodes
+subjects:
+  - kind: ServiceAccount
+    name: superdl-node-mgr
+    namespace: superdl
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

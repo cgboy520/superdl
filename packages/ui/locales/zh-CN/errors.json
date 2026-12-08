@@ -290,6 +290,7 @@
     "enrollTransition": "注册状态不允许 {{from}} → {{to}}",
     "enrollmentNotFound": "注册记录不存在",
     "hostnameMismatch": "主机名与登记不符,令牌已作废,请在管理端核对后重新生成",
+    "infraNode": "这台节点运行平台自身，不能移除",
     "nodeHasInstances": "节点上仍有 {{count}} 台实例在运行:先关机或释放(已关机实例的盘在存储集群上,可在任意节点开机)",
     "nodeNotFound": "节点不在台账中:请确认节点名,或等待下一轮巡检(60 秒)收录后再试",
     "regenerateNotAllowed": "状态 {{status}} 不允许重新生成(仅 待执行/已过期/已失败)",

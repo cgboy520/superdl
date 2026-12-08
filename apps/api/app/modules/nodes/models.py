@@ -9,12 +9,14 @@ from app.core.db import Base
 
 
 class NodeEnrollment(Base):
-    """Node enrollment; enrollment and progress tokens are stored as HMAC-SHA256 digests only.
+    """Node enrollment; enrollment, progress and guard tokens are stored as HMAC-SHA256 digests
+    only. The guard token is the machine's standing credential for asking whether it was removed.
 
     tier is the operator's choice (dedicated / shared / cpu); pool is derived from it and the
     reported GPU model at bootstrap and stays null until then.
     Status: pending → installing → rebooting ⇆ installing → joining → joined;
-    side terminal states failed / expired / revoked.
+    side terminal states failed / expired / revoked. error is the raw text of a failure,
+    error_code its cause as the console words it (core/opscopy.ENROLL_FAILURES).
     """
 
     __tablename__ = "node_enrollments"
@@ -23,6 +25,7 @@ class NodeEnrollment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     progress_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    guard_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     tier: Mapped[str] = mapped_column(String(16))
     pool: Mapped[str | None] = mapped_column(String(8))
     hostname: Mapped[str | None] = mapped_column(String(253))
@@ -30,6 +33,7 @@ class NodeEnrollment(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     phase: Mapped[str | None] = mapped_column(String(32))
     error: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(String(32))
     node_name: Mapped[str | None] = mapped_column(String(253))
     reported_ip: Mapped[str | None] = mapped_column(String(64))
     os_info: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -47,6 +51,9 @@ class NodeSpec(Base):
     """Node inventory converged by the patrol; vanished nodes become Missing, rows are deleted once
     last_seen is older than 7 days. removed_at marks a node the operator removed: it leaves the
     inventory readers at once and its row is deleted when the node is gone from the cluster.
+
+    infra marks a node that runs the platform itself (control plane or infra placement label): it
+    cannot be removed.
 
     The admin API writes desired_unschedulable and desired_pool; a non-null desired_pool wins over
     the enrollment. gpu_count / gpu_used are physical cards in every pool; the mig_* columns are
@@ -72,6 +79,7 @@ class NodeSpec(Base):
     cuda_version: Mapped[str | None] = mapped_column(String(16))
     arch: Mapped[str | None] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), index=True)
+    infra: Mapped[bool] = mapped_column(default=False, server_default="false")
     desired_unschedulable: Mapped[bool | None]
     desired_pool: Mapped[str | None] = mapped_column(String(8))
     mig_profile: Mapped[str | None] = mapped_column(String(16))
@@ -82,6 +90,16 @@ class NodeSpec(Base):
     last_seen: Mapped[datetime]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class NodeRemoval(Base):
+    """Node names the operator removed. The cluster refuses a Node object of a listed name; the
+    row goes when a new install command is run on the machine."""
+
+    __tablename__ = "node_removals"
+
+    node_name: Mapped[str] = mapped_column(String(253), primary_key=True)
+    removed_at: Mapped[datetime]
 
 
 class MigLayout(Base):

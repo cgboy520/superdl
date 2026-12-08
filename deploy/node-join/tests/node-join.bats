@@ -58,6 +58,7 @@ data = {
     "registries_yaml": os.environ.get("FIXTURE_REGISTRIES_YAML", 'mirrors:\n  "*": {}\n'),
     "registry_ca_pem": os.environ.get("FIXTURE_REGISTRY_CA", ""),
     "progress_token": "sdlp_fixturetoken",
+    "guard_token": os.environ.get("FIXTURE_GUARD_TOKEN", "sdlg_fixtureguard"),
     "script_sha256": sys.argv[4],
 }
 data["k8s_distro"] = distro
@@ -75,6 +76,7 @@ for a in "$@"; do
   [[ "$prev" == "-o" ]] && out="$a"
   [[ "$a" == *node-enroll/bootstrap* ]] && mode=bootstrap
   [[ "$a" == *node-enroll/script* ]] && mode=script
+  [[ "$a" == *node-enroll/state* ]] && mode=state
   [[ "$a" == *get.k3s.io* || "$a" == *k3s-install.sh* ]] && mode=installer
   [[ "$a" == *get.rke2.io* || "$a" == *rke2/install.sh* ]] && mode=installer
   prev="$a"
@@ -82,7 +84,15 @@ done
 if [[ "$mode" == "bootstrap" && -n "$out" ]]; then cp "$BOOTSTRAP_FIXTURE" "$out"; fi
 if [[ "$mode" == "script" && -n "$out" ]]; then echo "#!/bin/bash" > "$out"; fi
 if [[ "$mode" == "installer" && -n "$out" ]]; then echo "fake-installer" > "$out"; fi
+if [[ "$mode" == "state" ]]; then
+  [[ "${STATE_FAIL:-0}" == "1" ]] && exit 22
+  printf '%s' "${STATE_RESPONSE:-}"
+fi
 exit 0
+EOF
+  cat > "$TMP/bin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+echo "systemd-run $*" >> "$SHIM_CALLS"
 EOF
   cat > "$TMP/bin/id" <<'EOF'
 #!/usr/bin/env bash
@@ -256,7 +266,7 @@ run_script() { run bash "$SCRIPT" --token-file "$TMP/token" --api-base http://fa
   [ "$(stat -c %a "$TMP/etc/rancher/rke2/registries.yaml")" = "600" ]
   [ "$(stat -c %a "$SUPERDL_JOIN_STATE_DIR")" = "700" ]
   [ "$(stat -c %a "$TMP/join.log")" = "644" ]
-  for m in bootstrap precheck nouveau sysctl iommu driver nvidia_toolkit registries agent_config agent_install agent_start completed; do
+  for m in bootstrap precheck nouveau sysctl iommu driver nvidia_toolkit registries agent_config agent_install agent_start guard completed; do
     [ -f "$SUPERDL_JOIN_STATE_DIR/done.d/$m" ]
   done
   [[ "$output" == *"nvidia-container-toolkit 1.17.8 >= 1.17.8, skipping"* ]]
@@ -274,6 +284,7 @@ run_script() { run bash "$SCRIPT" --token-file "$TMP/token" --api-base http://fa
   grep -q -- "--config" "$CURL_LOG"
   ! grep -q 'sdln_testtoken' "$CURL_LOG"
   ! grep -q 'sdlp_fixturetoken' "$CURL_LOG"
+  ! grep -q 'sdlg_fixtureguard' "$CURL_LOG" "$SHIM_CALLS" "$TMP/etc/systemd/system/superdl-node-guard.service"
   [ ! -e "$SUPERDL_JOIN_STATE_DIR/bootstrap.json" ]
   [ ! -e "$SUPERDL_JOIN_STATE_DIR/token" ]
   [ ! -e "$SUPERDL_JOIN_STATE_DIR/curl.conf" ]
@@ -295,6 +306,21 @@ run_script() { run bash "$SCRIPT" --token-file "$TMP/token" --api-base http://fa
   [ "$status" -eq 0 ]
   [[ "$output" == *"--force: clearing local markers"* ]]
   [ "$(grep -c 'node-enroll/bootstrap' "$CURL_LOG")" = "2" ]
+}
+
+@test "a node removed on the platform installs again from scratch with a new command, and its old removal check does not uninstall it" {
+  run_script
+  [ "$status" -eq 0 ]
+  export STATE_RESPONSE="{\"node_name\": \"$(hostname)\", \"removed\": true}"
+  run_script
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"removed on the platform: installing again from scratch"* ]]
+  [[ "$output" != *"already joined"* ]]
+  [ "$(grep -c 'node-enroll/bootstrap' "$CURL_LOG")" = "2" ]
+  [ "$(grep -n 'node-enroll/state' "$CURL_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n 'node-enroll/bootstrap' "$CURL_LOG" | tail -1 | cut -d: -f1)" ]
+  ! grep -q "systemd-run" "$SHIM_CALLS"
+  [ -f "$SUPERDL_JOIN_STATE_DIR/guard.conf" ]
+  [ -f "$SUPERDL_JOIN_STATE_DIR/done.d/completed" ]
 }
 
 @test "resume: with the bootstrap marker present it is skipped and progress uses the on-disk token" {
@@ -679,7 +705,81 @@ EOF
   [ ! -f "$TMP/etc/sysctl.d/99-superdl.conf" ]
   [ ! -f "$TMP/etc/modprobe.d/blacklist-nouveau.conf" ]
   ! grep -q "apt-get remove" "$SHIM_CALLS"
-  [[ "$output" == *"kubectl delete node"* ]]
+}
+
+@test "--uninstall leaves no way back: removal check units, guard token and node password are gone" {
+  run_script
+  [ "$status" -eq 0 ]
+  mkdir -p "$TMP/etc/rancher/node"
+  echo "node-password" > "$TMP/etc/rancher/node/password"
+  run bash "$SCRIPT" --uninstall
+  [ "$status" -eq 0 ]
+  grep -q "systemctl disable --now superdl-node-guard.timer" "$SHIM_CALLS"
+  [ ! -e "$TMP/etc/systemd/system/superdl-node-guard.service" ]
+  [ ! -e "$TMP/etc/systemd/system/superdl-node-guard.timer" ]
+  [ ! -e "$SUPERDL_JOIN_STATE_DIR/guard.conf" ]
+  [ ! -e "$TMP/etc/rancher/node/password" ]
+}
+
+@test "removal check is installed with the join: guard token 0600, timer enabled, the unit runs the saved script" {
+  run_script
+  [ "$status" -eq 0 ]
+  grep -q 'Bearer sdlg_fixtureguard' "$SUPERDL_JOIN_STATE_DIR/guard.conf"
+  [ "$(stat -c %a "$SUPERDL_JOIN_STATE_DIR/guard.conf")" = "600" ]
+  [ -f "$SUPERDL_JOIN_STATE_DIR/node-join.sh" ]
+  grep -q "ExecStart=/bin/bash $SUPERDL_JOIN_STATE_DIR/node-join.sh --guard --api-base http://fake.local" \
+    "$TMP/etc/systemd/system/superdl-node-guard.service"
+  grep -q "OnUnitActiveSec=10min" "$TMP/etc/systemd/system/superdl-node-guard.timer"
+  grep -q "systemctl enable --now superdl-node-guard.timer" "$SHIM_CALLS"
+  grep -q '"phase":"guard","state":"ok"' "$CURL_LOG"
+}
+
+@test "bootstrap without guard_token fails the guard step instead of joining a node that cannot be cleaned" {
+  export FIXTURE_GUARD_TOKEN=""
+  _write_fixture hami
+  run_script
+  [ "$status" -ne 0 ]
+  grep -q '"phase":"guard","state":"failed"' "$CURL_LOG"
+  [ ! -f "$SUPERDL_JOIN_STATE_DIR/done.d/completed" ]
+}
+
+@test "--guard: the platform's removed answer for this host starts the uninstall" {
+  run_script
+  [ "$status" -eq 0 ]
+  export STATE_RESPONSE="{\"node_name\": \"$(hostname)\", \"removed\": true}"
+  run bash "$SCRIPT" --guard --api-base http://fake.local
+  [ "$status" -eq 0 ]
+  grep -q "node-enroll/state" "$CURL_LOG"
+  grep -q "systemd-run --no-block --collect --unit superdl-node-guard-uninstall /bin/bash $SUPERDL_JOIN_STATE_DIR/node-join.sh --uninstall" "$SHIM_CALLS"
+  grep -q "removed on the platform" "$TMP/join.log"
+}
+
+@test "--guard: a node still enrolled, another host's answer, garbage or an unreachable API leave the host alone" {
+  run_script
+  [ "$status" -eq 0 ]
+  local answer
+  for answer in "{\"node_name\": \"$(hostname)\", \"removed\": false}" \
+                "{\"node_name\": \"some-other-host\", \"removed\": true}" \
+                "{\"node_name\": \"$(hostname)\", \"removed\": \"true\"}" \
+                "<html>502 Bad Gateway</html>" ""; do
+    export STATE_RESPONSE="$answer"
+    run bash "$SCRIPT" --guard --api-base http://fake.local
+    [ "$status" -eq 0 ]
+  done
+  export STATE_RESPONSE="{\"node_name\": \"$(hostname)\", \"removed\": true}"
+  export STATE_FAIL=1
+  run bash "$SCRIPT" --guard --api-base http://fake.local
+  [ "$status" -eq 0 ]
+  ! grep -q "systemd-run" "$SHIM_CALLS"
+  [ -f "$SUPERDL_JOIN_STATE_DIR/done.d/completed" ]
+}
+
+@test "--guard without a guard token on disk does nothing" {
+  export STATE_RESPONSE="{\"node_name\": \"$(hostname)\", \"removed\": true}"
+  run bash "$SCRIPT" --guard --api-base http://fake.local
+  [ "$status" -eq 0 ]
+  [ ! -e "$CURL_LOG" ] || ! grep -q "node-enroll/state" "$CURL_LOG"
+  [ ! -e "$SHIM_CALLS" ] || ! grep -q "systemd-run" "$SHIM_CALLS"
 }
 
 @test "server host (k3s running): no agent config, no agent install/start, no pool label (platform writes it)" {
@@ -702,6 +802,8 @@ EOF
   grep -q "waiting_node" "$CURL_LOG"
   [[ "$output" == *"done: k3s started"* ]]
   [ -f "$SUPERDL_JOIN_STATE_DIR/done.d/completed" ]
+  [ ! -e "$TMP/etc/systemd/system/superdl-node-guard.timer" ]
+  [ ! -e "$SUPERDL_JOIN_STATE_DIR/guard.conf" ]
 }
 
 @test "server host --uninstall: no distribution uninstall script, server config/registries kept" {

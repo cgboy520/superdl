@@ -5,7 +5,8 @@ import { paymentChannelLabelKey } from "@superdl/ui";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-export type OpsSection = "audit" | "category" | "check" | "journey" | "process" | "component" | "task" | "job";
+export type OpsSection =
+  "audit" | "category" | "check" | "journey" | "process" | "component" | "task" | "job" | "enroll";
 
 /** Codes carry dots; the namespace stores them with underscores. */
 export function opsLeaf(code: string): string {

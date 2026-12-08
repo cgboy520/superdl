@@ -242,6 +242,7 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
             last_seen=r.last_seen.isoformat() if r.last_seen else "",
             desired_pool=r.desired_pool or "",
             active_instances=active.get(r.node_name, 0),
+            infra=r.infra,
             tier=nodes_service.node_tier(r) or "",
             expected_pool=nodes_service.expected_pool(r) or "",
             type_options=nodes_service.node_type_options(r),
@@ -409,11 +410,11 @@ async def admin_switch_node_type(
 async def admin_decommission_node(
     node_name: str, session: DbSession, request: Request, force: bool = False
 ) -> NodeDecommissionOut:
-    """Node decommissioning (irreversible): stop scheduling + void every enrollment token of the
-    machine + delete the Node object via outbox.
+    """Node removal (irreversible): stop scheduling + void every enrollment token of the machine +
+    bar the name at registration and delete the Node object via outbox; the machine uninstalls
+    itself at its next removal check.
     Unreleased instances on the node → 409, `force=true` skips that gate (for machines that cannot
-    be recovered).
-    Cluster join-token rotation and kubelet certificate revocation are outside this endpoint.
+    be recovered); a node that runs the platform itself → 409.
     """
     revoked = await nodes_service.decommission_node(session, node_name, force=force)
     set_audit_target(

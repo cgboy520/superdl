@@ -1,4 +1,4 @@
-/** Node actions (table row and drawer head): stop / resume selling at once, then a menu with switch type and remove. */
+/** Node actions (table row and drawer head): stop / resume selling at once, then a menu with switch type and remove; a node that runs the platform itself has no remove. */
 
 import { Space, Tag } from "antd";
 import { useState } from "react";
@@ -68,7 +68,7 @@ function RemoveNodeAction({
         try {
           await onRemove(node, force);
         } catch (e) {
-          if (isApiError(e) && e.status === 409) setRefused(true);
+          if (isApiError(e) && e.message_key === "nodes.nodeHasInstances") setRefused(true);
           throw e;
         }
       }}
@@ -112,7 +112,7 @@ export function NodeActions({
           },
         ]}
       >
-        <RemoveNodeAction node={node} gate={gate} size={size} onRemove={onRemove} />
+        {!node.infra && <RemoveNodeAction node={node} gate={gate} size={size} onRemove={onRemove} />}
       </RowMoreMenu>
     </Space>
   );

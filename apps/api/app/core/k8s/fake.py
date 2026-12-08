@@ -111,6 +111,7 @@ class FakeOrchestrator:
     node_labels: dict[str, dict[str, str]] = field(default_factory=dict)
     cordoned_nodes: set[str] = field(default_factory=set)
     deleted_nodes: set[str] = field(default_factory=set)
+    barred_node_names: set[str] = field(default_factory=set)
     endpoints: set[tuple[str, str]] = field(default_factory=set)
     external_node_ports: set[int] = field(default_factory=set)
     instance_secrets: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
@@ -657,6 +658,15 @@ class FakeOrchestrator:
         node does not raise."""
         self.cordoned_nodes.add(node_name)
         self.deleted_nodes.add(node_name)
+
+    async def set_node_barred(self, node_name: str, barred: bool) -> None:
+        if barred:
+            self.barred_node_names.add(node_name)
+        else:
+            self.barred_node_names.discard(node_name)
+
+    async def barred_nodes(self) -> set[str]:
+        return set(self.barred_node_names)
 
     async def cluster_dns_ip(self) -> str:
         return "10.43.0.10"

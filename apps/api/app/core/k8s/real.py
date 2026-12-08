@@ -48,6 +48,7 @@ from app.core.k8s.base import (
     ORG_MOUNT_REV_LABEL,
     POOL_NODE_LABEL,
     PRIVATE_CIDRS,
+    REMOVED_NODES_CONFIGMAP,
     STARTUP_PROBE_PERIOD_SECONDS,
     WORKSPACE_CONTAINER,
     CephVolumeSpec,
@@ -1968,6 +1969,24 @@ class RealOrchestrator:
             404,
         )
         _ignore(lambda: self.core.delete_node(node_name), 404)
+
+    async def set_node_barred(self, node_name: str, barred: bool) -> None:
+        """merge-patch one key of the ConfigMap (null deletes it); needs get + patch on that
+        ConfigMap only (01-rbac.yaml)."""
+        await self._run(
+            self.core.patch_namespaced_config_map,
+            REMOVED_NODES_CONFIGMAP,
+            self.settings.k8s_platform_namespace,
+            {"data": {node_name: "removed" if barred else None}},
+        )
+
+    async def barred_nodes(self) -> set[str]:
+        cm: Any = await self._run(
+            self.core.read_namespaced_config_map,
+            REMOVED_NODES_CONFIGMAP,
+            self.settings.k8s_platform_namespace,
+        )
+        return set(cm.data or {})
 
     async def cluster_dns_ip(self) -> str:
         return await self._run(self._cluster_dns_ip_sync)

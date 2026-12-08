@@ -24,7 +24,7 @@ If no command can be generated, check that [cluster access](settings.md#cluster)
 
 A Dedicated node reboots once during installation and continues by itself afterwards; there is no need to log in again.
 
-If the command fails midway, fix the problem and run the same command again; finished steps are skipped. Progress and the failure reason show in the notice above the node list; open it to see each machine. A failed join stays listed for 7 days.
+If the command fails midway, fix the problem and run the same command again; finished steps are skipped. Progress and the failure reason show in the notice above the node list; open it to see each machine. A failed join stays listed for 7 days; "Dismiss" clears it sooner.
 
 When a command has expired or is lost, click "Regenerate" in the notice; click "Revoke" for one that is no longer needed. For another hostname, add the node again.
 
@@ -52,12 +52,16 @@ After the switch, specs that sold this node no longer include it; check the sell
 
 Stop selling: the node takes no new instances and running ones are unaffected. Click "Resume" at any time to sell it again.
 
-Remove: the node is deleted from the platform after one confirmation. When the node still holds instances, the confirmation offers a forced removal: the instances are stopped and their billing stops. To use the machine again, go through "Add node" once more.
+Remove: the node is deleted from the platform and the cluster after one confirmation. When the node still holds instances, the confirmation offers a forced removal: the instances are stopped and their billing stops. The machine cannot come back by itself; to use it again, go through "Add node" once more. A node that runs the platform itself cannot be removed.
 
 ## After removing a node {#remove}
 
-Removing stops the node from selling, revokes the install commands of that machine and deletes it from the cluster.
+Usually nothing. Removing deletes the node from the cluster and voids every install command of that machine, and the cluster refuses that hostname from then on.
 
-If the machine is still running, its software tries to register again; the platform keeps it not for sale, so it takes no instances. Power off or reinstall machines that will not be used again.
+A machine that is on uninstalls its node software and wipes its join credentials by itself within about 10 minutes; one that is off does so after its next boot. The GPU driver stays.
+
+To use the machine again, generate a new install command under "Add node" with the same hostname and run it on the machine.
+
+Nodes added by earlier versions do not clean themselves: after removing one, run `curl -fsSL https://<platform API host>/api/v1/node-enroll/script | sudo bash -s -- --uninstall` on the machine. The cluster refuses it either way.
 
 If the join credential may have leaked, rotate the token in the cluster and update it under [cluster access](settings.md#cluster).

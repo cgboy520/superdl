@@ -3396,6 +3396,10 @@
             "title": "Driver Version",
             "type": "string"
           },
+          "guard_token": {
+            "title": "Guard Token",
+            "type": "string"
+          },
           "install_mirror": {
             "default": "official",
             "title": "Install Mirror",
@@ -3436,6 +3440,7 @@
           "driver_version",
           "registries_yaml",
           "progress_token",
+          "guard_token",
           "script_sha256"
         ],
         "title": "BootstrapOut",
@@ -8673,6 +8678,17 @@
             ],
             "title": "Error"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -8790,6 +8806,7 @@
           "status",
           "phase",
           "error",
+          "error_code",
           "node_name",
           "reported_ip",
           "expires_at",
@@ -9032,6 +9049,11 @@
             "title": "Gpu Used",
             "type": "integer"
           },
+          "infra": {
+            "default": false,
+            "title": "Infra",
+            "type": "boolean"
+          },
           "label_synced": {
             "default": false,
             "title": "Label Synced",
@@ -9108,6 +9130,25 @@
           "disk_gb"
         ],
         "title": "NodeOut",
+        "type": "object"
+      },
+      "NodeStateOut": {
+        "description": "Answer to a machine's removal check.",
+        "properties": {
+          "node_name": {
+            "title": "Node Name",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_name",
+          "removed"
+        ],
+        "title": "NodeStateOut",
         "type": "object"
       },
       "NodeSwitchTypeOut": {
@@ -20690,7 +20731,7 @@
     },
     "/api/admin/v1/nodes/{node_name}/decommission": {
       "post": {
-        "description": "Node decommissioning (irreversible): stop scheduling + void every enrollment token of the\nmachine + delete the Node object via outbox.\nUnreleased instances on the node → 409, `force=true` skips that gate (for machines that cannot\nbe recovered).\nCluster join-token rotation and kubelet certificate revocation are outside this endpoint.",
+        "description": "Node removal (irreversible): stop scheduling + void every enrollment token of the machine +\nbar the name at registration and delete the Node object via outbox; the machine uninstalls\nitself at its next removal check.\nUnreleased instances on the node → 409, `force=true` skips that gate (for machines that cannot\nbe recovered); a node that runs the platform itself → 409.",
         "operationId": "admin_decommission_node_api_admin_v1_nodes__node_name__decommission_post",
         "parameters": [
           {
@@ -27939,6 +27980,56 @@
           }
         },
         "summary": "Get Join Script",
+        "tags": [
+          "node-enroll"
+        ]
+      }
+    },
+    "/api/v1/node-enroll/state": {
+      "get": {
+        "description": "Removal check a joined machine runs on a timer: `removed` tells it to uninstall itself.",
+        "operationId": "enroll_state_api_v1_node_enroll_state_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enroll State",
         "tags": [
           "node-enroll"
         ]

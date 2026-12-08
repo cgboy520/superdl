@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.core.platform_config import set_platform_settings
 from app.core.timeutil import now_utc
 from app.modules.nodes import service as nodes_service
-from app.modules.nodes.models import NodeEnrollment
+from app.modules.nodes.models import NodeEnrollment, NodeRemoval
 from app.modules.nodes.schemas import EnrollmentCreate
 from tests.helpers import CREATE_BODY, admin_headers, drain, drain_strict
 
@@ -177,7 +177,7 @@ class TestEnrollmentStateMachine:
                 idempotency_key=None,
             )
         async with sm() as session:
-            row, cfg, progress = await nodes_service.bootstrap(
+            row, cfg, progress, guard = await nodes_service.bootstrap(
                 session,
                 token,
                 hostname="gpu-node-7",
@@ -188,6 +188,7 @@ class TestEnrollmentStateMachine:
             assert row.status == "installing"
             assert cfg.cluster_join_token.endswith("secrettoken")
             assert progress is not None and progress.startswith("sdlp_")
+            assert guard.startswith("sdlg_") and row.guard_token_hash
 
         async with sm() as session:
             _e2, token2 = await nodes_service.create_enrollment(
@@ -261,7 +262,7 @@ class TestEnrollmentStateMachine:
                 idempotency_key=None,
             )
         async with sm() as session:
-            _row, _cfg, progress = await nodes_service.bootstrap(
+            _row, _cfg, progress, _guard = await nodes_service.bootstrap(
                 session, token, hostname="gpu-ttl-1", os_info={}, gpu_details=GPU, client_ip=None
             )
             assert progress is not None
@@ -289,7 +290,7 @@ class TestEnrollmentStateMachine:
                 idempotency_key=None,
             )
         async with sm() as session:
-            _r, _c, progress = await nodes_service.bootstrap(
+            _r, _c, progress, _g = await nodes_service.bootstrap(
                 session, token, hostname="mig-node-1", os_info={}, gpu_details=GPU, client_ip=None
             )
             assert progress is not None
@@ -311,7 +312,7 @@ class TestEnrollmentStateMachine:
                 idempotency_key=None,
             )
         async with sm() as session:
-            _r2, _c2, progress2 = await nodes_service.bootstrap(
+            _r2, _c2, progress2, _g2 = await nodes_service.bootstrap(
                 session, token2, hostname="hami-node-9", os_info={}, gpu_details=GPU, client_ip=None
             )
             assert progress2 is not None
@@ -321,6 +322,7 @@ class TestEnrollmentStateMachine:
             )
             assert row.status == "failed" and row.error is not None
             assert "apt" in row.error
+            assert row.error_code == "step_failed"
         async with sm() as session:
             with pytest.raises(AppError) as exc:
                 await nodes_service.report_progress(
@@ -344,7 +346,7 @@ class TestEnrollmentPool:
             )
             assert (enrollment.tier, enrollment.pool) == (tier, None)
         async with sm() as session:
-            row, _cfg, _progress = await nodes_service.bootstrap(
+            row, _cfg, _progress, _guard = await nodes_service.bootstrap(
                 session,
                 token,
                 hostname="pool-node",
@@ -395,6 +397,7 @@ class TestEnrollmentPool:
             row = (await session.execute(select(NodeEnrollment))).scalar_one()
         assert (row.status, row.pool) == ("failed", None)
         assert row.error == exc.value.message
+        assert row.error_code == "type_unsupported"
 
 
 class TestEnrollRouterAnonymous:
@@ -804,7 +807,8 @@ class TestNodeDecommission:
 
     @staticmethod
     async def _joined_node(client, sm, *, hostname: str, pool: str = "hami") -> dict:
-        """Advance the enrollment to joined, returning the admin headers and the progress token."""
+        """Advance the enrollment to joined, returning the admin headers, the progress token and
+        the machine's guard token."""
         from app.core.k8s import get_orchestrator
         from app.core.k8s.base import NodeInfo
         from app.modules.nodes.reconciler import reconcile_enrollments_once
@@ -834,7 +838,16 @@ class TestNodeDecommission:
             )
         )
         await reconcile_enrollments_once(sm)
-        return {"headers": ah, "progress_token": boot.json()["progress_token"]}
+        return {
+            "headers": ah,
+            "progress_token": boot.json()["progress_token"],
+            "guard": {"Authorization": f"Bearer {boot.json()['guard_token']}"},
+        }
+
+    @staticmethod
+    async def _removed(sm) -> set[str]:
+        async with sm() as session:
+            return set((await session.execute(select(NodeRemoval.node_name))).scalars())
 
     async def test_decommission_revokes_token_and_deletes_node(self, client, sm) -> None:
         """Decommission: cordon desired state in the inventory, tokens void, Node deleted from the
@@ -891,6 +904,8 @@ class TestNodeDecommission:
 
             assert await drain_strict(sm) == (1, 0)
             assert "sold-node-1" in fake.deleted_nodes
+            assert fake.barred_node_names == {"sold-node-1"}
+            assert await self._removed(sm) == {"sold-node-1"}
             assert all(n.name != "sold-node-1" for n in await get_orchestrator().list_nodes())
             await node_spec_patrol(sm)
             async with sm() as session:
@@ -943,9 +958,274 @@ class TestNodeDecommission:
         finally:
             set_orchestrator(None)
 
+    async def test_removed_machine_is_told_to_uninstall(self, client, sm) -> None:
+        """Fails when a removed machine never learns it must uninstall, or a machine still in
+        service is told to."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        set_orchestrator(FakeOrchestrator())
+        try:
+            ctx = await self._joined_node(client, sm, hostname="guarded-node-1")
+            await node_spec_patrol(sm)
+            before = await client.get("/api/v1/node-enroll/state", headers=ctx["guard"])
+            assert before.status_code == 200
+            assert before.json() == {"node_name": "guarded-node-1", "removed": False}
+
+            await client.post(
+                "/api/admin/v1/nodes/guarded-node-1/decommission", headers=ctx["headers"]
+            )
+            after = await client.get("/api/v1/node-enroll/state", headers=ctx["guard"])
+            assert after.json() == {"node_name": "guarded-node-1", "removed": True}
+
+            created = (
+                await client.post(
+                    "/api/admin/v1/node-enrollments",
+                    json={"tier": "shared", "hostname": "guarded-node-1"},
+                    headers=ctx["headers"],
+                )
+            ).json()
+            waiting = await client.get("/api/v1/node-enroll/state", headers=ctx["guard"])
+            assert waiting.json()["removed"] is True
+            boot = await client.post(
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "guarded-node-1", "gpu_details": GPU},
+                headers={"Authorization": f"Bearer {created['token']}"},
+            )
+            assert boot.status_code == 200
+            reinstalling = await client.get("/api/v1/node-enroll/state", headers=ctx["guard"])
+            assert reinstalling.json()["removed"] is False
+
+            for headers in (
+                {"Authorization": "Bearer sdlg_not-a-token"},
+                {"Authorization": f"Bearer {ctx['progress_token']}"},
+                {},
+            ):
+                unknown = await client.get("/api/v1/node-enroll/state", headers=headers)
+                assert unknown.status_code in (401, 404)
+        finally:
+            set_orchestrator(None)
+
+    async def test_new_install_admits_the_node_and_a_command_alone_does_not(
+        self, client, sm
+    ) -> None:
+        """Fails when a removed machine cannot be added back, or comes back before a new install
+        command ran on it."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        fake = FakeOrchestrator()
+        set_orchestrator(fake)
+        try:
+            ctx = await self._joined_node(client, sm, hostname="back-node-1")
+            await node_spec_patrol(sm)
+            await client.post(
+                "/api/admin/v1/nodes/back-node-1/decommission", headers=ctx["headers"]
+            )
+            assert await drain_strict(sm) == (1, 0)
+            assert fake.barred_node_names == {"back-node-1"}
+
+            again = await client.post(
+                "/api/admin/v1/node-enrollments",
+                json={"tier": "shared", "hostname": "back-node-1"},
+                headers=ctx["headers"],
+            )
+            assert again.status_code == 201
+            assert await self._removed(sm) == {"back-node-1"}
+            assert await drain(sm) == 0
+            assert fake.barred_node_names == {"back-node-1"}
+
+            boot = await client.post(
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "back-node-1", "gpu_details": GPU},
+                headers={"Authorization": f"Bearer {again.json()['token']}"},
+            )
+            assert boot.status_code == 200
+            assert await self._removed(sm) == set()
+            assert await drain_strict(sm) == (1, 0)
+            assert fake.barred_node_names == set()
+        finally:
+            set_orchestrator(None)
+
+    async def test_bar_follows_the_ledger_whatever_order_tasks_replay_in(self, client, sm) -> None:
+        """Fails when a replayed task re-admits a removed node, or bars or deletes one installed
+        again."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.core.outbox import enqueue
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        fake = FakeOrchestrator()
+        set_orchestrator(fake)
+        try:
+            ctx = await self._joined_node(client, sm, hostname="replay-node-1")
+            await node_spec_patrol(sm)
+            await client.post(
+                "/api/admin/v1/nodes/replay-node-1/decommission", headers=ctx["headers"]
+            )
+            async with sm() as session:
+                enqueue(session, "node.admit", {"node_name": "replay-node-1"})
+                await session.commit()
+            assert await drain_strict(sm) == (2, 0)
+            assert fake.barred_node_names == {"replay-node-1"}
+
+            again = await client.post(
+                "/api/admin/v1/node-enrollments",
+                json={"tier": "shared", "hostname": "replay-node-1"},
+                headers=ctx["headers"],
+            )
+            await client.post(
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "replay-node-1", "gpu_details": GPU},
+                headers={"Authorization": f"Bearer {again.json()['token']}"},
+            )
+            fake.deleted_nodes.clear()
+            async with sm() as session:
+                enqueue(session, "node.decommission", {"node_name": "replay-node-1"})
+                await session.commit()
+            assert await drain_strict(sm) == (2, 0)
+            assert fake.barred_node_names == set()
+            assert fake.deleted_nodes == set()
+        finally:
+            set_orchestrator(None)
+
+    async def test_patrol_repairs_the_refusal_list(self, client, sm) -> None:
+        """Fails when a refusal list that was lost or edited in the cluster stays wrong."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        fake = FakeOrchestrator()
+        set_orchestrator(fake)
+        try:
+            ctx = await self._joined_node(client, sm, hostname="kept-out-node-1")
+            await node_spec_patrol(sm)
+            await client.post(
+                "/api/admin/v1/nodes/kept-out-node-1/decommission", headers=ctx["headers"]
+            )
+            assert await drain_strict(sm) == (1, 0)
+            fake.barred_node_names = {"never-removed-node"}
+
+            counts = await node_spec_patrol(sm)
+            assert fake.barred_node_names == {"kept-out-node-1"}
+            assert counts["bar_converged"] == 2
+            assert (await node_spec_patrol(sm))["bar_converged"] == 0
+        finally:
+            set_orchestrator(None)
+
+    async def test_removal_voids_an_install_command_waiting_for_the_same_host(
+        self, client, sm
+    ) -> None:
+        """Fails when an install command issued before the removal can still bring the machine
+        to a cluster that refuses it."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        set_orchestrator(FakeOrchestrator())
+        try:
+            ctx = await self._joined_node(client, sm, hostname="reinstall-node-1")
+            await node_spec_patrol(sm)
+            waiting = (
+                await client.post(
+                    "/api/admin/v1/node-enrollments",
+                    json={"tier": "shared", "hostname": "reinstall-node-1"},
+                    headers=ctx["headers"],
+                )
+            ).json()
+            resp = await client.post(
+                "/api/admin/v1/nodes/reinstall-node-1/decommission", headers=ctx["headers"]
+            )
+            assert resp.json()["revoked_enrollments"] == 2
+            boot = await client.post(
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "reinstall-node-1", "gpu_details": GPU},
+                headers={"Authorization": f"Bearer {waiting['token']}"},
+            )
+            assert boot.status_code == 404
+        finally:
+            set_orchestrator(None)
+
+    async def test_node_running_the_platform_cannot_be_removed(self, client, sm) -> None:
+        """Fails when removing the control plane is accepted: the cluster refuses the delete and
+        the node would only vanish from the list."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.base import NodeInfo
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        fake = FakeOrchestrator()
+        set_orchestrator(fake)
+        try:
+            fake.inject_node(
+                NodeInfo(
+                    name="control-plane-1",
+                    pool_label="",
+                    gpu_total=0,
+                    gpu_used=0,
+                    status="Ready",
+                    infra=True,
+                )
+            )
+            await node_spec_patrol(sm)
+            ah = await admin_headers(sm, client, role="ops")
+            listed = (await client.get("/api/admin/v1/nodes", headers=ah)).json()
+            assert next(n for n in listed if n["name"] == "control-plane-1")["infra"] is True
+
+            resp = await client.post("/api/admin/v1/nodes/control-plane-1/decommission", headers=ah)
+            assert resp.status_code == 409
+            assert resp.json()["message_key"] == "nodes.infraNode"
+            forced = await client.post(
+                "/api/admin/v1/nodes/control-plane-1/decommission?force=true", headers=ah
+            )
+            assert forced.status_code == 409
+            assert await self._removed(sm) == set()
+            assert await drain(sm) == 0
+        finally:
+            set_orchestrator(None)
+
+    async def test_failed_install_can_be_dismissed(self, client, sm) -> None:
+        """Fails when a failed install stays in the list of nodes being added with no way to
+        clear it, or clearing it makes the machine uninstall itself."""
+        await set_cluster_config(sm)
+        ah = await admin_headers(sm, client, role="ops")
+        created = (
+            await client.post(
+                "/api/admin/v1/node-enrollments",
+                json={"tier": "shared", "hostname": "broken-node-1"},
+                headers=ah,
+            )
+        ).json()
+        boot = await client.post(
+            "/api/v1/node-enroll/bootstrap",
+            json={"hostname": "broken-node-1", "gpu_details": GPU},
+            headers={"Authorization": f"Bearer {created['token']}"},
+        )
+        await client.post(
+            "/api/v1/node-enroll/progress",
+            json={"phase": "driver", "state": "failed", "message": "apt failed"},
+            headers={"Authorization": f"Bearer {boot.json()['progress_token']}"},
+        )
+        active = (await client.get("/api/admin/v1/node-enrollments?active=true", headers=ah)).json()
+        assert [e["status"] for e in active] == ["failed"]
+
+        resp = await client.post(
+            f"/api/admin/v1/node-enrollments/{created['enrollment']['id']}/revoke", headers=ah
+        )
+        assert resp.status_code == 200
+        active = (await client.get("/api/admin/v1/node-enrollments?active=true", headers=ah)).json()
+        assert active == []
+        state = await client.get(
+            "/api/v1/node-enroll/state",
+            headers={"Authorization": f"Bearer {boot.json()['guard_token']}"},
+        )
+        assert state.json() == {"node_name": "broken-node-1", "removed": False}
+
     async def test_manual_revoke_still_rejects_terminal(self, client, sm) -> None:
-        """ "terminal → revoked" is for decommissioning only: a manual admin revoke of a terminal
-        state is still 409."""
+        """A joined enrollment ends only with the removal of its node: a manual admin revoke is
+        409."""
         from app.core.k8s import set_orchestrator
         from app.core.k8s.fake import FakeOrchestrator
 

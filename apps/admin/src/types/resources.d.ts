@@ -684,7 +684,9 @@ export default interface Resources {
         "vram": "单卡显存",
         "xid": "近 24 小时 XID 错误"
       },
+      "dismiss": "清除",
       "done": "完成",
+      "failDetail": "详情",
       "generateCmd": "生成安装命令",
       "gpuCellFree": "GPU {{index}} · 空闲",
       "gpuCellUsed": "GPU {{index}} · 已租",
@@ -715,6 +717,7 @@ export default interface Resources {
         "agentStart": "启动节点程序",
         "bootstrap": "读取配置",
         "driver": "安装显卡驱动",
+        "guard": "安装移除自检",
         "iommu": "开启硬件虚拟化",
         "joined": "已加入",
         "nouveau": "准备显卡驱动",
@@ -730,7 +733,7 @@ export default interface Resources {
       "range6h": "6 小时",
       "regenerate": "重新生成",
       "remove": "移除",
-      "removeConsequence": "移除后要重新添加才能再用。",
+      "removeConsequence": "机器会退出集群并清除接入凭据，再用需重新添加。",
       "removeForce": "节点上还有实例，继续将强制移除，实例会被停止并停止计费。",
       "removeTitle": "移除节点",
       "rentedSlices": "{{used}} / {{total}} 份",
@@ -1975,6 +1978,7 @@ export default interface Resources {
       "enrollTransition": "注册状态不允许 {{from}} → {{to}}",
       "enrollmentNotFound": "注册记录不存在",
       "hostnameMismatch": "主机名与登记不符,令牌已作废,请在管理端核对后重新生成",
+      "infraNode": "这台节点运行平台自身，不能移除",
       "nodeHasInstances": "节点上仍有 {{count}} 台实例在运行:先关机或释放(已关机实例的盘在存储集群上,可在任意节点开机)",
       "nodeNotFound": "节点不在台账中:请确认节点名,或等待下一轮巡检(60 秒)收录后再试",
       "regenerateNotAllowed": "状态 {{status}} 不允许重新生成(仅 待执行/已过期/已失败)",
@@ -2718,6 +2722,12 @@ export default interface Resources {
       "nvidia_runtimeclass": "显卡运行环境",
       "storage": "存储"
     },
+    "enroll": {
+      "hostname_mismatch": "机器的主机名和填写的不一致",
+      "step_failed": "这一步安装失败",
+      "timed_out": "安装中断，长时间没有上报",
+      "type_unsupported": "这台机器的显卡不支持所选类型"
+    },
     "job": {
       "balance_patrol": "检查余额",
       "cleanup_expired_rows": "清理过期记录",
@@ -2772,6 +2782,7 @@ export default interface Resources {
       "instance_stop": "关机",
       "netgw_apply": "配置私网网关",
       "netgw_delete": "删除私网网关",
+      "node_admit": "放行重新添加的节点",
       "node_cordon": "停售或恢复节点",
       "node_decommission": "移除节点",
       "node_mig_layout": "设置显卡切分",

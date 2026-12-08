@@ -253,11 +253,20 @@ TASKS: dict[str, str] = {
     "netgw.delete": "Delete private network gateway",
     "node.cordon": "Stop or resume selling node",
     "node.decommission": "Remove node",
+    "node.admit": "Admit removed node again",
     "node.switch_pool": "Switch node type",
     "node.mig_layout": "Set card slicing",
     "image.prewarm": "Prewarm image",
     "image.import": "Import image",
     "image.delete": "Delete image",
+}
+
+#: Why adding a node failed (node_enrollments.error_code); the raw text stays in error.
+ENROLL_FAILURES: dict[str, str] = {
+    "step_failed": "This install step failed",
+    "timed_out": "The install stopped reporting",
+    "hostname_mismatch": "The machine's hostname differs from the one entered",
+    "type_unsupported": "The machine's cards cannot serve this type",
 }
 
 JOBS: dict[str, str] = {

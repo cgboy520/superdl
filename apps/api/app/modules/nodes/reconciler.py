@@ -72,6 +72,7 @@ async def reconcile_enrollments_once(sm: async_sessionmaker[AsyncSession]) -> di
                         "failed",
                         error="install timed out / lost (no heartbeat for 2 h); fix and regenerate"
                         " the token",
+                        error_code="timed_out",
                     )
                     counts["failed"] += 1
             await session.commit()

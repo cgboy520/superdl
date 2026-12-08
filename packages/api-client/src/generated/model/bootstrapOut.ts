@@ -13,6 +13,7 @@ export interface BootstrapOut {
   cluster_join_token: string;
   cluster_server_url: string;
   driver_version: string;
+  guard_token: string;
   install_mirror?: string;
   k8s_distro: string;
   pool: string;

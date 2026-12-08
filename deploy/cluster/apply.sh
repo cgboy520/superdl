@@ -10,11 +10,11 @@ shift
 
 cd "$(dirname "$0")"
 
-echo "==> admission policies admission/tenant-restrictions.yaml (seven VAPs, all Deny)"
+echo "==> admission policies admission/tenant-restrictions.yaml (eight VAPs, all Deny)"
 kubectl apply -f admission/tenant-restrictions.yaml
 for _b in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-field-scope \
   superdl-global-pod-guard superdl-platform-pod-secret-scope superdl-platform-job-secret-scope \
-  superdl-node-delete-scope; do
+  superdl-node-delete-scope superdl-node-registration; do
   kubectl get validatingadmissionpolicy "$_b" > /dev/null
   kubectl get validatingadmissionpolicybinding "$_b" > /dev/null
 done

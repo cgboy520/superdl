@@ -615,8 +615,18 @@ class K8sOrchestrator(Protocol):
 
     async def delete_node(self, node_name: str) -> None:
         """Node decommissioning: cordon, then delete the Node object; a missing node counts as
-        success. Does not revoke the kubelet certificate
-        (a control-plane action, see the nodes module runbook)."""
+        success. The kubelet keeps its certificate: what keeps the machine out is the bar
+        (set_node_barred)."""
+        ...
+
+    async def set_node_barred(self, node_name: str, barred: bool) -> None:
+        """Bar (True) or admit (False) a node name at registration: the cluster refuses to create
+        a Node object of a barred name (REMOVED_NODES_CONFIGMAP read by the admission policy).
+        Idempotent."""
+        ...
+
+    async def barred_nodes(self) -> set[str]:
+        """Node names the cluster refuses at registration."""
         ...
 
     async def cluster_dns_ip(self) -> str:
@@ -651,6 +661,10 @@ GPU_MODEL_NODE_LABEL = "superdl.io/gpu-model"
 POOL_NODE_LABEL = "node-restriction.kubernetes.io/superdl-pool"
 # Legacy key: deleted when pool_node_labels converges.
 LEGACY_POOL_NODE_LABEL = "superdl.io/pool"
+# ConfigMap in the platform namespace whose keys are the node names refused at registration
+# (admission policy superdl-node-registration); shipped empty by deploy/app/k8s/01-rbac.yaml.
+REMOVED_NODES_CONFIGMAP = "superdl-removed-nodes"
+
 # infra criterion: the platform placement label or a control-plane role label is present; such
 # nodes are excluded from unenrolled isolation.
 INFRA_NODE_LABEL = "node-restriction.kubernetes.io/superdl-infra"

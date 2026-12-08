@@ -16,10 +16,12 @@ MIN_KERNEL="6.3"
 # Kernel IOMMU arguments for x86_64; empty = derived from the CPU vendor (unknown vendors fail closed).
 IOMMU_ARGS="${SUPERDL_JOIN_IOMMU_ARGS:-}"
 RESUME_UNIT="superdl-node-join-resume"
+GUARD_UNIT="superdl-node-guard"
 TOKEN=""
 TOKEN_FILE=""
 FORCE=0
 UNINSTALL=0
+GUARD=0
 CURRENT_PHASE="init"
 NEED_REBOOT=0
 DRIVER_VERSION=""
@@ -39,10 +41,36 @@ while [[ $# -gt 0 ]]; do
     --api-base) API_BASE="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --guard) GUARD=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 [[ "$(id -u)" == "0" ]] || { echo "must run as root (sudo bash ...)" >&2; exit 2; }
+
+# Prints "removed" only on the platform's explicit answer that this hostname was removed; an
+# unreachable API, an unknown token, a host without the check or any other answer prints nothing.
+removal_verdict() {
+  [[ -f "$STATE_DIR/guard.conf" ]] || return 0
+  local body
+  body="$(curl -fsS -m 15 --config "$STATE_DIR/guard.conf" "$API_BASE/api/v1/node-enroll/state" 2>/dev/null)" || return 0
+  printf '%s' "$body" | python3 -c '
+import json, sys
+try:
+    answer = json.load(sys.stdin)
+except ValueError:
+    answer = None
+removed = isinstance(answer, dict) and answer.get("removed") is True and answer.get("node_name") == sys.argv[1]
+print("removed" if removed else "")' "$(hostname)" 2>/dev/null || true
+}
+
+# Removal check (run by the guard timer): a removed host uninstalls itself, any other answer
+# leaves it alone.
+if [[ "$GUARD" == "1" ]]; then
+  [[ "$(removal_verdict)" == "removed" ]] || exit 0
+  echo "==== $(date -Is) this node was removed on the platform: uninstalling ====" | tee -a "$LOG_FILE"
+  systemd-run --no-block --collect --unit "${GUARD_UNIT}-uninstall" /bin/bash "$STATE_DIR/node-join.sh" --uninstall
+  exit 0
+fi
 
 if [[ "$UNINSTALL" == "1" ]]; then
   echo "==== $(date -Is) node-join --uninstall ===="
@@ -65,7 +93,9 @@ if [[ "$UNINSTALL" == "1" ]]; then
     echo "-- this host is the ${DISTRO_NAME} server: distribution and server config left untouched; remove the pool label on the platform side (kubectl label node ... node-restriction.kubernetes.io/superdl-pool-)"
   fi
   systemctl disable "${RESUME_UNIT}.service" 2>/dev/null || true
-  rm -f "$ETC_DIR/systemd/system/${RESUME_UNIT}.service"
+  systemctl disable --now "${GUARD_UNIT}.timer" 2>/dev/null || true
+  rm -f "$ETC_DIR/systemd/system/${RESUME_UNIT}.service" \
+    "$ETC_DIR/systemd/system/${GUARD_UNIT}.service" "$ETC_DIR/systemd/system/${GUARD_UNIT}.timer"
   systemctl daemon-reload || true
   rm -f "$ETC_DIR/sysctl.d/99-superdl.conf"
   sysctl --system >/dev/null || true
@@ -80,10 +110,11 @@ if [[ "$UNINSTALL" == "1" ]]; then
   if [[ -n "$DISTRO_NAME" && "$SERVER_HERE" == "0" ]]; then
     rm -f "$ETC_DIR/rancher/$DISTRO_NAME/config.yaml" "$ETC_DIR/rancher/$DISTRO_NAME/registries.yaml" \
       "$ETC_DIR/rancher/$DISTRO_NAME/harbor-ca.crt" \
+      "$ETC_DIR/rancher/node/password" \
       "$RANCHER_STATE_DIR/$DISTRO_NAME/agent/etc/kubelet.conf.d/50-superdl.conf"
   fi
   rm -rf "$STATE_DIR"
-  echo "==== uninstall complete: agent removed; delete the node from the cluster on the platform side (kubectl delete node) ===="
+  echo "==== uninstall complete: agent, join configuration and node credentials removed; if the node is still listed, remove it under Nodes in the admin console ===="
   echo "-- note: NVIDIA driver / container-toolkit untouched"
   exit 0
 fi
@@ -393,6 +424,30 @@ step_nvidia_toolkit() {
   fi
 }
 
+# Keep a copy of this script in the state dir for the units that run it later (resume after a
+# reboot, removal check); a re-downloaded copy must match the checksum bootstrap delivered.
+save_script() {
+  local phase="$1" want actual
+  if [[ -f "${BASH_SOURCE[0]:-/nonexistent}" ]]; then
+    [[ "${BASH_SOURCE[0]}" -ef "$STATE_DIR/node-join.sh" ]] || cp "${BASH_SOURCE[0]}" "$STATE_DIR/node-join.sh"
+  else
+    curl -fsSL "$API_BASE/api/v1/node-enroll/script" -o "$STATE_DIR/node-join.sh"
+    want="$(cfg_get script_sha256)"
+    actual="$(sha256sum "$STATE_DIR/node-join.sh" | awk '{print $1}')"
+    if [[ -z "$want" ]]; then
+      report "$phase" failed "bootstrap did not provide script_sha256; refusing to run an unverifiable re-downloaded script"
+      echo "!! bootstrap did not provide script_sha256; aborting (refusing to run an unverifiable re-downloaded script)" >&2
+      exit 1
+    fi
+    if [[ "$actual" != "$want" ]]; then
+      report "$phase" failed "re-downloaded script checksum mismatch (expected $want, got $actual); check the API path"
+      echo "!! re-downloaded script checksum mismatch; aborting (expected $want, got $actual)" >&2
+      exit 1
+    fi
+  fi
+  chmod 700 "$STATE_DIR/node-join.sh"
+}
+
 maybe_reboot() {
   [[ "$NEED_REBOOT" == "1" ]] || return 0
   CURRENT_PHASE="reboot"
@@ -403,25 +458,7 @@ maybe_reboot() {
     exit 1
   fi
   echo $((count + 1)) > "$STATE_DIR/reboot_count"
-  if [[ -f "${BASH_SOURCE[0]:-/nonexistent}" ]]; then
-    cp "${BASH_SOURCE[0]}" "$STATE_DIR/node-join.sh"
-  else
-    curl -fsSL "$API_BASE/api/v1/node-enroll/script" -o "$STATE_DIR/node-join.sh"
-    local want actual
-    want="$(cfg_get script_sha256)"
-    actual="$(sha256sum "$STATE_DIR/node-join.sh" | awk '{print $1}')"
-    if [[ -z "$want" ]]; then
-      report reboot failed "bootstrap did not provide script_sha256; refusing to run an unverifiable re-downloaded script"
-      echo "!! bootstrap did not provide script_sha256; aborting (refusing to run an unverifiable re-downloaded script)" >&2
-      exit 1
-    fi
-    if [[ "$actual" != "$want" ]]; then
-      report reboot failed "re-downloaded script checksum mismatch (expected $want, got $actual); check the API path"
-      echo "!! re-downloaded script checksum mismatch; aborting (expected $want, got $actual)" >&2
-      exit 1
-    fi
-  fi
-  chmod 700 "$STATE_DIR/node-join.sh"
+  save_script reboot
   cat > "$ETC_DIR/systemd/system/${RESUME_UNIT}.service" <<EOF
 [Unit]
 Description=SuperDL node join resume
@@ -562,6 +599,48 @@ step_agent_start() {
   echo "-- ${AGENT_UNIT%.service} is running"
 }
 
+# Removal check: a timer asks the platform whether this node was removed and uninstalls the host
+# when it was. A server host cannot be removed from the platform and gets no check.
+step_guard() {
+  if is_server_node; then
+    echo "-- this host is $SERVER_UNIT; no removal check installed"
+    return 0
+  fi
+  local token
+  token="$(cfg_get guard_token)"
+  if [[ -z "$token" ]]; then
+    echo "!! bootstrap did not provide guard_token; the removal check cannot be installed" >&2
+    return 1
+  fi
+  save_script guard
+  printf 'header = "Authorization: Bearer %s"\n' "$token" > "$STATE_DIR/guard.conf"
+  chmod 600 "$STATE_DIR/guard.conf"
+  cat > "$ETC_DIR/systemd/system/${GUARD_UNIT}.service" <<EOF
+[Unit]
+Description=SuperDL node removal check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $STATE_DIR/node-join.sh --guard --api-base $API_BASE
+EOF
+  cat > "$ETC_DIR/systemd/system/${GUARD_UNIT}.timer" <<EOF
+[Unit]
+Description=SuperDL node removal check timer
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now "${GUARD_UNIT}.timer"
+}
+
 finalize() {
   CURRENT_PHASE="waiting_node"
   collect_driver_versions
@@ -578,14 +657,23 @@ finalize() {
   echo "==== done: ${unit%.service} started; the admin console is the source of truth for the join result ===="
 }
 
+# A host the platform removed installs again from scratch with the newly issued token, as --force
+# does; its old removal check goes first so it cannot uninstall the new install.
+if [[ "$FORCE" == "1" ]] || marker completed; then
+  if [[ "$(removal_verdict)" == "removed" ]]; then
+    echo "-- this node was removed on the platform: installing again from scratch"
+    rm -f "$STATE_DIR/guard.conf"
+    FORCE=1
+  elif [[ "$FORCE" != "1" ]]; then
+    echo "this node has already joined; nothing to do. To reinstall from scratch: --force with a newly issued token from the admin console"
+    exit 0
+  fi
+fi
 if [[ "$FORCE" == "1" ]]; then
   echo "-- --force: clearing local markers / delivered config / old token and reinstalling from scratch (requires a newly issued token from the admin console)"
   rm -rf "$STATE_DIR/done.d" "$STATE_DIR/bootstrap.json" "$STATE_DIR/token" \
     "$STATE_DIR/curl.conf" "$STATE_DIR/reboot_count"
   mkdir -p "$STATE_DIR/done.d"
-elif marker completed; then
-  echo "this node has already joined; nothing to do. To reinstall from scratch: --force with a newly issued token from the admin console"
-  exit 0
 fi
 if marker bootstrap; then
   use_token_file "$STATE_DIR/token"
@@ -613,4 +701,5 @@ run_step registries step_registries
 run_step agent_config step_agent_config
 run_step agent_install step_agent_install
 run_step agent_start step_agent_start
+run_step guard step_guard
 finalize

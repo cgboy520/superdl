@@ -18,6 +18,7 @@ export interface NodeOut {
   gpu_model_raw?: string;
   gpu_total: number;
   gpu_used: number;
+  infra?: boolean;
   label_synced?: boolean;
   last_seen?: string;
   mem_gb: number;

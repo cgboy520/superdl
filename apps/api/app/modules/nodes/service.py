@@ -2,9 +2,11 @@
 
 Operators pick a node's type (tier); the pool is derived from it and the GPU model
 (core/gpu_adapter) at bootstrap or at a type switch and then stays pinned.
-Enrollment and progress tokens are stored as HMAC digests only; bootstrap requires pending, progress
-reports use their own token.
+Enrollment, progress and guard tokens are stored as HMAC digests only; bootstrap requires pending,
+progress reports use their own token, the guard token only answers whether the node was removed.
 Anonymous resolution returns 404 for invalid, expired or terminal tokens alike.
+Removing a node bars its name at registration (node_removals → the cluster's refusal list) until
+a new install command is run on the machine.
 """
 
 import asyncio
@@ -15,7 +17,8 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import status as http_status
-from sqlalchemy import select
+from sqlalchemy import CursorResult, delete, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -64,7 +67,13 @@ from app.core.platform_config import RuntimeConfig, get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.registry import parse_proxy_projects
 from app.core.timeutil import now_utc
-from app.modules.nodes.models import ClusterStatus, MigLayout, NodeEnrollment, NodeSpec
+from app.modules.nodes.models import (
+    ClusterStatus,
+    MigLayout,
+    NodeEnrollment,
+    NodeRemoval,
+    NodeSpec,
+)
 from app.modules.nodes.schemas import (
     ClusterComponentOut,
     ComponentFactOut,
@@ -82,6 +91,7 @@ logger = get_logger(__name__)
 
 TOKEN_PREFIX = "sdln_"
 PROGRESS_TOKEN_PREFIX = "sdlp_"
+GUARD_TOKEN_PREFIX = "sdlg_"
 TERMINAL_STATUSES = frozenset({"joined", "failed", "expired", "revoked"})
 REGENERATABLE_STATUSES = frozenset({"pending", "expired", "failed"})
 
@@ -102,9 +112,10 @@ def transition_enrollment(
     *,
     phase: str | None = None,
     error: str | None = None,
+    error_code: str | None = None,
 ) -> None:
     """Move the enrollment status along an allowed edge, 409 on an illegal edge; same status = no
-    update; no commit."""
+    update; no commit. error_code is a key of core/opscopy.ENROLL_FAILURES."""
     if enrollment.status == new_status:
         return
     allowed = _ALLOWED_TRANSITIONS.get(enrollment.status, frozenset())
@@ -118,6 +129,7 @@ def transition_enrollment(
         enrollment.phase = phase
     if error is not None:
         enrollment.error = error
+        enrollment.error_code = error_code
     if new_status == "joined":
         enrollment.joined_at = now_utc()
     logger.info(
@@ -166,8 +178,7 @@ async def create_enrollment(
     idempotency_key: str | None,
 ) -> tuple[NodeEnrollment, str]:
     """Create an enrollment token. Idempotency-Key replay: no new row, the row's token is rotated
-    and
-    returned."""
+    and returned."""
     await require_cluster_config(session)
     if idempotency_key:
         existing = await find_replay(
@@ -182,6 +193,7 @@ async def create_enrollment(
                 raise conflict(key="nodes.regenerateNotAllowed", params={"status": existing.status})
             token, existing.token_hash = _new_token()
             existing.progress_token_hash = None
+            existing.guard_token_hash = None
             await session.commit()
             await session.refresh(existing)
             return existing, token
@@ -255,10 +267,12 @@ async def regenerate_enrollment(
         raise conflict(key="nodes.regenerateNotAllowed", params={"status": enrollment.status})
     token, enrollment.token_hash = _new_token()
     enrollment.progress_token_hash = None
+    enrollment.guard_token_hash = None
     enrollment.pool = None
     enrollment.status = "pending"
     enrollment.phase = None
     enrollment.error = None
+    enrollment.error_code = None
     enrollment.expires_at = now_utc() + timedelta(hours=ttl_hours)
     await session.commit()
     await session.refresh(enrollment)
@@ -266,8 +280,10 @@ async def regenerate_enrollment(
 
 
 async def revoke_enrollment(session: AsyncSession, enrollment_id: int) -> NodeEnrollment:
+    """Void an install command, or dismiss one that failed or expired; a joined enrollment ends
+    only with the removal of its node."""
     enrollment = await get_enrollment(session, enrollment_id)
-    if enrollment.status in TERMINAL_STATUSES:
+    if enrollment.status in ("joined", "revoked"):
         raise conflict(key="nodes.alreadyTerminal", params={"status": enrollment.status})
     transition_enrollment(enrollment, "revoked")
     await session.commit()
@@ -336,11 +352,11 @@ async def switch_node_tier(
 
 
 async def decommission_node(session: AsyncSession, node_name: str, *, force: bool = False) -> int:
-    """Under the inventory row lock: cordon, mark the row removed, revoke the node's enrollments and
-    enqueue the decommission in one transaction, commit, return the revoked count.
+    """Under the inventory row lock: cordon, mark the row removed, bar the name, revoke the node's
+    enrollments and enqueue the decommission in one transaction, commit, return the revoked count.
 
-    Unreleased instances block decommissioning, force=True skips that check; the cluster join token
-    and kubelet certificate must be revoked separately.
+    Unreleased instances block decommissioning, force=True skips that check; a node that runs the
+    platform itself is refused. The machine learns of the removal through its guard token.
     """
     row = (
         await session.execute(
@@ -349,15 +365,26 @@ async def decommission_node(session: AsyncSession, node_name: str, *, force: boo
     ).scalar_one_or_none()
     if row is None:
         raise not_found(key="nodes.nodeNotFound")
+    if row.infra:
+        raise conflict(key="nodes.infraNode")
     if not force:
         await _assert_node_empty(session, node_name)
+    now = now_utc()
     row.desired_unschedulable = True
-    row.removed_at = now_utc()
+    row.removed_at = now
+    await session.execute(
+        pg_insert(NodeRemoval)
+        .values(node_name=node_name, removed_at=now)
+        .on_conflict_do_update(index_elements=["node_name"], set_={"removed_at": now})
+    )
     enrollments = list(
         (
             await session.execute(
                 select(NodeEnrollment).where(
-                    NodeEnrollment.node_name == node_name,
+                    or_(
+                        NodeEnrollment.node_name == node_name,
+                        NodeEnrollment.node_name.is_(None) & (NodeEnrollment.hostname == node_name),
+                    ),
                     NodeEnrollment.status != "revoked",
                 )
             )
@@ -371,6 +398,36 @@ async def decommission_node(session: AsyncSession, node_name: str, *, force: boo
         "node_decommissioned", node=node_name, revoked_enrollments=len(enrollments), force=force
     )
     return len(enrollments)
+
+
+async def _lift_removal(session: AsyncSession, hostname: str | None) -> None:
+    """A new install on a removed hostname admits it again: drop its removal and enqueue the
+    cluster side; no commit."""
+    if not hostname:
+        return
+    lifted = cast(
+        "CursorResult[Any]",
+        await session.execute(delete(NodeRemoval).where(NodeRemoval.node_name == hostname)),
+    )
+    if lifted.rowcount:
+        enqueue(session, "node.admit", {"node_name": hostname})
+
+
+async def removed_node_names(session: AsyncSession) -> set[str]:
+    """Node names the cluster must refuse at registration."""
+    return set((await session.execute(select(NodeRemoval.node_name))).scalars())
+
+
+async def guard_state(session: AsyncSession, token: str) -> tuple[str, bool]:
+    """Answer a machine's guard token: its node name and whether the node is removed (the
+    enrollment that issued the token was revoked and the name is still refused). A dismissed or
+    voided install command never reads as a removal. Unknown token → 404."""
+    row = await _resolve_by_hash(session, NodeEnrollment.guard_token_hash, token)
+    if row is None:
+        raise not_found()
+    name = row.node_name or row.hostname or ""
+    removed = row.status == "revoked" and await session.get(NodeRemoval, name) is not None
+    return name, removed
 
 
 async def request_cordon(
@@ -482,10 +539,10 @@ async def bootstrap(
     os_info: dict[str, Any],
     gpu_details: list[dict[str, Any]],
     client_ip: str | None,
-) -> tuple[NodeEnrollment, RuntimeConfig, str]:
+) -> tuple[NodeEnrollment, RuntimeConfig, str, str]:
     """Check the pending enrollment and hostname, derive the pool from the type and the reported
-    cards, move to installing and commit; return the enrollment, runtime configuration and
-    progress token.
+    cards, move to installing, admit the hostname again if it was removed, and commit; return the
+    enrollment, runtime configuration, progress token and guard token.
 
     A hostname mismatch, or cards that cannot serve the type, commit failed and return 409; the
     caller must restrict the configuration fields handed out.
@@ -499,6 +556,7 @@ async def bootstrap(
             "failed",
             error=f"hostname mismatch: expected {row.hostname}, reported {hostname}"
             " (token misuse guard)",
+            error_code="hostname_mismatch",
         )
         await session.commit()
         raise conflict(key="nodes.hostnameMismatch")
@@ -510,15 +568,17 @@ async def bootstrap(
     try:
         row.pool = enrollment_pool(row.tier, gpu_details)
     except AppError as exc:
-        transition_enrollment(row, "failed", error=exc.message)
+        transition_enrollment(row, "failed", error=exc.message, error_code="type_unsupported")
         await session.commit()
         raise
     progress_token, row.progress_token_hash = _new_token(PROGRESS_TOKEN_PREFIX)
+    guard_token, row.guard_token_hash = _new_token(GUARD_TOKEN_PREFIX)
     transition_enrollment(row, "installing", phase="bootstrap")
+    await _lift_removal(session, row.hostname)
     cfg = await get_runtime_config(session)
     await session.commit()
     await session.refresh(row)
-    return row, cfg, progress_token
+    return row, cfg, progress_token, guard_token
 
 
 async def report_progress(
@@ -542,7 +602,13 @@ async def report_progress(
     if versions:
         row.os_info = {**(row.os_info or {}), **versions}
     if state == "failed":
-        transition_enrollment(row, "failed", phase=phase, error=message or f"{phase} failed")
+        transition_enrollment(
+            row,
+            "failed",
+            phase=phase,
+            error=message or f"{phase} failed",
+            error_code="step_failed",
+        )
     elif state == "rebooting":
         transition_enrollment(row, "rebooting", phase=phase)
     elif row.status == "rebooting" and state in ("running", "ok"):

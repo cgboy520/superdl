@@ -11,6 +11,7 @@
 export interface NodeEnrollmentOut {
   created_at: string;
   error: string | null;
+  error_code: string | null;
   expires_at: string;
   hostname: string | null;
   id: number;
