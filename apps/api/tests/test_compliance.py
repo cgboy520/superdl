@@ -64,3 +64,26 @@ class TestAdminPlatformConfig:
             "billing_timezone": settings.billing_timezone,
         }
         assert not any(i["key"] == "compliance_profile" for i in body["items"])
+
+
+class TestAdminSite:
+    async def test_console_reads_site_name_and_identity_form_from_the_admin_api(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """The admin host routes /api/admin only: without this endpoint the console loses its brand
+        and hides the identity-verification editor."""
+        assert (await client.get("/api/admin/v1/site")).status_code == 401
+        readonly = await admin_headers(sm, client, role="readonly")
+        body = (await client.get("/api/admin/v1/site", headers=readonly)).json()
+        assert body == {"site_name": None, "kyc_form": None}
+
+        admin = await admin_headers(sm, client, role="admin")
+        resp = await client.put(
+            "/api/admin/v1/platform-config",
+            json={"updates": {"site_name": "YesGPU"}, "reason": "branding"},
+            headers=admin,
+        )
+        assert resp.status_code == 200, resp.text
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        body = (await client.get("/api/admin/v1/site", headers=readonly)).json()
+        assert body == {"site_name": "YesGPU", "kyc_form": "cn_id_card"}

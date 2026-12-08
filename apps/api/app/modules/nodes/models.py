@@ -45,7 +45,8 @@ class NodeEnrollment(Base):
 
 class NodeSpec(Base):
     """Node inventory converged by the patrol; vanished nodes become Missing, rows are deleted once
-    last_seen is older than 7 days.
+    last_seen is older than 7 days. removed_at marks a node the operator removed: it leaves the
+    inventory readers at once and its row is deleted when the node is gone from the cluster.
 
     The admin API writes desired_unschedulable and desired_pool; a non-null desired_pool wins over
     the enrollment. gpu_count / gpu_used are physical cards in every pool; the mig_* columns are
@@ -77,6 +78,7 @@ class NodeSpec(Base):
     mig_slices: Mapped[int] = mapped_column(default=0, server_default="0")
     mig_slices_used: Mapped[int] = mapped_column(default=0, server_default="0")
     mig_state: Mapped[str | None] = mapped_column(String(16))
+    removed_at: Mapped[datetime | None]
     last_seen: Mapped[datetime]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

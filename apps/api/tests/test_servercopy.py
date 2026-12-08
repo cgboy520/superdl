@@ -8,7 +8,7 @@ import string
 import pytest
 
 from app.core.config import get_settings
-from app.core.servercopy import _COPY, copy
+from app.core.servercopy import _COPY, copy, payment_channel_label
 
 
 def _placeholders(template: str) -> set[str]:
@@ -37,3 +37,12 @@ def test_profile_locale_and_fallback(monkeypatch: pytest.MonkeyPatch):
 def test_explicit_locale_overrides_profile(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
     assert copy("billing.remark.recharge", locale="en-US", channel="mock") == "mock top-up"
+
+
+def test_payment_channel_is_named_in_the_remark(monkeypatch: pytest.MonkeyPatch):
+    """A ledger remark carrying the channel code reads "wechat top-up" to the user."""
+    monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+    assert payment_channel_label("wechat") == "微信支付"  # cjk-ok
+    assert payment_channel_label("wechat", locale="en-US") == "WeChat Pay"
+    assert payment_channel_label("stripe") == "Stripe"
+    assert payment_channel_label("future-channel") == "future-channel"

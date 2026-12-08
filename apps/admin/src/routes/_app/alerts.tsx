@@ -69,7 +69,8 @@ export function alertDurationSeconds(a: Pick<AlertRow, "last_fired_at" | "resolv
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
-/** Expanded row: what to do, where to do it, and the source's own text folded away. */
+/** Expanded row: what happened (a platform notice carries it in the platform's words), what to do, where to do it,
+ *  and the source's own text folded away. */
 function AlertGuide({ alert }: { alert: AlertRow }) {
   const { t } = useTranslation();
   const text = useAlertText();
@@ -78,6 +79,7 @@ function AlertGuide({ alert }: { alert: AlertRow }) {
   const labels = Object.entries(alert.labels ?? {}).filter(([, v]) => typeof v === "string" && v !== "");
   return (
     <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+      {alert.kind === "notice" && alert.summary && <Typography.Text>{alert.summary}</Typography.Text>}
       {action && <Typography.Text>{action}</Typography.Text>}
       <Space size={space.md} wrap>
         {link && (
@@ -289,7 +291,7 @@ function AlertsPage() {
           />
           {rule && (
             <Tag closable onClose={() => setSearch({ rule: undefined })}>
-              {text.title({ rule, title: rule })}
+              {text.groupTitle(rule)}
             </Tag>
           )}
         </FilterBar>

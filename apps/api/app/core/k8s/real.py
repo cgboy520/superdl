@@ -1952,7 +1952,10 @@ class RealOrchestrator:
         await self._run(self._set_node_unschedulable_sync, node_name, unschedulable)
 
     def _set_node_unschedulable_sync(self, node_name: str, unschedulable: bool) -> None:
-        self.core.patch_node(node_name, {"spec": {"unschedulable": unschedulable}})
+        _ignore(
+            lambda: self.core.patch_node(node_name, {"spec": {"unschedulable": unschedulable}}),
+            404,
+        )
 
     async def delete_node(self, node_name: str) -> None:
         await self._run(self._delete_node_sync, node_name)

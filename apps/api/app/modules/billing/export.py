@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.csvexport import TRUNCATED_NOTES, fmt_money, fmt_ts, header_row, stream_rows
+from app.core.servercopy import payment_channel_label
 from app.modules.account import service as account_service
 from app.modules.billing import invoices, refunds, wallet
 from app.modules.billing.models import (
@@ -145,11 +146,6 @@ _ORDER_STATUS_LABEL: dict[str, dict[str, str]] = {
     "en-US": {"pending": "Pending", "paid": "Paid", "closed": "Closed", "failed": "Failed"},
 }
 
-_ORDER_CHANNEL_LABEL: dict[str, dict[str, str]] = {
-    "zh-CN": {"wechat": "微信支付", "alipay": "支付宝", "mock": "模拟渠道"},  # cjk-ok
-    "en-US": {"wechat": "WeChat Pay", "alipay": "Alipay", "mock": "Mock"},
-}
-
 _REFUND_STATUS_LABEL: dict[str, dict[str, str]] = {
     "zh-CN": {
         "pending": "待审批",  # cjk-ok
@@ -268,14 +264,13 @@ def stream_admin_orders_csv(
         status=status, order_no=order_no, user_id=user_id, day_range=day_range
     )
     status_labels = _ORDER_STATUS_LABEL[lang]
-    channel_labels = _ORDER_CHANNEL_LABEL[lang]
 
     def row(r: Order) -> list[object]:
         return [
             r.order_no,
             r.user_id,
             fmt_money(r.amount),
-            channel_labels.get(r.channel, r.channel),
+            payment_channel_label(r.channel, locale=lang),
             status_labels.get(r.status, r.status),
             fmt_ts(r.paid_at, tz_offset_minutes) if r.paid_at else "",
             fmt_ts(r.created_at, tz_offset_minutes),

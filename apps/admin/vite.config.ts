@@ -6,8 +6,9 @@ export default defineConfig({
   plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true }), react()],
   server: {
     port: 5174,
+    // Same scope as the admin host in production (deploy/app/nginx.admin.conf): the user API is not reachable from here.
     proxy: {
-      "/api": "http://localhost:8000",
+      "/api/admin": "http://localhost:8000",
     },
   },
 });

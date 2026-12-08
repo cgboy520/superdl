@@ -241,6 +241,74 @@ async def test_enrollment_report_wins_over_gfd(sm, fake_auto_ready):
     assert row.driver_version == "580.65" and row.cuda_version == "12.8"
 
 
+async def _removed_node(sm, fake, name: str) -> None:
+    """A node seen by the patrol, then removed by the operator; it is still in the cluster."""
+    from app.modules.nodes import service
+
+    fake.unlabeled_nodes.append(
+        NodeInfo(name=name, pool_label="hami", gpu_total=1, gpu_used=0, status="Ready")
+    )
+    await node_spec_patrol(sm)
+    async with sm() as session:
+        await service.decommission_node(session, name)
+
+
+async def _spec(sm, name: str) -> NodeSpec | None:
+    async with sm() as session:
+        return (
+            await session.execute(select(NodeSpec).where(NodeSpec.node_name == name))
+        ).scalar_one_or_none()
+
+
+async def test_removed_node_leaves_the_inventory(sm, fake_auto_ready):
+    """A node the operator removed is out of the readers at once and its row goes when the cluster
+    no longer has it; a failure lists removed nodes as lost for the Missing retention."""
+    from app.modules.nodes import service
+
+    await _removed_node(sm, fake_auto_ready, "sold-node")
+    async with sm() as session:
+        assert "sold-node" not in {r.node_name for r in await service.list_node_specs(session)}
+        assert "sold-node" not in {r.node_name for r in await service.ready_specs(session)}
+
+    await node_spec_patrol(sm)
+    row = await _spec(sm, "sold-node")
+    assert row is not None and row.removed_at is not None
+
+    fake_auto_ready.unlabeled_nodes.clear()
+    counts = await node_spec_patrol(sm)
+    assert (counts["removed"], counts["missing"]) == (1, 0)
+    assert await _spec(sm, "sold-node") is None
+
+
+async def test_removed_node_still_in_the_cluster_is_listed_again_cordoned(sm, fake_auto_ready):
+    """Past the grace a removed node the cluster still has is back in the list with its cordon; a
+    failure hides a machine that keeps running workloads."""
+    from app.modules.nodes import service
+    from app.modules.nodes.patrol import REMOVAL_GRACE
+
+    await _removed_node(sm, fake_auto_ready, "stuck-node")
+    async with sm() as session:
+        row = (
+            await session.execute(select(NodeSpec).where(NodeSpec.node_name == "stuck-node"))
+        ).scalar_one()
+        row.removed_at = datetime.now(UTC) - REMOVAL_GRACE - timedelta(seconds=1)
+        await session.commit()
+    await node_spec_patrol(sm)
+    row = await _spec(sm, "stuck-node")
+    assert row is not None and row.removed_at is None and row.desired_unschedulable is True
+    async with sm() as session:
+        assert "stuck-node" in {r.node_name for r in await service.list_node_specs(session)}
+
+
+async def test_removed_node_enrolled_again_is_listed_at_once(sm, fake_auto_ready):
+    """Adding the same host again right after its removal shows it without waiting for the grace."""
+    await _removed_node(sm, fake_auto_ready, "back-node")
+    await _enroll_and_join_attempt(sm, hostname="back-node", tier="shared")
+    await node_spec_patrol(sm)
+    row = await _spec(sm, "back-node")
+    assert row is not None and row.removed_at is None
+
+
 async def _enroll_and_join_attempt(sm, *, hostname: str, tier: str) -> None:
     """Run the "issue token → bootstrap → reconcile" enrollment chain."""
     from app.modules.nodes import service

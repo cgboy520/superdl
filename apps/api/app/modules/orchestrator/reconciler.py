@@ -376,7 +376,11 @@ async def _reconcile_booting(
     else:
         logger.warning("instance_schedule_timeout", instance_id=instance.id)
     await _notify_schedule_timeout(
-        session, instance, refunded=refunded, tenant_fault=occupied_since is not None
+        session,
+        instance,
+        refunded=refunded,
+        tenant_fault=occupied_since is not None,
+        entered=ctx.entered_at[instance.id],
     )
     return post_commit
 
@@ -393,7 +397,12 @@ def _tenant_occupied_since(instance: Instance, st: PodStatus) -> datetime | None
 
 
 async def _notify_schedule_timeout(
-    session: AsyncSession, instance: Instance, *, refunded: Decimal | None, tenant_fault: bool
+    session: AsyncSession,
+    instance: Instance,
+    *,
+    refunded: Decimal | None,
+    tenant_fault: bool,
+    entered: datetime,
 ) -> None:
     if tenant_fault:
         title = server_copy("orchestrator.health_timeout.title")
@@ -415,7 +424,7 @@ async def _notify_schedule_timeout(
         title=title,
         content=content,
         severity="warning",
-        dedup_key=f"schedule_timeout:{instance.id}",
+        dedup_key=f"schedule_timeout:{instance.id}:{int(entered.timestamp() * 1000)}",
         target_id=instance.uuid,
     )
 
@@ -452,7 +461,7 @@ async def _reconcile_running(
         title=server_copy("orchestrator.node_lost.title"),
         content=server_copy("orchestrator.node_lost.content", name=instance.name),
         severity="error",
-        dedup_key=f"node_lost:{instance.id}",
+        dedup_key=f"node_lost:{instance.id}:{int(ctx.entered_at[instance.id].timestamp() * 1000)}",
         target_id=instance.uuid,
     )
     return post_commit
@@ -780,7 +789,8 @@ async def _gc_retention(sm: async_sessionmaker[AsyncSession], counts: dict[str, 
         entered_at = await _entered_status_map(session, _status_keys(instances))
 
     for instance in instances:
-        age = now - entered_at[instance.id]
+        entered = entered_at[instance.id]
+        age = now - entered
         try:
             if instance.status == sm_def.FAILED and age > fail_after:
                 released = await _gc_release(
@@ -825,7 +835,7 @@ async def _gc_retention(sm: async_sessionmaker[AsyncSession], counts: dict[str, 
                             days=settings.stopped_retention_days,
                         ),
                         severity="warning",
-                        dedup_key=f"retention_warn:{instance.id}",
+                        dedup_key=f"retention_warn:{instance.id}:{int(entered.timestamp())}",
                         target_id=instance.uuid,
                     )
                     await session.commit()

@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, getRouteApi } from "@tanstack/react-router";
-import { Button, Input, Select, Space, Tag, Typography } from "antd";
+import { Button, Input, Select, Space, Typography } from "antd";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -20,7 +20,7 @@ import {
 import { CursorTable, EmptyState, FilterBar } from "@superdl/ui/components";
 
 import { type TenantRow, useSiteConfig, useTenants } from "../../api";
-import { type DrawerTab, TenantDrawer, tenantHandle } from "./-TenantDrawer";
+import { type DrawerTab, TenantDrawer, tenantHandle, TenantStatusTag } from "./-TenantDrawer";
 
 const routeApi = getRouteApi("/_app/users");
 
@@ -146,12 +146,7 @@ export function TenantsTab() {
             title: t("tenants.colStatus"),
             dataIndex: "status",
             width: 100,
-            render: (v: string) =>
-              v === "active" ? (
-                <Tag color="green">{t("tenants.active")}</Tag>
-              ) : (
-                <Tag color="red">{t("tenants.frozen")}</Tag>
-              ),
+            render: (v: string) => <TenantStatusTag status={v} />,
           },
           ...(kycOn
             ? [

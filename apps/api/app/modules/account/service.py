@@ -982,9 +982,11 @@ async def frozen_user_ids(session: AsyncSession) -> list[int]:
 
 
 async def admin_set_user_status(session: AsyncSession, user_id: int, status_: str) -> User:
-    """Touches the users table only. No commit; the caller puts the "stop" into the same
-    transaction."""
+    """Touches the users table only; a deleted account is refused. No commit; the caller puts the
+    "stop" into the same transaction."""
     user = await get_user(session, user_id)
+    if user.status == "deleted":
+        raise conflict(key="account.accountDeleted")
     user.status = status_
     if status_ == "frozen":
         user.token_version += 1

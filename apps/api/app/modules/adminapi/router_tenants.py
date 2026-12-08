@@ -16,6 +16,7 @@ from app.core.money import as_amount, money_str
 from app.core.pagination import Page
 from app.core.params import Cursor, Limit, TzOffset
 from app.core.servercopy import copy as server_copy
+from app.core.timeutil import now_utc
 from app.modules.account import deletion as account_deletion, service as account_service
 from app.modules.account.schemas import (
     AdminDeletionReject,
@@ -279,7 +280,7 @@ async def admin_unfreeze_tenant(
         title=server_copy("adminapi.unfrozen.title"),
         content=server_copy("adminapi.unfrozen.content"),
         severity="info",
-        dedup_key=f"unfrozen:{user_id}",
+        dedup_key=f"unfrozen:{user_id}:{now_utc():%Y%m%d}",
     )
     await session.commit()
     set_audit_target(request, f"user:{user_id}", detail=note_detail(body))

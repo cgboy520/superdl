@@ -92,12 +92,15 @@ class CheckResult:
 
 @dataclass(frozen=True)
 class TierSale:
-    """Sale facts of one type: pools its on-sale SKUs land in, node counts there, summed stock."""
+    """Sale facts of one type: pools its on-sale SKUs land in, node counts there (offline = not
+    ready or lost; a node the operator stopped selling is neither ready nor offline), summed
+    stock."""
 
     on_sale: bool = False
     pools: tuple[str, ...] = ()
     nodes_total: int = 0
     nodes_ready: int = 0
+    nodes_offline: int = 0
     stock: int = 0
 
 
@@ -307,7 +310,7 @@ def _sale_blockers(f: Facts, sale: TierSale) -> list[Cause]:
     storage = f.gates.get("storage")
     if storage is not None:
         return [Cause(f"gate.{storage}", "down")]
-    if sale.nodes_ready == 0:
+    if sale.nodes_ready == 0 and (sale.nodes_offline or not sale.nodes_total):
         return [Cause("sell.no_ready_node", "down")]
     if not _alive(f, "tenant-mgr"):
         return [Cause("sell.worker_down", "down")]
@@ -315,12 +318,14 @@ def _sale_blockers(f: Facts, sale: TierSale) -> list[Cause]:
     if stuck is not None:
         minutes = round(stuck[1].oldest_pending_age_seconds / 60)
         return [Cause("sell.queue_stuck", "down", {"minutes": minutes})]
-    if sale.nodes_ready < sale.nodes_total:
+    if sale.nodes_ready == 0:
+        return [*causes, Cause("sell.nodes_paused", "degraded")]
+    if sale.nodes_offline:
         causes.append(
             Cause(
                 "sell.nodes_offline",
                 "degraded",
-                {"offline": sale.nodes_total - sale.nodes_ready, "total": sale.nodes_total},
+                {"offline": sale.nodes_offline, "total": sale.nodes_total},
             )
         )
     if sale.stock == 0:

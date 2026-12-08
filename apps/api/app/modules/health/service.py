@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.metrics import CAPACITY_SLOTS, INSTANCES
 from app.core.outbox import task_type_stats
 from app.core.pagination import paginate_by_id
-from app.core.platform_config import compute_config_warnings, get_runtime_config
+from app.core.platform_config import RuntimeConfig, compute_config_warnings, get_runtime_config
 from app.core.timeutil import ensure_utc, now_utc
 from app.core.workerstate import (
     API_COMPONENT,
@@ -65,18 +65,33 @@ async def _tier_sales(session: AsyncSession, cap: int) -> dict[str, checks.TierS
             pools=tuple(pools),
             nodes_total=len(nodes),
             nodes_ready=sum(1 for n in nodes if n.status == "Ready"),
+            nodes_offline=sum(1 for n in nodes if n.status in ("NotReady", "Missing")),
             stock=sum(stock.get(s.id, 0) for s in mine),
         )
     return out
 
 
-async def _api_warnings(session: AsyncSession) -> tuple[dict[str, Any], ...]:
-    """Start-up findings of the most recently seen API process."""
+#: Read from the settings at every sweep: the start-up finding outlives the operator's fix.
+LIVE_WARNING = "cluster_config_missing"
+CLUSTER_ACCESS_KEYS = ("cluster_server_url", "cluster_join_token")
+
+
+async def _api_warnings(
+    session: AsyncSession, cfg: RuntimeConfig, environment: str
+) -> tuple[dict[str, Any], ...]:
+    """Start-up findings of the most recently seen API process, with the cluster-access finding
+    replaced by the current settings (prod only, as at start-up)."""
     rows = [r for r in await list_heartbeats(session) if r.component == API_COMPONENT]
-    if not rows:
-        return ()
-    latest = max(rows, key=lambda r: ensure_utc(r.last_seen_at))
-    return tuple(latest.startup_warnings or ())
+    latest = max(rows, key=lambda r: ensure_utc(r.last_seen_at)) if rows else None
+    found = [
+        w
+        for w in (latest.startup_warnings if latest else None) or ()
+        if w.get("code") != LIVE_WARNING
+    ]
+    missing = [k for k in CLUSTER_ACCESS_KEYS if not getattr(cfg, k)]
+    if environment == "prod" and missing:
+        found.append({"code": LIVE_WARNING, "params": {"keys": missing}})
+    return tuple(found)
 
 
 async def gather_facts(session: AsyncSession) -> checks.Facts:
@@ -88,7 +103,7 @@ async def gather_facts(session: AsyncSession) -> checks.Facts:
     cluster = await nodes_service.get_cluster_status(session)
     storage = await nodes_service.storage_status(session)
     ports = await port_pool_stats(session)
-    api_warnings = await _api_warnings(session)
+    api_warnings = await _api_warnings(session, cfg, settings.environment)
     return checks.Facts(
         now=now,
         environment=settings.environment,

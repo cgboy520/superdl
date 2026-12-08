@@ -133,6 +133,39 @@ class TestEntries:
         assert "abcdefgh12345678" not in entry["line"]
         assert entry["pod"] == "api-1" and entry["ts_ns"] == "1765195200000000000"
 
+    def test_cluster_event_reads_as_one_line_with_its_level(self):
+        line = json.dumps(
+            {
+                "count": 100,
+                "kind": "Pod",
+                "msg": "Readiness probe failed",
+                "name": "hami-device-plugin-txww7",
+                "reason": "Unhealthy",
+                "sourcehost": "node-13",
+                "type": "Warning",
+            }
+        )
+        labels = {"job": logs.EVENTS_JOB, "namespace": "kube-system"}
+        entry = logs.parse_entry(1, line, labels)
+        assert entry["level"] == "warning"
+        assert entry["event"] == "Unhealthy · Pod/hami-device-plugin-txww7: Readiness probe failed"
+        assert entry["fields"] == {
+            "count": 100,
+            "sourcehost": "node-13",
+            "namespace": "kube-system",
+        }
+
+        normal = json.dumps(
+            {"kind": "Pod", "msg": "Container started", "name": "p", "reason": "Started"}
+        )
+        assert logs.parse_entry(1, normal, labels)["level"] == "info"
+
+    def test_event_shaped_line_outside_the_event_stream_is_left_alone(self):
+        line = json.dumps({"kind": "Pod", "msg": "hello", "reason": "x", "level": "error"})
+        entry = logs.parse_entry(1, line, {"pod": "api-1"})
+        assert (entry["level"], entry["event"]) == ("error", None)
+        assert entry["fields"] == {"kind": "Pod", "msg": "hello", "reason": "x"}
+
     def test_plain_line_keeps_text_and_hides_private_keys(self):
         raw = "boot ok -----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
         entry = logs.parse_entry(1, raw, {})

@@ -637,6 +637,24 @@ class TestFreezeStopsInstances:
         listed = (await client.get("/api/admin/v1/instances", headers=h)).json()["items"]
         assert [i["status"] for i in listed if i["uuid"] == uuid] == ["stopped"]
 
+    @pytest.mark.parametrize("action", ["freeze", "unfreeze"])
+    async def test_deleted_account_keeps_its_status(self, client, sm, action):
+        """A scrubbed account set back to active (or frozen) reads as a live user again."""
+        from app.modules.account.models import User
+        from app.modules.account.service import scrub_deleted_account
+
+        h = await admin_headers(sm, client)
+        _uh, user_id = await user_headers_with_id(client, f"u1360000009{len(action)}@test.local")
+        async with sm() as session:
+            scrub_deleted_account(await session.get_one(User, user_id))
+            await session.commit()
+        resp = await client.post(
+            f"/api/admin/v1/tenants/{user_id}/{action}", json={"reason": "x"}, headers=h
+        )
+        assert resp.status_code == 409 and resp.json()["message_key"] == "account.accountDeleted"
+        async with sm() as session:
+            assert (await session.get_one(User, user_id)).status == "deleted"
+
 
 class TestAdminSearch:
     """Find people by phone, orders by order number, instances by node."""

@@ -610,7 +610,7 @@ class K8sOrchestrator(Protocol):
 
     async def set_node_unschedulable(self, node_name: str, unschedulable: bool) -> None:
         """cordon (True) / uncordon (False). Idempotent: setting the same value again has no
-        effect."""
+        effect; a node absent from the cluster counts as success."""
         ...
 
     async def delete_node(self, node_name: str) -> None:

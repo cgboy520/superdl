@@ -101,7 +101,7 @@ function AlertBell() {
                   <StatusTag map={severityMap} value={g.severity} variant="text" icon />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <Link to="/alerts" search={{ rule: g.rule }} onClick={() => setOpen(false)}>
-                      {text.title({ rule: g.rule, title: g.rule })}
+                      {text.groupTitle(g.rule)}
                     </Link>
                     <div style={{ color: adminColors.textSecondary, fontSize: fontSize.caption }}>
                       {t("alerts.groupLine", { count: g.open, since: formatAgo(g.first_seen_at) })}

@@ -417,6 +417,7 @@ async def ingest_alertmanager(session: AsyncSession, payload: dict[str, Any]) ->
 
 
 admin_notice = alerts.admin_notice
+resolve_notices = alerts.resolve_notices
 list_alerts = alerts.list_alerts
 alert_groups = alerts.alert_groups
 alert_summary = alerts.alert_summary

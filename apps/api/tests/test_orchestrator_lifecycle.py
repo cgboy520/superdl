@@ -396,6 +396,29 @@ class TestUnreadyTimer:
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
         assert any("lost contact" in n["title"] for n in notes)
 
+    async def test_every_loss_of_the_same_instance_is_notified(self, client, sm, fake, monkeypatch):
+        """The notice is keyed per run; a failure tells the user about the first loss only."""
+        headers, uuid, user_id = await provision_running(
+            client, sm, fake, email="u13900000047@test.local"
+        )
+        ns = f"tenant-{user_id}"
+        clock = _Clock()
+        self._pin(monkeypatch, clock)
+        for run in (1, 2):
+            fake.mark_unready(ns, uuid)
+            await reconcile_once(sm)
+            clock.offset += timedelta(seconds=601)
+            assert (await reconcile_once(sm))["to_failed"] == 1
+            if run == 1:
+                resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+                assert resp.status_code == 200, resp.text
+                await drain(sm)
+                fake.mark_ready(ns, uuid)
+                await reconcile_once(sm)
+                assert (await get_instance(client, headers, uuid))["status"] == "running"
+        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+        assert sum(1 for n in notes if "lost contact" in n["title"]) == 2
+
     async def test_recovery_restarts_the_timer(self, client, sm, fake, monkeypatch):
         """Flapping restarts the timer: the ready round clears it, the next not-ready starts from
         zero."""

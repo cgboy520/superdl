@@ -1,5 +1,6 @@
-"""Stale ticket patrol (every 30 minutes): pending_staff for more than 24 h → admin_alerts warning;
-dedup_key = ticket-stale:{ticket_id}, reported once per ticket.
+"""Stale ticket patrol (every 30 minutes): pending_staff for more than 24 h → admin_alerts warning,
+reported once per wait (dedup_key = ticket-stale:{ticket_id}:{start of the wait}); the staff reply
+or the resolution closes it (tickets/service.py).
 """
 
 from datetime import timedelta
@@ -41,7 +42,7 @@ async def stale_ticket_patrol(sm: async_sessionmaker[AsyncSession]) -> int:
                         subject=ticket.subject,
                     ),
                     params={"ticket_no": ticket.ticket_no, "subject": ticket.subject},
-                    dedup_key=f"ticket-stale:{ticket.id}",
+                    dedup_key=f"ticket-stale:{ticket.id}:{int(ticket.updated_at.timestamp())}",
                     target_id=str(ticket.id),
                     target_kind="ticket",
                 )

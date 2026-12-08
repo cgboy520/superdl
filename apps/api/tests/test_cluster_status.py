@@ -5,6 +5,7 @@
 import pytest
 from sqlalchemy import func, select
 
+from app.core.k8s import health
 from app.core.k8s.base import derive_distro
 from app.modules.nodes import service
 from app.modules.nodes.models import ClusterStatus
@@ -596,3 +597,39 @@ class TestComponentProbe:
             ).status_code == 200
         resp = await client.get("/api/admin/v1/cluster/components/dcgm/probe", headers=headers)
         assert resp.status_code == 429, resp.text
+
+
+def _facts_with(pool: str) -> dict[str, health.ComponentFacts]:
+    """One ready node in `pool`, the shared scheduler up, nothing scheduled for the shared device
+    plugin and the metrics exporter."""
+    rows = health.ProbeRows(
+        nodes=[health.NodeRow("n1", pool, ready=True)],
+        hami_scheduler=health.WorkloadRow("hami-scheduler", "kube-system", 1, 1),
+        hami_device_plugin=health.WorkloadRow("hami-device-plugin", "kube-system", 0, 0),
+        dcgm=[health.WorkloadRow("nvidia-dcgm-exporter", "gpu-operator", 0, 0)],
+    )
+    return health.build_facts(rows, csi_driver="cephfs.csi.ceph.com")
+
+
+def test_components_no_node_uses_are_not_in_use() -> None:
+    """A pool the operator emptied leaves its DaemonSets with nothing scheduled; a failure reports
+    shared scheduling and the GPU metrics as broken and the platform as down."""
+    facts = _facts_with("kata")
+    assert (facts["hami"].state, facts["dcgm"].state) == ("disabled", "disabled")
+
+
+def test_nothing_scheduled_on_a_pool_with_nodes_is_down() -> None:
+    """Nodes in the shared pool without the device plugin or the exporter is a fault."""
+    facts = _facts_with("hami")
+    assert (facts["hami"].state, facts["dcgm"].state) == ("down", "down")
+
+
+def test_cordoned_node_is_listed_without_degrading_the_nodes_component() -> None:
+    """A node the operator stopped selling is not an outage; a node that is not ready is."""
+    paused = health.NodeRow("n1", "kata", ready=True, schedulable=False)
+    lost = health.NodeRow("n2", "kata", ready=False)
+    up = health.NodeRow("n3", "kata", ready=True)
+    facts = health.nodes_facts([paused, up], {"kata": 1})
+    assert facts.state == "ok" and [o.name for o in facts.objects] == ["n1"]
+    assert health.nodes_facts([paused, lost], {}).state == "degraded"
+    assert health.nodes_facts([lost], {}).state == "down"

@@ -61,6 +61,7 @@ import type {
   AdminRuntimeLogsApiAdminV1LogsGetParams,
   AdminSelfPasswordRequest,
   AdminSettlementGapOut,
+  AdminSiteOut,
   AdminTenantBillsApiAdminV1TenantsUserIdBillsGetParams,
   AdminTenantLedgerApiAdminV1TenantsUserIdLedgerGetParams,
   AdminTenantLedgerExportApiAdminV1TenantsUserIdLedgerExportGetParams,
@@ -3673,6 +3674,31 @@ export const getAdminListServicesApiAdminV1ServicesGetUrl = (params?: AdminListS
 export const adminListServicesApiAdminV1ServicesGet = async (params?: AdminListServicesApiAdminV1ServicesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageAdminServiceOut> => {
 
   return customFetch<PageAdminServiceOut>(getAdminListServicesApiAdminV1ServicesGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminSiteApiAdminV1SiteGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/site`
+}
+
+/**
+ * Site name and identity form of the deployment, read by the console shell; the admin host
+ * does not route the user API.
+ * @summary Admin Site
+ */
+export const adminSiteApiAdminV1SiteGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSiteOut> => {
+
+  return customFetch<AdminSiteOut>(getAdminSiteApiAdminV1SiteGetUrl(),
   {
     ...options,
     method: 'GET'

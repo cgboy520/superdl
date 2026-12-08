@@ -31,6 +31,7 @@ import {
   type RecordView,
   recordView,
   RESULTS,
+  targetText,
 } from "./-logsModel";
 
 type LooseT = (key: string, options?: Record<string, unknown>) => string;
@@ -164,9 +165,10 @@ export function OperationsTab({
   const target = (row: AuditRow) => {
     const parsed = parseTarget(row.target);
     if (!parsed) return <EmptyValue />;
-    const key = `logs.target.${parsed.kind ?? ""}`;
-    const kind = parsed.kind && i18n.exists(key) ? loose(key) : parsed.kind;
-    const label = kind ? `${kind} ${parsed.id}` : parsed.id;
+    const label = targetText(parsed, (kind) => {
+      const key = `logs.target.${kind}`;
+      return i18n.exists(key) ? loose(key) : null;
+    });
     const link = parsed.kind && LINKED_KINDS.has(parsed.kind) ? targetLink(parsed.kind, parsed.id) : null;
     return link ? <Link {...link}>{label}</Link> : label;
   };

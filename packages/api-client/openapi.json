@@ -2329,6 +2329,39 @@
         "title": "AdminSettlementGapOut",
         "type": "object"
       },
+      "AdminSiteOut": {
+        "description": "Deployment facts the console shell reads: the operator's site name and the identity form\n(None = the deployment has none).",
+        "properties": {
+          "kyc_form": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Form"
+          },
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          }
+        },
+        "required": [
+          "site_name",
+          "kyc_form"
+        ],
+        "title": "AdminSiteOut",
+        "type": "object"
+      },
       "AdminTicketCountOut": {
         "description": "Lightweight ticket count endpoint (pending badge polling).",
         "properties": {
@@ -22638,6 +22671,33 @@
           }
         ],
         "summary": "Admin List Services",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/site": {
+      "get": {
+        "description": "Site name and identity form of the deployment, read by the console shell; the admin host\ndoes not route the user API.",
+        "operationId": "admin_site_api_admin_v1_site_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Site",
         "tags": [
           "admin"
         ]
