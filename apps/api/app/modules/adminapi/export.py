@@ -2,7 +2,7 @@
 zone offset."""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -136,9 +136,10 @@ def stream_audit_csv(
     *,
     tz_offset_minutes: int,
     lang: str = "zh-CN",
+    action_key: Callable[[AuditLog], str | None],
 ) -> AsyncIterator[str]:
     """Audit log CSV (descending, newest first; pulled by id in batches until the cap or the end, a
-    truncation marker row when the cap is hit)."""
+    truncation marker row when the cap is hit). action_key names the operation of a row."""
     stmt = audit_filters(select(AuditLog), filters)
 
     def row(r: AuditLog) -> list[object]:
@@ -152,7 +153,7 @@ def stream_audit_csv(
             r.result,
             json.dumps(r.detail, ensure_ascii=False) if r.detail else "",
             fmt_ts(r.created_at, tz_offset_minutes),
-            r.action_key or "",
+            action_key(r) or "",
             r.category,
             r.request_id or "",
         ]

@@ -1247,19 +1247,21 @@ class TestGapClosure:
         assert exc_info.value.message_key == "billing.settlementGapObjectGone"
 
     async def test_unresolved_gauge_reflects_db(self, sm):
-        """Unresolved gap gauge > 0, back to zero after the write-off."""
+        """The balance patrol exports the unresolved gap count: > 0, back to zero after the
+        write-off. The process that wrote the gap off does not export it (its series would stay
+        at the count it saw last)."""
         from app.core.metrics import SETTLEMENT_GAP_UNRESOLVED
+        from app.modules.billing.patrol import balance_patrol
         from app.modules.billing.settlement import resolve_gap
 
         gap_id = await self._make_gap(sm)
-        async with sm() as session:
-            from app.modules.billing.settlement import _refresh_gap_gauge
-
-            await _refresh_gap_gauge(session)
+        await balance_patrol(sm)
         assert SETTLEMENT_GAP_UNRESOLVED.labels(kind="hourly")._value.get() == 1
         async with sm() as session:
             gap = await resolve_gap(session, gap_id, note="written off", operator_id=1)
             assert gap.resolved_at is not None
+        assert SETTLEMENT_GAP_UNRESOLVED.labels(kind="hourly")._value.get() == 1
+        await balance_patrol(sm)
         assert SETTLEMENT_GAP_UNRESOLVED.labels(kind="hourly")._value.get() == 0
 
 

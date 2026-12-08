@@ -12,6 +12,7 @@ export interface AdjustmentOut {
   amount: string;
   created_at: string;
   created_by: number;
+  created_by_name?: string | null;
   id: number;
   reason: string;
   user_id: number;

@@ -1,6 +1,7 @@
 """English operator copy keyed by code: what the admin console calls an audit action, a health
-check, a task type, a scheduled job, a process and a journey. scripts/export_ops_copy.py renders
-these, the alert catalogue and the health cause sentences into the admin locale."""
+check, a task type, a scheduled job, a process, a journey and the cause of a failed image pull.
+scripts/export_ops_copy.py renders these, the alert catalogue and the health cause sentences into
+the admin locale."""
 
 #: Route function name → what the operation record shows. Covers every recorded write route and
 #: the reads recorded through mark_audited_read.
@@ -267,6 +268,15 @@ ENROLL_FAILURES: dict[str, str] = {
     "timed_out": "The install stopped reporting",
     "hostname_mismatch": "The machine's hostname differs from the one entered",
     "type_unsupported": "The machine's cards cannot serve this type",
+}
+
+#: Why an image prewarm failed on a node (`catalog/schemas.py` PrewarmErrorCode).
+PULL_FAILURES: dict[str, str] = {
+    "denied": "The registry refused the pull",
+    "not_found": "Image or tag not found",
+    "unreachable": "The registry is unreachable",
+    "no_space": "The node is out of disk space",
+    "failed": "The pull failed",
 }
 
 JOBS: dict[str, str] = {

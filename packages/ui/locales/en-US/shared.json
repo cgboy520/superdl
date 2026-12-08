@@ -325,6 +325,13 @@
       "checking": "Checking",
       "ready": "Ready",
       "failed": "Check failed"
+    },
+    "orgMountError": {
+      "path_not_found": "Directory not found",
+      "permission_denied": "The key cannot read this directory",
+      "timeout": "Storage did not respond",
+      "not_configured": "Storage is not set up",
+      "failed": "Mount failed"
     }
   },
   "filter": {

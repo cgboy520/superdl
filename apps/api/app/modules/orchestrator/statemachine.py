@@ -13,6 +13,9 @@ RELEASING = "releasing"
 RELEASED = "released"
 FAILED = "failed"
 
+#: Statuses in which the instance's Pod lives (or is going away) on a node.
+POD_STATUSES: tuple[str, ...] = (CREATING, STARTING, RUNNING, STOPPING, RELEASING)
+
 TRANSITIONS: dict[str, frozenset[str]] = {
     CREATING: frozenset({RUNNING, FAILED, RELEASING}),
     RUNNING: frozenset({STOPPING, FAILED}),

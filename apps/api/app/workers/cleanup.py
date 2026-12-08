@@ -1,5 +1,6 @@
 """Retention cleanup of verification codes, refresh records, done/discarded outbox tasks, audit
-rows, rate-limit counters, heartbeats of gone processes, closed alerts and health history."""
+rows, rate-limit counters, heartbeats of gone processes, closed alerts and health history. The
+latest heartbeat of every component is kept, so a component that stopped reporting reads down."""
 
 from typing import Any, cast
 
@@ -32,7 +33,9 @@ async def cleanup_expired_rows(sm: async_sessionmaker[AsyncSession]) -> dict[str
             "DELETE FROM rate_limit_counters WHERE updated_at < now() - interval '2 days'"
         ),
         "service_heartbeats": (
-            "DELETE FROM service_heartbeats WHERE last_seen_at < now() - interval '24 hours'"
+            "DELETE FROM service_heartbeats h WHERE h.last_seen_at < now() - interval '24 hours' "
+            "AND EXISTS (SELECT 1 FROM service_heartbeats n WHERE n.component = h.component "
+            "AND n.last_seen_at > h.last_seen_at)"
         ),
         "admin_alerts": (
             "DELETE FROM admin_alerts WHERE state = 'resolved' "

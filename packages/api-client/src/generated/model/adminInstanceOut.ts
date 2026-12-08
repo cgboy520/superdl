@@ -9,7 +9,8 @@ import type { InstanceSubscriptionOut } from './instanceSubscriptionOut';
 
 /**
  * Admin global instance view: with tenant, node and the full snapshot (not exposed to the
- * user console).
+ * user console). node_name is the node the instance's Pod is on, null while it has none;
+ * last_node_name is the node it ran on last.
  */
 export interface AdminInstanceOut {
   created_at: string;
@@ -19,6 +20,7 @@ export interface AdminInstanceOut {
   gpu_count: number;
   id: number;
   image_ref: string;
+  last_node_name?: string | null;
   market: string;
   name: string;
   node_name: string | null;

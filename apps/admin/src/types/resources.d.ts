@@ -331,6 +331,7 @@ export default interface Resources {
       "forceStopTitle": "强制停止实例",
       "image": "镜像",
       "keptUntil": "保留到",
+      "lastNode": "上次所在节点",
       "logs": {
         "empty": "这段时间没有日志",
         "failed": "日志加载失败",
@@ -1648,7 +1649,7 @@ export default interface Resources {
         "save": "保存",
         "saved": "配额已保存",
         "title": "配额",
-        "updatedBy": "上次修改：#{{id}} · {{time}}"
+        "updatedBy": "上次修改：{{name}} · {{time}}"
       },
       "search": "邮箱、手机号、用户名或用户 ID",
       "tabDeletions": "注销申请",
@@ -2768,6 +2769,13 @@ export default interface Resources {
       "prewarm": "镜像预热",
       "tenant-mgr": "实例"
     },
+    "pull": {
+      "denied": "镜像仓库拒绝拉取",
+      "failed": "拉取失败",
+      "no_space": "节点磁盘空间不足",
+      "not_found": "镜像或标签不存在",
+      "unreachable": "镜像仓库连接不上"
+    },
     "task": {
       "disk_deprovision": "删除数据盘",
       "disk_provision": "创建数据盘",
@@ -3083,6 +3091,13 @@ export default interface Resources {
         "checking": "校验中",
         "failed": "校验失败",
         "ready": "可用"
+      },
+      "orgMountError": {
+        "failed": "挂载失败",
+        "not_configured": "存储未配置",
+        "path_not_found": "目录不存在",
+        "permission_denied": "密钥无权读取该目录",
+        "timeout": "存储未响应"
       },
       "payoutChannel": {
         "alipay_transfer": "支付宝转账",

@@ -967,6 +967,7 @@ class TestDeploymentIdentityEndpoint:
         resp = await client.get("/api/admin/v1/deployment", headers=ro)
         assert resp.status_code == 200, resp.text
         assert resp.json() == {
+            "environment": get_settings().environment,
             "compliance_profile": "none",
             "currency": get_settings().platform_currency,
             "billing_timezone": get_settings().billing_timezone,

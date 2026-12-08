@@ -243,6 +243,20 @@ class TestProdConfigValidation:
             with pytest.raises(ValidationError, match="jwt_secret"):
                 Settings(**kwargs)
 
+    def test_prod_rejects_the_template_console_address(self):
+        """The console origin left at the template's placeholder refuses to boot. Broken = a
+        payment sends the customer back to a domain the operator does not own."""
+        import pytest
+        from pydantic import ValidationError
+
+        from app.core.config import Settings
+
+        kwargs = self._complete_prod_kwargs()
+        assert Settings(**kwargs).web_base_url == "https://console.superdl.cn"
+        kwargs["web_base_url"] = "https://console.superdl.example.com"
+        with pytest.raises(ValidationError, match="web_base_url is still a placeholder domain"):
+            Settings(**kwargs)
+
     def test_prod_rejects_mock_email_provider(self):
         """email_provider=mock in prod refuses to boot (fixed verification code)."""
         import pytest

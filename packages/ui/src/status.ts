@@ -286,6 +286,17 @@ export const orgMountStatusMap = {
   failed: { labelKey: "shared:status.orgMount.failed", color: statusColors.red, badge: "error" },
 } as const satisfies Record<OrgMountStatus, StatusMeta>;
 
+/** Why an organization mount failed its check (matches the backend's MountErrorCode exactly) */
+export type OrgMountError = "path_not_found" | "permission_denied" | "timeout" | "not_configured" | "failed";
+
+export const orgMountErrorMap = {
+  path_not_found: { labelKey: "shared:status.orgMountError.path_not_found" },
+  permission_denied: { labelKey: "shared:status.orgMountError.permission_denied" },
+  timeout: { labelKey: "shared:status.orgMountError.timeout" },
+  not_configured: { labelKey: "shared:status.orgMountError.not_configured" },
+  failed: { labelKey: "shared:status.orgMountError.failed" },
+} as const satisfies Record<OrgMountError, LabelMeta>;
+
 /** Node enrollment / join status (matches node_enrollments.status exactly) */
 export type NodeEnrollStatus =
   "pending" | "installing" | "rebooting" | "joining" | "joined" | "failed" | "expired" | "revoked";
@@ -541,6 +552,7 @@ export const ALL_STATUS_MAPS = [
   imageCacheStatusMap,
   customImageStatusMap,
   orgMountStatusMap,
+  orgMountErrorMap,
   nodeEnrollStatusMap,
   nodeStatusMap,
   healthStateMap,

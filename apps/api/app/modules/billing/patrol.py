@@ -25,6 +25,7 @@ from app.modules.billing.settlement import (
     bill_amount,
     billing_view,
     get_watermark,
+    refresh_gap_gauge,
     running_seconds_in_window,
     settle_disk_pending_days,
 )
@@ -58,6 +59,8 @@ async def balance_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         await _patrol_frozen_and_arrears_stopped(sm, counts)
         await _patrol_disks(sm, counts)
         await _refresh_negative_balance_gauges(sm)
+        async with sm() as session:
+            await refresh_gap_gauge(session)
     logger.info("balance_patrol_done", **counts)
     return counts
 

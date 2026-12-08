@@ -4,10 +4,13 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { OrgMountOutErrorCode } from './orgMountOutErrorCode';
 import type { OrgMountOutStatus } from './orgMountOutStatus';
 
 /**
- * ceph_path and ceph_user are shown to owners and admins only; the key never comes back.
+ * ceph_path, ceph_user and error_code (why the last check failed) are shown to owners and
+ * admins only, last_error (the storage client's own text) only in the admin console; the key
+ * never comes back.
  */
 export interface OrgMountOut {
   ceph_path?: string | null;
@@ -15,6 +18,7 @@ export interface OrgMountOut {
   checked_at?: string | null;
   created_at: string;
   enabled: boolean;
+  error_code?: OrgMountOutErrorCode;
   last_error?: string | null;
   mount_path: string;
   name: string;

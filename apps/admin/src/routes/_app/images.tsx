@@ -57,8 +57,10 @@ import {
   useUpdateImage,
 } from "../../api";
 import { useApiErrorText } from "@superdl/ui";
+import { useOps } from "../../lib/ops";
 import { useLeaveGuard } from "../../lib/useLeaveGuard";
 import { ActionButton } from "../../components/ActionButton";
+import { FailureCause } from "../../components/FailureCause";
 import { HelpLink } from "../../components/HelpLink";
 import { StatusTag } from "@superdl/ui/components";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
@@ -105,6 +107,7 @@ interface ImageFormValues {
 /** Row expansion: which nodes have the image cached, polled while expanded. */
 function ImageNodesPanel({ imageId }: { imageId: number }) {
   const { t } = useTranslation(["admin", "shared"]);
+  const ops = useOps();
   const { data, isError, error, refetch } = useImageNodes(imageId, { refetchInterval: POLL.steady });
   return (
     <Table<ImageNodeRow>
@@ -134,18 +137,10 @@ function ImageNodesPanel({ imageId }: { imageId: number }) {
         },
         {
           title: t("images.colError"),
-          dataIndex: "last_error",
+          dataIndex: "error_code",
           width: 320,
-          render: (v: string | null) =>
-            v ? (
-              <Tooltip title={v}>
-                <Typography.Text type="danger" ellipsis style={{ maxWidth: 300 }}>
-                  {v}
-                </Typography.Text>
-              </Tooltip>
-            ) : (
-              "-"
-            ),
+          render: (_, row) =>
+            row.error_code ? <FailureCause label={ops.label("pull", row.error_code)} raw={row.last_error} /> : "-",
         },
         {
           title: t("images.colCheckedAt"),

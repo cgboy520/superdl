@@ -56,6 +56,10 @@ LABEL_KEYS: tuple[str, ...] = (
     "stage",
 )
 LABEL_VALUE_MAX = 128
+#: Labels a scrape stamps with its own target. Only the jobs scraped with honoured labels carry
+#: the workload they describe there; for every other job they name the process that reported.
+SCRAPE_TARGET_LABELS = frozenset({"namespace", "pod", "container"})
+SUBJECT_LABEL_JOBS = frozenset({"kube-state-metrics", "kubelet"})
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -69,7 +73,13 @@ def _parse_ts(value: Any) -> datetime | None:
 
 
 def _labels(raw: dict[str, Any]) -> dict[str, str]:
-    return {k: str(raw[k])[:LABEL_VALUE_MAX] for k in LABEL_KEYS if raw.get(k)}
+    """The stored labels: the allow-list, without the reporter's own pod, container and namespace
+    (an alert without a job label was aggregated by its rule: what is left is the subject)."""
+    job = raw.get("job")
+    reporter = SCRAPE_TARGET_LABELS if job and job not in SUBJECT_LABEL_JOBS else frozenset[str]()
+    return {
+        k: str(raw[k])[:LABEL_VALUE_MAX] for k in LABEL_KEYS if raw.get(k) and k not in reporter
+    }
 
 
 def _target(labels: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -97,7 +107,8 @@ async def _apply_firing(session: AsyncSession, alert: dict[str, Any], now: datet
     starts_at = _parse_ts(alert.get("startsAt")) or now
     dedup = f"am:{alert.get('fingerprint', '')}"[:160]
     summary = str(annotations.get("summary") or annotations.get("description") or rule)
-    target_kind, target_id = _target(labels)
+    kept = _labels(labels)
+    target_kind, target_id = _target(kept)
     existing = (
         await session.execute(
             select(AdminAlert).where(AdminAlert.dedup_key == dedup).with_for_update()
@@ -116,7 +127,7 @@ async def _apply_firing(session: AsyncSession, alert: dict[str, Any], now: datet
                     state=STATE_FIRING,
                     title=rule,
                     summary=summary,
-                    labels=_labels(labels),
+                    labels=kept,
                     params={},
                     runbook_url=(str(annotations.get("runbook_url") or "")[:512] or None),
                     target_kind=target_kind,
@@ -133,6 +144,8 @@ async def _apply_firing(session: AsyncSession, alert: dict[str, Any], now: datet
     existing.last_seen_at = now
     existing.summary = summary
     existing.severity = severity
+    existing.labels = kept
+    existing.target_kind, existing.target_id = target_kind, target_id
     reopened = existing.state == STATE_RESOLVED or starts_at > ensure_utc(existing.last_fired_at)
     if not reopened:
         return False

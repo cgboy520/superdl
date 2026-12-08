@@ -200,6 +200,7 @@ class TenantQuotaOut(BaseModel):
     effective_max_disks: int
     note: str | None = None
     updated_by: int | None = None
+    updated_by_name: str | None = None
     updated_at: str | None = None
 
 
@@ -347,13 +348,14 @@ class AdjustmentOut(BaseModel):
     amount: str
     reason: str
     created_by: int
+    created_by_name: str | None = None
     created_at: str
 
 
 class AuditLogOut(BaseModel):
-    """One audited request. action_key names the operation for the consoles' copy (None on rows
-    written before it existed: show action); actor_label is the admin username or the user's
-    masked contact."""
+    """One audited request. action_key names the operation for the consoles' copy; a row stored
+    without one gets the route its method and path match today, None when that route is gone
+    (show action). actor_label is the admin username or the user's masked contact."""
 
     id: int
     actor_type: str
@@ -425,8 +427,10 @@ class PlatformConfigWarningOut(BaseModel):
 
 
 class DeploymentIdentityOut(BaseModel):
-    """Deployment-level identity set by env, shown read-only on the platform-config page."""
+    """Deployment-level identity set by env, shown read-only on the platform-config page;
+    environment drives the console's environment badge."""
 
+    environment: Literal["dev", "test", "prod"]
     compliance_profile: str
     currency: str
     billing_timezone: str

@@ -526,10 +526,9 @@ async def _record_gaps(
         await session.commit()
 
 
-async def _refresh_gap_gauge(session: AsyncSession) -> None:
-    """Full refresh of the unresolved-gap gauge (DB view): called at the end of every settlement
-    round
-    and after replay / write-off."""
+async def refresh_gap_gauge(session: AsyncSession) -> None:
+    """Full refresh of the unresolved-gap gauge (DB view): called by the balance patrol, the one
+    job that owns the gauge, so every replica exports either the current count or nothing."""
     rows = (
         await session.execute(
             select(SettlementGap.kind, func.count())
@@ -714,7 +713,6 @@ async def _catchup_settle(
             window_start = window_end
         async with sm() as session:
             done_through = await get_watermark(session, kind)
-            await _refresh_gap_gauge(session)
         SETTLEMENT_LAG.labels(kind=kind).set(_lag_windows(done_through, target_start, step, shift))
     return settled
 
@@ -1070,7 +1068,6 @@ async def replay_gap(
             await session.commit()
             logger.info("settlement_gap_replayed", gap_id=gap_id, operator_id=operator_id)
         out = AdminSettlementGapOut.model_validate(gap)
-        await _refresh_gap_gauge(session)
     return out
 
 
@@ -1161,5 +1158,4 @@ async def resolve_gap(
         gap.resolved_at = now_utc()
         await session.commit()
         logger.info("settlement_gap_resolved", gap_id=gap_id, operator_id=operator_id, note=note)
-    await _refresh_gap_gauge(session)
     return gap

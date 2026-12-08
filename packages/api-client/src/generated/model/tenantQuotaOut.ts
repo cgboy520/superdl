@@ -19,5 +19,6 @@ export interface TenantQuotaOut {
   note?: string | null;
   updated_at?: string | null;
   updated_by?: number | null;
+  updated_by_name?: string | null;
   user_id: number;
 }

@@ -90,6 +90,22 @@ describe("record detail", () => {
     expect(targetText({ kind: "vendor", id: "7" }, kindLabel)).toBe("vendor 7");
     expect(targetText({ kind: null, id: "plain" }, kindLabel)).toBe("plain");
   });
+
+  it("an id that repeats the operation is dropped, an id that is a code is worded", () => {
+    const labels: Record<string, string> = {
+      audit: "Operation records",
+      cluster: "Cluster",
+      alert_rule: "Alert",
+      legal: "Legal document",
+    };
+    const kindLabel = (kind: string) => labels[kind] ?? null;
+    const idLabel = (kind: string, id: string) => (kind === "alert_rule" && id === "ApiDown" ? "API is down" : null);
+    expect(targetText({ kind: "audit", id: "export" }, kindLabel, idLabel)).toBe("Operation records");
+    expect(targetText({ kind: "cluster", id: "test-connection" }, kindLabel, idLabel)).toBe("Cluster");
+    expect(targetText({ kind: "alert_rule", id: "ApiDown" }, kindLabel, idLabel)).toBe("Alert API is down");
+    expect(targetText({ kind: "alert_rule", id: "Custom" }, kindLabel, idLabel)).toBe("Alert Custom");
+    expect(targetText({ kind: "legal", id: "terms:zh-CN" }, kindLabel)).toBe("Legal document terms:zh-CN");
+  });
 });
 
 describe("runtime log window", () => {

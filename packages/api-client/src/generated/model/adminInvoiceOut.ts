@@ -6,7 +6,8 @@
  */
 
 /**
- * Admin invoice request view: with the tenant id and the issuing operator / time.
+ * Admin invoice request view: with the tenant id and the issuing operator (id, username
+ * filled in by the admin API) / time.
  */
 export interface AdminInvoiceOut {
   amount: string;
@@ -16,6 +17,7 @@ export interface AdminInvoiceOut {
   invoice_no: string | null;
   issued_at: string | null;
   issued_by: number | null;
+  issued_by_name?: string | null;
   period: string;
   reject_reason: string | null;
   status: string;

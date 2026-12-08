@@ -201,7 +201,7 @@ export function InvoicesTab() {
                 {
                   label: t("finance.invoiceIssuedBy"),
                   value: r.issued_by
-                    ? `#${r.issued_by}${r.issued_at ? ` · ${formatDateTime(r.issued_at)}` : ""}`
+                    ? `${r.issued_by_name ?? `#${r.issued_by}`}${r.issued_at ? ` · ${formatDateTime(r.issued_at)}` : ""}`
                     : null,
                 },
                 { label: t("finance.invoiceRejectReason"), value: r.reject_reason },

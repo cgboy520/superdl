@@ -160,6 +160,51 @@ class TestEntries:
         )
         assert logs.parse_entry(1, normal, labels)["level"] == "info"
 
+    def test_gateway_access_line_reads_as_one_line_with_a_level_from_its_status(self):
+        """Broken = the gateway log shows raw JSON, or a 5xx at the edge reads as a normal line."""
+        labels = {"namespace": logs.GATEWAY_NAMESPACE, "pod": "envoy-1", "container": "envoy"}
+
+        def access(code: int, **over) -> dict:
+            line = {
+                "start_time": "2026-12-08T12:00:00.000Z",
+                "method": "GET",
+                "x-envoy-origin-path": "/api/admin/v1/tenants?limit=50",
+                "protocol": "HTTP/2",
+                "response_code": code,
+                "response_flags": "-",
+                "duration": 12,
+                "x-request-id": "req-gw-1",
+                ":authority": "admin.example.test",
+                "upstream_host": None,
+                "authorization": "Bearer abcdefgh12345678",
+                **over,
+            }
+            return logs.parse_entry(1, json.dumps(line), labels)
+
+        ok = access(200)
+        assert (ok["level"], ok["event"], ok["request_id"]) == (
+            "info",
+            "GET /api/admin/v1/tenants?limit=50 200 12 ms",
+            "req-gw-1",
+        )
+        assert ok["fields"] == {
+            "protocol": "HTTP/2",
+            ":authority": "admin.example.test",
+            "authorization": "***",
+        }
+        assert [access(code)["level"] for code in (301, 404, 429, 502, 0)] == [
+            "info",
+            "warning",
+            "warning",
+            "error",
+            "warning",
+        ]
+        controller = json.dumps({"level": "error", "msg": "failed to reconcile", "logger": "x"})
+        entry = logs.parse_entry(1, controller, labels)
+        assert (entry["level"], entry["event"]) == ("error", "failed to reconcile")
+        outside = logs.parse_entry(1, json.dumps({"method": "GET", "response_code": 200}), {})
+        assert (outside["level"], outside["event"]) == (None, None)
+
     def test_event_shaped_line_outside_the_event_stream_is_left_alone(self):
         line = json.dumps({"kind": "Pod", "msg": "hello", "reason": "x", "level": "error"})
         entry = logs.parse_entry(1, line, {"pod": "api-1"})

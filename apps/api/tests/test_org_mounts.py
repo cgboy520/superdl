@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.k8s.base import ORG_MOUNT_LABEL, ORG_MOUNT_REV_LABEL
 from app.modules.orgs.models import OrgMount
-from tests.helpers import create_test_sku, drain, fund_wallet, gen_ed25519_key
+from app.modules.orgs.mounts import mount_error_code
+from tests.helpers import admin_headers, create_test_sku, drain, fund_wallet, gen_ed25519_key
 from tests.test_orgs import create_org, join_org, org_notices, org_user
 
 pytestmark = pytest.mark.usefixtures("fake")
@@ -107,9 +108,44 @@ class TestManage:
         await _mount(client, owner, ceph_path="/volumes/team/secret")
         await drain(sm)
         view = (await client.get(MOUNTS, headers=owner)).json()[0]
-        assert view["status"] == "failed" and "permission denied" in view["last_error"]
+        assert (view["status"], view["error_code"]) == ("failed", "permission_denied")
         await _member_instance(client, sm, owner, owner_uid)
         assert _org_mounts(fake, f"tenant-{owner_uid}") == []
+
+    async def test_owner_reads_the_cause_only_the_platform_reads_the_client_text(
+        self, client, sm, ceph
+    ):
+        """The organization sees why the check failed as a code; the storage client's own text
+        goes to platform administrators only. Broken = machine text reaches the user console."""
+        owner, _ = await org_user(client, 1)
+        org_uuid = (await create_org(client, owner))["org"]["uuid"]
+        ceph.unreadable_paths.add("/volumes/team/secret")
+        await _mount(client, owner, ceph_path="/volumes/team/secret")
+        await drain(sm)
+        view = (await client.get(MOUNTS, headers=owner)).json()[0]
+        assert (view["error_code"], view["last_error"]) == ("permission_denied", None)
+        ops = await admin_headers(sm, client, role="ops")
+        detail = (await client.get(f"/api/admin/v1/orgs/{org_uuid}", headers=ops)).json()
+        (seen,) = detail["mounts"]
+        assert seen["error_code"] == "permission_denied"
+        assert "permission denied" in seen["last_error"]
+
+    @pytest.mark.parametrize(
+        ("text", "code"),
+        [
+            ("path not found: error in mount [Errno 2]", "path_not_found"),
+            ("permission denied: error in opendir [Errno 13]", "permission_denied"),
+            ("timed out after 30s", "timeout"),
+            ("mount failed: error calling ceph_mount: Connection timed out [Errno 110]", "timeout"),
+            ("storage settings missing: ceph_fsid", "not_configured"),
+            ("warning: noise\nmount failed: error calling ceph_mount [Errno 5]", "failed"),
+            ("", None),
+            (None, None),
+        ],
+    )
+    def test_cause_of_a_failed_check(self, text, code):
+        """Every text the path check writes maps to the cause the consoles word."""
+        assert mount_error_code(text) == code
 
 
 class TestPods:

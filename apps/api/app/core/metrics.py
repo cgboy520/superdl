@@ -27,8 +27,8 @@ FUND_RECONCILE_MISMATCH_TOTAL = Counter(
 )
 SETTLEMENT_GAP_UNRESOLVED = Gauge(
     "superdl_settlement_gap_unresolved",
-    "unresolved settlement gaps (DB view; refreshed every settlement round, alert on >0 sustained,"
-    " gaps do not self-heal)",
+    "unresolved settlement gaps (DB view; refreshed every balance patrol round, alert on >0"
+    " sustained, gaps do not self-heal)",
     ["kind"],
 )
 PATROL_FAILED_TOTAL = Counter(

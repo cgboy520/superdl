@@ -103,13 +103,26 @@ export function parseTarget(target: string | null | undefined): { kind: string |
   return at > 0 ? { kind: target.slice(0, at), id: target.slice(at + 1) } : { kind: null, id: target };
 }
 
-/** Object column text: the kind in words before the id; a target that is only a kind (`policies`) shows its label alone. */
+/** Kinds whose id names what was done (`audit:export`, `cluster:test-connection`): the operation column already says it, the kind stands alone. */
+const KIND_ONLY = new Set(["audit", "invoice-identity", "tenant-realname", "cluster"]);
+
+/** Copy key of a legal document, by the document key a `legal:<doc>:<locale>` target carries. */
+export const LEGAL_DOC_LABEL_KEY: Record<string, string> = {
+  terms: "settings.legal.docTerms",
+  privacy: "settings.legal.docPrivacy",
+  deletion_notice: "settings.legal.docDeletionNotice",
+};
+
+/** Object column text: the kind in words before the id. A target that is only a kind (`policies`), or whose id repeats the operation, shows the kind's label alone; an id that is itself a code (an alert rule, a legal document) is worded by `idLabel`. */
 export function targetText(
   target: { kind: string | null; id: string },
   kindLabel: (kind: string) => string | null,
+  idLabel: (kind: string, id: string) => string | null = () => null,
 ): string {
   if (target.kind === null) return kindLabel(target.id) ?? target.id;
-  return `${kindLabel(target.kind) ?? target.kind} ${target.id}`;
+  const kind = kindLabel(target.kind) ?? target.kind;
+  if (KIND_ONLY.has(target.kind)) return kind;
+  return `${kind} ${idLabel(target.kind, target.id) ?? target.id}`;
 }
 
 export interface DetailView {

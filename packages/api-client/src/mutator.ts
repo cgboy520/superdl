@@ -132,6 +132,37 @@ function networkError(): ApiError {
   };
 }
 
+/** Waits before the first and the second retry of a rate-limited read. */
+const RATE_LIMIT_RETRY_DELAYS_MS = [400, 1200];
+/** A Retry-After longer than this is not waited for: the error is shown instead. */
+const RETRY_AFTER_MAX_MS = 5000;
+
+/** How long to wait before retry number `attempt` (0-based) of a 429, or null when it is not retried. */
+export function rateLimitRetryDelayMs(attempt: number, retryAfter: string | null): number | null {
+  const fallback = RATE_LIMIT_RETRY_DELAYS_MS[attempt];
+  if (fallback === undefined) return null;
+  if (retryAfter === null || retryAfter.trim() === "") return fallback;
+  const seconds = Number(retryAfter);
+  const asked = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+  if (Number.isNaN(asked)) return fallback;
+  return asked <= RETRY_AFTER_MAX_MS ? Math.max(asked, 0) : null;
+}
+
+/** Resolves after `ms`; rejects with the signal's reason when the request is aborted first. */
+function wait(ms: number, signal: AbortSignal | null | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason as Error);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
 export const customFetch: CustomFetch = async <T>(url: string, options: ApiRequestOptions): Promise<T> => {
   const session = readSession();
   const explicitAuth = toHeaders(options.headers).has("Authorization");
@@ -177,6 +208,16 @@ export const customFetch: CustomFetch = async <T>(url: string, options: ApiReque
 
   let response = await guardedFetch();
   currentSession();
+
+  // A rate-limited read is retried after a pause; writes never are.
+  const method = (options.method ?? "GET").toUpperCase();
+  for (let attempt = 0; response.status === 429 && (method === "GET" || method === "HEAD"); attempt++) {
+    const delay = rateLimitRetryDelayMs(attempt, response.headers.get("Retry-After"));
+    if (delay === null) break;
+    await wait(delay, options.signal);
+    response = await guardedFetch();
+    currentSession();
+  }
 
   if (response.status === 401 && config.refreshToken && !explicitAuth && !url.includes("/auth/")) {
     if (await refreshOnce(usedToken, currentSession)) {

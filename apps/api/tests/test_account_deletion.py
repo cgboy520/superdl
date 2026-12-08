@@ -14,7 +14,9 @@ from app.core.timeutil import now_utc
 from app.modules.account.models import AccountDeletionRequest, User
 from app.modules.adminapi.patrol import deletion_patrol
 from app.modules.billing.models import BalanceLedger, Wallet
-from app.modules.notify.models import Notification
+from app.modules.notify.models import AdminAlert, Notification
+from app.modules.tickets.models import Ticket
+from app.modules.tickets.patrol import stale_ticket_patrol
 from tests.helpers import (
     admin_headers,
     age_sms_codes,
@@ -317,6 +319,61 @@ class TestPatrolCompletes:
                 assert user.email is None and user.phone is None
             await age_sms_codes(sm)
         assert ids[0] != ids[1]
+
+    async def test_open_tickets_close_with_the_account(self, client: AsyncClient, sm):
+        """Deleting the account closes its open tickets and their stale notices; a ticket already
+        closed keeps its closing time. Broken = a deleted account's ticket waits for staff
+        forever and keeps being reported."""
+        headers, user_id, _ = await create_user_with_key(client, PHONE)
+        open_id = (
+            await client.post(
+                "/api/v1/tickets",
+                json={"category": "other", "subject": "hello", "body": "please help me with this"},
+                headers=headers,
+            )
+        ).json()["id"]
+        stamp = now_utc() - timedelta(days=3)
+        async with sm() as session:
+            await session.execute(
+                update(Ticket)
+                .where(Ticket.id == open_id)
+                .values(status="pending_staff", updated_at=now_utc() - timedelta(hours=30))
+            )
+            done = Ticket(
+                ticket_no="T-DONE-1",
+                user_id=user_id,
+                category="other",
+                subject="old",
+                status="closed",
+                closed_at=stamp,
+            )
+            session.add(done)
+            await session.commit()
+            done_id = done.id
+        assert await stale_ticket_patrol(sm) == 1
+        await _create_request(client, headers)
+        await _backdate_request(sm, user_id, days=8)
+        assert (await deletion_patrol(sm))["completed"] == 1
+        async with sm() as session:
+            opened = await session.get(Ticket, open_id)
+            closed = await session.get(Ticket, done_id)
+            notices = (
+                (
+                    await session.execute(
+                        select(AdminAlert).where(
+                            AdminAlert.rule == "ticket.stale",
+                            AdminAlert.target_id == str(open_id),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert opened is not None and closed is not None
+        assert opened.status == "closed" and opened.closed_at is not None
+        assert closed.closed_at == stamp
+        assert [n.state for n in notices] == ["resolved"]
+        assert await stale_ticket_patrol(sm) == 0
 
     async def test_ledger_preserved(self, client: AsyncClient, sm):
         """Deletion only anonymises the identity, balance_ledger rows are untouched."""

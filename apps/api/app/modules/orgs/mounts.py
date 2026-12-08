@@ -37,7 +37,7 @@ from app.modules.orgs.models import (
     OrgMember,
     OrgMount,
 )
-from app.modules.orgs.schemas import OrgMountCreate, OrgMountOut, OrgMountUpdate
+from app.modules.orgs.schemas import MountErrorCode, OrgMountCreate, OrgMountOut, OrgMountUpdate
 
 logger = get_logger(__name__)
 
@@ -73,7 +73,29 @@ def _namespace(user_id: int) -> str:
     return f"{get_settings().k8s_namespace_prefix}{user_id}"
 
 
-def _out(m: OrgMount, *, admin: bool) -> OrgMountOut:
+#: How the stored text of a failed check starts (`core/ceph/pathcheck.py`, `core/ceph/cli.py`).
+_ERROR_PREFIXES: tuple[tuple[str, MountErrorCode], ...] = (
+    ("path not found", "path_not_found"),
+    ("permission denied", "permission_denied"),
+    ("timed out after", "timeout"),
+    ("storage settings missing", "not_configured"),
+)
+
+
+def mount_error_code(last_error: str | None) -> MountErrorCode | None:
+    """Why the last check failed, read from the stored text of the storage client."""
+    if not last_error:
+        return None
+    for line in reversed(last_error.splitlines()):
+        for prefix, code in _ERROR_PREFIXES:
+            if line.startswith(prefix):
+                return code
+    return "timeout" if "timed out" in last_error.lower() else "failed"
+
+
+def _out(m: OrgMount, *, admin: bool, raw: bool = False) -> OrgMountOut:
+    """admin = the reader is an owner or admin of the organization or a platform administrator;
+    raw = the storage client's own error text is included (platform administrators)."""
     return OrgMountOut(
         uuid=m.uuid,
         name=m.name,
@@ -81,7 +103,8 @@ def _out(m: OrgMount, *, admin: bool) -> OrgMountOut:
         read_only=m.read_only,
         enabled=m.enabled,
         status=m.status,  # type: ignore[arg-type]
-        last_error=m.last_error if admin else None,
+        error_code=mount_error_code(m.last_error) if admin else None,
+        last_error=m.last_error if raw else None,
         checked_at=m.checked_at,
         ceph_path=m.ceph_path if admin else None,
         ceph_user=m.ceph_user if admin else None,
@@ -147,7 +170,7 @@ async def admin_mounts(session: AsyncSession, org_id: int) -> list[OrgMountOut]:
             select(OrgMount).where(OrgMount.org_id == org_id).order_by(OrgMount.name)
         )
     ).all()
-    return [_out(m, admin=True) for m in rows]
+    return [_out(m, admin=True, raw=True) for m in rows]
 
 
 async def create_mount(session: AsyncSession, user_id: int, body: OrgMountCreate) -> OrgMountOut:

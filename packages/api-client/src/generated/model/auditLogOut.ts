@@ -8,9 +8,9 @@ import type { AuditLogOutCategory } from './auditLogOutCategory';
 import type { AuditLogOutDetail } from './auditLogOutDetail';
 
 /**
- * One audited request. action_key names the operation for the consoles' copy (None on rows
- * written before it existed: show action); actor_label is the admin username or the user's
- * masked contact.
+ * One audited request. action_key names the operation for the consoles' copy; a row stored
+ * without one gets the route its method and path match today, None when that route is gone
+ * (show action). actor_label is the admin username or the user's masked contact.
  */
 export interface AuditLogOut {
   action: string;

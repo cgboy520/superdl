@@ -196,16 +196,18 @@ class RefundableOrderOut(BaseModel):
 
 
 class AdminRefundOut(RefundOut):
-    """Admin refund request view: operators / times and the write-off ledger link;
-    `order_payout_channel` is the registry's payout counterpart of `order_channel` (None = offline
-    only)."""
+    """Admin refund request view: operators (ids, usernames filled in by the admin API) / times
+    and the write-off ledger link; `order_payout_channel` is the registry's payout counterpart of
+    `order_channel` (None = offline only)."""
 
     user_id: int
     order_channel: str | None = None
     order_payout_channel: str | None = None
     review_by: int | None
+    review_by_name: str | None = None
     review_at: datetime | None
     payout_by: int | None
+    payout_by_name: str | None = None
     wallet_entry_id: int | None
 
 
@@ -276,10 +278,12 @@ class InvoiceOut(BaseModel):
 
 
 class AdminInvoiceOut(InvoiceOut):
-    """Admin invoice request view: with the tenant id and the issuing operator / time."""
+    """Admin invoice request view: with the tenant id and the issuing operator (id, username
+    filled in by the admin API) / time."""
 
     user_id: int
     issued_by: int | None
+    issued_by_name: str | None = None
     issued_at: datetime | None
 
 

@@ -197,10 +197,28 @@ def _cluster_event(fields: dict[str, Any], labels: dict[str, str]) -> tuple[str,
     return level, f"{head}: {msg}" if head else str(msg)
 
 
+def _gateway_access(fields: dict[str, Any]) -> tuple[str, str]:
+    """Level and one readable line of a gateway access line (Envoy Gateway's default JSON):
+    method, path, status and duration. 5xx reads as error, 4xx and a request that got no response
+    as warning; the request id moves to its own field and empty fields are dropped."""
+    method, path, code, duration = (
+        fields.pop(key, None)
+        for key in ("method", "x-envoy-origin-path", "response_code", "duration")
+    )
+    fields.pop("start_time", None)
+    fields["request_id"] = fields.pop("x-request-id", None)
+    for key in [key for key, value in fields.items() if value in (None, "", "-")]:
+        del fields[key]
+    status = int(code) if str(code).isdigit() else 0
+    level = "error" if status >= 500 else "warning" if status >= 400 or status == 0 else "info"
+    parts = [method, path, status, f"{duration} ms" if duration is not None else None]
+    return level, " ".join(str(part) for part in parts if part is not None)
+
+
 def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]:
     """One log entry for the console: structured lines yield level, event, request id and the
-    remaining fields, a cluster event yields its level and one readable line; anything else is
-    returned as text."""
+    remaining fields, a cluster event or a gateway access line yields its level and one readable
+    line; anything else is returned as text."""
     fields: dict[str, Any] = {}
     stripped = line.strip()
     if stripped.startswith("{"):
@@ -210,11 +228,16 @@ def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]
             parsed = None
         if isinstance(parsed, dict):
             fields = _mask_fields(parsed)
+    gateway = labels.get("namespace") == GATEWAY_NAMESPACE
     if labels.get("job") == EVENTS_JOB and "msg" in fields:
         level, event = _cluster_event(fields, labels)
+    elif gateway and "response_code" in fields and "method" in fields:
+        level, event = _gateway_access(fields)
     else:
         level = fields.pop("level", None)
         event = fields.pop("event", None)
+        if event is None and gateway:
+            event = fields.pop("msg", None)
     request_id = fields.pop("request_id", None)
     fields.pop("timestamp", None)
     return {

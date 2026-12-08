@@ -1,11 +1,13 @@
 """Observability and operational robustness: request-id end to end, business metrics, exception
 fallback, health probes, data cleanup."""
 
+import math
 import re
 from datetime import timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from prometheus_client import REGISTRY
 from sqlalchemy import select, text, update
 
 from app.core.observability import request_id_from_header
@@ -79,6 +81,48 @@ class TestBusinessMetrics:
         assert 'route="/api/v1/skus"' in body
 
 
+class TestGaugesOfASkippedRound:
+    async def test_a_replica_that_loses_the_lock_stops_exporting_the_jobs_gauges(self, sm):
+        """Two replicas run every scheduled job, one wins the round. Broken = the loser keeps
+        exporting what it measured the last time it won, and an alert or a panel reading the
+        highest series shows a level that is long gone."""
+        from app.core.locks import LockKey, advisory_lock
+        from app.core.metrics import (
+            INSTANCES,
+            SETTLEMENT_LAG,
+            SSH_PORT_POOL,
+            WALLET_NEGATIVE_COUNT,
+        )
+
+        def exported(name: str, **labels: str) -> float | None:
+            return REGISTRY.get_sample_value(name, labels)
+
+        INSTANCES.labels(status="running").set(7)
+        SSH_PORT_POOL.labels(state="free").set(3)
+        SETTLEMENT_LAG.labels(kind="hourly").set(4)
+        SETTLEMENT_LAG.labels(kind="daily_disk").set(1)
+        WALLET_NEGATIVE_COUNT.set(2)
+        held = (LockKey.HEALTH_SWEEP, LockKey.HOURLY_SETTLEMENT, LockKey.BALANCE_PATROL)
+        async with (
+            advisory_lock(sm, held[0]) as first,
+            advisory_lock(sm, held[1]) as second,
+            advisory_lock(sm, held[2]) as third,
+        ):
+            assert (first, second, third) == (True, True, True)
+            # the winner keeps its values
+            assert exported("superdl_instances", status="running") == 7
+            for key in held:
+                async with advisory_lock(sm, key) as got:
+                    assert got is False
+        assert exported("superdl_instances", status="running") is None
+        assert exported("superdl_settlement_lag_windows", kind="hourly") is None
+        assert exported("superdl_settlement_lag_windows", kind="daily_disk") == 1
+        negative = exported("superdl_wallet_negative_count")
+        assert negative is not None and math.isnan(negative)
+        # a job that was not skipped is untouched
+        assert exported("superdl_ssh_port_pool_ports", state="free") == 3
+
+
 class TestUnhandledException:
     async def test_500_keeps_security_headers_and_request_id(self, sm):
         """Uncaught exception → unified 500 error body, security headers and x-request-id still
@@ -144,3 +188,40 @@ class TestCleanup:
             assert (
                 await session.execute(text("SELECT count(*) FROM used_refresh_tokens"))
             ).scalar_one() == 0
+
+    async def test_last_heartbeat_of_a_component_is_kept(self, sm):
+        """A component whose processes all stopped keeps its newest heartbeat row, older rows of
+        gone processes go. Broken = a worker dead for a day reads "never seen" instead of down."""
+        from app.core.workerstate import ServiceHeartbeat, component_liveness
+        from app.workers.cleanup import cleanup_expired_rows
+
+        now = now_utc()
+        async with sm() as session:
+            for instance_id, component, age in (
+                ("gone-old", "prewarm", timedelta(days=3)),
+                ("gone-last", "prewarm", timedelta(days=2)),
+                ("gone-core", "core", timedelta(days=2)),
+                ("live-core", "core", timedelta(seconds=5)),
+            ):
+                session.add(
+                    ServiceHeartbeat(
+                        instance_id=instance_id,
+                        component=component,
+                        role="worker",
+                        started_at=now - timedelta(days=4),
+                        last_seen_at=now - age,
+                    )
+                )
+            await session.commit()
+
+        counts = await cleanup_expired_rows(sm)
+        assert counts["service_heartbeats"] == 2
+
+        async with sm() as session:
+            left = set(
+                (await session.execute(select(ServiceHeartbeat.instance_id))).scalars().all()
+            )
+            liveness = await component_liveness(session, now)
+        assert left == {"gone-last", "live-core"}
+        assert liveness["prewarm"].alive == 0
+        assert liveness["prewarm"].last_seen_at is not None

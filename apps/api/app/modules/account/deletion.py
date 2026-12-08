@@ -19,6 +19,7 @@ from app.modules.account.service import get_user, scrub_deleted_account
 from app.modules.billing import service as billing_service
 from app.modules.orchestrator import queries as orchestrator_queries
 from app.modules.orgs import service as orgs_service
+from app.modules.tickets import service as tickets_service
 
 logger = get_logger(__name__)
 
@@ -220,9 +221,10 @@ async def decide_due_deletion(
 ) -> AccountDeletionRequest | None:
     """Decide one request whose cooling-off is over, under the request and user row locks, and
     commit. Nothing in the way → the account is deleted: it leaves its organization (a sole
-    owner's dissolves), both handles and the KYC name / masked identity are cleared, sessions are
-    revoked; the identity digest and bills are kept. Otherwise the request is rejected with the
-    blocker in note. Returns None when the request is no longer pending or still cooling off."""
+    owner's dissolves), its open tickets are closed, both handles and the KYC name / masked
+    identity are cleared, sessions are revoked; the identity digest and bills are kept. Otherwise
+    the request is rejected with the blocker in note. Returns None when the request is no longer
+    pending or still cooling off."""
     req = await session.get(AccountDeletionRequest, request_id, with_for_update=True)
     if req is None or req.status != "pending" or req.cooldown_ends_at > now_utc():
         return None
@@ -238,6 +240,7 @@ async def decide_due_deletion(
         logger.info("deletion_auto_rejected", request_id=req.id, user_id=user.id)
         return req
     await orgs_service.drop_deleted_user(session, user.id)
+    await tickets_service.close_for_deleted_user(session, user.id)
     scrub_deleted_account(user)
     req.status = "completed"
     await session.commit()

@@ -7,7 +7,7 @@ The conversation between a user and support: the user opens a ticket → both si
 - `tickets`: ticket_no unique (`T` + yyyymmdd + a two-digit sequence within the day, e.g. `T20260823-01`), user_id, category (instance/billing/data/account/other), subject (≤128), status (open/pending_staff/pending_user/resolved/closed), instance_uuid?, idempotency_key (unique together with user_id), closed_at (set only on closed)
 - `ticket_messages`: ticket_id, sender_kind (user/staff), sender_id (interpreted by sender_kind as users.id or admin_users.id, no foreign key), body (≤4000)
 
-State machine: open → pending_staff (user reply) / pending_user (staff reply); either side marks → resolved; resolved → closed. resolved / closed accept no further replies.
+State machine: open → pending_staff (user reply) / pending_user (staff reply); either side marks → resolved; resolved → closed. resolved / closed accept no further replies. Completing an account deletion closes that account's open / pending tickets and their stale notices in the deletion's transaction (`service.py::close_for_deleted_user`).
 
 ## Contract
 

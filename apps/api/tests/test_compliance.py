@@ -62,6 +62,7 @@ class TestAdminPlatformConfig:
             "compliance_profile": "none",
             "currency": settings.platform_currency,
             "billing_timezone": settings.billing_timezone,
+            "environment": settings.environment,
         }
         assert not any(i["key"] == "compliance_profile" for i in body["items"])
 
