@@ -1,22 +1,18 @@
-/** Images page, two tabs: platform images (catalog, download size, node prewarm coverage per pool, per-node cache expansion panel, edit drawer) and user images (per-user quota usage, every upload). */
+/** Images page, two tabs: platform images (catalogue, size, how many nodes have each cached, per-node detail, edit drawer) and the images users uploaded. */
 
-import { QuestionCircleOutlined } from "@ant-design/icons";
 import {
-  adminColors,
   drawerWidth,
   imageCacheStatusMap,
   fontSize,
   formatBytes,
   formatDateTime,
-  iconSize,
   layout,
   POLL,
   space,
   useAutoRefresh,
-  type ImageCacheStatus,
 } from "@superdl/ui";
 import {
-  CopyField,
+  CopyButton,
   EmptyState,
   GatedButton,
   Mono,
@@ -24,7 +20,6 @@ import {
   RowActions,
   RowMoreMenu,
   TableErrorEmpty,
-  useConfirm,
 } from "@superdl/ui/components";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -63,7 +58,8 @@ import {
 } from "../../api";
 import { useApiErrorText } from "@superdl/ui";
 import { useLeaveGuard } from "../../lib/useLeaveGuard";
-import { ReasonAction } from "../../components/ReasonAction";
+import { ActionButton } from "../../components/ActionButton";
+import { HelpLink } from "../../components/HelpLink";
 import { StatusTag } from "@superdl/ui/components";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 import { UserImagesTab } from "./-UserImagesTab";
@@ -78,13 +74,13 @@ export const Route = createFileRoute("/_app/images")({
   component: ImagesPage,
 });
 
-/** Largest measured download size and its per-architecture breakdown; dash until the size patrol has read it. */
+/** Largest measured download size with its per-architecture breakdown; a dash until the size has been read. */
 function DownloadSize({ sizes }: { sizes: Record<string, number> }) {
   const { t } = useTranslation(["admin", "shared"]);
   const entries = Object.entries(sizes).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length === 0) {
     return (
-      <Tooltip title={t("images.downloadPending")}>
+      <Tooltip title={t("images.sizePending")}>
         <Typography.Text type="secondary">—</Typography.Text>
       </Tooltip>
     );
@@ -106,7 +102,7 @@ interface ImageFormValues {
   prewarm_enabled: boolean;
 }
 
-/** Row expansion: per-node cache detail (30 s polling while expanded) */
+/** Row expansion: which nodes have the image cached, polled while expanded. */
 function ImageNodesPanel({ imageId }: { imageId: number }) {
   const { t } = useTranslation(["admin", "shared"]);
   const { data, isError, error, refetch } = useImageNodes(imageId, { refetchInterval: POLL.steady });
@@ -129,17 +125,15 @@ function ImageNodesPanel({ imageId }: { imageId: number }) {
         ),
       }}
       columns={[
-        { title: t("nodes.colNode"), dataIndex: "node_name", render: (v: string) => <Mono>{v}</Mono> },
-        { title: t("nodes.colPool"), dataIndex: "pool_label", render: (v: string | null) => v ?? "—" },
+        { title: t("images.colNode"), dataIndex: "node_name", render: (v: string) => <Mono>{v}</Mono> },
         {
           title: t("images.colCacheStatus"),
           dataIndex: "status",
-          render: (v: ImageCacheStatus) => {
-            return <StatusTag map={imageCacheStatusMap} value={v} variant="badge" />;
-          },
+          width: 120,
+          render: (v: string) => <StatusTag map={imageCacheStatusMap} value={v} variant="badge" />,
         },
         {
-          title: t("nodes.colError"),
+          title: t("images.colError"),
           dataIndex: "last_error",
           width: 320,
           render: (v: string | null) =>
@@ -156,12 +150,8 @@ function ImageNodesPanel({ imageId }: { imageId: number }) {
         {
           title: t("images.colCheckedAt"),
           dataIndex: "checked_at",
+          width: 170,
           render: (v: string | null) => (v ? formatDateTime(v) : "-"),
-        },
-        {
-          title: t("images.colUpdatedAt"),
-          dataIndex: "updated_at",
-          render: (v: string) => formatDateTime(v),
         },
       ]}
     />
@@ -172,8 +162,8 @@ function ImagesPage() {
   const { t } = useTranslation(["admin", "shared"]);
   const errText = useApiErrorText();
   const { message } = App.useApp();
-  const role = useAdminRole();
-  const writable = canWriteOps(role);
+  const writable = canWriteOps(useAdminRole());
+  const gate = writable ? undefined : t("common.opsOnly");
   const qc = useQueryClient();
   const autoRefresh = useAutoRefresh(POLL.ticket);
   const {
@@ -198,7 +188,6 @@ function ImagesPage() {
     ? `${cluster.config.registry_host}/${cluster.config.registry_project ?? "superdl"}/`
     : "harbor.example.com/superdl/";
   const [form] = Form.useForm<ImageFormValues>();
-  const confirm = useConfirm();
   const navigate = useNavigate({ from: "/images" });
   const expandedImage = Route.useSearch({ select: (s) => s.image });
   const tab: ImagesTab = Route.useSearch({ select: (s) => s.tab }) ?? "platform";
@@ -211,34 +200,32 @@ function ImagesPage() {
   const create = useCreateImage({
     mutation: {
       onSuccess: () => {
-        message.success(t("images.created"));
+        message.success(t("common.actionDone", { action: t("images.newImage") }));
         closeEdit();
         refresh();
       },
-      onError: (e) => message.error(errText(e, t("common.createFailed"))),
+      onError: (e) => message.error(errText(e, t("common.actionFailed", { action: t("images.newImage") }))),
     },
   });
   const update = useUpdateImage({
     mutation: {
-      onSuccess: (_d, v) => {
-        const toggleOnly = Object.keys(v.data).length === 1 && "prewarm_enabled" in v.data;
-        message.success(t(toggleOnly ? "images.prewarmToggled" : "images.saved"));
+      onSuccess: () => {
+        message.success(t("common.actionDone", { action: t("images.save") }));
         closeEdit();
         refresh();
       },
-      onError: (e) => message.error(errText(e, t("common.saveFailed"))),
+      onError: (e) => message.error(errText(e, t("common.actionFailed", { action: t("images.save") }))),
     },
   });
-  const del = useDeleteImage({
-    mutation: { onSuccess: refresh },
-  });
+  const del = useDeleteImage();
   const prewarm = usePrewarmImage({
     mutation: {
       onSuccess: (r) => {
-        message.success(t("images.prewarmTriggered", { count: r.enqueued }));
+        if (r.enqueued > 0) message.success(t("images.prewarmStarted", { count: r.enqueued }));
+        else message.info(t("images.prewarmNone"));
         refresh();
       },
-      onError: (e) => message.error(errText(e, t("images.triggerFailed"))),
+      onError: (e) => message.error(errText(e, t("common.actionFailed", { action: t("images.prewarmNow") }))),
     },
   });
 
@@ -289,13 +276,12 @@ function ImagesPage() {
       }
       extra={
         tab === "platform" ? (
-          <GatedButton
-            type="primary"
-            reason={writable ? undefined : t("common.readonlyNoCreate")}
-            onClick={() => openEdit("new")}
-          >
-            {t("images.newImage")}
-          </GatedButton>
+          <Space size={space.md}>
+            <HelpLink topic="images.prewarm">{t("images.prewarmHelp")}</HelpLink>
+            <GatedButton type="primary" reason={gate} onClick={() => openEdit("new")}>
+              {t("images.newImage")}
+            </GatedButton>
+          </Space>
         ) : undefined
       }
     >
@@ -315,7 +301,6 @@ function ImagesPage() {
     return (
       <Card>
         <Table<ImageRow>
-          scroll={{ x: 1300 }}
           sticky={{ offsetHeader: layout.topBarHeight }}
           rowKey="id"
           loading={isLoading}
@@ -339,30 +324,33 @@ function ImagesPage() {
           }}
           columns={[
             {
-              title: t("images.colFramework"),
-              fixed: "left",
-              width: 180,
-              render: (_, r) => `${r.framework} ${r.framework_version}`,
-            },
-            { title: "Python", dataIndex: "python_version", width: 80 },
-            { title: "CUDA", dataIndex: "cuda_version", width: 80 },
-            {
-              title: t("images.colImageRef"),
-              dataIndex: "image_ref",
-              width: 280,
-              render: (v: string) => (
-                <CopyField
-                  value={v}
-                  display={
-                    <Typography.Text ellipsis={{ tooltip: true }} style={{ maxWidth: 220 }}>
-                      {v}
-                    </Typography.Text>
-                  }
-                />
+              title: t("images.colImage"),
+              width: 210,
+              render: (_, r) => (
+                <Space orientation="vertical" size={0}>
+                  <span>{`${r.framework} ${r.framework_version}`}</span>
+                  <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                    {`Python ${r.python_version} · CUDA ${r.cuda_version}`}
+                  </Typography.Text>
+                </Space>
               ),
             },
             {
-              title: t("images.colDownload"),
+              title: t("images.colImageRef"),
+              dataIndex: "image_ref",
+              render: (v: string) => (
+                <span style={{ display: "flex", alignItems: "center", gap: space.xs, minWidth: 0 }}>
+                  <Typography.Text ellipsis={{ tooltip: true }} style={{ maxWidth: 250 }}>
+                    {v}
+                  </Typography.Text>
+                  <span style={{ flexShrink: 0 }}>
+                    <CopyButton text={v} />
+                  </span>
+                </span>
+              ),
+            },
+            {
+              title: t("images.colSize"),
               width: 110,
               align: "right",
               render: (_, r) => <DownloadSize sizes={r.download_bytes_by_arch ?? {}} />,
@@ -372,68 +360,33 @@ function ImagesPage() {
               dataIndex: "prewarm_enabled",
               width: 80,
               render: (v: boolean, r) => (
-                <Tooltip title={writable ? "" : t("nodes.readonlyNoOp")}>
+                <Tooltip title={gate}>
                   <Switch
                     checked={v}
                     disabled={!writable}
+                    aria-label={t("images.colPrewarm")}
                     loading={update.isPending && update.variables.imageId === r.id}
-                    onChange={(on) => {
-                      if (on) {
-                        update.mutate({ imageId: r.id, data: { prewarm_enabled: true } });
-                        return;
-                      }
-                      confirm({
-                        title: t("images.prewarmOffTitle", { name: `${r.framework} ${r.framework_version}` }),
-                        consequences: [t("images.prewarmOffBody")],
-                        okText: t("images.prewarmOffOk"),
-                        onOk: () => update.mutate({ imageId: r.id, data: { prewarm_enabled: false } }),
-                      });
-                    }}
+                    onChange={(on) => update.mutate({ imageId: r.id, data: { prewarm_enabled: on } })}
                   />
                 </Tooltip>
               ),
             },
             {
-              title: (
-                <Space size={space.xs}>
-                  {t("images.colCoverage")}
-                  <Tooltip
-                    trigger={["hover", "focus", "click"]}
-                    title={
-                      <>
-                        <b>{t("images.prewarmInfo")}</b>
-                        <br />
-                        {t("images.prewarmInfoDesc")}
-                      </>
-                    }
-                  >
-                    <QuestionCircleOutlined
-                      tabIndex={0}
-                      className="focus-ring"
-                      aria-label={t("images.prewarmInfo")}
-                      style={{ fontSize: iconSize.sm, color: adminColors.textSecondary, cursor: "help" }}
-                    />
-                  </Tooltip>
-                </Space>
-              ),
-              width: 260,
+              title: t("images.colCoverage"),
+              width: 180,
               render: (_, r) => {
-                if (!r.prewarm_enabled) return <Tag>{t("images.disabled")}</Tag>;
-                if (r.coverage.total === 0) return <Tag color="default">{t("images.awaitingPatrol")}</Tag>;
+                if (!r.prewarm_enabled) return "—";
+                if (r.coverage.total === 0)
+                  return <Typography.Text type="secondary">{t("images.waiting")}</Typography.Text>;
                 return (
                   <Space>
-                    <Tooltip
-                      title={(r.coverage_by_pool ?? [])
-                        .map((p) => `${p.pool_label || t("images.poolUnknown")}: ${p.cached}/${p.total}`)
-                        .join(" · ")}
-                    >
-                      <Progress
-                        percent={r.coverage.pct}
-                        size="small"
-                        style={{ width: 120 }}
-                        status={r.failed_nodes > 0 ? "exception" : undefined}
-                      />
-                    </Tooltip>
+                    <Progress
+                      percent={r.coverage.pct}
+                      size="small"
+                      showInfo={false}
+                      style={{ width: 100 }}
+                      status={r.failed_nodes > 0 ? "exception" : undefined}
+                    />
                     <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
                       {r.coverage.cached}/{r.coverage.total}
                     </Typography.Text>
@@ -456,50 +409,39 @@ function ImagesPage() {
               },
             },
             {
-              title: t("skus.colActions"),
-              width: 220,
-              fixed: "right",
+              title: t("images.colActions"),
+              width: 230,
               render: (_, r) => (
                 <RowActions
                   primary={
-                    writable && r.prewarm_enabled ? (
-                      <Tooltip title={t("images.prewarmTip")}>
-                        <Button
-                          size="small"
-                          loading={prewarm.isPending && prewarm.variables.imageId === r.id}
-                          onClick={() => prewarm.mutate({ imageId: r.id })}
-                        >
-                          {t("images.prewarmNow")}
-                        </Button>
-                      </Tooltip>
-                    ) : (
-                      <GatedButton size="small" reason={writable ? t("images.prewarmTip") : t("nodes.readonlyNoOp")}>
-                        {t("images.prewarmNow")}
-                      </GatedButton>
-                    )
-                  }
-                  secondary={
                     <GatedButton
                       size="small"
-                      reason={writable ? undefined : t("common.readonlyNoEdit")}
-                      onClick={() => openEdit(r)}
+                      reason={gate ?? (r.prewarm_enabled ? undefined : t("images.prewarmOff"))}
+                      loading={prewarm.isPending && prewarm.variables.imageId === r.id}
+                      onClick={() => prewarm.mutate({ imageId: r.id })}
                     >
-                      {t("skus.edit")}
+                      {t("images.prewarmNow")}
+                    </GatedButton>
+                  }
+                  secondary={
+                    <GatedButton size="small" reason={gate} onClick={() => openEdit(r)}>
+                      {t("images.edit")}
                     </GatedButton>
                   }
                   more={
                     <RowMoreMenu>
-                      <ReasonAction
+                      <ActionButton
                         label={t("images.delete")}
                         type="text"
                         target={`${r.framework} ${r.framework_version}`}
                         title={t("images.deleteTitle")}
-                        confirmText={t("images.deleteConfirm", { name: `${r.framework} ${r.framework_version}` })}
+                        mode="confirm"
+                        consequence={t("images.deleteConsequence")}
                         danger
-                        disabled={!writable}
-                        disabledReason={t("images.readonlyNoDelete")}
-                        onSubmit={async (reason) => {
-                          await del.mutateAsync({ imageId: r.id, data: { reason } });
+                        disabledReason={gate}
+                        onSubmit={async () => {
+                          await del.mutateAsync({ imageId: r.id });
+                          refresh();
                         }}
                       />
                     </RowMoreMenu>
@@ -530,23 +472,23 @@ function ImagesPage() {
                 {t("common.cancel", { ns: "shared" })}
               </Button>
               <Button type="primary" loading={create.isPending || update.isPending} onClick={() => void submit()}>
-                {t("skus.submit")}
+                {t("images.save")}
               </Button>
             </Space>
           }
         >
           <Form form={form} layout="vertical" onValuesChange={() => setDirty(true)}>
-            <Form.Item name="framework" label={t("images.colFramework")} rules={[{ required: true }]}>
-              <Input placeholder={t("images.frameworkPlaceholder")} />
+            <Form.Item name="framework" label={t("images.frameworkLabel")} rules={[{ required: true }]}>
+              <Input placeholder="PyTorch" />
             </Form.Item>
             <Form.Item name="framework_version" label={t("images.frameworkVersionLabel")} rules={[{ required: true }]}>
-              <Input placeholder={t("images.versionPlaceholder")} />
+              <Input placeholder="2.9.0" />
             </Form.Item>
             <Form.Item name="python_version" label={t("images.pythonVersionLabel")} rules={[{ required: true }]}>
-              <Input placeholder={t("images.pythonPlaceholder")} />
+              <Input placeholder="3.12" />
             </Form.Item>
             <Form.Item name="cuda_version" label={t("images.cudaVersionLabel")} rules={[{ required: true }]}>
-              <Input placeholder={t("images.cudaPlaceholder")} />
+              <Input placeholder="12.8" />
             </Form.Item>
             {editing !== "new" && (
               <Alert type="warning" showIcon style={{ marginBottom: 16 }} title={t("images.refChangeWarn")} />

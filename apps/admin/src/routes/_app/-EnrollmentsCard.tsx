@@ -1,213 +1,160 @@
-/** Pending nodes card: enrollment table (stage / heartbeat / failure reason) + regenerate / revoke. */
+/** Nodes being added: one line while enrollments are in progress or recently failed, expanding to the list. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Radio, Button, Card, Modal, Table, Tag, Tooltip, Typography } from "antd";
-import dayjs from "dayjs";
+import { Button, Collapse, Modal, Space, Table, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { formatDateTime, metaOf, nodeEnrollStatusMap, type NodeEnrollStatus } from "@superdl/ui";
-import { Mono, RowActions, RowMoreMenu, TableErrorEmpty } from "@superdl/ui/components";
-
-import { StatusTag } from "@superdl/ui/components";
+import { fontSize, space, tierMap, useFormat } from "@superdl/ui";
+import { Mono, StatusTag } from "@superdl/ui/components";
 
 import {
+  adminKeys,
   type EnrollmentCommandOut,
   type EnrollmentRow,
-  isApiError,
   useEnrollments,
   useRegenerateEnrollment,
   useRevokeEnrollment,
 } from "../../api";
-import { ReasonAction } from "../../components/ReasonAction";
-import { CommandPanel } from "./-AddNodeModal";
+import { ActionButton } from "../../components/ActionButton";
+import { CommandPanel, EnrollStatus } from "./-AddNodeModal";
 
-export const PHASE_LABEL = {
-  bootstrap: "nodes.phase.bootstrap",
-  precheck: "nodes.phase.precheck",
-  nouveau: "nodes.phase.nouveau",
-  sysctl: "nodes.phase.sysctl",
-  iommu: "nodes.phase.iommu",
-  driver: "nodes.phase.driver",
-  nvidia_toolkit: "nodes.phase.nvidiaToolkit",
-  reboot: "nodes.phase.reboot",
-  registries: "nodes.phase.registries",
-  agent_config: "nodes.phase.agentConfig",
-  agent_install: "nodes.phase.agentInstall",
-  agent_start: "nodes.phase.agentStart",
-  waiting_node: "nodes.phase.waitingNode",
-  joined: "nodes.phase.joined",
-} as const;
+const JOINING_STATUSES: readonly string[] = ["pending", "installing", "rebooting", "joining"];
+/** States that take a new install command and are listed here. */
+const REGENERATABLE_STATUSES: readonly string[] = ["pending", "failed"];
+/** A failed enrollment stays listed this long after its last report. */
+const FAILED_SHOWN_MS = 7 * 86_400_000;
+
+type EnrollFacts = Pick<EnrollmentRow, "status" | "last_report_at" | "created_at">;
+
+export function isJoining(row: Pick<EnrollmentRow, "status">): boolean {
+  return JOINING_STATUSES.includes(row.status);
+}
+
+/** Enrollments worth the operator's attention: those in progress, and failures that are still recent. */
+export function shownEnrollments<T extends EnrollFacts>(rows: readonly T[], now: number = Date.now()): T[] {
+  return rows.filter((r) => {
+    if (isJoining(r)) return true;
+    if (r.status !== "failed") return false;
+    return now - Date.parse(r.last_report_at ?? r.created_at) <= FAILED_SHOWN_MS;
+  });
+}
 
 export function EnrollmentsCard({ writable }: { writable: boolean }) {
   const { t } = useTranslation(["admin", "shared"]);
+  const { formatAgo } = useFormat();
   const qc = useQueryClient();
-  const [scope, setScope] = useState<"active" | "all">("active");
-  const { data, queryKey, isLoading, isError, error, refetch } = useEnrollments({
-    active: scope === "active" ? true : undefined,
-    refetchInterval: scope === "active" ? 5_000 : undefined,
-  });
-  const rows: EnrollmentRow[] = data ?? [];
-  const [regenResult, setRegenResult] = useState<EnrollmentCommandOut | null>(null);
-  const regenerate = useRegenerateEnrollment({
-    mutation: {
-      onSuccess: (r) => {
-        setRegenResult(r);
-        void qc.invalidateQueries({ queryKey });
-      },
-    },
-  });
-  const revoke = useRevokeEnrollment({
-    mutation: { onSuccess: () => void qc.invalidateQueries({ queryKey }) },
-  });
+  const { data } = useEnrollments({ active: true, refetchInterval: 5_000 });
+  const rows = shownEnrollments(data ?? []);
+  const joining = rows.filter(isJoining).length;
+  const failed = rows.length - joining;
+  const [command, setCommand] = useState<EnrollmentCommandOut | null>(null);
+  const regenerate = useRegenerateEnrollment();
+  const revoke = useRevokeEnrollment();
+  const refresh = () => void qc.invalidateQueries({ queryKey: adminKeys.enrollments });
+  const gate = writable ? undefined : t("common.opsOnly");
+
+  if (rows.length === 0 && command === null) return null;
+  const summary =
+    joining > 0 && failed > 0
+      ? t("nodes.joiningAndFailed", { joining, failed })
+      : failed > 0
+        ? t("nodes.joinFailed", { count: failed })
+        : t("nodes.joining", { count: joining });
 
   return (
-    <Card
-      title={scope === "active" ? t("nodes.pendingTitle") : t("nodes.allEnrollmentsTitle")}
-      style={{ marginBottom: 16 }}
-      extra={
-        <Radio.Group
+    <>
+      {rows.length > 0 && (
+        <Collapse
           size="small"
-          optionType="button"
-          value={scope}
-          onChange={(e) => setScope(e.target.value as "active" | "all")}
-          options={[
-            { value: "active", label: t("nodes.scopeActive") },
-            { value: "all", label: t("nodes.scopeAll") },
+          style={{ marginBottom: space.lg }}
+          items={[
+            {
+              key: "enrollments",
+              label: summary,
+              children: (
+                <Table<EnrollmentRow>
+                  size="small"
+                  rowKey="id"
+                  dataSource={rows}
+                  pagination={false}
+                  columns={[
+                    {
+                      title: t("nodes.colHostname"),
+                      render: (_, r) => (
+                        <Space orientation="vertical" size={0}>
+                          <Mono>{r.node_name ?? r.hostname ?? `#${r.id}`}</Mono>
+                          {r.note && (
+                            <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                              {r.note}
+                            </Typography.Text>
+                          )}
+                        </Space>
+                      ),
+                    },
+                    {
+                      title: t("nodes.colType"),
+                      dataIndex: "tier",
+                      width: 100,
+                      render: (v: string) => <StatusTag map={tierMap} value={v} />,
+                    },
+                    { title: t("nodes.colProgress"), render: (_, r) => <EnrollStatus row={r} /> },
+                    {
+                      title: t("nodes.colReported"),
+                      dataIndex: "last_report_at",
+                      width: 120,
+                      render: (v: string | null) => (v ? formatAgo(v) : "—"),
+                    },
+                    {
+                      title: t("nodes.colActions"),
+                      width: 170,
+                      render: (_, r) => (
+                        <Space size={space.sm}>
+                          {REGENERATABLE_STATUSES.includes(r.status) && (
+                            <ActionButton
+                              label={t("nodes.regenerate")}
+                              title={t("nodes.regenerate")}
+                              disabledReason={gate}
+                              onSubmit={async () => {
+                                setCommand(await regenerate.mutateAsync({ enrollmentId: r.id, data: {} }));
+                                refresh();
+                              }}
+                            />
+                          )}
+                          {isJoining(r) && (
+                            <ActionButton
+                              label={t("nodes.revoke")}
+                              title={t("nodes.revoke")}
+                              disabledReason={gate}
+                              onSubmit={async () => {
+                                await revoke.mutateAsync({ enrollmentId: r.id });
+                                refresh();
+                              }}
+                            />
+                          )}
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+              ),
+            },
           ]}
         />
-      }
-    >
-      {" "}
-      <Table<EnrollmentRow>
-        size="small"
-        rowKey="id"
-        scroll={{ x: 900 }}
-        loading={isLoading}
-        locale={{
-          emptyText: (
-            <TableErrorEmpty
-              isError={isError}
-              isForbidden={isApiError(error) && error.status === 403}
-              onRetry={() => void refetch()}
-            >
-              {scope === "active" ? t("nodes.noActiveEnrollments") : undefined}
-            </TableErrorEmpty>
-          ),
-        }}
-        dataSource={rows}
-        pagination={false}
-        columns={[
-          {
-            title: t("nodes.colPool"),
-            dataIndex: "pool",
-            render: (v: string) => <Tag color="cyan">{v}</Tag>,
-          },
-          {
-            title: t("nodes.colHostname"),
-            render: (_, r) => {
-              const host = r.node_name ?? r.hostname;
-              return host ? <Mono>{host}</Mono> : "-";
-            },
-          },
-          { title: t("nodes.noteCol"), dataIndex: "note", render: (v: string | null) => v ?? "-" },
-          {
-            title: t("nodes.colCreatedAt"),
-            dataIndex: "created_at",
-            width: 150,
-            render: formatDateTime,
-            sorter: (a, b) => dayjs(a.created_at).valueOf() - dayjs(b.created_at).valueOf(),
-          },
-          {
-            title: t("nodes.colStatus"),
-            dataIndex: "status",
-            render: (v: NodeEnrollStatus) => {
-              return <StatusTag map={nodeEnrollStatusMap} value={v} variant="badge" />;
-            },
-          },
-          {
-            title: t("nodes.colPhase"),
-            dataIndex: "phase",
-            render: (v: string | null) => {
-              const key = v ? metaOf(PHASE_LABEL, v) : undefined;
-              return key ? t(key) : (v ?? "-");
-            },
-          },
-          {
-            title: t("nodes.colHeartbeat"),
-            dataIndex: "last_report_at",
-            render: (v: string | null) => (v ? dayjs(v).format("MM-DD HH:mm:ss") : "-"),
-          },
-          {
-            title: t("nodes.colError"),
-            dataIndex: "error",
-            width: 240,
-            render: (v: string | null) =>
-              v ? (
-                <Tooltip title={v}>
-                  <Typography.Text type="danger" ellipsis style={{ maxWidth: 220 }}>
-                    {v}
-                  </Typography.Text>
-                </Tooltip>
-              ) : (
-                "-"
-              ),
-          },
-          {
-            title: t("nodes.colActions"),
-            width: 190,
-            render: (_, r) => (
-              <RowActions
-                primary={
-                  <ReasonAction
-                    label={t("nodes.regenerate")}
-                    target={r.hostname ?? `#${r.id}`}
-                    title={t("nodes.regenerateConfirmTitle")}
-                    confirmText={t("nodes.regenerateConfirmDesc", { host: r.hostname ?? `#${r.id}` })}
-                    disabled={!writable || !["pending", "expired", "failed"].includes(r.status)}
-                    disabledReason={!writable ? t("nodes.readonlyNoOp") : t("nodes.regenerateOnly")}
-                    onSubmit={async (reason) => {
-                      await regenerate.mutateAsync({ enrollmentId: r.id, data: { reason } });
-                    }}
-                  />
-                }
-                more={
-                  !["joined", "failed", "expired", "revoked"].includes(r.status) ? (
-                    <RowMoreMenu>
-                      <ReasonAction
-                        label={t("nodes.revoke")}
-                        type="text"
-                        target={r.hostname ?? `#${r.id}`}
-                        title={t("nodes.revokeTitle")}
-                        confirmText={t("nodes.revokeConfirm", { host: r.hostname ?? `#${r.id}` })}
-                        danger
-                        disabled={!writable}
-                        disabledReason={t("nodes.readonlyNoRevoke")}
-                        onSubmit={async (reason) => {
-                          await revoke.mutateAsync({ enrollmentId: r.id, data: { reason } });
-                        }}
-                      />
-                    </RowMoreMenu>
-                  ) : undefined
-                }
-              />
-            ),
-          },
-        ]}
-      />
+      )}
       <Modal
-        title={t("nodes.newCmdTitle")}
-        open={regenResult !== null}
-        onCancel={() => setRegenResult(null)}
+        title={t("nodes.addNode")}
+        open={command !== null}
+        onCancel={() => setCommand(null)}
+        width="min(640px, 100vw)"
         footer={
-          <Button type="primary" onClick={() => setRegenResult(null)}>
+          <Button type="primary" onClick={() => setCommand(null)}>
             {t("nodes.done")}
           </Button>
         }
-        width="min(640px, 100vw)"
       >
-        {regenResult && <CommandPanel result={regenResult} />}
+        {command && <CommandPanel result={command} />}
       </Modal>
-    </Card>
+    </>
   );
 }

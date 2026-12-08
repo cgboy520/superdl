@@ -18,6 +18,7 @@ export {
   spotHourlyPrice,
   formatSpotDiscount,
   formatDuration,
+  formatAgo,
   formatCountdown,
   formatReclaimCountdown,
   formatDaysUntil,
@@ -43,6 +44,7 @@ export * from "./idemKey";
 export * from "./pages";
 export * from "./csv";
 export * from "./formDraft";
+export * from "./help/articles";
 export { applyDeploymentLocale, chooseLanguage, initAppI18n, SUPPORTED_LANGS } from "./i18n";
 export type { AppLang } from "./i18n";
 export * from "./hooks/useNow";

@@ -10,7 +10,9 @@ import {
   adminTransferOrgApiAdminV1OrgsUuidTransferPost,
   adminAckAlertApiAdminV1AlertsAlertIdAckPost,
   adminAlertsApiAdminV1AlertsGet,
-  adminAlertsUnreadCountApiAdminV1AlertsUnreadCountGet,
+  adminAckAlertsApiAdminV1AlertsAckPost,
+  adminAlertGroupsApiAdminV1AlertsGroupsGet,
+  adminAlertsSummaryApiAdminV1AlertsSummaryGet,
   adminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePost,
   adminChangeOwnPasswordApiAdminV1MePasswordPost,
   adminCreateAdminApiAdminV1AdminsPost,
@@ -45,7 +47,6 @@ import {
   adminOrdersExportApiAdminV1OrdersExportGet,
   adminOverviewApiAdminV1OverviewGet,
   adminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPost,
-  adminSkuImpactApiAdminV1SkusSkuIdImpactGet,
   adminTenantLedgerExportApiAdminV1TenantsUserIdLedgerExportGet,
   reconciliationExportApiAdminV1ReconciliationExportGet,
   revenueReportApiAdminV1ReportsRevenueGet,
@@ -66,7 +67,7 @@ import {
   adminPrewarmImageApiAdminV1ImagesImageIdPrewarmPost,
   adminRegenerateEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRegeneratePost,
   adminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePost,
-  adminSwitchNodePoolApiAdminV1NodesNodeNameSwitchPoolPost,
+  adminSwitchNodeTypeApiAdminV1NodesNodeNameSwitchTypePost,
   adminUncordonNodeApiAdminV1NodesNodeNameUncordonPost,
   adminUpdateImageApiAdminV1ImagesImageIdPatch,
   adminForceStopApiAdminV1InstancesUuidForceStopPost,
@@ -79,7 +80,6 @@ import {
   adminListServicesApiAdminV1ServicesGet,
   adminListNodesApiAdminV1NodesGet,
   adminNodeMetricsApiAdminV1NodesNodeNameMetricsGet,
-  adminPortPoolStatsApiAdminV1NodesPortPoolGet,
   adminListOrdersApiAdminV1OrdersGet,
   adminListRefundsApiAdminV1RefundsGet,
   adminReviewRefundApiAdminV1RefundsRefundIdReviewPost,
@@ -90,10 +90,10 @@ import {
   adminRejectInvoiceApiAdminV1InvoicesInvoiceIdRejectPost,
   adminListSettlementGapsApiAdminV1FinanceSettlementGapsGet,
   adminReplaySettlementGapApiAdminV1FinanceSettlementGapsGapIdReplayPost,
+  adminResolveReversalApiAdminV1FinanceReversalsOrderNoResolvePost,
   adminResolveSettlementGapApiAdminV1FinanceSettlementGapsGapIdResolvePost,
   adminGetTicketApiAdminV1TicketsTicketIdGet,
   adminListDeletionRequestsApiAdminV1DeletionRequestsGet,
-  adminApproveDeletionApiAdminV1DeletionRequestsRequestIdApprovePost,
   adminRejectDeletionApiAdminV1DeletionRequestsRequestIdRejectPost,
   adminListTicketsApiAdminV1TicketsGet,
   adminTicketsCountApiAdminV1TicketsCountGet,
@@ -107,7 +107,6 @@ import {
   adminTenantBillsApiAdminV1TenantsUserIdBillsGet,
   adminTenantLedgerApiAdminV1TenantsUserIdLedgerGet,
   adminLoginApiAdminV1AuthLoginPost,
-  adminReviewAdjustmentApiAdminV1AdjustmentsAdjustmentIdReviewPost,
   adminUpdateSkuApiAdminV1SkusSkuIdPatch,
   adminListLegalDocsApiAdminV1LegalDocsGet,
   adminListLegalDocVersionsApiAdminV1LegalDocsDocKeyVersionsGet,
@@ -119,21 +118,28 @@ import {
   mfaSetupBeginApiAdminV1AuthMfaSetupBeginPost,
   mfaSetupConfirmApiAdminV1AuthMfaSetupConfirmPost,
   mfaRegenerateRecoveryCodesApiAdminV1MeMfaRecoveryCodesPost,
-  oversellReportApiAdminV1ReportsOversellGet,
   reconciliationApiAdminV1ReconciliationGet,
   skuCapacityPreviewApiAdminV1SkusCapacityPreviewGet,
+  skuPlacementApiAdminV1SkusPlacementGet,
+  adminHealthApiAdminV1HealthGet,
+  adminHealthHistoryApiAdminV1HealthHistoryGet,
+  adminWorkersApiAdminV1WorkersGet,
+  adminOutboxSummaryApiAdminV1OutboxSummaryGet,
+  adminRuntimeLogsApiAdminV1LogsGet,
+  adminInstanceLogsApiAdminV1InstancesUuidLogsGet,
+  adminMonitoringPanelApiAdminV1MonitoringPanelsPanelGet,
+  adminSetTenantRealNameApiAdminV1TenantsUserIdRealNamePut,
+  adminClearTenantRealNameApiAdminV1TenantsUserIdRealNameDelete,
+  getSiteConfigApiV1SiteConfigGet,
 } from "@superdl/api-client";
 import type {
   AdminListOrgsApiAdminV1OrgsGetParams,
-  OrgUserReason,
-  ReasonBody,
   AdjustmentCreate,
   AdminAdjustmentsExportApiAdminV1AdjustmentsExportGetParams,
   LegalDocVersionCreateLocale as LegalLocale,
   AdminAlertsApiAdminV1AlertsGetParams,
   AdminAuditExportApiAdminV1AuditExportGetParams,
   AdminAuditLogApiAdminV1AuditGetParams,
-  AdminDeletionApprove,
   AdminDeletionReject,
   AdminInvoicesExportApiAdminV1InvoicesExportGetParams,
   AdminListAdjustmentsApiAdminV1AdjustmentsGetParams,
@@ -159,28 +165,28 @@ import type {
   AdminSelfPasswordRequest,
   AdminUpdateRequest,
   AnnouncementCreate,
-  AnnouncementRevoke,
   CapacityPreviewOut,
   EnrollmentCreate,
   EnrollmentRegenerateRequest,
-  EnrollmentRevokeRequest,
   ImageCreate,
-  ImageDeleteRequest,
   ImageUpdate,
-  NodeCordonRequest,
-  NodeDecommissionRequest,
-  NodeSwitchPoolRequest,
-  OutboxRetryRequest,
+  NodeSwitchTypeRequest,
+  NoteBody,
+  OrgUserNote,
+  AlertBulkAck,
+  TenantRealNameUpdate,
+  AdminHealthHistoryApiAdminV1HealthHistoryGetParams,
+  AdminRuntimeLogsApiAdminV1LogsGetParams,
+  AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams,
+  AdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetRange,
+  SkuPlacementApiAdminV1SkusPlacementGetParams,
   OrderBackfillRequest,
-  OutboxDiscardRequest,
   PlatformConfigUpdateRequest,
   PolicyUpdateRequest,
   EmailTestRequest,
   SmsTestRequest,
-  AdjustmentReview,
   InvoiceIssue,
   InvoiceReject,
-  LegalDocVersionArchive,
   LegalDocVersionCreate,
   LegalDocVersionUpdate,
   RefundCancel,
@@ -212,7 +218,7 @@ import { downloadCsvChecked, POLL } from "@superdl/ui";
 export { isApiError } from "@superdl/api-client";
 export type {
   EnrollmentCommandOut,
-  NodeSwitchPoolOut,
+  NodeSwitchTypeOut,
   AdminGatewayOut,
   AdminOrgDetailOut,
   AdminOrgOut,
@@ -249,6 +255,24 @@ export type {
   InstanceEventOut as InstanceEvent,
   GpuModelAggregateOut as GpuModelAggregate,
   ClusterComponentOut as ClusterComponent,
+  AlertGroupOut as AlertGroup,
+  AlertSummaryOut as AlertSummary,
+  HealthOut,
+  HealthJourneyOut as HealthJourney,
+  HealthCheckOut as HealthCheck,
+  HealthCauseOut as HealthCause,
+  HealthTransitionOut as HealthTransition,
+  WorkerComponentOut as WorkerComponent,
+  ScheduledJobOut as ScheduledJob,
+  OutboxTypeOut as OutboxType,
+  LogEntryOut as LogEntry,
+  LogsOut,
+  MonitoringPanelOut as MonitoringPanel,
+  SkuPlacementOut as SkuPlacement,
+  MigOptionOut as MigOption,
+  TierOverviewOut as TierOverview,
+  TenantRealNameOut,
+  AdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetRange as PanelRange,
   ComponentFactOut as ComponentFact,
   ComponentObjectOut as ComponentObject,
   ComponentProbeOut as ComponentProbe,
@@ -285,6 +309,9 @@ export const adminKeys = {
   nodes: ["admin", "nodes"],
   enrollments: ["admin", "node-enrollments"],
   skus: ["admin", "skus"],
+  health: ["admin", "health"],
+  outbox: ["admin", "outbox"],
+  tenants: ["admin", "tenants"],
 };
 
 /** Query hook: the result carries its queryKey, queryFn supports skipToken. */
@@ -314,6 +341,7 @@ function useCursorPages<TPage extends CursorPage, P extends CursorParams>(
     limit?: number;
     refetchOnWindowFocus?: boolean;
     refetchInterval?: number | false;
+    retry?: boolean | number;
   },
 ) {
   const limit = opts?.limit ?? 50;
@@ -321,6 +349,7 @@ function useCursorPages<TPage extends CursorPage, P extends CursorParams>(
     queryKey: key,
     enabled: opts?.enabled ?? true,
     refetchOnWindowFocus: opts?.refetchOnWindowFocus,
+    retry: opts?.retry,
     refetchInterval: (query: Query<TPage, Error, InfiniteData<TPage, string | undefined>>) =>
       (query.state.data?.pages.length ?? 1) > 1 ? false : (opts?.refetchInterval ?? false),
     initialPageParam: undefined as string | undefined,
@@ -337,9 +366,10 @@ export function useAdminSkus() {
   return useKeyedQuery(adminKeys.skus, () => adminListSkusApiAdminV1SkusGet());
 }
 
-export function useClusterStatus() {
+export function useClusterStatus(options?: { enabled?: boolean }) {
   return useKeyedQuery(["admin", "cluster-status"], () => adminClusterStatusApiAdminV1ClusterStatusGet(), {
     refetchInterval: POLL.steady,
+    enabled: options?.enabled,
   });
 }
 
@@ -348,11 +378,11 @@ export const useTestClusterConnection = adminMutation(() =>
 );
 
 /** Live deep probe of a health item, no retry on failure. */
-export function useComponentProbe(componentKey: string) {
+export function useComponentProbe(componentKey: string, options?: { enabled?: boolean }) {
   return useKeyedQuery(
     ["admin", "component-probe", componentKey],
     () => adminComponentProbeApiAdminV1ClusterComponentsComponentKeyProbeGet(componentKey),
-    { retry: false, staleTime: POLL.steady },
+    { retry: false, staleTime: POLL.steady, enabled: options?.enabled },
   );
 }
 
@@ -367,6 +397,15 @@ export function useSkuCapacityPreview(params: SkuCapacityPreviewApiAdminV1SkusCa
     queryKey: ["admin", "sku-capacity-preview", params],
     queryFn: params === null ? skipToken : () => skuCapacityPreviewApiAdminV1SkusCapacityPreviewGet(params),
     placeholderData: (prev) => prev,
+  });
+}
+
+/** What the platform derives for a type on a card model: mechanism, refusal reason, the MIG slices on offer. */
+export function useSkuPlacement(params: SkuPlacementApiAdminV1SkusPlacementGetParams | null) {
+  return useQuery({
+    queryKey: ["admin", "sku-placement", params],
+    queryFn: params === null ? skipToken : () => skuPlacementApiAdminV1SkusPlacementGet(params),
+    staleTime: 30_000,
   });
 }
 
@@ -398,7 +437,7 @@ export function useAdminServices(
 
 /** Tenant list (cursor pagination). q: `@` → exact email, leading `+` → exact E.164 phone, digits → phone suffix, otherwise email prefix. */
 export function useTenants(params?: Omit<AdminListTenantsApiAdminV1TenantsGetParams, "cursor" | "limit">) {
-  return useCursorPages(["admin", "tenants", params], adminListTenantsApiAdminV1TenantsGet, params, undefined);
+  return useCursorPages([...adminKeys.tenants, params], adminListTenantsApiAdminV1TenantsGet, params, undefined);
 }
 
 /** Tenant ledger (cursor pagination). */
@@ -467,14 +506,6 @@ export function useNodes(options?: { refetchInterval?: number | false }) {
   });
 }
 
-export function usePortPool() {
-  return useQuery({
-    queryKey: ["admin", "port-pool"],
-    queryFn: () => adminPortPoolStatsApiAdminV1NodesPortPoolGet(),
-    refetchInterval: POLL.daily,
-  });
-}
-
 export function useAdminImages(options?: { refetchInterval?: number | false }) {
   return useKeyedQuery(["admin", "images"], () => adminListImagesApiAdminV1ImagesGet(), {
     refetchInterval: options?.refetchInterval,
@@ -499,8 +530,8 @@ export function useAdminCustomImageUsage(options?: { refetchInterval?: number | 
     },
   );
 }
-export const useAdminDeleteCustomImage = adminMutation((v: { uuid: string; reason: string }) =>
-  adminDeleteCustomImageApiAdminV1CustomImagesUuidDelete(v.uuid, { reason: v.reason }),
+export const useAdminDeleteCustomImage = adminMutation((v: { uuid: string; reason?: string }) =>
+  adminDeleteCustomImageApiAdminV1CustomImagesUuidDelete(v.uuid, v.reason ? { reason: v.reason } : null),
 );
 
 export function useImageNodes(imageId: number, options?: { refetchInterval?: number }) {
@@ -511,12 +542,6 @@ export function useImageNodes(imageId: number, options?: { refetchInterval?: num
   });
 }
 
-export function useOversellReport() {
-  return useKeyedQuery(["admin", "oversell"], () => oversellReportApiAdminV1ReportsOversellGet(), {
-    refetchInterval: POLL.daily,
-  });
-}
-
 export function useReconciliation(day: string) {
   return useQuery({
     queryKey: ["admin", "reconciliation", day],
@@ -524,7 +549,7 @@ export function useReconciliation(day: string) {
   });
 }
 
-/** Alert stream front page (top-bar bell / overview card): server-side filters, first page only; enabled=false fetches nothing. */
+/** First page of alerts (top-bar bell / overview card); enabled=false fetches nothing. */
 export function useAlerts(
   params?: AdminAlertsApiAdminV1AlertsGetParams,
   options?: { refetchInterval?: number | false; enabled?: boolean },
@@ -535,7 +560,7 @@ export function useAlerts(
   });
 }
 
-/** Alert centre: cursor pagination, severity / type / acknowledgement state all filtered server-side. */
+/** Alert page: cursor pagination, state / severity / rule / acknowledgement filtered server-side. */
 export function useAlertPages(
   params?: Omit<AdminAlertsApiAdminV1AlertsGetParams, "cursor" | "limit">,
   options?: { refetchInterval?: number | false },
@@ -545,11 +570,16 @@ export function useAlertPages(
   });
 }
 
-/** Unacknowledged alert count (top-bar bell badge / overview pending bar). */
-export function useAlertUnreadCount(options?: { refetchInterval?: number | false }) {
-  return useQuery({
-    queryKey: [...adminKeys.alerts, "unread-count"],
-    queryFn: () => adminAlertsUnreadCountApiAdminV1AlertsUnreadCountGet(),
+/** Ongoing problems folded by rule. */
+export function useAlertGroups(options?: { refetchInterval?: number | false }) {
+  return useKeyedQuery([...adminKeys.alerts, "groups"], () => adminAlertGroupsApiAdminV1AlertsGroupsGet(), {
+    refetchInterval: options?.refetchInterval,
+  });
+}
+
+/** Counts of ongoing and unacknowledged problems by severity (top-bar badge / overview). */
+export function useAlertSummary(options?: { refetchInterval?: number | false }) {
+  return useKeyedQuery([...adminKeys.alerts, "summary"], () => adminAlertsSummaryApiAdminV1AlertsSummaryGet(), {
     refetchInterval: options?.refetchInterval,
   });
 }
@@ -557,6 +587,115 @@ export function useAlertUnreadCount(options?: { refetchInterval?: number | false
 export const useAckAlert = adminMutation((v: { alertId: number }) =>
   adminAckAlertApiAdminV1AlertsAlertIdAckPost(v.alertId),
 );
+
+/** Acknowledge by ids, or every ongoing alert of one rule / severity. */
+export const useAckAlerts = adminMutation((v: { data: AlertBulkAck }) => adminAckAlertsApiAdminV1AlertsAckPost(v.data));
+
+/** Platform verdict: journeys, components and background checks from the last sweep. */
+export function useHealth(options?: { refetchInterval?: number | false; enabled?: boolean }) {
+  return useKeyedQuery(adminKeys.health, () => adminHealthApiAdminV1HealthGet(), {
+    refetchInterval: options?.refetchInterval ?? POLL.steady,
+    enabled: options?.enabled,
+  });
+}
+
+/** State changes of checks, newest first (cursor pagination). */
+export function useHealthHistory(
+  params?: Omit<AdminHealthHistoryApiAdminV1HealthHistoryGetParams, "cursor" | "limit">,
+  options?: { limit?: number; enabled?: boolean },
+) {
+  return useCursorPages(
+    [...adminKeys.health, "history", params, options?.limit ?? 50],
+    adminHealthHistoryApiAdminV1HealthHistoryGet,
+    params,
+    options,
+  );
+}
+
+/** Processes with their heartbeats and the scheduled jobs with their last run. */
+export function useWorkers(options?: { enabled?: boolean }) {
+  return useKeyedQuery(["admin", "workers"], () => adminWorkersApiAdminV1WorkersGet(), {
+    refetchInterval: POLL.steady,
+    enabled: options?.enabled,
+  });
+}
+
+/** Queue levels per task type. */
+export function useOutboxSummary(options?: { enabled?: boolean }) {
+  return useKeyedQuery([...adminKeys.outbox, "summary"], () => adminOutboxSummaryApiAdminV1OutboxSummaryGet(), {
+    refetchInterval: POLL.steady,
+    enabled: options?.enabled,
+  });
+}
+
+/** Runtime logs (cursor pagination, newest first); a null params object fetches nothing. */
+export function useRuntimeLogs(
+  params: Omit<AdminRuntimeLogsApiAdminV1LogsGetParams, "cursor" | "limit"> | null,
+  options?: { limit?: number },
+) {
+  return useCursorPages(
+    ["admin", "logs", params, options?.limit ?? 200],
+    params === null ? null : adminRuntimeLogsApiAdminV1LogsGet,
+    params ?? undefined,
+    { limit: options?.limit ?? 200, refetchOnWindowFocus: false, retry: false },
+  );
+}
+
+/** Output of one tenant instance; every fetch is recorded server-side, so nothing refetches on its own. */
+export function useInstanceLogs(
+  uuid: string | null,
+  params?: Omit<AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams, "cursor" | "limit">,
+) {
+  return useCursorPages(
+    ["admin", "instance-logs", uuid, params],
+    uuid === null
+      ? null
+      : (p?: AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams) =>
+          adminInstanceLogsApiAdminV1InstancesUuidLogsGet(uuid, p),
+    params,
+    { limit: 200, refetchOnWindowFocus: false, retry: false },
+  );
+}
+
+/** One chart of the fixed monitoring catalogue. */
+export function useMonitoringPanel(
+  panel: string,
+  range: AdminMonitoringPanelApiAdminV1MonitoringPanelsPanelGetRange,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: ["admin", "monitoring", panel, range],
+    queryFn: () => adminMonitoringPanelApiAdminV1MonitoringPanelsPanelGet(panel, { range }),
+    refetchInterval: POLL.steady,
+    placeholderData: (prev) => prev,
+    retry: 0,
+    enabled: options?.enabled,
+  });
+}
+
+/** Record a user's identity verification by hand. */
+export const useSetTenantRealName = adminMutation((v: { userId: number; data: TenantRealNameUpdate }) =>
+  adminSetTenantRealNameApiAdminV1TenantsUserIdRealNamePut(v.userId, v.data),
+);
+
+/** Withdraw a user's identity verification. */
+export const useClearTenantRealName = adminMutation((v: { userId: number }) =>
+  adminClearTenantRealNameApiAdminV1TenantsUserIdRealNameDelete(v.userId),
+);
+
+/** One user's verified name in full: the user list narrowed to the id with reveal on. Every fetch is recorded server-side, so nothing refetches on its own. */
+export function useTenantFullName(userId: number | null) {
+  return useKeyedQuery(
+    [...adminKeys.tenants, "full-name", userId],
+    userId === null
+      ? skipToken
+      : async () => {
+          const page = await adminListTenantsApiAdminV1TenantsGet({ q: String(userId), reveal: true, limit: 1 });
+          return page.items.find((r) => r.id === userId)?.kyc_name ?? null;
+        },
+    { staleTime: Infinity, refetchOnWindowFocus: false },
+  );
+}
 
 /** Recharge orders (cursor pagination). order_no exact; day=YYYY-MM-DD filters by UTC order date. */
 export function useOrders(
@@ -638,6 +777,15 @@ export const useResolveSettlementGap = adminMutation((v: { gapId: number; data: 
   adminResolveSettlementGapApiAdminV1FinanceSettlementGapsGapIdResolvePost(v.gapId, v.data),
 );
 
+/** Channel reversal: release lifts the freeze, chargeback lifts it and deducts the same amount. */
+export const useResolveReversal = adminMutation(
+  (v: { orderNo: string; action: "release" | "chargeback"; reason: string }) =>
+    adminResolveReversalApiAdminV1FinanceReversalsOrderNoResolvePost(v.orderNo, {
+      action: v.action,
+      reason: v.reason,
+    }),
+);
+
 /** Ticket list (cursor pagination): status/category filters, user_id/ticket_no search; no refetchInterval. */
 export function useTickets(params?: Omit<AdminListTicketsApiAdminV1TicketsGetParams, "cursor" | "limit">) {
   return useCursorPages([...adminKeys.tickets.all, params], adminListTicketsApiAdminV1TicketsGet, params, {
@@ -669,10 +817,6 @@ export function useDeletionRequests(
 }
 
 /** Execute a deletion (super admin only): failed checks → 409, detail lists the leftovers. */
-export const useApproveDeletion = adminMutation((v: { requestId: number; data: AdminDeletionApprove }) =>
-  adminApproveDeletionApiAdminV1DeletionRequestsRequestIdApprovePost(v.requestId, v.data),
-);
-
 export const useRejectDeletion = adminMutation((v: { requestId: number; data: AdminDeletionReject }) =>
   adminRejectDeletionApiAdminV1DeletionRequestsRequestIdRejectPost(v.requestId, v.data),
 );
@@ -719,8 +863,8 @@ export const usePublishLegalDocVersion = adminMutation((v: { versionId: number }
   adminPublishLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdPublishPost(v.versionId),
 );
 
-export const useArchiveLegalDocVersion = adminMutation((v: { versionId: number; data: LegalDocVersionArchive }) =>
-  adminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePost(v.versionId, v.data),
+export const useArchiveLegalDocVersion = adminMutation((v: { versionId: number }) =>
+  adminArchiveLegalDocVersionApiAdminV1LegalDocsVersionsVersionIdArchivePost(v.versionId),
 );
 
 export const useReplyTicket = adminMutation((v: { ticketId: number; data: AdminTicketReply }) =>
@@ -732,7 +876,7 @@ export const useUpdateTicketStatus = adminMutation((v: { ticketId: number; data:
 );
 
 /** Audit search: the response is an array, the cursor is the base64 of the last row id. */
-type AuditFilters = Omit<AdminAuditLogApiAdminV1AuditGetParams, "cursor">;
+export type AuditFilters = Omit<AdminAuditLogApiAdminV1AuditGetParams, "cursor">;
 
 export const AUDIT_DEFAULT_LIMIT = 100;
 
@@ -777,9 +921,7 @@ export const useRegenerateRecoveryCodes = adminMutation(() =>
   mfaRegenerateRecoveryCodesApiAdminV1MeMfaRecoveryCodesPost(),
 );
 
-export const useResetAdminMfa = adminMutation((v: { id: number; reason: string }) =>
-  mfaResetApiAdminV1AdminsAdminIdMfaResetPost(v.id, { reason: v.reason }),
-);
+export const useResetAdminMfa = adminMutation((v: { id: number }) => mfaResetApiAdminV1AdminsAdminIdMfaResetPost(v.id));
 
 export const useCreateSku = adminMutation((v: { data: SkuCreate }) => adminCreateSkuApiAdminV1SkusPost(v.data));
 
@@ -806,29 +948,25 @@ export const useRegenerateEnrollment = adminMutation((v: { enrollmentId: number;
   adminRegenerateEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRegeneratePost(v.enrollmentId, v.data),
 );
 
-export const useRevokeEnrollment = adminMutation((v: { enrollmentId: number; data: EnrollmentRevokeRequest }) =>
-  adminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePost(v.enrollmentId, v.data),
+export const useRevokeEnrollment = adminMutation((v: { enrollmentId: number }) =>
+  adminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePost(v.enrollmentId),
 );
 
-export const useCordonNode = adminMutation((v: { nodeName: string; on: boolean; data: NodeCordonRequest }) =>
+/** Stop (on) or resume (off) selling a node. */
+export const useCordonNode = adminMutation((v: { nodeName: string; on: boolean }) =>
   v.on
-    ? adminCordonNodeApiAdminV1NodesNodeNameCordonPost(v.nodeName, v.data)
-    : adminUncordonNodeApiAdminV1NodesNodeNameUncordonPost(v.nodeName, v.data),
+    ? adminCordonNodeApiAdminV1NodesNodeNameCordonPost(v.nodeName)
+    : adminUncordonNodeApiAdminV1NodesNodeNameUncordonPost(v.nodeName),
 );
 
-/** Pool switch: the desired pool goes to the ledger, label convergence runs through the outbox; no rows are created, repeated submits are blocked by the same-pool gate. */
-export const useSwitchNodePool = adminMutation((v: { nodeName: string; data: NodeSwitchPoolRequest }) =>
-  adminSwitchNodePoolApiAdminV1NodesNodeNameSwitchPoolPost(v.nodeName, v.data),
+/** Type switch: the platform derives the mechanism; the node must hold no instances. */
+export const useSwitchNodeType = adminMutation((v: { nodeName: string; data: NodeSwitchTypeRequest }) =>
+  adminSwitchNodeTypeApiAdminV1NodesNodeNameSwitchTypePost(v.nodeName, v.data),
 );
 
-/** Decommission (irreversible); the backend returns 409 while the node holds unreleased instances, force lets it through. */
-export const useDecommissionNode = adminMutation(
-  (v: { nodeName: string; data: NodeDecommissionRequest; force?: boolean }) =>
-    adminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPost(
-      v.nodeName,
-      v.data,
-      v.force ? { force: true } : undefined,
-    ),
+/** Remove a node (irreversible); 409 while it holds unreleased instances, force lets it through. */
+export const useDecommissionNode = adminMutation((v: { nodeName: string; force?: boolean }) =>
+  adminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPost(v.nodeName, v.force ? { force: true } : undefined),
 );
 
 export const useCreateImage = adminMutation((v: { data: ImageCreate }) => adminCreateImageApiAdminV1ImagesPost(v.data));
@@ -837,8 +975,8 @@ export const useUpdateImage = adminMutation((v: { imageId: number; data: ImageUp
   adminUpdateImageApiAdminV1ImagesImageIdPatch(v.imageId, v.data),
 );
 
-export const useDeleteImage = adminMutation((v: { imageId: number; data: ImageDeleteRequest }) =>
-  adminDeleteImageApiAdminV1ImagesImageIdDelete(v.imageId, v.data),
+export const useDeleteImage = adminMutation((v: { imageId: number }) =>
+  adminDeleteImageApiAdminV1ImagesImageIdDelete(v.imageId),
 );
 
 export const usePrewarmImage = adminMutation((v: { imageId: number }) =>
@@ -872,13 +1010,13 @@ export function useAdminOrg(uuid: string | null) {
     uuid === null ? skipToken : () => adminGetOrgApiAdminV1OrgsUuidGet(uuid),
   );
 }
-export const useAdminDissolveOrg = adminMutation((v: { uuid: string; data: ReasonBody }) =>
+export const useAdminDissolveOrg = adminMutation((v: { uuid: string; data: NoteBody }) =>
   adminDissolveOrgApiAdminV1OrgsUuidDissolvePost(v.uuid, v.data),
 );
-export const useAdminRemoveOrgMember = adminMutation((v: { uuid: string; data: OrgUserReason }) =>
+export const useAdminRemoveOrgMember = adminMutation((v: { uuid: string; data: OrgUserNote }) =>
   adminRemoveOrgMemberApiAdminV1OrgsUuidMembersRemovePost(v.uuid, v.data),
 );
-export const useAdminTransferOrg = adminMutation((v: { uuid: string; data: OrgUserReason }) =>
+export const useAdminTransferOrg = adminMutation((v: { uuid: string; data: OrgUserNote }) =>
   adminTransferOrgApiAdminV1OrgsUuidTransferPost(v.uuid, v.data),
 );
 export const useAdminDeleteGateway = adminMutation((v: { uuid: string; data: AdminGatewayDelete }) =>
@@ -910,10 +1048,6 @@ export const useCreateAdjustment = adminMutation((v: { data: AdjustmentCreate; i
   ),
 );
 
-export const useReviewAdjustment = adminMutation((v: { adjustmentId: number; data: AdjustmentReview }) =>
-  adminReviewAdjustmentApiAdminV1AdjustmentsAdjustmentIdReviewPost(v.adjustmentId, v.data),
-);
-
 export function useAnomalies() {
   return useKeyedQuery(["admin", "anomalies"], () => adminPaymentAnomaliesApiAdminV1FinanceAnomaliesGet(), {
     refetchInterval: POLL.daily,
@@ -921,7 +1055,7 @@ export function useAnomalies() {
 }
 
 export function useDeadTasks(options?: { enabled?: boolean }) {
-  return useKeyedQuery(["admin", "outbox-dead"], () => adminListDeadTasksApiAdminV1OutboxDeadGet(), {
+  return useKeyedQuery([...adminKeys.outbox, "dead"], () => adminListDeadTasksApiAdminV1OutboxDeadGet(), {
     enabled: options?.enabled,
     refetchInterval: POLL.daily,
   });
@@ -954,12 +1088,12 @@ export const useBackfillOrder = adminMutation(
 );
 
 /** Replay a dead-letter task (reason required). */
-export const useRetryDeadTask = adminMutation((v: { taskId: number; data: OutboxRetryRequest }) =>
-  adminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPost(v.taskId, v.data),
+export const useRetryDeadTask = adminMutation((v: { taskId: number }) =>
+  adminRetryDeadTaskApiAdminV1OutboxTaskIdRetryPost(v.taskId),
 );
 
-export const useDiscardDeadTask = adminMutation((v: { taskId: number; data: OutboxDiscardRequest }) =>
-  adminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPost(v.taskId, v.data),
+export const useDiscardDeadTask = adminMutation((v: { taskId: number }) =>
+  adminDiscardDeadTaskApiAdminV1OutboxTaskIdDiscardPost(v.taskId),
 );
 
 export const usePublishAnnouncement = adminMutation((v: { data: AnnouncementCreate; idempotencyKey?: string }) =>
@@ -974,8 +1108,8 @@ export function useAnnouncements() {
   return useKeyedQuery(["admin", "announcements"], () => adminListAnnouncementsApiAdminV1AnnouncementsGet());
 }
 
-export const useRevokeAnnouncement = adminMutation((v: { announcementId: number; data: AnnouncementRevoke }) =>
-  adminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevokePost(v.announcementId, v.data),
+export const useRevokeAnnouncement = adminMutation((v: { announcementId: number }) =>
+  adminRevokeAnnouncementApiAdminV1AnnouncementsAnnouncementIdRevokePost(v.announcementId),
 );
 
 export const useUpdatePolicies = adminMutation((v: { data: PolicyUpdateRequest }) =>
@@ -1037,6 +1171,11 @@ export function fetchAdminMe(): Promise<AdminOut> {
   return adminMeApiAdminV1MeGet();
 }
 
+/** Public site settings: brand name and whether the deployment has an identity form (kyc_form). */
+export function useSiteConfig() {
+  return useKeyedQuery(["admin", "site-config"], () => getSiteConfigApiV1SiteConfigGet(), { staleTime: 5 * 60_000 });
+}
+
 /** Overview aggregates (exact COUNT, readable by every role); the polling interval is given by the page (pausable), default POLL.daily. */
 export function useOverview(options?: { refetchInterval?: number | false }) {
   return useKeyedQuery(["admin", "overview"], () => adminOverviewApiAdminV1OverviewGet(), {
@@ -1051,15 +1190,6 @@ export function useAdjustContext(userId: number | null) {
     retry: 0,
     staleTime: 30_000,
     queryFn: userId === null ? skipToken : () => adminAdjustContextApiAdminV1TenantsUserIdAdjustContextGet(userId),
-  });
-}
-
-/** Reprice impact: the SKU's current active instances / users / cards. */
-export function useSkuImpact(skuId: number | null) {
-  return useQuery({
-    queryKey: ["admin", "sku-impact", skuId],
-    staleTime: 30_000,
-    queryFn: skuId === null ? skipToken : () => adminSkuImpactApiAdminV1SkusSkuIdImpactGet(skuId),
   });
 }
 

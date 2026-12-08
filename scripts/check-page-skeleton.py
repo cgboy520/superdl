@@ -9,7 +9,8 @@ import pathlib
 
 TARGETS = (
     ("apps/web/src/routes", "_console*.tsx", {"_console.tsx"}),
-    ("apps/admin/src/routes/_app", "*.tsx", {"cluster.$component.tsx"}),
+    # help.tsx renders features/help/HelpCentre.tsx, which holds the PageContainer.
+    ("apps/admin/src/routes/_app", "*.tsx", {"help.tsx"}),
 )
 
 

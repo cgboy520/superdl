@@ -1,12 +1,11 @@
-/** Finance reconciliation card: event ledger vs metric estimate difference, warning above the threshold; the reconciliation day is held by the finance page's ?day=. */
+/** Daily reconciliation card: billed total against the usage estimate, the difference in red above the threshold, and the instances that differ most; the day is the finance page's ?day=. */
 
-import { Link } from "@tanstack/react-router";
 import { Button, Card, Col, DatePicker, Row, Space, Statistic, Table, Tag } from "antd";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 
 import { adminColors } from "@superdl/ui";
-import { DataErrorAlert, Mono, moneyOr } from "@superdl/ui/components";
+import { DataErrorAlert, moneyOr } from "@superdl/ui/components";
 import { useCsvExport } from "@superdl/ui";
 import { useFormat } from "@superdl/ui";
 
@@ -59,19 +58,19 @@ export function ReconciliationCard({
       <Row gutter={16}>
         <Col xs={24} sm={12} md={8}>
           <Statistic
-            title={t("finance.billedTotal")}
+            title={t("finance.reconBilled")}
             value={moneyOr(formatMoney(report?.billed_total ?? "0.00"), report != null)}
           />
         </Col>
         <Col xs={24} sm={12} md={8}>
           <Statistic
-            title={t("finance.estimatedTotal")}
+            title={t("finance.reconEstimated")}
             value={moneyOr(formatMoney(report?.estimated_total ?? "0.00"), report != null)}
           />
         </Col>
         <Col xs={24} sm={12} md={8}>
           <Statistic
-            title={t("finance.diffRate")}
+            title={t("finance.reconDiff")}
             value={report ? report.diff_pct : "—"}
             suffix={report ? "%" : undefined}
             styles={{
@@ -93,29 +92,21 @@ export function ReconciliationCard({
           dataSource={report.outliers}
           pagination={false}
           columns={[
+            { title: t("finance.reconInstance"), dataIndex: "instance_id", render: (v: number) => `#${v}` },
             {
-              title: t("finance.colInstanceId"),
-              dataIndex: "instance_id",
-              render: (v: number) => (
-                <Link to="/tenants" search={{ tab: "instances", iq: String(v) }}>
-                  <Mono>{String(v)}</Mono>
-                </Link>
-              ),
-            },
-            {
-              title: t("finance.colBilled"),
+              title: t("finance.reconBilled"),
               dataIndex: "billed",
               align: "right",
               render: (v: string) => formatMoney(v),
             },
             {
-              title: t("finance.colEstimated"),
+              title: t("finance.reconEstimated"),
               dataIndex: "estimated",
               align: "right",
               render: (v: string) => formatMoney(v),
             },
             {
-              title: t("finance.diffRate"),
+              title: t("finance.reconDiff"),
               dataIndex: "diff_pct",
               align: "right",
               render: (v: number) => <Tag color="red">{v}%</Tag>,

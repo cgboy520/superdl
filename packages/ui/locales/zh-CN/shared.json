@@ -51,6 +51,12 @@
     "partialFailedDesc": "页面中的金额与列表可能不完整,请以重试后的结果为准。"
   },
   "format": {
+    "ago": {
+      "now": "刚刚",
+      "minutes": "{{count}} 分钟前",
+      "hours": "{{count}} 小时前",
+      "days": "{{count}} 天前"
+    },
     "countdown": {
       "expired": "已到期",
       "hours": "剩 {{count}}h",
@@ -163,7 +169,7 @@
       "joining": "加入中",
       "pending": "待执行",
       "rebooting": "重启中",
-      "revoked": "已吊销"
+      "revoked": "已撤销"
     },
     "order": {
       "pending": "待支付",
@@ -202,20 +208,9 @@
       "shared": "共享型"
     },
     "tier": {
-      "cpu": "CPU 实例",
-      "dedicated": "专用整卡",
-      "shared_hami": "共享·经济",
-      "shared_mig": "共享·标准"
-    },
-    "tierHint": {
-      "cpu": "不带 GPU",
-      "shared_hami": "软件限额共享,非安全隔离",
-      "shared_mig": "显存与算力硬隔离"
-    },
-    "adjustment": {
-      "pending": "待复核",
-      "approved": "已生效",
-      "rejected": "已驳回"
+      "dedicated": "专用型",
+      "shared": "共享型",
+      "cpu": "CPU"
     },
     "legalDoc": {
       "draft": "草稿",
@@ -286,27 +281,22 @@
       "user_stop": "用户关机"
     },
     "node": {
-      "Ready": "就绪",
-      "NotReady": "未就绪",
-      "Cordoned": "已封锁",
+      "Ready": "在线",
+      "NotReady": "离线",
+      "Cordoned": "停售",
       "Missing": "失联"
     },
     "nodeHint": {
-      "NotReady": "kubelet 未上报就绪,新实例不会调度到此节点",
-      "Cordoned": "已封锁,不再调度新实例;在跑实例不受影响",
-      "Missing": "台账有记录但集群里找不到该节点"
+      "NotReady": "节点没有上报，新实例不会放到这台",
+      "Cordoned": "不接新实例，已有实例不受影响",
+      "Missing": "平台有记录，集群里找不到"
     },
-    "component": {
+    "health": {
       "ok": "正常",
-      "degraded": "降级",
-      "down": "故障",
+      "degraded": "需关注",
+      "down": "不可用",
       "disabled": "未启用",
       "unknown": "未知"
-    },
-    "componentHint": {
-      "degraded": "部分就绪,能力可用但有冗余损失",
-      "disabled": "组件在位,这项能力没有开启",
-      "unknown": "快照已过期,显示的是上次探测结果"
     },
     "severity": {
       "info": "提示",
@@ -344,5 +334,20 @@
   "disk": {
     "sizeEstimate": "{{size}} · 约 {{daily}}/日",
     "expandEstimate": "扩容到 {{size}}(新增 {{extra}}),新增部分约 {{daily}}/日"
+  },
+  "help": {
+    "title": "帮助",
+    "close": "关闭帮助",
+    "search": "搜索帮助",
+    "thisPage": "本页",
+    "results": "搜索结果",
+    "empty": "没有找到相关内容",
+    "pageEmpty": "本页没有帮助内容",
+    "back": "返回",
+    "all": "全部帮助",
+    "openInCentre": "在帮助中心打开",
+    "centre": "帮助中心",
+    "contents": "帮助目录",
+    "related": "同一主题"
   }
 }

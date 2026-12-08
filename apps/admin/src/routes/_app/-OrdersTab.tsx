@@ -1,4 +1,4 @@
-/** Recharge orders tab: FilterBar (status / order no / date, in the URL) + inline verify / backfill + export. */
+/** Recharge orders tab: filters (status / order no / day, in the URL), check and backfill per row, CSV export. */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, DatePicker, Input, Select } from "antd";
@@ -54,7 +54,7 @@ export function OrdersTab() {
       >
         <Select
           allowClear
-          placeholder={t("common.statusFilter")}
+          placeholder={t("finance.colStatus")}
           style={{ width: controlWidth.sm }}
           value={status}
           onChange={(v) => setFilters({ o_status: v })}
@@ -62,7 +62,7 @@ export function OrdersTab() {
         />
         <Input.Search
           allowClear
-          placeholder={t("finance.searchOrderPlaceholder")}
+          placeholder={t("finance.colOrderNo")}
           style={{ width: controlWidth.md }}
           value={orderNoInput}
           onChange={(e) => setOrderNoInput(e.target.value)}
@@ -95,7 +95,6 @@ export function OrdersTab() {
         rowKey="order_no"
         columns={orderColumns}
       />
-      {actions.modals}
     </>
   );
 }

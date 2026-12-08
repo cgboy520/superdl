@@ -5,7 +5,7 @@ Tone: restrained, concrete, actionable; facts and consequences, not emotion or s
 
 ## Sentence rules
 
-1. **Title = noun phrase** ("Instances", "Billing"), no explanatory parentheses or subtitle; term definitions go in a tooltip (admin console) or a help article (user console).
+1. **Title = noun phrase** ("Instances", "Billing"), no explanatory parentheses or subtitle; term definitions go in a help article.
 2. **Button = verb + object**, ≤ 6 characters in zh-CN and about three words in en-US ("Create and start", "Generate enrollment command"); dangerous actions carry their object ("Release instance", not "Confirm").
 3. **Empty state = one sentence + one action** ("No instances yet" + "Go to the market").
 4. **A disabled tooltip states the precondition** ("Stop the instance before releasing it").
@@ -16,7 +16,7 @@ Tone: restrained, concrete, actionable; facts and consequences, not emotion or s
 ## Prohibitions
 
 - **Implementation details stay inside**: polling intervals, patrol periods, mechanism words such as outbox / poller / handler, repository paths, component versions.
-  - **Exception: admin operations pages** (cluster, nodes, platform configuration) address operators, so K8s object names, namespaces, image and component versions, condition reasons and kubectl commands appear verbatim, without "translation". Still enforced: the banned-word list; patrol periods and polling intervals stay inside (they are implementation rhythm, not cluster facts); **the front of a diagnostic panel shows only checkable numbers and identifiers (x/y, versions, object names, addresses, durations), no adjectives**; business interpretation (stock, sellability) belongs to the capacity view, not the component view.
+  - **Exception: admin diagnostics only.** The collapsed "Diagnostics" blocks of the admin console (locale keys with a `diag` segment, such as `status.diag.*` and `nodes.diag.*`) and the admin help articles address the operator who is troubleshooting, so K8s object names, namespaces, image and component versions, condition reasons, isolation-mechanism names and kubectl commands appear there verbatim, without "translation". Everywhere else in the admin console — page, table, drawer, dialog, message — the rule above holds. Still enforced inside diagnostics: the banned-word list; patrol periods and polling intervals stay inside (they are implementation rhythm, not cluster facts); **a diagnostics block shows only checkable numbers and identifiers (x/y, versions, object names, addresses, durations), no adjectives**.
 - **Internal jargon stays inside**: "post an adjustment", "port pool" and the like become actionable wording.
 - **No empty promises**: unimplemented features are not written about; reserved features uniformly say "coming soon".
 - **No slogan moulds**: the "A · B · C" triplet is limited to the hero, once.
@@ -35,15 +35,33 @@ The user console says what a thing is and what to do. Why it works that way, the
   - Skipped key prefixes: `org.storage.` and `orgs.mount` (the tenant enters their own storage cluster's credentials, so its terms are theirs), and the operator-only `status.node`, `nodes.`, `catalog.`, `metering.badNodeName`. A new operator-only error group is added to `ERRORS_ALLOW_PREFIXES` in the script.
 - **Help articles follow the same voice**: second person, short sections, one `## Title {#id}` per section (the id is the deep-link anchor and is the same in both languages), numbers that are deployment policy written as `{{token}}` so they show the live value, links as `topic.md#id` (another article), `#id` (same article) or `{{console}}/path` (a console page). `apps/web/src/features/help/articles.test.ts` locks sections, tokens and links across both languages, and that every `HelpLink` in source points at an existing section.
 
+## Admin console: business terms in front, diagnostics folded
+
+The admin console answers "is it normal, and what do I do" in the words of the business. What the platform does underneath is shown in a collapsed "Diagnostics" block and explained in the admin help articles (`apps/admin/src/locales/<lang>/help/*.md`), reached from the page through a `HelpLink`.
+
+- **Fixed admin nouns.** The first words of each line are the only ones used outside diagnostics:
+  - 专用型 / Dedicated, 共享型 / Shared, CPU — the type of a node and of a spec; never a pool name, a tier variant or an isolation mechanism. <!-- cjk-ok -->
+  - 规格 / spec — never SKU. <!-- cjk-ok -->
+  - 节点 / node — never 节点池 or 池 / pool. <!-- cjk-ok -->
+  - 停售 / stop selling and 恢复 / resume — never 封锁 / cordon or 解封 / uncordon. <!-- cjk-ok -->
+  - 移除 / remove — never 退役 / decommission. <!-- cjk-ok -->
+  - 操作记录 / operation records — never 审计日志 / audit log. <!-- cjk-ok -->
+  - 用户 / user — never 租户 / tenant; a group of users is an 组织 / organization. <!-- cjk-ok -->
+- **Internal terms are diagnostics-only.** kata, HAMi, MIG, RuntimeClass, DaemonSet, operand, kubelet, outbox, kubectl, Pod and namespace, and in zh-CN 命名空间、巡检、下发、水位、原语、入审计, appear only under a `diag` key segment and in the admin help articles; `scripts/check-copy-banned.sh` enforces it over `admin.json` and `ops.json` of both languages, together with the retired vocabulary (节点池、封锁、解封、退役、审计日志、租户、死信、SKU; pool, cordon, decommission, tenant). <!-- cjk-ok -->
+- **Explanations go to help.** No page subtitle, no explanatory paragraph, no hint line under a field, no "(required, audited)" suffix on a label. A field is a label, a unit suffix and a placeholder example; a range is stated only by the validation error. The rule and the reason are a section of a help article.
+- **Length.** A zh-CN value of the admin console (`admin.json`, `ops.json`) holds at most 40 Han characters (`apps/admin/src/locales/locales.test.ts`, exceptions key by key in `LONG_VALUE_ALLOW`, at most ten); what does not fit is an explanation and belongs in a help article.
+- **Machine output is translated.** Backend codes (audit actions, alert rules, health causes, checks, task and job types) are shown by their label from the `ops` namespace; the code itself is diagnostics.
+- **Admin help articles** follow the help voice of the user console: second person, short sections, one `## Title {#id}` per section with the same id in both languages, links as `group.md#id`, `#id` or `{{console}}/path`. They carry no value tokens. `apps/admin/src/features/help/*.test.ts` lock the groups, the ids and the links across both languages, and that every `HelpLink` in source points at an existing section.
+
 ## i18n companion rules
 
 - New copy lands in zh-CN and en-US together; the English is rewritten with its own word order (plurals via `_one/_other`).
 - Keys with a `count` parameter get plural variants on the en side; run `pnpm i18n:write` under `apps/web` / `apps/admin` before committing to fill them in.
-- Platform-configuration field names / provider names / risk copy and policy parameter names also live in the locales (dynamically resolved keys must be listed in `preservePatterns` of `i18next.config.ts`); only regulatory registration names without an official English name (ICP filing, public security network filing) keep the Chinese term in en with an English explanation, allowed one by one through `allowCjkInEn` in `locales.test.ts`.
+- Settings field names / provider names / risk copy and policy parameter names also live in the locales (dynamically resolved keys must be listed in `preservePatterns` of `i18next.config.ts`); only regulatory registration names without an official English name (ICP filing, public security network filing) keep the Chinese term in en with an English explanation, allowed one by one through `allowCjkInEn` in `locales.test.ts`.
 
 ## Glossary
 
-- **GPU type has two user-facing words**: 专用型 / Dedicated (a whole card) and 共享型 / Shared (a share of a card); CPU specs carry no type. Pool and isolation-mechanism names appear only in the admin console. <!-- cjk-ok -->
+- **GPU type has two user-facing words**: 专用型 / Dedicated (a whole card) and 共享型 / Shared (a share of a card); CPU specs carry no type in the user console and are the third type, CPU, in the admin console. Pool and isolation-mechanism names appear only in the admin diagnostics and the admin help articles. <!-- cjk-ok -->
 - **Fixed user-console nouns**: 实例 / instance, 实例盘 / instance disk, 数据盘 / data disk, 租户 / tenant, 租用 / rent, 收支明细 / transactions. <!-- cjk-ok -->
 - Common technical abbreviations stay as-is in both languages: ID, IP, CUDA, Python, GPU, vCPU, SSH, API Key, JupyterLab, diff%.
 - The brand wordmark (the `site_name` setting, default `SuperDL`) is not translated; the allow-listed zh-CN phrases for "join" / "add" are used verbatim.

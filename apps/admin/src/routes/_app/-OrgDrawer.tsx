@@ -1,4 +1,4 @@
-/** Tenant drawer (?org=<uuid>): code, members (joined accounts with masked handles, created accounts with their username) and invitations, storage mounts (Ceph path and user, never the key), the tenant's gateways; dissolve and remove a joined member (ops, reason), transfer ownership (admin only, reason). */
+/** Organization drawer (?org=<uuid>): code, members and invitations, storage mounts (path and account, never the key), link to its gateways; dissolve and remove a member (ops), transfer ownership (super admin), each with an optional note. */
 
 import { drawerWidth, formatDateTime, orgMountStatusMap, space } from "@superdl/ui";
 import { EntityHeader, Mono, StatusTag, TableErrorEmpty, type KeyValueItem } from "@superdl/ui/components";
@@ -14,13 +14,18 @@ import {
   useAdminRemoveOrgMember,
   useAdminTransferOrg,
 } from "../../api";
-import { ReasonAction } from "../../components/ReasonAction";
+import { ActionButton } from "../../components/ActionButton";
 import { TenantLink } from "../../components/TenantLink";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 
 type Member = AdminOrgDetailOut["member_list"][number];
 type Invitation = AdminOrgDetailOut["invitations"][number];
 type Mount = AdminOrgDetailOut["mounts"][number];
+
+/** A member as echoed at the top of an action dialog: id plus the masked contact, or the username of an account the organization created. */
+function memberTarget(m: Member): string {
+  return `#${String(m.user_id)} · ${m.managed ? (m.username ?? "") : m.contact_masked}`;
+}
 
 export function OrgDrawer({
   uuid,
@@ -97,15 +102,15 @@ export function OrgDrawer({
             status={<Tag color={active ? "green" : undefined}>{t(`orgs.status.${org.status}`)}</Tag>}
             meta={meta}
             actions={
-              <ReasonAction
+              <ActionButton
                 label={t("orgs.dissolve")}
                 title={t("orgs.dissolveTitle")}
-                confirmText={t("orgs.dissolveConfirm", { name: org.name })}
-                target={`${org.name} · ${org.uuid}`}
+                mode="note"
+                consequence={t("orgs.dissolveConsequence")}
+                target={`${org.name} · ${org.code}`}
                 danger
                 size="middle"
-                disabled={!ops || !active}
-                disabledReason={!ops ? t("tenants.noPermission") : t("orgs.alreadyDissolved")}
+                disabledReason={!ops ? t("common.opsOnly") : active ? undefined : t("orgs.alreadyDissolved")}
                 onSubmit={async (reason) => {
                   await dissolve.mutateAsync({ uuid: org.uuid, data: { reason } });
                   done();
@@ -148,38 +153,45 @@ export function OrgDrawer({
                   title: t("orgs.colActions"),
                   render: (_, m) => (
                     <Space size={space.xs}>
-                      <ReasonAction
+                      <ActionButton
                         label={t("orgs.makeOwner")}
                         title={t("orgs.transferTitle")}
-                        confirmText={t("orgs.transferConfirm", { id: m.user_id, name: org.name })}
-                        target={`#${String(m.user_id)} · ${m.contact_masked}`}
-                        triggerDanger={false}
-                        disabled={!superAdmin || !active || m.role === "owner" || m.managed === true}
+                        mode="note"
+                        consequence={t("orgs.transferConsequence")}
+                        target={memberTarget(m)}
                         disabledReason={
                           !superAdmin
-                            ? t("orgs.adminOnly")
-                            : m.managed
-                              ? t("orgs.managedNotOwner")
-                              : t("orgs.alreadyOwner")
+                            ? t("common.adminOnly")
+                            : !active
+                              ? t("orgs.alreadyDissolved")
+                              : m.managed
+                                ? t("orgs.managedNotOwner")
+                                : m.role === "owner"
+                                  ? t("orgs.alreadyOwner")
+                                  : undefined
                         }
                         onSubmit={async (reason) => {
                           await transfer.mutateAsync({ uuid: org.uuid, data: { user_id: m.user_id, reason } });
                           done();
                         }}
                       />
-                      <ReasonAction
+                      <ActionButton
                         label={t("orgs.remove")}
                         title={t("orgs.removeTitle")}
-                        confirmText={t("orgs.removeConfirm", { id: m.user_id, name: org.name })}
-                        target={`#${String(m.user_id)} · ${m.contact_masked}`}
+                        mode="note"
+                        consequence={t("orgs.removeConsequence")}
+                        target={memberTarget(m)}
                         danger
-                        disabled={!ops || !active || m.role === "owner" || m.managed === true}
                         disabledReason={
                           !ops
-                            ? t("tenants.noPermission")
-                            : m.managed
-                              ? t("orgs.managedNotRemovable")
-                              : t("orgs.ownerNotRemovable")
+                            ? t("common.opsOnly")
+                            : !active
+                              ? t("orgs.alreadyDissolved")
+                              : m.managed
+                                ? t("orgs.managedNotRemovable")
+                                : m.role === "owner"
+                                  ? t("orgs.ownerNotRemovable")
+                                  : undefined
                         }
                         onSubmit={async (reason) => {
                           await remove.mutateAsync({ uuid: org.uuid, data: { user_id: m.user_id, reason } });
@@ -204,7 +216,7 @@ export function OrgDrawer({
               columns={[
                 { title: t("orgs.colMountPath"), render: (_, m) => <Mono>{m.mount_path}</Mono> },
                 {
-                  title: t("orgs.colCephSource"),
+                  title: t("orgs.colMountSource"),
                   render: (_, m) => (
                     <Space orientation="vertical" size={0}>
                       <Mono>{m.ceph_path ?? ""}</Mono>

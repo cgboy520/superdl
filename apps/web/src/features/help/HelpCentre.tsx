@@ -1,7 +1,7 @@
 /** Public help centre: topic navigation, one article at a time, search across every article of the current language. */
 
 import { SearchOutlined } from "@ant-design/icons";
-import { fontSize, layout, space } from "@superdl/ui";
+import { fontSize, layout, searchHelp, space } from "@superdl/ui";
 import { DataErrorAlert, EmptyState } from "@superdl/ui/components";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { Button, Grid, Input, Skeleton, theme, Typography } from "antd";
@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { AppTopBar } from "../../components/layout/AppTopBar";
 import { SiteFooter } from "../../components/layout/SiteFooter";
 import { useIsLoggedIn } from "../../stores/auth";
-import { searchHelp, useHelpArticle, useHelpIndex } from "./articles";
+import { useHelpArticle, useHelpIndex } from "./articles";
 import { HelpArticleView } from "./HelpArticleView";
 import { SupportContact } from "./SupportContact";
 import { HELP_TOPICS, type HelpTopic } from "./topics";

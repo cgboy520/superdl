@@ -69,32 +69,20 @@ export function isTransientInstanceStatus(status: string): boolean {
   return TRANSIENT_INSTANCE_STATUSES.includes(status);
 }
 
-/** Sales tiers, matching skus.tier exactly; standard / economy derive from the pool, see skuVariant. */
-export type SkuTier = "dedicated" | "shared" | "cpu";
+/** Type an operator picks for a node or a spec, matching skus.tier exactly. */
+export type Tier = "dedicated" | "shared" | "cpu";
 
-/** User-visible tier: tier × pool_label (same definition as the backend core/gpu_adapter). Shared on the mig pool = standard, hami pool = economy; cpu is not split by pool. */
-export type SkuVariant = "dedicated" | "shared_mig" | "shared_hami" | "cpu";
+export const TIERS: readonly Tier[] = ["dedicated", "shared", "cpu"];
 
-export function skuVariant(tier: string, poolLabel?: string | null): SkuVariant {
-  if (tier === "cpu") return "cpu";
-  if (tier === "dedicated") return "dedicated";
-  return poolLabel === "mig" ? "shared_mig" : "shared_hami";
+export function isTier(value: unknown): value is Tier {
+  return typeof value === "string" && (TIERS as readonly string[]).includes(value);
 }
 
-export const skuTierMap = {
+export const tierMap = {
   dedicated: { labelKey: "shared:status.tier.dedicated", color: "#4F46E5" },
-  shared_mig: {
-    labelKey: "shared:status.tier.shared_mig",
-    color: "#0E7490",
-    hintKey: "shared:status.tierHint.shared_mig",
-  },
-  shared_hami: {
-    labelKey: "shared:status.tier.shared_hami",
-    color: statusColors.orange,
-    hintKey: "shared:status.tierHint.shared_hami",
-  },
-  cpu: { labelKey: "shared:status.tier.cpu", color: "#475569", hintKey: "shared:status.tierHint.cpu" },
-} as const satisfies Record<SkuVariant, ColorMeta>;
+  shared: { labelKey: "shared:status.tier.shared", color: "#0E7490" },
+  cpu: { labelKey: "shared:status.tier.cpu", color: "#475569" },
+} as const satisfies Record<Tier, ColorMeta>;
 
 /** GPU type the user console shows: dedicated = whole cards, shared = part of a card. CPU specs have no type. */
 export type GpuType = "dedicated" | "shared";
@@ -355,15 +343,6 @@ export function paymentChannelLabelKey(name: string): string | null {
   return Object.hasOwn(paymentChannelMap, name) ? paymentChannelMap[name as PaymentChannel].labelKey : null;
 }
 
-/** Adjustment status (matches the backend exactly) */
-export type AdjustmentStatus = "pending" | "approved" | "rejected";
-
-export const adjustmentStatusMap = {
-  pending: { labelKey: "shared:status.adjustment.pending", color: statusColors.blue, badge: "processing" },
-  approved: { labelKey: "shared:status.adjustment.approved", color: statusColors.green, badge: "success" },
-  rejected: { labelKey: "shared:status.adjustment.rejected", color: statusColors.red, badge: "error" },
-} as const satisfies Record<AdjustmentStatus, StatusMeta>;
-
 /** Legal document version status (matches the backend exactly) */
 export type LegalDocStatus = "draft" | "published" | "archived";
 
@@ -505,45 +484,27 @@ export const nodeStatusMap = {
   },
 } as const satisfies Record<NodeStatus, StatusMeta>;
 
-/** The five cluster component health states. */
-export type ComponentHealth = "ok" | "degraded" | "down" | "disabled" | "unknown";
+/** Verdict of a health check, a journey or the platform (matches the backend HealthState exactly). */
+export type HealthState = "ok" | "degraded" | "down" | "disabled" | "unknown";
 
-export const componentHealthMap = {
-  ok: { labelKey: "shared:status.component.ok", color: statusColors.green, badge: "success", icon: "check" },
+export const healthStateMap = {
+  ok: { labelKey: "shared:status.health.ok", color: statusColors.green, badge: "success", icon: "check" },
   degraded: {
-    labelKey: "shared:status.component.degraded",
+    labelKey: "shared:status.health.degraded",
     color: statusColors.orange,
     badge: "warning",
     icon: "warning",
-    hintKey: "shared:status.componentHint.degraded",
   },
-  down: {
-    labelKey: "shared:status.component.down",
-    color: statusColors.red,
-    badge: "error",
-    icon: "close",
-  },
-  disabled: {
-    labelKey: "shared:status.component.disabled",
-    color: statusColors.gray,
-    badge: "default",
-    icon: "minus",
-    hintKey: "shared:status.componentHint.disabled",
-  },
-  unknown: {
-    labelKey: "shared:status.component.unknown",
-    color: statusColors.gray,
-    badge: "default",
-    icon: "clock",
-    hintKey: "shared:status.componentHint.unknown",
-  },
-} as const satisfies Record<ComponentHealth, StatusMeta>;
+  down: { labelKey: "shared:status.health.down", color: statusColors.red, badge: "error", icon: "close" },
+  disabled: { labelKey: "shared:status.health.disabled", color: statusColors.gray, badge: "default", icon: "minus" },
+  unknown: { labelKey: "shared:status.health.unknown", color: statusColors.gray, badge: "default", icon: "clock" },
+} as const satisfies Record<HealthState, StatusMeta>;
 
-/** Panel order: needs handling first, healthy last. */
-export const COMPONENT_HEALTH_ORDER: readonly ComponentHealth[] = ["down", "degraded", "disabled", "unknown", "ok"];
+/** Display order: what needs handling first, healthy last. */
+export const HEALTH_STATE_ORDER: readonly HealthState[] = ["down", "degraded", "unknown", "disabled", "ok"];
 
-/** States that need a person: title counts and banners count them. */
-export function isComponentAttention(state: ComponentHealth): boolean {
+/** States that need a person: counted in titles and banners. */
+export function isHealthAttention(state: string): boolean {
   return state === "down" || state === "degraded";
 }
 
@@ -578,7 +539,7 @@ export const ALL_STATUS_MAPS = [
   orgMountStatusMap,
   nodeEnrollStatusMap,
   nodeStatusMap,
-  componentHealthMap,
+  healthStateMap,
   severityMap,
   ticketStatusMap,
   deletionStatusMap,
@@ -586,11 +547,10 @@ export const ALL_STATUS_MAPS = [
   netgwStateMap,
   announcementStatusMap,
   orderStatusMap,
-  adjustmentStatusMap,
   legalDocStatusMap,
   refundStatusMap,
   invoiceStatusMap,
-  skuTierMap,
+  tierMap,
   gpuTypeMap,
   workloadTypeMap,
   marketMap,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copy gate: marketing words in every zh-CN catalogue and the backend messages; internal nouns in what the user console shows
-# (its catalogue, the help articles, and the shared and error catalogues minus operator-only keys).
+# (its catalogue, the help articles, and the shared and error catalogues minus operator-only keys); mechanism names and
+# retired vocabulary in the admin console (its catalogue and the operator copy, minus diagnostics keys).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 - <<'PY'
@@ -20,6 +21,17 @@ CONSOLE_ALLOW_PREFIXES = ("org.storage.",)
 # and so are the tenant's own storage credentials.
 SHARED_ALLOW_PREFIXES = ("status.node",)
 ERRORS_ALLOW_PREFIXES = ("nodes.", "catalog.", "metering.badNodeName", "orgs.mount")
+
+# Kept out of the admin console's pages: the mechanism behind a type, cluster object kinds and the vocabulary the console
+# no longer uses. Keys with a `diag` segment (the folded diagnostics) and the admin help articles may use them.
+ADMIN_ZH = ["kata", "hami", "MIG", "RuntimeClass", "DaemonSet", "operand", "kubelet", "outbox", "kubectl", "Pod"]
+ADMIN_ZH += ["namespace", "SKU", "K8s", "Kubernetes"]
+ADMIN_ZH += ["命名空间", "巡检", "下发", "水位", "原语", "入审计", "节点池", "封锁", "解封", "退役"]  # cjk-ok
+ADMIN_ZH += ["审计日志", "租户", "死信"]  # cjk-ok
+ADMIN_EN = ["kata", "hami", "MIG", "RuntimeClass", "DaemonSet", "operand", "kubelet", "outbox", "kubectl", "Pod", "Pods"]
+ADMIN_EN += ["namespace", "namespaces", "SKU", "SKUs", "K8s", "Kubernetes", "pool", "pools", "cordon", "cordoned"]
+ADMIN_EN += ["decommission", "dead-letter", "tenant", "tenants"]
+ADMIN = "apps/admin/src/locales"
 
 PLACEHOLDER = re.compile(r"\{\{\w+\}\}")
 
@@ -53,7 +65,8 @@ def flatten(node: dict, path: str = ""):
 WEB = "apps/web/src/locales"
 targets = [
     f"{WEB}/zh-CN/web.json",
-    "apps/admin/src/locales/zh-CN/admin.json",
+    f"{ADMIN}/zh-CN/admin.json",
+    f"{ADMIN}/zh-CN/ops.json",
     "packages/ui/locales/zh-CN/shared.json",
     "packages/ui/locales/zh-CN/errors.json",
 ]
@@ -85,6 +98,19 @@ for lang, words in (("zh-CN", CONSOLE_ZH), ("en-US", CONSOLE_EN)):
                 fail.append(("banned word", article.as_posix(), f"line {n}", w))
             for w in console_hits(line, words):
                 fail.append(("internal term", article.as_posix(), f"line {n}", w))
+
+for lang, words in (("zh-CN", ADMIN_ZH), ("en-US", ADMIN_EN)):
+    for name in ("admin.json", "ops.json"):
+        catalogue = f"{ADMIN}/{lang}/{name}"
+        for key, value in flatten(json.loads(pathlib.Path(catalogue).read_text())):
+            if "diag" in key.split("."):
+                continue
+            for w in console_hits(value, words):
+                fail.append(("internal term", catalogue, key, w))
+for article in sorted(pathlib.Path(f"{ADMIN}/zh-CN/help").glob("*.md")):
+    for n, line in enumerate(article.read_text().splitlines(), 1):
+        for w in hits(line):
+            fail.append(("banned word", article.as_posix(), f"line {n}", w))
 
 if fail:
     for kind, file, where, w in fail:

@@ -28,7 +28,7 @@ export function last(points?: [number, number][] | null): number | null {
   return p ? p[1] : null;
 }
 
-/** Per-card tile: coloured by util when metrics exist (tooltip gives util/VRAM/temperature); without a source it falls back to the two states "rented / idle", idle tiles hatched. */
+/** Per-card tile: coloured by utilisation when metrics exist (tooltip gives utilisation, memory and temperature); without metrics it shows rented / idle, idle tiles hatched. */
 export function GpuGrid({ node, metrics }: { node: NodeRow; metrics: NodeMetricsOut | undefined }) {
   const { t } = useTranslation();
   const byIndex = new Map((metrics?.gpus ?? []).map((g) => [g.index, g]));
@@ -43,12 +43,12 @@ export function GpuGrid({ node, metrics }: { node: NodeRow; metrics: NodeMetrics
           const temp = last(g?.temp);
           const used = i < node.gpu_used;
           const title = live
-            ? t("nodes.gpuCellLive", {
-                index: i,
-                util: util == null ? "—" : Math.round(util),
-                mem: mem == null ? "—" : Math.round(mem / 1024),
-                temp: temp == null ? "—" : Math.round(temp),
-              })
+            ? [
+                `GPU ${i}`,
+                util == null ? "—" : `${Math.round(util)}%`,
+                mem == null ? "—" : `${Math.round(mem / 1024)}G`,
+                temp == null ? "—" : `${Math.round(temp)}°C`,
+              ].join(" · ")
             : used
               ? t("nodes.gpuCellUsed", { index: i })
               : t("nodes.gpuCellFree", { index: i });

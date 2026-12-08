@@ -14,6 +14,10 @@ type SharedFormatKey =
   | "shared:format.duration.h"
   | "shared:format.duration.m"
   | "shared:format.duration.hm"
+  | "shared:format.ago.now"
+  | "shared:format.ago.minutes"
+  | "shared:format.ago.hours"
+  | "shared:format.ago.days"
   | "shared:format.countdown.expired"
   | "shared:format.countdown.hours"
   | "shared:format.countdown.minutes"
@@ -237,6 +241,16 @@ export function formatDuration(seconds: number, t: SharedT): string {
   return t("shared:format.duration.hm", { h, m });
 }
 
+/** Past instant → "just now" / "5 minutes ago" / "3 hours ago" / "2 days ago". */
+export function formatAgo(at: string | Date, t: SharedT, now: Date = new Date()): string {
+  const then = typeof at === "string" ? new Date(at) : at;
+  const seconds = Math.floor((now.getTime() - then.getTime()) / 1000);
+  if (seconds < 60) return t("shared:format.ago.now");
+  if (seconds < 3600) return t("shared:format.ago.minutes", { count: Math.floor(seconds / 60) });
+  if (seconds < 86_400) return t("shared:format.ago.hours", { count: Math.floor(seconds / 3600) });
+  return t("shared:format.ago.days", { count: Math.floor(seconds / 86_400) });
+}
+
 /** Deadline → "47h left" / "30m left" / "Expired". */
 export function formatCountdown(deadline: string | Date, t: SharedT, now: Date = new Date()): string {
   const end = typeof deadline === "string" ? new Date(deadline) : deadline;
@@ -310,6 +324,7 @@ export interface Formatters {
   formatPrice: (price: string) => string;
   formatHourlyPrice: (price: string) => string;
   formatDuration: (seconds: number) => string;
+  formatAgo: (at: string | Date, now?: Date) => string;
   formatCountdown: (deadline: string | Date, now?: Date) => string;
   formatReclaimCountdown: (deadline: string | Date, now?: Date) => string;
   formatDaysUntil: (deadline: string | Date, now?: Date) => string;
@@ -328,6 +343,7 @@ export function makeFormatters(t: SharedT, locale: string, currency: string | nu
     formatPrice: (price) => formatPrice(price, locale, currency),
     formatHourlyPrice: (price) => formatHourlyPrice(price, t, locale, currency),
     formatDuration: (seconds) => formatDuration(seconds, t),
+    formatAgo: (at, now) => formatAgo(at, t, now),
     formatCountdown: (deadline, now) => formatCountdown(deadline, t, now),
     formatReclaimCountdown: (deadline, now) => formatReclaimCountdown(deadline, t, now),
     formatDaysUntil: (deadline, now) => formatDaysUntil(deadline, t, now),

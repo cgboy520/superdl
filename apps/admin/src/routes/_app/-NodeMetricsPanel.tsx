@@ -1,19 +1,24 @@
-/** Node metrics panel: GPU utilisation / VRAM time series of the selected node; the time range is given by the drawer. */
+/** Node curves: per-card utilisation, memory and temperature over the range the drawer picks. */
 
-import { Button, Card, Space, Tag, Typography } from "antd";
+import { Card, Space, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { fontSize, space, useChartTheme } from "@superdl/ui";
 import { EChart } from "@superdl/ui/components";
 
-import { type NodeMetricsOut, type NodeRow } from "../../api";
+import { type NodeMetricsOut } from "../../api";
 
-/** Node-level history curves (per-GPU util / VRAM) + XID badge + optional Grafana link. */
-export function NodeMetricsPanel({ node, metrics }: { node: NodeRow; metrics: NodeMetricsOut | undefined }) {
+type Series = "util" | "mem_used_mb" | "temp";
+
+export function NodeMetricsPanel({ metrics }: { metrics: NodeMetricsOut | undefined }) {
   const { t } = useTranslation();
   const chartTheme = useChartTheme();
   const gpus = metrics?.gpus ?? [];
-  const chart = (key: "util" | "mem_used_mb", title: string, unit: string) => (
+  if (!metrics?.available || gpus.length === 0) {
+    return <Typography.Text type="secondary">{t("nodes.noMetrics")}</Typography.Text>;
+  }
+  /** scale: divisor applied to each sample (memory arrives in MB and is drawn in GB). */
+  const chart = (key: Series, title: string, unit: string, scale = 1) => (
     <Card size="small" title={title}>
       <EChart
         style={{ height: 200 }}
@@ -29,38 +34,17 @@ export function NodeMetricsPanel({ node, metrics }: { node: NodeRow; metrics: No
             name: `GPU ${g.index}`,
             type: "line",
             showSymbol: false,
-            data: (g[key] ?? []).map(([ts, v]) => [ts * 1000, v]),
+            data: (g[key] ?? []).map(([ts, v]) => [ts * 1000, Math.round((v / scale) * 10) / 10]),
           })),
         }}
       />
     </Card>
   );
-  const xid = metrics?.xid_count_24h ?? 0;
-  const grafanaUrl = metrics?.grafana_url;
   return (
-    <Card
-      title={t("nodes.historyTitle")}
-      extra={
-        <Space size={space.md}>
-          {xid > 0 && <Tag color="red">{t("nodes.xidBadge", { count: xid })}</Tag>}
-          {grafanaUrl && (
-            <Button size="small" onClick={() => window.open(grafanaUrl, "_blank", "noopener,noreferrer")}>
-              {t("nodes.openGrafana")}
-            </Button>
-          )}
-        </Space>
-      }
-    >
-      {metrics?.available && gpus.length > 0 ? (
-        <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-          {chart("util", t("nodes.utilChart"), "%")}
-          {chart("mem_used_mb", t("nodes.vramChart"), "MB")}
-        </Space>
-      ) : (
-        <Typography.Text type="secondary">
-          {t("nodes.historyPending")} · {node.name}
-        </Typography.Text>
-      )}
-    </Card>
+    <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+      {chart("util", t("nodes.utilChart"), "%")}
+      {chart("mem_used_mb", t("nodes.vramChart"), "G", 1024)}
+      {chart("temp", t("nodes.tempChart"), "°C")}
+    </Space>
   );
 }

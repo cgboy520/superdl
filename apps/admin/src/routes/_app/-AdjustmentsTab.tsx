@@ -1,43 +1,24 @@
-/** Adjustments tab: FilterBar (status / tenant id / creation day, in the URL) + create (draft) + two-person review (approval needs the check tick, rejection needs a reason; review column fixed right). */
+/** Adjustments tab: filters (user id / day, in the URL), the list, and the form that applies an adjustment at once. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  App,
-  Button,
-  Checkbox,
-  DatePicker,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Select,
-  Space,
-  Spin,
-  Typography,
-} from "antd";
+import { App, Button, DatePicker, Form, Input, InputNumber, Modal, Space, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  addAmounts,
-  adjustmentStatusMap,
-  adminColors,
   controlWidth,
   flattenPages,
-  fontSize,
   formatDateTime,
   idemKeyOf,
   layout,
-  ledgerTypeMap,
-  metaOf,
   space,
+  useApiErrorText,
+  useCsvExport,
+  useFormat,
+  useUrlFilters,
 } from "@superdl/ui";
-import { CursorTable, EmptyState, FilterBar, GatedButton, KeyValue, moneyOr, RowActions } from "@superdl/ui/components";
-import { useApiErrorText, useUrlFilters } from "@superdl/ui";
-import { useCsvExport, useFormDraft } from "@superdl/ui";
-import { useFormat } from "@superdl/ui";
+import { CursorTable, EmptyState, FilterBar, GatedButton } from "@superdl/ui/components";
 
 import {
   type AdjustmentRow,
@@ -45,130 +26,148 @@ import {
   useAdjustContext,
   useAdjustments,
   useCreateAdjustment,
-  useReviewAdjustment,
 } from "../../api";
-import { isValidReason, REASON_MAX_LEN } from "../../lib/validators";
+import { HelpLink } from "../../components/HelpLink";
 import { SignedAmount } from "../../components/SignedAmount";
-import { StatusTag } from "@superdl/ui/components";
 import { tenantColumn } from "../../components/TenantLink";
-import { canWriteFinance, useAdminRole, useAuth } from "../../stores/auth";
+import { canWriteFinance, useAdminRole } from "../../stores/auth";
+import {
+  ADJUST_MAX_ABS,
+  type AdjustmentFormValues,
+  balanceAfter,
+  isZeroAmount,
+  toAdjustmentCreate,
+} from "./-adjustmentForm";
 import { useFinanceFilters } from "./-financeFilters";
 
-export const ADJUST_MAX_ABS = 100000;
+const REASON_MAX = 256;
 
-/** Review confirmation: tenant / current balance / balance after / initiator / reason; rejection requires a reason (audited). */
-export function ReviewConfirmModal({
-  target,
-  onClose,
-  onReviewed,
-}: {
-  target: { adj: AdjustmentRow; approve: boolean } | null;
-  onClose: () => void;
-  onReviewed: () => void;
-}) {
+/** Adjustment form: user (with the account preview), signed amount, reason; submitting applies it. */
+function AdjustModal({ userId, onClose, onDone }: { userId?: number; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation();
   const errText = useApiErrorText();
-  const { formatMoney } = useFormat();
+  const { formatMoney, minorUnits } = useFormat();
   const { message } = App.useApp();
-  const ctx = useAdjustContext(target?.adj.user_id ?? null);
-  const [rejectReason, setRejectReason] = useState("");
-  const [acked, setAcked] = useState(false);
-  const review = useReviewAdjustment({
-    mutation: {
-      onSuccess: () => {
-        message.success(t("finance.reviewed"));
-        setRejectReason("");
-        onReviewed();
-        onClose();
-      },
-      onError: (e) => message.error(errText(e, t("finance.reviewFailed"))),
-    },
-  });
-  if (!target) return null;
-  const { adj, approve } = target;
-  const after = ctx.data ? addAmounts(ctx.data.balance, adj.amount) : null;
+  const [form] = Form.useForm<AdjustmentFormValues>();
+  const [nonce] = useState(() => crypto.randomUUID());
+  const wUserId = Form.useWatch("user_id", form);
+  const wAmount = Form.useWatch("amount", form);
+  const ctxId = typeof wUserId === "number" && Number.isInteger(wUserId) && wUserId > 0 ? wUserId : null;
+  const ctx = useAdjustContext(ctxId);
+  const create = useCreateAdjustment();
+  const after = ctx.data ? balanceAfter(ctx.data.balance, wAmount) : null;
+
+  const submit = async () => {
+    let values: AdjustmentFormValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    const data = toAdjustmentCreate(values);
+    try {
+      await create.mutateAsync({
+        data,
+        idempotencyKey: idemKeyOf("adj", [data.user_id, data.amount, data.reason, nonce]),
+      });
+      message.success(t("finance.credited"));
+      onDone();
+      onClose();
+    } catch (e) {
+      message.error(errText(e, t("common.actionFailed", { action: t("finance.adjust") })));
+    }
+  };
+
   return (
     <Modal
       open
-      title={approve ? t("finance.approveTitle") : t("finance.rejectTitle")}
-      okText={approve ? t("finance.approve") : t("finance.reject")}
-      okButtonProps={{
-        danger: !approve,
-        loading: review.isPending,
-        disabled: ctx.isError || (approve ? !acked : !isValidReason(rejectReason)),
-      }}
+      title={t("finance.adjust")}
+      okText={t("common.confirmExecute")}
+      okButtonProps={{ loading: create.isPending, disabled: !ctx.data }}
       onCancel={onClose}
-      onOk={() =>
-        review.mutate({
-          adjustmentId: adj.id,
-          data: approve ? { approve: true } : { approve: false, comment: rejectReason.trim() },
-        })
-      }
+      onOk={() => void submit()}
+      footer={(_, { OkBtn, CancelBtn }) => (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
+          <HelpLink topic="finance.adjust">{t("finance.adjustHelp")}</HelpLink>
+          <Space size={space.sm}>
+            <CancelBtn />
+            <OkBtn />
+          </Space>
+        </div>
+      )}
     >
-      <KeyValue
-        items={[
-          {
-            label: t("finance.colTenant"),
-            value: `#${adj.user_id}${ctx.data ? ` · ${ctx.data.email_masked ?? ctx.data.phone_masked ?? "-"}` : ""}${
-              ctx.data?.status === "frozen" ? ` · ${t("tenants.frozen")}` : ""
-            }`,
-          },
-          { label: t("finance.colAmount"), value: <SignedAmount value={adj.amount} /> },
-          {
-            label: t("finance.ctxBalance"),
-            value: ctx.isLoading ? "…" : moneyOr(formatMoney(ctx.data?.balance ?? "0.00"), ctx.data != null),
-          },
-          ...(approve
-            ? [{ label: t("finance.ctxBalanceAfter"), value: moneyOr(formatMoney(after ?? "0.00"), after !== null) }]
-            : []),
-          { label: t("finance.colCreatedBy"), value: `#${adj.created_by}` },
-          { label: t("finance.colReason"), value: adj.reason },
-        ]}
-      />
-      {approve && (
-        <Checkbox checked={acked} onChange={(e) => setAcked(e.target.checked)} style={{ marginTop: 12 }}>
-          {t("finance.approveAck")}
-        </Checkbox>
-      )}
-      {!approve && (
-        <Form layout="vertical" style={{ marginTop: 12 }}>
-          <Form.Item
-            label={t("finance.rejectReasonLabel")}
-            required
-            validateStatus={rejectReason !== "" && !isValidReason(rejectReason) ? "error" : undefined}
-            help={rejectReason !== "" && !isValidReason(rejectReason) ? t("common.reasonRule") : undefined}
-          >
-            <Input.TextArea
-              rows={2}
-              maxLength={REASON_MAX_LEN}
-              showCount
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              placeholder={t("finance.rejectReasonPlaceholder")}
-            />
-          </Form.Item>
-        </Form>
-      )}
-      {ctx.isError && <Alert type="error" showIcon style={{ marginTop: 12 }} title={t("finance.tenantNotFound")} />}
+      <Form form={form} layout="vertical" initialValues={{ user_id: userId }}>
+        <Form.Item name="user_id" label={t("finance.userId")} rules={[{ required: true }]}>
+          <InputNumber min={1} precision={0} controls={false} style={{ width: "100%" }} />
+        </Form.Item>
+        {ctxId !== null && (
+          <div style={{ marginTop: -space.md, marginBottom: space.lg }}>
+            {ctx.isLoading && <Spin size="small" />}
+            {ctx.isError && <Typography.Text type="danger">{t("finance.userNotFound")}</Typography.Text>}
+            {ctx.data && (
+              <Space size={space.md} wrap>
+                <Typography.Text>
+                  {ctx.data.email_masked ?? ctx.data.phone_masked ?? `#${ctx.data.user_id}`}
+                </Typography.Text>
+                {ctx.data.status === "frozen" && <Tag color="orange">{t("finance.userFrozen")}</Tag>}
+                <Typography.Text type="secondary">
+                  {t("finance.ctxBalance", { amount: formatMoney(ctx.data.balance) })}
+                </Typography.Text>
+                {after !== null && (
+                  <Typography.Text type={after.startsWith("-") ? "danger" : "secondary"}>
+                    {t("finance.ctxBalanceAfter", { amount: formatMoney(after) })}
+                  </Typography.Text>
+                )}
+              </Space>
+            )}
+          </div>
+        )}
+        <Form.Item
+          name="amount"
+          label={t("finance.colAmount")}
+          rules={[
+            { required: true },
+            {
+              validator: (_, v: string | number | null | undefined) =>
+                v == null || v === "" || !isZeroAmount(v)
+                  ? Promise.resolve()
+                  : Promise.reject(new Error(t("finance.amountNotZero"))),
+            },
+          ]}
+        >
+          <InputNumber
+            stringMode
+            controls={false}
+            step={minorUnits === 0 ? "1" : "0.01"}
+            precision={minorUnits}
+            min={String(-ADJUST_MAX_ABS)}
+            max={String(ADJUST_MAX_ABS)}
+            style={{ width: "100%" }}
+            placeholder={t("finance.amountPlaceholder")}
+          />
+        </Form.Item>
+        <Form.Item
+          name="reason"
+          label={t("common.reasonLabel")}
+          rules={[{ required: true, whitespace: true, min: 2, message: t("common.reasonRule") }]}
+        >
+          <Input.TextArea rows={3} maxLength={REASON_MAX} showCount />
+        </Form.Item>
+      </Form>
     </Modal>
   );
 }
 
 export function AdjustmentsTab() {
   const { t } = useTranslation(["admin", "shared"]);
-  const errText = useApiErrorText();
-  const { formatMoney, minorUnits } = useFormat();
-  const { message } = App.useApp();
   const role = useAdminRole();
-  const { admin } = useAuth();
   const writable = canWriteFinance(role);
   const qc = useQueryClient();
   const { search, setFilters } = useFinanceFilters();
-  const status = search.a_status;
   const day = search.a_day ? dayjs(search.a_day) : null;
   const filters = useUrlFilters({
-    search: { a_status: status, a_day: search.a_day, a_uid: search.a_uid },
-    keys: ["a_status", "a_day", "a_uid"],
+    search: { a_day: search.a_day, a_uid: search.a_uid },
+    keys: ["a_day", "a_uid"],
     commit: setFilters,
   });
   const [uidInput, setUidInput] = useState<number | null>(search.a_uid ?? null);
@@ -179,12 +178,7 @@ export function AdjustmentsTab() {
   }
   const commitUid = () => setFilters({ a_uid: uidInput ?? undefined });
   const [creating, setCreating] = useState(false);
-  const [reviewTarget, setReviewTarget] = useState<{ adj: AdjustmentRow; approve: boolean } | null>(null);
-  const [form] = Form.useForm<{ user_id: number; amount: string; reason: string }>();
-  const draft = useFormDraft<{ user_id: number; amount: string; reason: string }>("adjustment-new");
-  const refresh = () => void qc.invalidateQueries({ queryKey });
   const params = {
-    ...(status ? { status } : {}),
     ...(search.a_day ? { day: search.a_day } : {}),
     ...(search.a_uid ? { user_id: search.a_uid } : {}),
   };
@@ -193,23 +187,6 @@ export function AdjustmentsTab() {
   const { doExport, exporting } = useCsvExport((tz, lang) => exportAdjustmentsCsv(params, tz, lang));
   const rows = flattenPages(data);
   const total = data?.pages[0]?.total ?? undefined;
-
-  const wUserId = Form.useWatch("user_id", form);
-  const ctxId = typeof wUserId === "number" && Number.isInteger(wUserId) && wUserId > 0 ? wUserId : null;
-  const ctx = useAdjustContext(creating ? ctxId : null);
-
-  const create = useCreateAdjustment({
-    mutation: {
-      onSuccess: () => {
-        message.success(t("finance.adjustCreated"));
-        setCreating(false);
-        form.resetFields();
-        draft.clear();
-        refresh();
-      },
-      onError: (e) => message.error(errText(e, t("finance.createFailed"))),
-    },
-  });
 
   return (
     <>
@@ -224,31 +201,19 @@ export function AdjustmentsTab() {
             </Button>
             <GatedButton
               type="primary"
-              reason={writable ? undefined : t("finance.financeOnlyCreate")}
-              onClick={() => {
-                setCreating(true);
-                const d = draft.load();
-                if (d) form.setFieldsValue(d);
-              }}
+              reason={writable ? undefined : t("finance.financeOnly")}
+              onClick={() => setCreating(true)}
             >
-              {t("finance.createAdjust")}
+              {t("finance.adjust")}
             </GatedButton>
           </>
         }
       >
-        <Select
-          allowClear
-          placeholder={t("common.statusFilter")}
-          style={{ width: controlWidth.sm }}
-          value={status}
-          onChange={(v) => setFilters({ a_status: v })}
-          options={Object.entries(adjustmentStatusMap).map(([v, m]) => ({ value: v, label: t(m.labelKey) }))}
-        />
         <InputNumber
           min={1}
           precision={0}
           controls={false}
-          placeholder={t("finance.filterTenantId")}
+          placeholder={t("finance.userId")}
           style={{ width: controlWidth.sm }}
           value={uidInput}
           onChange={(v) => setUidInput(v ?? null)}
@@ -277,165 +242,34 @@ export function AdjustmentsTab() {
             }
           />
         }
-        scroll={{ x: 1000 }}
         sticky={{ offsetHeader: layout.topBarHeight }}
         rowKey="id"
         columns={[
-          { title: t("finance.colAdjustId"), dataIndex: "id", width: 70, fixed: "left" },
-          tenantColumn(t("finance.colTenant")),
+          { title: t("finance.colTime"), dataIndex: "created_at", width: 170, render: formatDateTime },
+          tenantColumn(t("finance.colUser")),
           {
             title: t("finance.colAmount"),
             dataIndex: "amount",
+            width: 140,
             align: "right",
             render: (v: string) => <SignedAmount value={v} />,
           },
           { title: t("finance.colReason"), dataIndex: "reason", ellipsis: true },
           {
-            title: t("finance.colStatus"),
-            dataIndex: "status",
-            render: (v: string) => {
-              return <StatusTag map={adjustmentStatusMap} value={v} />;
-            },
-          },
-          { title: t("finance.colCreatedBy"), dataIndex: "created_by", width: 80 },
-          { title: t("finance.colCreatedAtShort"), dataIndex: "created_at", render: formatDateTime },
-          {
-            title: t("finance.colReview"),
-            fixed: "right",
-            width: 160,
-            render: (_, r) => {
-              if (r.status !== "pending") {
-                return (
-                  <span style={{ color: adminColors.textMuted }}>
-                    {r.reviewed_by ? `#${r.reviewed_by} ${r.review_comment ?? ""}` : "-"}
-                  </span>
-                );
-              }
-              const isCreator = admin?.id === r.created_by;
-              const reason = !writable
-                ? t("finance.financeOnlyReview")
-                : isCreator
-                  ? t("finance.noSelfReviewShort")
-                  : undefined;
-              return (
-                <RowActions
-                  primary={
-                    <GatedButton
-                      size="small"
-                      type="primary"
-                      reason={reason}
-                      onClick={() => setReviewTarget({ adj: r, approve: true })}
-                    >
-                      {t("finance.approve")}
-                    </GatedButton>
-                  }
-                  secondary={
-                    <GatedButton
-                      size="small"
-                      danger
-                      reason={reason}
-                      onClick={() => setReviewTarget({ adj: r, approve: false })}
-                    >
-                      {t("finance.reject")}
-                    </GatedButton>
-                  }
-                />
-              );
-            },
+            title: t("finance.colOperator"),
+            dataIndex: "created_by",
+            width: 100,
+            render: (v: number) => `#${v}`,
           },
         ]}
       />
-      <ReviewConfirmModal target={reviewTarget} onClose={() => setReviewTarget(null)} onReviewed={refresh} />
-      <Modal
-        title={t("finance.createAdjustTitle")}
-        open={creating}
-        onCancel={() => setCreating(false)}
-        onOk={() => {
-          void (async () => {
-            let values: { user_id: number; amount: string; reason: string };
-            try {
-              values = await form.validateFields();
-            } catch {
-              return;
-            }
-            if (!ctx.data) return;
-            create.mutate({
-              data: {
-                user_id: values.user_id,
-                amount: values.amount,
-                reason: values.reason,
-              },
-              idempotencyKey: idemKeyOf("adj", [values.user_id, values.amount, values.reason]),
-            });
-          })();
-        }}
-        okButtonProps={{ loading: create.isPending, disabled: ctxId === null || !ctx.data }}
-      >
-        <Form
-          form={form}
-          layout="vertical"
-          onValuesChange={() =>
-            draft.save(form.getFieldsValue(true) as Partial<{ user_id: number; amount: string; reason: string }>)
-          }
-        >
-          <Form.Item name="user_id" label={t("finance.tenantIdLabel")} rules={[{ required: true }]}>
-            <InputNumber min={1} precision={0} style={{ width: "100%" }} />
-          </Form.Item>
-          {ctxId !== null && (
-            <div style={{ marginTop: -8, marginBottom: 16 }}>
-              {ctx.isLoading && <Spin size="small" />}
-              {ctx.isError && <Typography.Text type="danger">{t("finance.tenantNotFound")}</Typography.Text>}
-              {ctx.data && (
-                <Alert
-                  type={ctx.data.status === "frozen" ? "warning" : "info"}
-                  showIcon
-                  title={
-                    <Space size={space.md} wrap>
-                      <span>{ctx.data.email_masked ?? ctx.data.phone_masked ?? "-"}</span>
-                      <span>{ctx.data.status === "frozen" ? t("tenants.frozen") : t("tenants.active")}</span>
-                      <span>
-                        {t("finance.ctxBalance")}:<b>{formatMoney(ctx.data.balance)}</b>
-                      </span>
-                      <span>{t("finance.ctxRunning", { count: ctx.data.running_instances })}</span>
-                    </Space>
-                  }
-                  description={
-                    ctx.data.recent_ledger.length > 0 ? (
-                      <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
-                        {ctx.data.recent_ledger.map((l) => (
-                          <span key={l.id} style={{ fontSize: fontSize.caption }}>
-                            {formatDateTime(l.created_at)} ·{" "}
-                            {(() => {
-                              const m = metaOf(ledgerTypeMap, l.type);
-                              return m ? t(m.labelKey) : l.type;
-                            })()}{" "}
-                            · {formatMoney(l.amount)}
-                            {l.remark ? ` · ${l.remark}` : ""}
-                          </span>
-                        ))}
-                      </Space>
-                    ) : undefined
-                  }
-                />
-              )}
-            </div>
-          )}
-          <Form.Item name="amount" label={t("finance.amountLabel")} rules={[{ required: true }]}>
-            <InputNumber
-              step={minorUnits === 0 ? "1" : "0.01"}
-              precision={minorUnits}
-              stringMode
-              min={String(-ADJUST_MAX_ABS)}
-              max={String(ADJUST_MAX_ABS)}
-              style={{ width: "100%" }}
-              placeholder={t("finance.amountPlaceholder")}
-            />
-          </Form.Item>
-          <Form.Item name="reason" label={t("common.reasonLabel")} rules={[{ required: true, min: 2 }]}>
-            <Input.TextArea rows={3} />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {creating && (
+        <AdjustModal
+          userId={search.a_uid}
+          onClose={() => setCreating(false)}
+          onDone={() => void qc.invalidateQueries({ queryKey })}
+        />
+      )}
     </>
   );
 }

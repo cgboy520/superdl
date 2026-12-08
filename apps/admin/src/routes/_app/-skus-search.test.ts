@@ -1,20 +1,21 @@
-/** URL round trip of the SKU route model, tier, on-sale and name filters. */
+/** URL round trip of the specs route: type, sale status and search filters. */
 import { describe, expect, it } from "vitest";
 
 import { skusValidateSearch } from "./skus";
 
 describe("skus validateSearch", () => {
-  it("valid values kept as-is: any model string, tiers from skuTierMap keys, sale only on/off", () => {
-    expect(skusValidateSearch({ model: "RTX4090", tier: "shared_hami", sale: "off", q: "4090" })).toEqual({
-      model: "RTX4090",
-      tier: "shared_hami",
-      sale: "off",
-      q: "4090",
+  it("valid values are kept as-is: the three types, status on / off, any search text", () => {
+    expect(skusValidateSearch({ tier: "shared", status: "off", q: "V100" })).toEqual({
+      tier: "shared",
+      status: "off",
+      q: "V100",
     });
-    expect(skusValidateSearch({ sale: "on" })).toEqual({ sale: "on" });
+    expect(skusValidateSearch({ tier: "dedicated" })).toEqual({ tier: "dedicated" });
+    expect(skusValidateSearch({ tier: "cpu", status: "on" })).toEqual({ tier: "cpu", status: "on" });
   });
 
-  it("invalid and blank values stripped: tiers outside the allow-list, other sale values, empty strings and unknown parameters never land", () => {
-    expect(skusValidateSearch({ tier: "bogus", sale: "all", model: "  ", q: "", foo: "bar" })).toEqual({});
+  it("anything else is stripped: mechanism names as a type, other status values, blanks, unknown parameters", () => {
+    expect(skusValidateSearch({ tier: "shared_hami", status: "all", q: "  ", model: "V100", foo: "bar" })).toEqual({});
+    expect(skusValidateSearch({ tier: "kata", status: 1, q: 7 })).toEqual({});
   });
 });

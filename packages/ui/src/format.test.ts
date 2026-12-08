@@ -8,6 +8,7 @@ import {
   compareAmounts,
   currencySymbol,
   diskDailyEstimate,
+  formatAgo,
   formatCountdown,
   formatDate,
   formatDateTime,
@@ -154,6 +155,20 @@ describe("formatHourlyPrice", () => {
     expect(formatHourlyPrice("1.6800", tEn, "en-US", "CNY")).toBe("CN¥1.68/hr");
     expect(formatHourlyPrice("1.6800", tEn, "en-US", "USD")).toBe("$1.68/hr");
     expect(formatHourlyPrice("0.5", tEn, "en-US", "JPY")).toBe("¥0.5/hr");
+  });
+});
+
+describe.each([
+  ["zh-CN", tZh],
+  ["en-US", tEn],
+] as const)("formatAgo (%s)", (lng, t) => {
+  const zh = lng === "zh-CN";
+  it("steps at one minute, one hour and one day", () => {
+    const now = new Date("2026-01-10T12:00:00Z");
+    expect(formatAgo("2026-01-10T11:59:30Z", t, now)).toBe(zh ? "刚刚" : "just now"); // cjk-ok
+    expect(formatAgo("2026-01-10T11:55:00Z", t, now)).toBe(zh ? "5 分钟前" : "5 min ago"); // cjk-ok
+    expect(formatAgo("2026-01-10T09:00:00Z", t, now)).toBe(zh ? "3 小时前" : "3 hr ago"); // cjk-ok
+    expect(formatAgo("2026-01-08T11:00:00Z", t, now)).toBe(zh ? "2 天前" : "2 d ago"); // cjk-ok
   });
 });
 

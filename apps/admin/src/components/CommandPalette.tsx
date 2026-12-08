@@ -15,8 +15,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { adminKeys, useAdminInstances, useTenants, type AdminServiceOut, type NodeRow, type SkuAdminOut } from "../api";
+import { links } from "../lib/links";
 import { MENU, MENU_GROUP_LABEL_KEY, MENU_GROUP_ORDER, canSeeMenu } from "../lib/menu";
 import { queryClient } from "../lib/queryClient";
+import { useSkuName } from "../lib/skuName";
 import { useAdminRole } from "../stores/auth";
 
 /** Event bus name between the top-bar trigger and the palette */
@@ -51,15 +53,16 @@ export function CommandPalette() {
   const navigate = useNavigate();
   const { message } = App.useApp();
   const role = useAdminRole();
+  const skuName = useSkuName();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const q = query.trim();
   const tenantId = /^\d{1,9}$/.test(q) ? q : null;
   const uuidPrefix = /^[0-9a-f]{6,32}$/i.test(q) ? q.toLowerCase() : null;
-  const tenantsQ = useTenants(tenantId && canSeeMenu("/tenants", role) ? { q: tenantId } : undefined);
+  const tenantsQ = useTenants(tenantId && canSeeMenu("/users", role) ? { q: tenantId } : undefined);
   const tenantHits = tenantId ? (tenantsQ.data?.pages[0]?.items ?? []).filter((t) => String(t.id) === tenantId) : [];
   const instancesQ = useAdminInstances(uuidPrefix ? { q: uuidPrefix } : undefined, {
-    enabled: open && uuidPrefix != null && canSeeMenu("/tenants", role),
+    enabled: open && uuidPrefix != null && canSeeMenu("/instances", role),
     limit: 10,
   });
   const instanceHits = uuidPrefix ? (instancesQ.data?.pages[0]?.items ?? []) : [];
@@ -87,9 +90,11 @@ export function CommandPalette() {
     ? (queryClient.getQueryData<NodeRow[]>(adminKeys.nodes) ?? []).filter((n) => hit(n.name)).slice(0, ENTITY_HITS)
     : [];
   const skuHits = canSeeMenu("/skus", role)
-    ? (queryClient.getQueryData<SkuAdminOut[]>(adminKeys.skus) ?? []).filter((s) => hit(s.name)).slice(0, ENTITY_HITS)
+    ? (queryClient.getQueryData<SkuAdminOut[]>(adminKeys.skus) ?? [])
+        .filter((s) => hit(skuName(s), s.gpu_model))
+        .slice(0, ENTITY_HITS)
     : [];
-  const serviceHits = canSeeMenu("/services", role)
+  const serviceHits = canSeeMenu("/instances", role)
     ? cachedServices()
         .filter((s) => hit(s.name, s.slug))
         .slice(0, ENTITY_HITS)
@@ -109,7 +114,7 @@ export function CommandPalette() {
             </span>
           </>
         ),
-        run: () => void navigate({ to: "/tenants", search: { q: String(row.id), tenant: row.id } }),
+        run: () => void navigate({ to: "/users", search: { q: String(row.id), tenant: row.id } }),
       })),
     },
     {
@@ -125,7 +130,7 @@ export function CommandPalette() {
             </span>
           </>
         ),
-        run: () => void navigate({ to: "/tenants", search: { tab: "instances", iq: inst.uuid } }),
+        run: () => void navigate(links.instance(inst.uuid)),
       })),
     },
     {
@@ -148,16 +153,14 @@ export function CommandPalette() {
       heading: t("command.groupSkus"),
       items: skuHits.map((s) => ({
         key: `sku:${s.id}`,
-        value: `${s.name} ${s.gpu_model}`,
+        value: `${skuName(s)} ${s.gpu_model}`,
         label: (
           <>
             <TagsOutlined />
-            <span>
-              {s.name} · {s.gpu_model}
-            </span>
+            <span>{skuName(s)}</span>
           </>
         ),
-        run: () => void navigate({ to: "/skus", search: { q: s.name } }),
+        run: () => void navigate({ to: "/skus", search: { q: s.gpu_model } }),
       })),
     },
     {
@@ -173,7 +176,7 @@ export function CommandPalette() {
             </span>
           </>
         ),
-        run: () => void navigate({ to: "/services", search: { q: s.slug } }),
+        run: () => void navigate({ to: "/instances", search: { tab: "services", sq: s.slug } }),
       })),
     },
   ].filter((g) => g.items.length > 0);
@@ -187,16 +190,16 @@ export function CommandPalette() {
         ...(canSeeMenu("/alerts", role)
           ? [
               {
-                key: "unacked-alerts",
+                key: "open-alerts",
                 label: (
                   <>
                     <AlertOutlined />
-                    {t("command.actionUnackedAlerts")}
+                    {t("command.actionOpenAlerts")}
                   </>
                 ),
-                value: `${t("command.actionUnackedAlerts")} unacked-alerts`,
-                keywords: ["alerts", "unacked", "gaojing"],
-                run: () => void navigate({ to: "/alerts", search: { acked: "unacked" } }),
+                value: `${t("command.actionOpenAlerts")} open-alerts`,
+                keywords: ["alerts", "open", "gaojing"],
+                run: () => void navigate(links.alerts()),
               },
             ]
           : []),

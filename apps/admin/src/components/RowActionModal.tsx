@@ -1,6 +1,6 @@
-/** Row-level action modal with a form (shared by payout registration / invoice issue): note bar + form, validate → submit → success message + onDone + close. */
+/** Row action dialog with a form: optional summary above the fields, validate → submit → success message + onDone + close. */
 
-import { Alert, App, Form, type FormInstance, Modal, Space } from "antd";
+import { App, Form, type FormInstance, Modal, Space, Typography } from "antd";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
@@ -20,7 +20,8 @@ export function RowActionModal<Values>({
 }: {
   title: string;
   okText: string;
-  note: string;
+  /** What the dialog acts on, shown above the fields. */
+  note?: ReactNode;
   form: FormInstance<Values>;
   children: ReactNode;
   submit: (values: Values) => Promise<unknown>;
@@ -67,7 +68,7 @@ export function RowActionModal<Values>({
       onOk={() => void handleOk()}
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Alert type="info" showIcon title={note} />
+        {typeof note === "string" ? <Typography.Text type="secondary">{note}</Typography.Text> : note}
         <Form form={form} layout="vertical">
           {children}
         </Form>

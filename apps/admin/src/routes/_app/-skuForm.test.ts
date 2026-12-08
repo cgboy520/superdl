@@ -1,105 +1,273 @@
-/** SKU recommended values, CPU field zeroing and create/edit submit payloads. */
+/** Spec form → API payloads: what each type sends, the share arithmetic, and the edit diff. */
 import { describe, expect, it } from "vitest";
 
-import type { GpuModelAggregate, SkuAdminOut } from "../../api";
-import { buildSkuPayload, recommendFields, type SkuFormValues } from "./-skuForm";
+import type { GpuModelAggregate, MigOption, SkuAdminOut } from "../../api";
+import {
+  buildSkuCreate,
+  buildSkuUpdate,
+  cardOptions,
+  CPU_CARD,
+  CPU_CONTEXT,
+  previewParams,
+  shareCompute,
+  sharePctBounds,
+  sharesExceedCard,
+  sharesPerGpu,
+  skuToFormValues,
+  type CardContext,
+  type SkuFormValues,
+} from "./-skuForm";
 
-const AGG: GpuModelAggregate = {
-  gpu_model: "RTX 4090",
-  gpu_model_raw: "NVIDIA GeForce RTX 4090",
-  gpu_total: 8,
-  mem_gb_per_gpu: 64,
-  node_count: 2,
-  pool_label: "hami",
-  ready_gpu_free: 5,
-  ready_gpu_total: 6,
-  vcpu_per_gpu: 16,
-  vram_gb: 48,
-};
+const V100: CardContext = { vramGb: 32, slices: null };
+const SLICES: MigOption[] = [
+  { profile: "1g.10gb", slices_per_gpu: 7, vram_gb: 10, gpu_cores_pct: 14 },
+  { profile: "1g.20gb", slices_per_gpu: 4, vram_gb: 20, gpu_cores_pct: 14 },
+];
+const A100: CardContext = { vramGb: 80, slices: SLICES };
 
-describe("recommendFields", () => {
-  it("HAMi tier scales vram/vcpu/mem by share (rounded, floor 1), pct goes into the form as-is", () => {
-    expect(recommendFields(AGG, "shared_hami", 50)).toEqual({
-      gpu_model: "RTX 4090",
-      pool_label: "hami",
-      gpu_cores_pct: 50,
-      vram_gb: 24,
-      vcpu: 8,
-      mem_gb: 32,
-    });
-  });
-
-  it("whole card and MIG do not scale: pct pinned to 100, the spec takes a full share", () => {
-    const fields = recommendFields(AGG, "dedicated", 50);
-    expect(fields.gpu_cores_pct).toBe(100);
-    expect(fields.vram_gb).toBe(48);
-    expect(fields.vcpu).toBe(16);
-  });
-
-  it("agg without vcpu_per_gpu / mem_gb_per_gpu leaves those two fields untouched (form values kept)", () => {
-    const fields = recommendFields({ ...AGG, vcpu_per_gpu: 0, mem_gb_per_gpu: 0 }, "shared_hami", 25);
-    expect(fields).not.toHaveProperty("vcpu");
-    expect(fields).not.toHaveProperty("mem_gb");
-  });
-});
-
-const BASE_VALUES: SkuFormValues = {
-  name: "test-sku",
-  gpu_model: "RTX 4090",
-  variant: "shared_hami",
-  gpu_cores_pct: 50,
-  vram_gb: 24,
-  oversell_cores: 1.5,
-  pool_label: "hami",
-  vcpu: 8,
-  mem_gb: 32,
+const VALUES: SkuFormValues = {
+  card: "V100-32G",
+  tier: "dedicated",
+  vcpu: 14,
+  mem_gb: 20,
   disk_gb: 100,
-  price_hourly: "1.9900",
-  max_gpus_per_instance: 4,
+  price_hourly: "1.00",
+  max_gpus_per_instance: 8,
   period_enabled: true,
   spot_enabled: false,
 };
 
-describe("buildSkuPayload", () => {
-  it("create: tier derived from the display tier, no reason", () => {
-    const p = buildSkuPayload(BASE_VALUES, "new");
-    expect(p).not.toBeNull();
-    if (p?.kind !== "create") throw new Error("expected create");
-    expect(p.data.tier).toBe("shared");
-    expect(p.data.pool_label).toBe("hami");
-    expect(p.data.gpu_model).toBe("RTX 4090");
-    expect(p.data.oversell_cores).toBe("1.5");
-    expect("reason" in p.data).toBe(false);
+const SKU: SkuAdminOut = {
+  id: 7,
+  tier: "dedicated",
+  gpu_model: "V100-32G",
+  display_model: null,
+  mig_profile: null,
+  gpu_cores_pct: 100,
+  vram_gb: 32,
+  oversell_cores: "1.00",
+  pool_label: "kata",
+  vcpu: 14,
+  mem_gb: 20,
+  disk_gb: 100,
+  price_hourly: "1.0000",
+  max_gpus_per_instance: 8,
+  cuda_max: null,
+  period_enabled: true,
+  spot_enabled: false,
+  status: "on",
+  created_at: "2026-01-01T00:00:00Z",
+};
+
+describe("buildSkuCreate", () => {
+  it("dedicated: the whole card, VRAM taken from the card, no share fields from the form", () => {
+    expect(buildSkuCreate({ ...VALUES, share_vram_gb: 8, shares_per_gpu: 4, slice: "1g.10gb" }, V100)).toEqual({
+      tier: "dedicated",
+      gpu_model: "V100-32G",
+      display_model: null,
+      mig_profile: null,
+      gpu_cores_pct: 100,
+      vram_gb: 32,
+      oversell_cores: "1.00",
+      max_gpus_per_instance: 8,
+      vcpu: 14,
+      mem_gb: 20,
+      disk_gb: 100,
+      price_hourly: "1.00",
+      period_enabled: true,
+      spot_enabled: false,
+    });
   });
 
-  it("CPU tier: GPU fields zeroed, tier=cpu, pool taken from the form", () => {
-    const p = buildSkuPayload({ ...BASE_VALUES, variant: "cpu", pool_label: "cpu" }, "new");
-    if (p?.kind !== "create") throw new Error("expected create");
-    expect(p.data.tier).toBe("cpu");
-    expect(p.data.gpu_model).toBe("");
-    expect(p.data.gpu_cores_pct).toBe(0);
-    expect(p.data.vram_gb).toBe(0);
-    expect(p.data.max_gpus_per_instance).toBe(0);
-    expect(p.data.pool_label).toBe("cpu");
-    expect(p.data.display_model).toBeNull();
+  it("shared without slices: VRAM per share is sent, compute share and oversell come from the share count", () => {
+    const payload = buildSkuCreate({ ...VALUES, tier: "shared", share_vram_gb: 8, shares_per_gpu: 4 }, V100);
+    expect(payload).toMatchObject({
+      tier: "shared",
+      mig_profile: null,
+      vram_gb: 8,
+      gpu_cores_pct: 25,
+      oversell_cores: "1.00",
+    });
+    const custom = buildSkuCreate(
+      { ...VALUES, tier: "shared", share_vram_gb: 8, shares_per_gpu: 4, gpu_cores_pct: 50 },
+      V100,
+    );
+    expect(custom).toMatchObject({ gpu_cores_pct: 50, oversell_cores: "2.00" });
   });
 
-  it("display model: trimmed, blank clears it (null), and an edit can change it", () => {
-    const created = buildSkuPayload({ ...BASE_VALUES, display_model: " GA100-PCIE-64GB " }, "new");
-    if (created?.kind !== "create") throw new Error("expected create");
-    expect(created.data.display_model).toBe("GA100-PCIE-64GB");
-    const cleared = buildSkuPayload({ ...BASE_VALUES, display_model: "  ", reason: "drop" }, { id: 7 } as SkuAdminOut);
-    if (cleared?.kind !== "update") throw new Error("expected update");
-    expect(cleared.data.display_model).toBeNull();
+  it("shared on a sliced card: only the slice is sent, VRAM and compute are left to the server", () => {
+    const payload = buildSkuCreate(
+      { ...VALUES, card: "A100-80G", tier: "shared", slice: "1g.20gb", share_vram_gb: 8, shares_per_gpu: 4 },
+      A100,
+    );
+    expect(payload.mig_profile).toBe("1g.20gb");
+    expect(payload).not.toHaveProperty("vram_gb");
+    expect(payload).not.toHaveProperty("gpu_cores_pct");
+    expect(payload).not.toHaveProperty("oversell_cores");
   });
 
-  it("edit: no gpu_model (the model cannot change), carries reason; editing=null returns null", () => {
-    const record = { id: 7 } as SkuAdminOut;
-    const p = buildSkuPayload({ ...BASE_VALUES, reason: "reprice" }, record);
-    if (p?.kind !== "update") throw new Error("expected update");
-    expect(p.skuId).toBe(7);
-    expect("gpu_model" in p.data).toBe(false);
-    expect(p.data.reason).toBe("reprice");
-    expect(buildSkuPayload(BASE_VALUES, null)).toBeNull();
+  it("CPU: tier cpu and every card field empty or zero, whatever the form still holds", () => {
+    const payload = buildSkuCreate({ ...VALUES, card: CPU_CARD, display_model: "X", slice: "1g.10gb" }, CPU_CONTEXT);
+    expect(payload).toMatchObject({
+      tier: "cpu",
+      gpu_model: "",
+      display_model: null,
+      mig_profile: null,
+      gpu_cores_pct: 0,
+      vram_gb: 0,
+      max_gpus_per_instance: 0,
+      oversell_cores: "1.00",
+      vcpu: 14,
+      mem_gb: 20,
+    });
+  });
+
+  it("display model is trimmed and blank becomes null", () => {
+    expect(buildSkuCreate({ ...VALUES, display_model: " V100 " }, V100).display_model).toBe("V100");
+    expect(buildSkuCreate({ ...VALUES, display_model: "  " }, V100).display_model).toBeNull();
+  });
+});
+
+describe("share arithmetic", () => {
+  it("every share count from 1 to 100 lands on exactly that many shares under the server's stock rule", () => {
+    for (let shares = 1; shares <= 100; shares += 1) {
+      const { min, max, fallback } = sharePctBounds(shares);
+      expect(min).toBeLessThanOrEqual(max);
+      for (const pct of [undefined, min, fallback, max]) {
+        const derived = shareCompute(shares, pct);
+        expect(sharesPerGpu(derived.gpu_cores_pct, derived.oversell_cores)).toBe(shares);
+        expect(Number(derived.oversell_cores)).toBeGreaterThanOrEqual(1);
+        expect(Number(derived.oversell_cores)).toBeLessThanOrEqual(9.99);
+      }
+    }
+  });
+
+  it("the default compute share is 100 ÷ shares rounded down wherever that sells the right count", () => {
+    expect(shareCompute(4)).toEqual({ gpu_cores_pct: 25, oversell_cores: "1.00" });
+    expect(shareCompute(3)).toEqual({ gpu_cores_pct: 33, oversell_cores: "1.00" });
+    expect(shareCompute(13)).toEqual({ gpu_cores_pct: 8, oversell_cores: "1.04" });
+  });
+
+  it("a compute share outside the range is pulled back into it", () => {
+    expect(shareCompute(4, 10).gpu_cores_pct).toBe(sharePctBounds(4).min);
+  });
+
+  it("shares that ask for more VRAM than the card has are flagged, an unknown card is not", () => {
+    expect(sharesExceedCard({ share_vram_gb: 8, shares_per_gpu: 4 }, V100)).toBe(false);
+    expect(sharesExceedCard({ share_vram_gb: 9, shares_per_gpu: 4 }, V100)).toBe(true);
+    expect(sharesExceedCard({ share_vram_gb: 99, shares_per_gpu: 4 }, { vramGb: 0, slices: null })).toBe(false);
+  });
+});
+
+describe("skuToFormValues", () => {
+  it("a shared spec reads back as VRAM per share and shares per card; a non-default compute share is kept", () => {
+    const shared = { ...SKU, tier: "shared", vram_gb: 8, gpu_cores_pct: 25, oversell_cores: "1.00" };
+    expect(skuToFormValues(shared)).toMatchObject({
+      tier: "shared",
+      share_vram_gb: 8,
+      shares_per_gpu: 4,
+      gpu_cores_pct: null,
+    });
+    expect(skuToFormValues({ ...shared, gpu_cores_pct: 50, oversell_cores: "1.50" })).toMatchObject({
+      shares_per_gpu: 3,
+      gpu_cores_pct: 50,
+    });
+  });
+
+  it("a CPU spec picks the CPU card, a sliced spec keeps its slice and no free share", () => {
+    expect(skuToFormValues({ ...SKU, tier: "cpu", gpu_model: "", max_gpus_per_instance: 0 }).card).toBe(CPU_CARD);
+    const sliced = skuToFormValues({ ...SKU, tier: "shared", gpu_model: "A100-80G", mig_profile: "1g.10gb" });
+    expect(sliced).toMatchObject({ slice: "1g.10gb", share_vram_gb: null, shares_per_gpu: null });
+  });
+});
+
+describe("buildSkuUpdate", () => {
+  it("an untouched form sends nothing, the stored 4-decimal price included", () => {
+    expect(buildSkuUpdate(skuToFormValues(SKU), SKU, V100)).toEqual({});
+    expect(buildSkuUpdate({ ...skuToFormValues(SKU), price_hourly: "1.00" }, SKU, V100)).toEqual({});
+  });
+
+  it("only the changed fields are sent", () => {
+    const values = { ...skuToFormValues(SKU), price_hourly: "1.20", spot_enabled: true, display_model: "V100" };
+    expect(buildSkuUpdate(values, SKU, V100)).toEqual({
+      price_hourly: "1.20",
+      spot_enabled: true,
+      display_model: "V100",
+    });
+  });
+
+  it("a new share count sends compute share and oversell together and leaves the stored pair alone otherwise", () => {
+    const stored = { ...SKU, tier: "shared", vram_gb: 8, gpu_cores_pct: 40, oversell_cores: "1.30" };
+    const form = skuToFormValues(stored);
+    expect(buildSkuUpdate({ ...form, vcpu: 16 }, stored, V100)).toEqual({ vcpu: 16 });
+    expect(buildSkuUpdate({ ...form, shares_per_gpu: 4 }, stored, V100)).toEqual({
+      gpu_cores_pct: 40,
+      oversell_cores: "1.60",
+    });
+    expect(buildSkuUpdate({ ...form, share_vram_gb: 10 }, stored, V100)).toEqual({ vram_gb: 10 });
+  });
+
+  it("a sliced spec sends the new slice only", () => {
+    const stored = { ...SKU, tier: "shared", gpu_model: "A100-80G", mig_profile: "1g.10gb", status: "off" };
+    expect(buildSkuUpdate({ ...skuToFormValues(stored), slice: "1g.20gb" }, stored, A100)).toEqual({
+      mig_profile: "1g.20gb",
+    });
+  });
+});
+
+describe("cardOptions", () => {
+  const agg = (over: Partial<GpuModelAggregate>): GpuModelAggregate => ({
+    gpu_model: "V100-32G",
+    gpu_model_raw: "Tesla V100",
+    gpu_total: 8,
+    mem_gb_per_gpu: 0,
+    node_count: 1,
+    pool_label: "kata",
+    ready_gpu_free: 0,
+    ready_gpu_total: 0,
+    tier: "dedicated",
+    vcpu_per_gpu: 0,
+    vram_gb: 32,
+    ...over,
+  });
+
+  it("one option per recognised model, cards summed across node types; unrecognised and card-less rows dropped", () => {
+    const options = cardOptions([
+      agg({}),
+      agg({ pool_label: "hami", tier: "shared", gpu_total: 8 }),
+      agg({ gpu_model: "GA100-64G", tier: "shared", gpu_total: 64, vram_gb: 64 }),
+      agg({ gpu_model: null, gpu_total: 2 }),
+      agg({ gpu_model: null, pool_label: "cpu", tier: "cpu", gpu_total: 0 }),
+    ]);
+    expect(options).toEqual([
+      { model: "GA100-64G", total: 64, vramGb: 64, tiers: ["shared"] },
+      { model: "V100-32G", total: 16, vramGb: 32, tiers: ["dedicated", "shared"] },
+    ]);
+  });
+});
+
+describe("previewParams", () => {
+  it("asks by type: CPU by shape, dedicated by model, shared by slice or by the derived share", () => {
+    expect(previewParams({ card: CPU_CARD, vcpu: 8, mem_gb: 32 }, null)).toEqual({ tier: "cpu", vcpu: 8, mem_gb: 32 });
+    expect(previewParams(VALUES, V100)).toEqual({ tier: "dedicated", gpu_model: "V100-32G" });
+    expect(previewParams({ card: "A100-80G", tier: "shared", slice: "1g.20gb" }, A100)).toEqual({
+      tier: "shared",
+      gpu_model: "A100-80G",
+      mig_profile: "1g.20gb",
+    });
+    expect(previewParams({ ...VALUES, tier: "shared", share_vram_gb: 8, shares_per_gpu: 4 }, V100)).toEqual({
+      tier: "shared",
+      gpu_model: "V100-32G",
+      vram_gb: 8,
+      gpu_cores_pct: 25,
+      oversell_cores: "1.00",
+    });
+  });
+
+  it("waits until the card, its placement and the share are known", () => {
+    expect(previewParams({}, null)).toBeNull();
+    expect(previewParams(VALUES, null)).toBeNull();
+    expect(previewParams({ card: "A100-80G", tier: "shared" }, A100)).toBeNull();
+    expect(previewParams({ ...VALUES, tier: "shared" }, V100)).toBeNull();
   });
 });

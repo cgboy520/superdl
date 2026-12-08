@@ -7,6 +7,7 @@ import {
   adminThemeComponents,
   brand,
   brandGradientStops,
+  adminSeriesColors,
   chartAccentColors,
   chartSeriesColors,
   cssVars,
@@ -18,7 +19,7 @@ import {
   webTheme,
 } from "./tokens";
 import { contrastRatio, textOnColor } from "./color";
-import { gpuTypeMap, nodeStatusMap, severityMap, skuTierMap } from "./status";
+import { gpuTypeMap, nodeStatusMap, severityMap, tierMap } from "./status";
 
 const contrast = contrastRatio;
 
@@ -39,8 +40,8 @@ describe("token contrast (WCAG AA ≥4.5:1)", () => {
   });
 
   it("SKU tier badges: white text on dark backgrounds", () => {
-    for (const [k, v] of Object.entries(skuTierMap)) {
-      expect(contrast("#FFFFFF", v.color), `skuTierMap.${k}`).toBeGreaterThanOrEqual(AA);
+    for (const [k, v] of Object.entries(tierMap)) {
+      expect(contrast("#FFFFFF", v.color), `tierMap.${k}`).toBeGreaterThanOrEqual(AA);
     }
   });
 
@@ -129,6 +130,9 @@ describe("token contrast (WCAG AA ≥4.5:1)", () => {
     }
     for (const [k, v] of Object.entries(chartSeriesColors.dark)) {
       expect(contrast(v, webDarkColors.bgBase), `chartSeriesColors.dark.${k}`).toBeGreaterThanOrEqual(3);
+    }
+    for (const v of adminSeriesColors) {
+      expect(contrast(v, adminColors.bgElevated), `adminSeriesColors ${v}`).toBeGreaterThanOrEqual(3);
     }
   });
 
