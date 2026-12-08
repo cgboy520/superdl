@@ -323,11 +323,16 @@ say "== Application NetworkPolicy egress (advisory) =="
 netpol=../app/k8s/09-networkpolicy.yaml
 if [[ -f "$netpol" ]]; then
   if grep -vE '^\s*#' "$netpol" | grep -q 'CHANGE_ME'; then
-    say "  ⚠ the egress rules of $netpol contain CHANGE_ME placeholders (PG / object storage / payment gateways / K8s API endpoints; SMS gateways are allowed by FQDN in cilium-policies.yaml):"
+    say "  ⚠ the egress rules of $netpol contain CHANGE_ME placeholders (PG / object storage / registry / K8s API endpoints; third-party providers are allowed by FQDN in cilium-policies.yaml):"
     say "    replace them with real endpoints before applying, otherwise all platform egress is cut (notice only, not blocking)"
   else
     ok "$netpol egress narrowed to real endpoints"
   fi
+fi
+if grep -vE '^\s*#' cilium-policies.yaml | grep -q 'smtp-relay\.invalid'; then
+  say "  ⚠ outbound mail is closed: cilium-policies.yaml still names smtp-relay.invalid; replace it with the smtp_host relay before email_provider=smtp (notice only, not blocking)"
+else
+  ok "cilium-policies.yaml names the mail relay"
 fi
 
 if [[ "$env_name" == "full" ]]; then
