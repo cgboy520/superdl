@@ -14,11 +14,9 @@ from app.modules.notify.models import Notification
 from tests.helpers import admin_headers, seed_node_spec, seed_skus
 
 _SKU_BODY = {
-    "name": "A100 · alert case",
     "gpu_model": "A100",
     "tier": "dedicated",
     "vram_gb": 80,
-    "pool_label": "kata",
     "vcpu": 8,
     "mem_gb": 32,
     "price_hourly": "10.0000",
@@ -34,7 +32,7 @@ async def _admin_alerts(sm) -> list[Notification]:
                     select(Notification)
                     .where(
                         Notification.type == "admin_alert",
-                        Notification.title.like("SKU price%"),
+                        Notification.title.like("Price changed%"),
                     )
                     .order_by(Notification.id)
                 )
@@ -45,7 +43,7 @@ async def _admin_alerts(sm) -> list[Notification]:
 async def _set_price(client, headers, sku_id: int, price: str):
     return await client.patch(
         f"/api/admin/v1/skus/{sku_id}",
-        json={"price_hourly": price, "reason": "alert case"},
+        json={"price_hourly": price},
         headers=headers,
     )
 
@@ -67,7 +65,7 @@ class TestPriceChangeAlerts:
         assert (await _set_price(client, headers, sku_id, "16.0000")).status_code == 200
         alerts = await _admin_alerts(sm)
         assert [a.severity for a in alerts] == ["critical"]
-        assert alerts[0].title.startswith("SKU price changed sharply within 24 hours")
+        assert alerts[0].title == "Price changed sharply within 24 hours: A100 dedicated"
         expected = f"{price_label('10')}/h 24 hours ago → {price_label('16')}/h now"
         assert expected in alerts[0].content and "60%" in alerts[0].content
         assert f"this change {price_label('13')} → {price_label('16')}" in alerts[0].content
@@ -93,7 +91,7 @@ class TestPriceChangeAlerts:
         assert (await _set_price(client, headers, sku_id, "10.0000")).status_code == 200
         alerts = await _admin_alerts(sm)
         assert [a.severity for a in alerts] == ["critical", "warning"]
-        assert alerts[1].title.startswith("SKU price changed sharply:")
+        assert alerts[1].title == "Price changed sharply: A100 dedicated"
         assert "100%" in alerts[1].content
 
     async def test_pricing_writes_rate_limited_per_admin(self, client: AsyncClient, sm):
@@ -104,13 +102,13 @@ class TestPriceChangeAlerts:
         for _ in range(19):
             resp = await client.patch(
                 f"/api/admin/v1/skus/{sku_id}",
-                json={"vcpu": 8, "reason": "rate-limit case"},
+                json={"vcpu": 8},
                 headers=headers,
             )
             assert resp.status_code == 200, resp.text
         resp = await client.patch(
             f"/api/admin/v1/skus/{sku_id}",
-            json={"vcpu": 8, "reason": "rate-limit case"},
+            json={"vcpu": 8},
             headers=headers,
         )
         assert resp.status_code == 429
@@ -118,7 +116,7 @@ class TestPriceChangeAlerts:
         other = await admin_headers(sm, client, username="admin-two")
         resp = await client.patch(
             f"/api/admin/v1/skus/{sku_id}",
-            json={"vcpu": 8, "reason": "another admin"},
+            json={"vcpu": 8},
             headers=other,
         )
         assert resp.status_code == 200, resp.text
@@ -129,9 +127,15 @@ class TestMarket:
         await seed_skus(sm)
         resp = await client.get("/api/v1/skus")
         assert resp.status_code == 200
-        names = [s["name"] for s in resp.json()]
-        assert "A100 · dedicated (delisted)" not in names
-        assert len(names) == 2
+        market = resp.json()
+        assert "A100" not in [s["gpu_model"] for s in market]
+        assert len(market) == 2
+
+    async def test_market_hides_the_mechanism(self, client: AsyncClient, sm):
+        """Tenants see the type; the pool, the slice name and a stored SKU name are not exposed."""
+        await seed_skus(sm)
+        for item in (await client.get("/api/v1/skus")).json():
+            assert not {"pool_label", "mig_profile", "name"} & set(item)
 
     async def test_filters(self, client: AsyncClient, sm):
         await seed_skus(sm)
@@ -153,105 +157,113 @@ class TestSellablePerGpu:
         assert sellable_per_gpu("mig", 100, Decimal("1.50")) == 1
 
 
+_MIG_BODY = {
+    "gpu_model": "H100-80G",
+    "tier": "shared",
+    "mig_profile": "1g.10gb",
+    "vcpu": 8,
+    "mem_gb": 32,
+    "price_hourly": "2.5000",
+}
+
+
+async def _create(client, headers, body: dict) -> dict:
+    resp = await client.post("/api/admin/v1/skus", json=body, headers=headers)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+async def _patch(client, headers, sku_id: int, body: dict, *, force: bool = False):
+    qs = "?force=true" if force else ""
+    return await client.patch(f"/api/admin/v1/skus/{sku_id}{qs}", json=body, headers=headers)
+
+
 class TestAdminSku:
     async def test_admin_crud(self, client: AsyncClient, sm):
         headers = await admin_headers(sm, client)
-        body = {
-            "name": "H100 · MIG",
-            "gpu_model": "H100",
-            "tier": "shared",
-            "mig_profile": "1g.10gb",
-            "vram_gb": 10,
-            "pool_label": "mig",
-            "vcpu": 8,
-            "mem_gb": 32,
-            "price_hourly": "2.5000",
-        }
-        resp = await client.post("/api/admin/v1/skus", json=body, headers=headers)
-        assert resp.status_code == 201, resp.text
-        sku_id = resp.json()["id"]
-        assert resp.json()["status"] == "off"
+        created = await _create(client, headers, _MIG_BODY)
+        assert created["status"] == "off"
 
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}?force=true",
-            json={"status": "on", "price_hourly": "2.8000", "reason": "list and reprice"},
-            headers=headers,
+        resp = await _patch(
+            client, headers, created["id"], {"status": "on", "price_hourly": "2.8000"}, force=True
         )
         assert resp.json()["price_hourly"] == "2.8000"
 
         market = (await client.get("/api/v1/skus")).json()
-        assert any(s["id"] == sku_id for s in market)
+        assert any(s["id"] == created["id"] for s in market)
 
-    async def test_isolation_change_only_when_off_sale(self, client: AsyncClient, sm):
-        """An SKU on sale may change neither pool nor MIG slice; both may change together once
-        delisted."""
-        await seed_node_spec(sm, pool_label="mig", gpu_model="H100")
+    async def test_mechanism_follows_type_and_model(self, client: AsyncClient, sm):
+        """The operator picks a type; the pool is derived from it and the model, and a MIG SKU
+        takes its VRAM and compute share from the slice table."""
         headers = await admin_headers(sm, client)
-        body = {
-            "name": "H100 · MIG on sale",
-            "gpu_model": "H100",
-            "tier": "shared",
-            "mig_profile": "1g.10gb",
-            "vram_gb": 10,
-            "pool_label": "mig",
-            "vcpu": 8,
-            "mem_gb": 32,
-            "price_hourly": "2.5000",
-        }
-        resp = await client.post("/api/admin/v1/skus", json=body, headers=headers)
-        sku_id = resp.json()["id"]
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"status": "on", "reason": "list"},
-            headers=headers,
+        base = {"vram_gb": 24, "vcpu": 8, "mem_gb": 32, "price_hourly": "1.0000"}
+
+        dedicated = await _create(
+            client, headers, {**base, "gpu_model": "RTX4090", "tier": "dedicated"}
         )
-        assert resp.status_code == 200, resp.text
-        for qs in ("", "?force=true"):
-            resp = await client.patch(
-                f"/api/admin/v1/skus/{sku_id}{qs}",
-                json={"pool_label": "hami", "mig_profile": None, "reason": "move pool"},
-                headers=headers,
-            )
+        shared = await _create(
+            client, headers, {**base, "gpu_model": "RTX4090", "tier": "shared", "gpu_cores_pct": 50}
+        )
+        mig = await _create(client, headers, {**_MIG_BODY, "vram_gb": 99, "gpu_cores_pct": 77})
+
+        assert (dedicated["pool_label"], shared["pool_label"], mig["pool_label"]) == (
+            "kata",
+            "hami",
+            "mig",
+        )
+        assert (mig["vram_gb"], mig["gpu_cores_pct"], mig["mig_slices_per_gpu"]) == (10, 14, 7)
+        assert shared["mig_slices_per_gpu"] is None
+
+    async def test_shape_rules(self, client: AsyncClient, sm):
+        """A type the model cannot serve and a slice the model does not have are refused at
+        creation."""
+        headers = await admin_headers(sm, client)
+        base = {"vram_gb": 24, "vcpu": 8, "mem_gb": 32, "price_hourly": "1.0000"}
+        cases = [
+            ({**base, "gpu_model": "GB10", "tier": "dedicated"}, "cannot be sold as dedicated"),
+            (
+                {**base, "gpu_model": "Mystery-9000", "tier": "dedicated"},
+                "cannot be sold as dedicated",
+            ),
+            ({**_MIG_BODY, "mig_profile": None}, "Choose a slice"),
+            ({**_MIG_BODY, "mig_profile": "1g.5gb"}, "is not a slice"),
+            ({**_MIG_BODY, "gpu_model": "H100"}, "several memory sizes"),
+            (
+                {**base, "gpu_model": "RTX4090", "tier": "shared", "mig_profile": "1g.10gb"},
+                "is not a slice",
+            ),
+            (
+                {**base, "gpu_model": "A100-80G", "tier": "dedicated", "mig_profile": "1g.10gb"},
+                "is not a slice",
+            ),
+        ]
+        for body, fragment in cases:
+            resp = await client.post("/api/admin/v1/skus", json=body, headers=headers)
+            assert resp.status_code == 422, (body, resp.text)
+            assert fragment in resp.text, (body, resp.text)
+
+    async def test_slice_change_only_when_off_sale(self, client: AsyncClient, sm):
+        """A listed SKU keeps its slice; once delisted the slice changes and VRAM and compute
+        follow it."""
+        await seed_node_spec(sm, pool_label="mig", gpu_model="H100-80G")
+        headers = await admin_headers(sm, client)
+        sku_id = (await _create(client, headers, _MIG_BODY))["id"]
+        assert (await _patch(client, headers, sku_id, {"status": "on"})).status_code == 200
+        for force in (False, True):
+            resp = await _patch(client, headers, sku_id, {"mig_profile": "2g.20gb"}, force=force)
             assert resp.status_code == 409, resp.text
             assert resp.json()["message_key"] == "catalog.isolationChangeNeedsOffSale"
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"mig_profile": "2g.20gb", "reason": "change slice"},
-            headers=headers,
-        )
-        assert resp.status_code == 409, resp.text
-        assert resp.json()["message_key"] == "catalog.isolationChangeNeedsOffSale"
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"price_hourly": "2.6000", "reason": "reprice"},
-            headers=headers,
-        )
-        assert resp.status_code == 200, resp.text
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"status": "off", "reason": "delist"},
-            headers=headers,
-        )
-        assert resp.status_code == 200, resp.text
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"pool_label": "hami", "reason": "move pool"},
-            headers=headers,
-        )
+        assert (
+            await _patch(client, headers, sku_id, {"price_hourly": "2.6000"})
+        ).status_code == 200
+        assert (await _patch(client, headers, sku_id, {"status": "off"})).status_code == 200
+
+        resp = await _patch(client, headers, sku_id, {"mig_profile": "1g.5gb"})
         assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.migProfileMismatch"
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={
-                "pool_label": "hami",
-                "mig_profile": None,
-                "gpu_cores_pct": 50,
-                "reason": "move pool",
-            },
-            headers=headers,
-        )
+        assert resp.json()["message_key"] == "catalog.migProfileUnsupported"
+        resp = await _patch(client, headers, sku_id, {"mig_profile": "3g.40gb"})
         assert resp.status_code == 200, resp.text
-        assert resp.json()["pool_label"] == "hami" and resp.json()["mig_profile"] is None
+        assert (resp.json()["vram_gb"], resp.json()["gpu_cores_pct"]) == (40, 43)
 
     async def test_update_colliding_business_key_is_409(self, client: AsyncClient, sm):
         """Updating an SKU into another SKU's business key → 409."""
@@ -259,28 +271,14 @@ class TestAdminSku:
         base = {
             "gpu_model": "L40S",
             "tier": "shared",
-            "pool_label": "hami",
             "vram_gb": 24,
             "vcpu": 8,
             "mem_gb": 32,
             "price_hourly": "1.0000",
         }
-        a = await client.post(
-            "/api/admin/v1/skus",
-            json={**base, "name": "L40S-30", "gpu_cores_pct": 30},
-            headers=headers,
-        )
-        b = await client.post(
-            "/api/admin/v1/skus",
-            json={**base, "name": "L40S-50", "gpu_cores_pct": 50},
-            headers=headers,
-        )
-        assert a.status_code == 201 and b.status_code == 201, (a.text, b.text)
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{b.json()['id']}",
-            json={"gpu_cores_pct": 30, "reason": "key collision"},
-            headers=headers,
-        )
+        await _create(client, headers, {**base, "gpu_cores_pct": 30})
+        b = await _create(client, headers, {**base, "gpu_cores_pct": 50})
+        resp = await _patch(client, headers, b["id"], {"gpu_cores_pct": 30})
         assert resp.status_code == 409, resp.text
         assert resp.json()["message_key"] == "catalog.skuBusinessKeyExists"
 
@@ -291,27 +289,18 @@ class TestAdminSku:
         match nodes by gpu_model, and a blank value clears the override."""
         headers = await admin_headers(sm, client)
         await seed_node_spec(sm, node_name="gpu-a100", gpu_model="A100-80G", pool_label="kata")
-        body = {**_SKU_BODY, "display_model": "  GA100-PCIE-80GB "}
-        resp = await client.post("/api/admin/v1/skus", json=body, headers=headers)
-        assert resp.status_code == 201, resp.text
-        sku_id = resp.json()["id"]
-        assert resp.json()["display_model"] == "GA100-PCIE-80GB"
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"status": "on", "reason": "list"},
-            headers=headers,
+        created = await _create(
+            client, headers, {**_SKU_BODY, "display_model": "  GA100-PCIE-80GB "}
         )
-        assert resp.status_code == 200, resp.text
+        sku_id = created["id"]
+        assert created["display_model"] == "GA100-PCIE-80GB"
+        assert (await _patch(client, headers, sku_id, {"status": "on"})).status_code == 200
 
         [item] = [s for s in (await client.get("/api/v1/skus")).json() if s["id"] == sku_id]
         assert (item["gpu_model"], item["display_model"]) == ("A100", "GA100-PCIE-80GB")
         assert item["available_count"] > 0
 
-        resp = await client.patch(
-            f"/api/admin/v1/skus/{sku_id}",
-            json={"display_model": " ", "reason": "drop the display model"},
-            headers=headers,
-        )
+        resp = await _patch(client, headers, sku_id, {"display_model": " "})
         assert resp.json()["display_model"] is None
         [item] = [s for s in (await client.get("/api/v1/skus")).json() if s["id"] == sku_id]
         assert item["display_model"] == "A100"
@@ -319,14 +308,12 @@ class TestAdminSku:
     async def test_cpu_sku_rejects_display_model(self, client: AsyncClient, sm):
         headers = await admin_headers(sm, client)
         body = {
-            "name": "CPU · 8C",
             "gpu_model": "",
             "display_model": "GA100-PCIE-64GB",
             "tier": "cpu",
             "gpu_cores_pct": 0,
             "vram_gb": 0,
             "max_gpus_per_instance": 0,
-            "pool_label": "cpu",
             "vcpu": 8,
             "mem_gb": 16,
             "price_hourly": "0.5000",
@@ -334,99 +321,157 @@ class TestAdminSku:
         resp = await client.post("/api/admin/v1/skus", json=body, headers=headers)
         assert resp.status_code == 422, resp.text
 
-    async def test_tier_pool_must_pair(self, client: AsyncClient, sm):
-        """Tier and pool must pair."""
+    async def test_listing_needs_a_node_of_the_type(self, client: AsyncClient, sm):
+        """Listing is refused without a Ready node the SKU can land on; force lists it anyway,
+        except for a model the platform does not recognise."""
         headers = await admin_headers(sm, client)
-        base = {
-            "gpu_model": "RTX4090",
-            "vram_gb": 24,
-            "vcpu": 8,
-            "mem_gb": 32,
-            "price_hourly": "1.0000",
-        }
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={**base, "name": "fake whole card", "tier": "dedicated", "pool_label": "hami"},
-            headers=headers,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.tierPoolMismatch"
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={**base, "name": "fake shared", "tier": "shared", "pool_label": "kata"},
-            headers=headers,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.tierPoolMismatch"
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={**base, "name": "MIG without slice", "tier": "shared", "pool_label": "mig"},
-            headers=headers,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.migProfileMismatch"
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={
-                **base,
-                "name": "HAMi with slice",
-                "tier": "shared",
-                "pool_label": "hami",
-                "mig_profile": "1g.10gb",
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.migProfileMismatch"
+        base = {"vram_gb": 24, "vcpu": 8, "mem_gb": 32, "price_hourly": "1.0000", "tier": "shared"}
+        await seed_node_spec(sm, node_name="k-1", pool_label="kata", gpu_model="L40S")
+        known = (await _create(client, headers, {**base, "gpu_model": "L40S"}))["id"]
+        unknown = (await _create(client, headers, {**base, "gpu_model": "Mystery-9000"}))["id"]
 
-    async def test_shared_tier_allowed_pools_switch(self, client: AsyncClient, sm, monkeypatch):
-        """With hami removed from shared_tier_allowed_pools the shared tier only accepts MIG-pool
-        SKUs; empty stops the tier entirely."""
-        from app.core.config import get_settings
+        resp = await _patch(client, headers, known, {"status": "on"})
+        assert resp.status_code == 409 and resp.json()["message_key"] == "catalog.skuNotSellable"
+        assert (
+            await _patch(client, headers, known, {"status": "on"}, force=True)
+        ).status_code == 200
 
-        monkeypatch.setattr(get_settings(), "shared_tier_allowed_pools", "mig")
+        for force in (False, True):
+            resp = await _patch(client, headers, unknown, {"status": "on"}, force=force)
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["message_key"] == "catalog.modelUnrecognized"
+
+
+class TestMigLayout:
+    """One model is cut one way across the platform; the slice is claimed when a SKU is listed."""
+
+    async def _two_slices(self, client, headers) -> tuple[int, int]:
+        small = (await _create(client, headers, _MIG_BODY))["id"]
+        large = (await _create(client, headers, {**_MIG_BODY, "mig_profile": "3g.40gb"}))["id"]
+        return small, large
+
+    async def test_listing_claims_the_layout_and_enqueues_convergence(self, client, sm):
+        from app.core.outbox import OutboxTask
+        from app.modules.nodes.models import MigLayout
+
         headers = await admin_headers(sm, client)
-        base = {
-            "gpu_model": "RTX4090",
-            "vram_gb": 24,
-            "vcpu": 8,
-            "mem_gb": 32,
-            "price_hourly": "1.0000",
-        }
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={**base, "name": "HAMi blocked", "tier": "shared", "pool_label": "hami"},
-            headers=headers,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.tierPoolMismatch"
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={
-                **base,
-                "name": "MIG on sale",
-                "tier": "shared",
-                "pool_label": "mig",
-                "mig_profile": "1g.10gb",
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 201, resp.text
+        small, _large = await self._two_slices(client, headers)
+        async with sm() as session:
+            assert await session.get(MigLayout, "H100-80G") is None
 
-        monkeypatch.setattr(get_settings(), "shared_tier_allowed_pools", "")
-        resp = await client.post(
-            "/api/admin/v1/skus",
-            json={
-                **base,
-                "name": "shared blocked",
-                "tier": "shared",
-                "pool_label": "mig",
-                "mig_profile": "1g.10gb",
-            },
-            headers=headers,
+        assert (
+            await _patch(client, headers, small, {"status": "on"}, force=True)
+        ).status_code == 200
+
+        async with sm() as session:
+            layout = await session.get(MigLayout, "H100-80G")
+            assert layout is not None and layout.profile == "1g.10gb"
+            tasks = (
+                await session.execute(
+                    select(OutboxTask).where(OutboxTask.type == "node.mig_layout")
+                )
+            ).scalars()
+            assert [t.payload["gpu_model"] for t in tasks] == ["H100-80G"]
+
+    async def test_second_slice_cannot_be_listed_even_with_force(self, client, sm):
+        """While one slice of the model is on sale another is refused; delisting the first frees
+        the model, and listing the same slice twice is fine."""
+        await seed_node_spec(sm, node_name="mig-1", pool_label="mig", gpu_model="H100-80G")
+        headers = await admin_headers(sm, client)
+        small, large = await self._two_slices(client, headers)
+        twin = (await _create(client, headers, {**_MIG_BODY, "vcpu": 4}))["id"]
+        assert (
+            await _patch(client, headers, small, {"status": "on"}, force=True)
+        ).status_code == 200
+        assert (
+            await _patch(client, headers, twin, {"status": "on"}, force=True)
+        ).status_code == 200
+
+        for force in (False, True):
+            resp = await _patch(client, headers, large, {"status": "on"}, force=force)
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["message_key"] == "catalog.migLayoutConflict"
+            assert resp.json()["params"] == {"model": "H100-80G", "profile": "1g.10gb"}
+
+        for sku_id in (small, twin):
+            assert (await _patch(client, headers, sku_id, {"status": "off"})).status_code == 200
+        assert (
+            await _patch(client, headers, large, {"status": "on"}, force=True)
+        ).status_code == 200
+
+    async def test_concurrent_listings_of_two_slices_admit_one(self, client, sm):
+        """Two slices of one model listed at the same moment: the claim is serialised per model,
+        so one is listed and the other gets the conflict."""
+        import asyncio
+
+        headers = await admin_headers(sm, client)
+        small, large = await self._two_slices(client, headers)
+
+        results = await asyncio.gather(
+            _patch(client, headers, small, {"status": "on"}, force=True),
+            _patch(client, headers, large, {"status": "on"}, force=True),
         )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.tierPoolMismatch"
+
+        assert sorted(r.status_code for r in results) == [200, 409]
+        refused = next(r for r in results if r.status_code == 409)
+        assert refused.json()["message_key"] == "catalog.migLayoutConflict"
+        assert len((await client.get("/api/v1/skus")).json()) == 1
+
+    async def test_unreleased_instance_on_another_slice_blocks_the_change(self, client, sm):
+        """A stopped instance created on the old slice still needs it; the layout cannot move
+        until the instance is released."""
+        from tests.helpers import gpu_spec, seed_instance
+
+        headers = await admin_headers(sm, client)
+        _small, large = await self._two_slices(client, headers)
+        await seed_instance(
+            sm,
+            status="stopped",
+            spec=gpu_spec("shared", "mig", gpu_model_selector="H100-80G", mig_profile="1g.10gb"),
+        )
+
+        resp = await _patch(client, headers, large, {"status": "on"}, force=True)
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["message_key"] == "catalog.migLayoutInUse"
+        assert resp.json()["params"] == {"model": "H100-80G", "count": 1}
+
+    async def test_placement_lookup_drives_the_form(self, client, sm):
+        """The placement lookup names the mechanism, the slices to choose from and the layout the
+        model holds; it locks once a listed SKU uses it."""
+        headers = await admin_headers(sm, client)
+        small, _large = await self._two_slices(client, headers)
+
+        async def placement(tier: str, model: str) -> dict:
+            resp = await client.get(
+                "/api/admin/v1/skus/placement",
+                params={"tier": tier, "gpu_model": model},
+                headers=headers,
+            )
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        mig = await placement("shared", "NVIDIA H100 80GB HBM3")
+        assert (mig["gpu_model"], mig["pool"], mig["blocked"]) == ("H100-80G", "mig", None)
+        assert mig["mig"]["layout_profile"] is None and mig["mig"]["layout_locked"] is False
+        assert [
+            (o["profile"], o["slices_per_gpu"], o["vram_gb"]) for o in mig["mig"]["options"]
+        ] == [
+            ("1g.10gb", 7, 10),
+            ("1g.20gb", 4, 20),
+            ("2g.20gb", 3, 20),
+            ("3g.40gb", 2, 40),
+        ]
+        assert (await placement("shared", "RTX4090"))["mig"] is None
+        assert (await placement("shared", "H100"))["blocked"] == "needs_vram"
+        assert (await placement("dedicated", "GB10"))["blocked"] == "passthrough_unsupported"
+        assert (await placement("dedicated", "Mystery-9000"))["blocked"] == "model_unknown"
+        assert (await placement("cpu", ""))["pool"] == "cpu"
+
+        assert (
+            await _patch(client, headers, small, {"status": "on"}, force=True)
+        ).status_code == 200
+        mig = await placement("shared", "H100-80G")
+        assert (mig["mig"]["layout_profile"], mig["mig"]["layout_locked"]) == ("1g.10gb", True)
 
 
 class TestPriceFloor:

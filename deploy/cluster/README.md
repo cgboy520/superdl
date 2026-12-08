@@ -71,17 +71,34 @@ The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 6 
    Harbor side: create the platform project (default `superdl`), a robot account with Pull + List Repository only, and optionally proxy cache projects for Docker Hub etc. (set public). Enter address / project / robot / self-signed CA / proxy mappings under admin "Platform configuration · Image registry" and "Test connection". Pull credentials never land on nodes: at first install create `superdl-registry-pull` by hand per `../README.md` "Production release flow"; once the robot is entered in the configuration centre the worker overwrites the Secret of that name by fingerprint and manages it in every tenant ns; the server nodes' `registries.yaml` comes from ansible. Image release and credential rotation SOP: `runbooks/image-prewarm.md`.
 5. **GPU nodes**: admin "Nodes · Add" generates a one-shot command; running it on the node completes labelling and joining (pool label + GPU Operator placement labels / driver / registries, all automatic).
    **Install gpu-operator before adding nodes**; if the order is reversed, apply the labels once more.
-   MIG partitioning is the only label still applied by hand:
-   ```bash
-   kubectl label node <mig pool node> nvidia.com/mig.config=all-1g.10gb --overwrite
-   ```
+   No label is applied by hand: MIG partitioning is set by the platform too, see [MIG layout](#mig-layout).
 6. Validate: `runbooks/cluster-validation.md`.
 
 `apply.sh` is the only apply entry of this directory, in two steps: first `kubectl apply -f admission/tenant-restrictions.yaml` and read back the seven Policies and Bindings (cluster-scoped, not in `../app/k8s/kustomization.yaml`), then `helmfile apply` with two switches always on: `HELM_DIFF_USE_UPGRADE_DRY_RUN=true` (helm-diff uses a server-side dry run) and `--skip-diff-on-install`. Do not bypass it with a bare helmfile. A single release: `./apply.sh light -l name=gpu-operator`.
 
+## MIG layout
+
+A shared node whose card model has a MIG profile table joins the `mig` pool. Every card of one model is cut into the same slice across the platform; the slice is chosen when a shared SKU of that model is listed in the admin console (`mig_layouts`, one row per model). The platform then writes `nvidia.com/mig.config=all-<profile>` on each node of the model, gpu-operator's mig-manager applies it and reports through `nvidia.com/mig.config.state`. Rules and invariants are in [`docs/reference/nodes.md`](../../docs/reference/nodes.md).
+
+- The label is written only on nodes without instances. A node still running instances on another layout keeps it until they are released.
+- A node sells slices once its state is `success`; until then it shows "pending" in the admin console and its stock is 0.
+- Changing a model's slice: unlist the model's shared SKUs, release their instances, then list a SKU with the new slice.
+
+**Alert `NodeMigConfigFailed`** (`nvidia.com/mig.config.state=failed` for 10 minutes). The node sells nothing and the platform does not retry.
+
+```bash
+kubectl get node <node> -L nvidia.com/mig.config -L nvidia.com/mig.config.state -L nvidia.com/mig.capable
+kubectl -n gpu-operator logs ds/nvidia-mig-manager --tail=100 | grep -i -E "error|fail|<node>"
+kubectl get node <node> -o jsonpath='{.status.allocatable}' | tr ',' '\n' | grep nvidia
+```
+
+1. Layout name not accepted (`Selected MIG configuration not present in config file` or similar): the profile is not in mig-manager's config for this card. Unlist the SKU, list one whose slice the card supports, and report the model so its row in `core/gpu_models.MIG_PROFILES` is corrected.
+2. GPU busy or reset failed: a process outside the platform holds the card. Stop it, or reboot the node; some driver / model combinations need a full reboot to change MIG mode.
+3. After the cause is removed, make mig-manager run again by clearing its state: `kubectl label node <node> nvidia.com/mig.config.state-`. This key is outside the platform's allow-list on purpose and needs cluster-admin. The alert clears once the state reads `success`.
+
 ## Platform component placement label
 
-The `nodeSelector` anchor of every platform component (api / 5 workers / frontends / Envoy data plane) is `node-restriction.kubernetes.io/superdl-infra=true`, **applied to the control-plane nodes by `../ansible/site.yml` with admin credentials after install**, not through the distribution's `node-label`. The `node-restriction.kubernetes.io/` prefix is blocked by the NodeRestriction admission plugin (pinned explicitly in the `kube-apiserver-arg` of `rke2/server-config.yaml` and `k3s/server-config.yaml`), so kubelets can neither set nor change it; the platform SA cannot either: admission policy ③ allows on Node labels only `superdl.io/*`, the pool label key `node-restriction.kubernetes.io/superdl-pool` (same prefix, kubelets cannot set it, only the platform writes it; the hami / kata-deploy nodeSelectors use it) and two named GPU operand keys (`nvidia.com/gpu.workload.config`, `nvidia.com/gpu.deploy.device-plugin`, which the admin pool switch converges together with the pool label, see [`runbooks/node-pool-switch.md`](./runbooks/node-pool-switch.md)). The allow-list stays named; it is not widened to the `nvidia.com/*` prefix.
+The `nodeSelector` anchor of every platform component (api / 5 workers / frontends / Envoy data plane) is `node-restriction.kubernetes.io/superdl-infra=true`, **applied to the control-plane nodes by `../ansible/site.yml` with admin credentials after install**, not through the distribution's `node-label`. The `node-restriction.kubernetes.io/` prefix is blocked by the NodeRestriction admission plugin (pinned explicitly in the `kube-apiserver-arg` of `rke2/server-config.yaml` and `k3s/server-config.yaml`), so kubelets can neither set nor change it; the platform SA cannot either: admission policy ③ allows on Node labels only `superdl.io/*`, the pool label key `node-restriction.kubernetes.io/superdl-pool` (same prefix, kubelets cannot set it, only the platform writes it; the hami / kata-deploy nodeSelectors use it) and two named GPU operand keys (`nvidia.com/gpu.workload.config`, `nvidia.com/gpu.deploy.device-plugin`, which the admin pool switch converges together with the pool label, see [`runbooks/node-type-switch.md`](./runbooks/node-type-switch.md)). The allow-list stays named; it is not widened to the `nvidia.com/*` prefix.
 
 **Redundancy needs ≥2 infra placement nodes**: api / workers (core, tenant-mgr) / web / admin / Envoy data plane each run 2 replicas with a `kubernetes.io/hostname` topologySpread of `DoNotSchedule` (the zone dimension stays `ScheduleAnyway`, nodes may have no zone label). With a single infra node both replicas share the machine: schedulable but without redundancy; with two they must split; when one is lost the replacement replica stays Pending until the node returns or is deleted. Pending is the visible signal (`kubectl -n superdl get pods | grep Pending`); do not relax the constraint for it. The single-replica node-mgr / prewarm / disk-ops are unaffected.
 

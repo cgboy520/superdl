@@ -1153,7 +1153,7 @@
         "type": "object"
       },
       "AdminInstanceOut": {
-        "description": "Admin global instance view: with tenant and node (not exposed to the user console).",
+        "description": "Admin global instance view: with tenant, node and the full snapshot (not exposed to the\nuser console).",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -3327,7 +3327,10 @@
             "enum": [
               "unrecognized_model",
               "no_ready_node",
-              "vram_exceeds_node"
+              "vram_exceeds_node",
+              "tier_blocked",
+              "mig_layout_pending",
+              "mig_layout_conflict"
             ],
             "title": "Code",
             "type": "string"
@@ -4714,6 +4717,7 @@
         "type": "object"
       },
       "EnrollmentCreate": {
+        "description": "tier is the node's type; the pool is derived when the node reports its cards.",
         "properties": {
           "hostname": {
             "maxLength": 253,
@@ -4734,14 +4738,13 @@
             ],
             "title": "Note"
           },
-          "pool": {
+          "tier": {
             "enum": [
-              "kata",
-              "hami",
-              "mig",
+              "dedicated",
+              "shared",
               "cpu"
             ],
-            "title": "Pool",
+            "title": "Tier",
             "type": "string"
           },
           "ttl_hours": {
@@ -4753,7 +4756,7 @@
           }
         },
         "required": [
-          "pool",
+          "tier",
           "hostname"
         ],
         "title": "EnrollmentCreate",
@@ -4761,18 +4764,6 @@
       },
       "EnrollmentRegenerateRequest": {
         "properties": {
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
           "ttl_hours": {
             "default": 24,
             "maximum": 168.0,
@@ -4782,21 +4773,6 @@
           }
         },
         "title": "EnrollmentRegenerateRequest",
-        "type": "object"
-      },
-      "EnrollmentRevokeRequest": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "EnrollmentRevokeRequest",
         "type": "object"
       },
       "FinanceTotalsOut": {
@@ -5167,7 +5143,7 @@
         "type": "object"
       },
       "GpuModelAggregateOut": {
-        "description": "Inventory aggregated by canonical × pool. gpu_model=None is the unrecognised bucket.",
+        "description": "Inventory aggregated by canonical × pool. gpu_model=None is the unrecognised bucket; tier is\nthe type the pool serves.",
         "properties": {
           "gpu_model": {
             "anyOf": [
@@ -5221,6 +5197,17 @@
           "ready_gpu_total": {
             "title": "Ready Gpu Total",
             "type": "integer"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
           },
           "vcpu_per_gpu": {
             "title": "Vcpu Per Gpu",
@@ -7693,6 +7680,69 @@
         "title": "MfaTicketRequest",
         "type": "object"
       },
+      "MigOptionOut": {
+        "description": "One slice a shared SKU of the model can sell.",
+        "properties": {
+          "gpu_cores_pct": {
+            "title": "Gpu Cores Pct",
+            "type": "integer"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "slices_per_gpu": {
+            "title": "Slices Per Gpu",
+            "type": "integer"
+          },
+          "vram_gb": {
+            "title": "Vram Gb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profile",
+          "slices_per_gpu",
+          "vram_gb",
+          "gpu_cores_pct"
+        ],
+        "title": "MigOptionOut",
+        "type": "object"
+      },
+      "MigPlacementOut": {
+        "description": "layout_profile is the model's current layout (null = none claimed yet); layout_locked =\nanother listed SKU or an unreleased instance holds it, so only that slice can be listed.",
+        "properties": {
+          "layout_locked": {
+            "title": "Layout Locked",
+            "type": "boolean"
+          },
+          "layout_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout Profile"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/MigOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "layout_profile",
+          "layout_locked",
+          "options"
+        ],
+        "title": "MigPlacementOut",
+        "type": "object"
+      },
       "MyAttachmentOut": {
         "description": "One of the caller's instances attached to a gateway (personal or organization).",
         "properties": {
@@ -7890,21 +7940,6 @@
         "title": "NodeCordonOut",
         "type": "object"
       },
-      "NodeCordonRequest": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "NodeCordonRequest",
-        "type": "object"
-      },
       "NodeDecommissionOut": {
         "description": "Decommission acceptance receipt: cordon desired state + token revocation are effective;\ndeleting the Node object is asynchronous via outbox.",
         "properties": {
@@ -7929,23 +7964,8 @@
         "title": "NodeDecommissionOut",
         "type": "object"
       },
-      "NodeDecommissionRequest": {
-        "properties": {
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "NodeDecommissionRequest",
-        "type": "object"
-      },
       "NodeEnrollmentOut": {
-        "description": "List / progress view, without the token.",
+        "description": "List / progress view, without the token; pool is null until bootstrap.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -8041,8 +8061,15 @@
             "title": "Phase"
           },
           "pool": {
-            "title": "Pool",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pool"
           },
           "reported_ip": {
             "anyOf": [
@@ -8058,10 +8085,15 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "tier",
           "pool",
           "hostname",
           "note",
@@ -8207,6 +8239,61 @@
         "title": "NodeMetricsOut",
         "type": "object"
       },
+      "NodeMigOut": {
+        "description": "MIG layout of a mig node: observed profile, the model's desired profile and how far\nmig-manager got.",
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "slices_total": {
+            "title": "Slices Total",
+            "type": "integer"
+          },
+          "slices_used": {
+            "title": "Slices Used",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "disabled",
+              "pending",
+              "applied",
+              "failed",
+              "mismatch"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "wanted_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wanted Profile"
+          }
+        },
+        "required": [
+          "profile",
+          "wanted_profile",
+          "state",
+          "slices_total",
+          "slices_used"
+        ],
+        "title": "NodeMigOut",
+        "type": "object"
+      },
       "NodeOut": {
         "properties": {
           "active_instances": {
@@ -8231,6 +8318,11 @@
           "driver_version": {
             "default": "",
             "title": "Driver Version",
+            "type": "string"
+          },
+          "expected_pool": {
+            "default": "",
+            "title": "Expected Pool",
             "type": "string"
           },
           "gpu_model": {
@@ -8264,6 +8356,16 @@
             "title": "Mem Gb",
             "type": "integer"
           },
+          "mig": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeMigOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -8276,15 +8378,18 @@
             "title": "Status",
             "type": "string"
           },
-          "supports_mig": {
-            "default": false,
-            "title": "Supports Mig",
-            "type": "boolean"
+          "tier": {
+            "default": "",
+            "title": "Tier",
+            "type": "string"
           },
-          "supports_passthrough": {
-            "default": false,
-            "title": "Supports Passthrough",
-            "type": "boolean"
+          "type_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NodeTypeOptionOut"
+            },
+            "title": "Type Options",
+            "type": "array"
           },
           "unlabeled": {
             "default": false,
@@ -8315,11 +8420,15 @@
         "title": "NodeOut",
         "type": "object"
       },
-      "NodeSwitchPoolOut": {
-        "description": "Pool-switch acceptance receipt: cordon and desired pool are in the inventory; label\nconvergence goes through the outbox, no node-side action needed.",
+      "NodeSwitchTypeOut": {
+        "description": "Type-switch acceptance receipt: cordon and desired pool are in the inventory; label\nconvergence goes through the outbox, no node-side action needed.",
         "properties": {
           "from_pool": {
             "title": "From Pool",
+            "type": "string"
+          },
+          "from_tier": {
+            "title": "From Tier",
             "type": "string"
           },
           "node_name": {
@@ -8334,39 +8443,73 @@
           "to_pool": {
             "title": "To Pool",
             "type": "string"
+          },
+          "to_tier": {
+            "title": "To Tier",
+            "type": "string"
           }
         },
         "required": [
           "node_name",
+          "from_tier",
+          "to_tier",
           "from_pool",
           "to_pool"
         ],
-        "title": "NodeSwitchPoolOut",
+        "title": "NodeSwitchTypeOut",
         "type": "object"
       },
-      "NodeSwitchPoolRequest": {
+      "NodeSwitchTypeRequest": {
         "properties": {
-          "pool": {
+          "tier": {
             "enum": [
-              "kata",
-              "hami",
-              "mig"
+              "dedicated",
+              "shared"
             ],
-            "title": "Pool",
-            "type": "string"
-          },
-          "reason": {
-            "maxLength": 256,
-            "minLength": 2,
-            "title": "Reason",
+            "title": "Tier",
             "type": "string"
           }
         },
         "required": [
-          "reason",
+          "tier"
+        ],
+        "title": "NodeSwitchTypeRequest",
+        "type": "object"
+      },
+      "NodeTypeOptionOut": {
+        "description": "One type the node could be switched to; blocked names why it cannot (`current` = already\nthere).",
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "current",
+                  "model_unknown",
+                  "passthrough_unsupported",
+                  "no_gpu"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
+          "pool": {
+            "title": "Pool",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
           "pool"
         ],
-        "title": "NodeSwitchPoolRequest",
+        "title": "NodeTypeOptionOut",
         "type": "object"
       },
       "NotificationOut": {
@@ -12626,7 +12769,7 @@
         "type": "object"
       },
       "SkuAdminOut": {
-        "description": "Admin full view (with oversell parameters and pool label).",
+        "description": "Admin full view. pool_label is the computed mechanism (diagnostics only);\nmig_slices_per_gpu is set for MIG SKUs; sold_units / capacity_units count in the SKU's own\nunit (shares of a card, MIG slices, CPU instances) over Ready nodes.",
         "properties": {
           "actual_oversell": {
             "anyOf": [
@@ -12642,6 +12785,11 @@
           "capacity_gpus": {
             "default": 0,
             "title": "Capacity Gpus",
+            "type": "integer"
+          },
+          "capacity_units": {
+            "default": 0,
+            "title": "Capacity Units",
             "type": "integer"
           },
           "created_at": {
@@ -12706,9 +12854,16 @@
             ],
             "title": "Mig Profile"
           },
-          "name": {
-            "title": "Name",
-            "type": "string"
+          "mig_slices_per_gpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mig Slices Per Gpu"
           },
           "oversell_cores": {
             "title": "Oversell Cores",
@@ -12737,6 +12892,11 @@
             ],
             "title": "Sold Share"
           },
+          "sold_units": {
+            "default": 0,
+            "title": "Sold Units",
+            "type": "integer"
+          },
           "spot_enabled": {
             "title": "Spot Enabled",
             "type": "boolean"
@@ -12760,7 +12920,6 @@
         },
         "required": [
           "id",
-          "name",
           "gpu_model",
           "display_model",
           "tier",
@@ -12784,6 +12943,7 @@
         "type": "object"
       },
       "SkuCreate": {
+        "description": "tier is the type; the mechanism is derived from it and the model. A shared SKU on a MIG\nmodel names its slice (mig_profile) and takes VRAM and compute from the profile table.",
         "properties": {
           "cuda_max": {
             "anyOf": [
@@ -12849,12 +13009,6 @@
             ],
             "title": "Mig Profile"
           },
-          "name": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
           "oversell_cores": {
             "anyOf": [
               {
@@ -12873,12 +13027,6 @@
             "default": true,
             "title": "Period Enabled",
             "type": "boolean"
-          },
-          "pool_label": {
-            "maxLength": 32,
-            "minLength": 1,
-            "title": "Pool Label",
-            "type": "string"
           },
           "price_hourly": {
             "anyOf": [
@@ -12908,17 +13056,15 @@
             "type": "integer"
           },
           "vram_gb": {
+            "default": 0,
             "minimum": 0.0,
             "title": "Vram Gb",
             "type": "integer"
           }
         },
         "required": [
-          "name",
           "gpu_model",
           "tier",
-          "vram_gb",
-          "pool_label",
           "vcpu",
           "mem_gb",
           "price_hourly"
@@ -12956,7 +13102,7 @@
         "type": "object"
       },
       "SkuMarketOut": {
-        "description": "Market card view (user console); display_model is the model tenants see, gpu_model when the\nSKU sets none; archs are the CPU architectures of the pool's Ready nodes (an uploaded image\nmust match one).",
+        "description": "Market card view (user console); display_model is the model tenants see, gpu_model when the\nSKU sets none; archs are the CPU architectures of the Ready nodes the SKU lands on (an\nuploaded image must match one). The mechanism behind the type is not exposed.",
         "properties": {
           "archs": {
             "default": [],
@@ -13010,28 +13156,9 @@
             "title": "Mem Gb",
             "type": "integer"
           },
-          "mig_profile": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mig Profile"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
           "period_enabled": {
             "title": "Period Enabled",
             "type": "boolean"
-          },
-          "pool_label": {
-            "title": "Pool Label",
-            "type": "string"
           },
           "price_hourly": {
             "title": "Price Hourly",
@@ -13056,11 +13183,9 @@
         },
         "required": [
           "id",
-          "name",
           "gpu_model",
           "display_model",
           "tier",
-          "mig_profile",
           "gpu_cores_pct",
           "vram_gb",
           "vcpu",
@@ -13069,11 +13194,67 @@
           "price_hourly",
           "max_gpus_per_instance",
           "cuda_max",
-          "pool_label",
           "period_enabled",
           "spot_enabled"
         ],
         "title": "SkuMarketOut",
+        "type": "object"
+      },
+      "SkuPlacementOut": {
+        "description": "How a type lands on a model: the mechanism (diagnostics), why it cannot (blocked), and the\nMIG slices to choose from when it shares through MIG. gpu_model is the canonical name, null\nwhen unrecognised.",
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "model_unknown",
+                  "passthrough_unsupported",
+                  "needs_vram"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
+          "gpu_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Model"
+          },
+          "mig": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MigPlacementOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pool": {
+            "title": "Pool",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
+          "gpu_model",
+          "pool"
+        ],
+        "title": "SkuPlacementOut",
         "type": "object"
       },
       "SkuUpdate": {
@@ -13162,19 +13343,6 @@
             ],
             "title": "Mig Profile"
           },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
           "oversell_cores": {
             "anyOf": [
               {
@@ -13202,17 +13370,6 @@
             ],
             "title": "Period Enabled"
           },
-          "pool_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pool Label"
-          },
           "price_hourly": {
             "anyOf": [
               {
@@ -13227,12 +13384,6 @@
               }
             ],
             "title": "Price Hourly"
-          },
-          "reason": {
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Reason",
-            "type": "string"
           },
           "spot_enabled": {
             "anyOf": [
@@ -13282,9 +13433,6 @@
             "title": "Vram Gb"
           }
         },
-        "required": [
-          "reason"
-        ],
         "title": "SkuUpdate",
         "type": "object"
       },
@@ -18470,16 +18618,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EnrollmentRevokeRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -18573,7 +18711,7 @@
     },
     "/api/admin/v1/nodes/{node_name}/cordon": {
       "post": {
-        "description": "Stop scheduling (reason required; runs via outbox, the request path never touches K8s).",
+        "description": "Stop scheduling (runs via outbox, the request path never touches K8s).",
         "operationId": "admin_cordon_node_api_admin_v1_nodes__node_name__cordon_post",
         "parameters": [
           {
@@ -18586,16 +18724,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NodeCordonRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -18654,16 +18782,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NodeDecommissionRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -18755,10 +18873,10 @@
         ]
       }
     },
-    "/api/admin/v1/nodes/{node_name}/switch-pool": {
+    "/api/admin/v1/nodes/{node_name}/switch-type": {
       "post": {
-        "description": "Switch the node pool (kata / hami / mig). Preconditions: no unreleased instance on the node,\nGPU model matches the target pool,\ntarget pool runtime ready. Once accepted the node stops scheduling and the pool and GPU operand\nlabels change through the outbox;\nthe node-side software differences between pools are delivered by DaemonSets keyed on labels -\nno login to the node, no reboot.",
-        "operationId": "admin_switch_node_pool_api_admin_v1_nodes__node_name__switch_pool_post",
+        "description": "Switch the node's type (dedicated / shared); the platform resolves the pool from the type\nand the node's model. Preconditions: no instance on the node, the model can serve the type,\nthe target pool's runtime is ready. Once accepted the node stops scheduling and its labels\nchange through the outbox; the node-side software differences between pools are delivered by\nDaemonSets keyed on labels - no login to the node, no reboot.",
+        "operationId": "admin_switch_node_type_api_admin_v1_nodes__node_name__switch_type_post",
         "parameters": [
           {
             "in": "path",
@@ -18774,7 +18892,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NodeSwitchPoolRequest"
+                "$ref": "#/components/schemas/NodeSwitchTypeRequest"
               }
             }
           },
@@ -18785,7 +18903,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NodeSwitchPoolOut"
+                  "$ref": "#/components/schemas/NodeSwitchTypeOut"
                 }
               }
             },
@@ -18807,7 +18925,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Admin Switch Node Pool",
+        "summary": "Admin Switch Node Type",
         "tags": [
           "admin"
         ]
@@ -18815,7 +18933,7 @@
     },
     "/api/admin/v1/nodes/{node_name}/uncordon": {
       "post": {
-        "description": "Resume scheduling (reason required).",
+        "description": "Resume scheduling.",
         "operationId": "admin_uncordon_node_api_admin_v1_nodes__node_name__uncordon_post",
         "parameters": [
           {
@@ -18828,16 +18946,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NodeCordonRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -20701,15 +20809,20 @@
     },
     "/api/admin/v1/skus/capacity-preview": {
       "get": {
-        "description": "Live capacity preview of the SKU form (pure inventory). Empty gpu_model = CPU SKU preview.",
+        "description": "Live capacity preview of the SKU form by type (pure inventory).",
         "operationId": "sku_capacity_preview_api_admin_v1_skus_capacity_preview_get",
         "parameters": [
           {
             "in": "query",
-            "name": "pool_label",
+            "name": "tier",
             "required": true,
             "schema": {
-              "title": "Pool Label",
+              "enum": [
+                "dedicated",
+                "shared",
+                "cpu"
+              ],
+              "title": "Tier",
               "type": "string"
             }
           },
@@ -20721,6 +20834,22 @@
               "default": "",
               "title": "Gpu Model",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mig_profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mig Profile"
             }
           },
           {
@@ -20827,6 +20956,69 @@
           }
         ],
         "summary": "Sku Capacity Preview",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/skus/placement": {
+      "get": {
+        "description": "How a type lands on a model: whether it can be sold, and for MIG models the slices and the\nlayout the model holds. Drives the SKU form.",
+        "operationId": "sku_placement_api_admin_v1_skus_placement_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tier",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dedicated",
+                "shared",
+                "cpu"
+              ],
+              "title": "Tier",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gpu_model",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Gpu Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkuPlacementOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sku Placement",
         "tags": [
           "admin"
         ]

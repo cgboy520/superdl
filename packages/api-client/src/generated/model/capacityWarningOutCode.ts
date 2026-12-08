@@ -12,4 +12,7 @@ export const CapacityWarningOutCode = {
   unrecognized_model: 'unrecognized_model',
   no_ready_node: 'no_ready_node',
   vram_exceeds_node: 'vram_exceeds_node',
+  tier_blocked: 'tier_blocked',
+  mig_layout_pending: 'mig_layout_pending',
+  mig_layout_conflict: 'mig_layout_conflict',
 } as const;

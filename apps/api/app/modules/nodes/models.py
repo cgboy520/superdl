@@ -11,6 +11,8 @@ from app.core.db import Base
 class NodeEnrollment(Base):
     """Node enrollment; enrollment and progress tokens are stored as HMAC-SHA256 digests only.
 
+    tier is the operator's choice (dedicated / shared / cpu); pool is derived from it and the
+    reported GPU model at bootstrap and stays null until then.
     Status: pending → installing → rebooting ⇆ installing → joining → joined;
     side terminal states failed / expired / revoked.
     """
@@ -21,7 +23,8 @@ class NodeEnrollment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     progress_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
-    pool: Mapped[str] = mapped_column(String(8))
+    tier: Mapped[str] = mapped_column(String(16))
+    pool: Mapped[str | None] = mapped_column(String(8))
     hostname: Mapped[str | None] = mapped_column(String(253))
     note: Mapped[str | None] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
@@ -45,7 +48,8 @@ class NodeSpec(Base):
     last_seen is older than 7 days.
 
     The admin API writes desired_unschedulable and desired_pool; a non-null desired_pool wins over
-    the enrollment.
+    the enrollment. gpu_count / gpu_used are physical cards in every pool; the mig_* columns are
+    the observed MIG layout (profile, advertised and used slices, mig-manager state).
     """
 
     __tablename__ = "node_specs"
@@ -69,8 +73,23 @@ class NodeSpec(Base):
     status: Mapped[str] = mapped_column(String(16), index=True)
     desired_unschedulable: Mapped[bool | None]
     desired_pool: Mapped[str | None] = mapped_column(String(8))
+    mig_profile: Mapped[str | None] = mapped_column(String(16))
+    mig_slices: Mapped[int] = mapped_column(default=0, server_default="0")
+    mig_slices_used: Mapped[int] = mapped_column(default=0, server_default="0")
+    mig_state: Mapped[str | None] = mapped_column(String(16))
     last_seen: Mapped[datetime]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class MigLayout(Base):
+    """Desired MIG layout per canonical model: every card of the model on every mig node is cut
+    into this profile. Claimed when a SKU of the model is listed."""
+
+    __tablename__ = "mig_layouts"
+
+    gpu_model: Mapped[str] = mapped_column(String(32), primary_key=True)
+    profile: Mapped[str] = mapped_column(String(16))
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 

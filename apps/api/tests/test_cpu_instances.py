@@ -35,13 +35,11 @@ from tests.helpers import (
 )
 
 CPU_SKU = {
-    "name": "CPU-8C16G",
     "gpu_model": "",
     "tier": "cpu",
     "gpu_cores_pct": 0,
     "vram_gb": 0,
     "oversell_cores": Decimal("1.00"),
-    "pool_label": "cpu",
     "vcpu": 8,
     "mem_gb": 16,
     "price_hourly": Decimal("0.4900"),
@@ -79,6 +77,28 @@ class TestGpuRequest:
         assert req.host_users is False
         assert req.scheduler_name is None and req.annotations == {}
         assert req.node_selector == {POOL_NODE_LABEL: "cpu"}
+        assert req.node_pools == ()
+
+    def test_cpu_instance_may_land_on_either_pool_preferring_gpu_less_nodes(self):
+        """A CPU spec within the per-node cap lands on GPU-less or shared GPU nodes, GPU-less
+        first; over the cap (or cap 0) it is pinned to GPU-less nodes."""
+        from app.core.gpu_adapter import cpu_placement_pools
+
+        assert cpu_placement_pools(8, 16) == ("cpu", "hami")
+        assert cpu_placement_pools(32, 16) == ("cpu",)
+        assert cpu_placement_pools(8, 0) == ("cpu",)
+
+        req = build_gpu_request(
+            pool_label="cpu",
+            gpu_count=0,
+            gpu_cores_pct=0,
+            vram_gb=0,
+            mig_profile=None,
+            cpu_pools=cpu_placement_pools(8, 16),
+        )
+        assert req.node_pools == ("cpu", "hami")
+        assert req.node_selector == {}
+        assert req.resources == {} and req.scheduler_name is None
 
     async def test_cpu_on_hami_pool_not_gated_on_hami(self, sm, fake):
         """With HAMi not ready, CPU instances on the hami pool can still be dispatched (the gate
@@ -112,7 +132,7 @@ class TestGpuRequest:
         assert not any(k.startswith("nvidia.com/") for k in req.resources)
         assert req.resources == {}
         assert req.scheduler_name is None
-        assert req.node_selector == {POOL_NODE_LABEL: "hami"}
+        assert req.node_selector == {POOL_NODE_LABEL: "cpu"}
         assert GPU_MODEL_NODE_LABEL not in req.node_selector
 
 
@@ -124,6 +144,13 @@ class TestPodSpec:
         assert pod.vcpu == 8 and pod.mem_gb == 16
         assert pod.gpu_resources == {}
         assert pod.system_disk_pvc == f"{inst.uuid}-root"
+
+    def test_pod_carries_the_placement_pools(self):
+        """The Pod spec carries both pools when the cap admits the spec, one otherwise."""
+        inst = make_instance(spec=_cpu_spec(), gpu_count=0)
+        assert build_pod_spec(inst, gpu_node_vcpu_cap=16).node_pools == ("cpu", "hami")
+        assert build_pod_spec(inst, gpu_node_vcpu_cap=4).node_pools == ()
+        assert build_pod_spec(inst, gpu_node_vcpu_cap=4).node_selector[POOL_NODE_LABEL] == "cpu"
 
 
 class TestBillingUnits:
@@ -148,12 +175,10 @@ class TestCpuSkuValidation:
 
     async def _create(self, client: AsyncClient, headers: dict, **overrides):
         body = {
-            "name": "x",
             "gpu_model": "",
             "tier": "cpu",
             "gpu_cores_pct": 0,
             "vram_gb": 0,
-            "pool_label": "cpu",
             "vcpu": 8,
             "mem_gb": 16,
             "price_hourly": "0.49",
@@ -176,15 +201,14 @@ class TestCpuSkuValidation:
 
     async def test_cpu_sku_clean_accepted(self, client: AsyncClient, sm):
         headers = await admin_headers(sm, client)
-        resp = await self._create(client, headers, name="CPU-8C16G")
+        resp = await self._create(client, headers)
         assert resp.status_code == 201, resp.text
-        assert resp.json()["tier"] == "cpu"
+        assert (resp.json()["tier"], resp.json()["pool_label"]) == ("cpu", "cpu")
 
     async def test_gpu_sku_with_zeroed_fields_rejected(self, client: AsyncClient, sm):
         headers = await admin_headers(sm, client)
         gpu_body = {
             "tier": "shared",
-            "pool_label": "hami",
             "gpu_model": "RTX4090",
             "gpu_cores_pct": 50,
             "vram_gb": 24,
@@ -194,13 +218,6 @@ class TestCpuSkuValidation:
             resp = await self._create(client, headers, **{**gpu_body, field: 0})
             assert resp.status_code == 422, (field, resp.text)
 
-    async def test_cpu_tier_cannot_take_kata_pool(self, client: AsyncClient, sm):
-        """The tier × pool pairing table applies to the CPU tier too: only the cpu / hami pools."""
-        headers = await admin_headers(sm, client)
-        resp = await self._create(client, headers, pool_label="kata")
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["message_key"] == "catalog.tierPoolMismatch"
-
     async def test_update_checks_merged_final_state(self, client: AsyncClient, sm):
         """Partial updates judge the final state: setting vram_gb=0 alone on a GPU SKU is
         rejected."""
@@ -208,7 +225,7 @@ class TestCpuSkuValidation:
         headers = await admin_headers(sm, client)
         resp = await client.patch(
             f"/api/admin/v1/skus/{sku_id}",
-            json={"vram_gb": 0, "reason": "test case"},
+            json={"vram_gb": 0},
             headers=headers,
         )
         assert resp.status_code == 400, resp.text
@@ -233,11 +250,10 @@ class TestCapacity:
         assert row["available_count"] == 4
 
     async def test_cpu_on_gpu_node_capped_by_policy(self, client: AsyncClient, sm):
-        """On the hami pool each node lends only gpu_node_cpu_instance_vcpu_cap cores; 0 = sells
-        none."""
+        """A shared GPU node lends only gpu_node_cpu_instance_vcpu_cap cores; 0 = sells none."""
         await seed_node_spec(sm, node_name="gpu-1", pool_label="hami")
         await self._set_node_size(sm, "gpu-1", vcpu=64, mem_gb=256)
-        sku_id = await self._cpu_sku(sm, pool_label="hami")
+        sku_id = await self._cpu_sku(sm)
 
         async def free() -> int:
             market = (await client.get("/api/v1/skus")).json()
@@ -251,10 +267,25 @@ class TestCapacity:
             await session.commit()
         assert await free() == 0
 
+    async def test_stock_sums_gpu_less_and_shared_nodes(self, client: AsyncClient, sm):
+        """Stock is the GPU-less nodes plus the capped share of shared GPU nodes; dedicated and
+        MIG nodes lend nothing, and a spec over the cap counts GPU-less nodes only."""
+        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
+        await self._set_node_size(sm, "cpu-1", vcpu=32, mem_gb=64)
+        for name, pool in (("gpu-1", "hami"), ("gpu-2", "kata"), ("gpu-3", "mig")):
+            await seed_node_spec(sm, node_name=name, pool_label=pool)
+            await self._set_node_size(sm, name, vcpu=64, mem_gb=256)
+        small = await self._cpu_sku(sm)
+        large = await self._cpu_sku(sm, vcpu=32, mem_gb=64)
+
+        market = {s["id"]: s for s in (await client.get("/api/v1/skus")).json()}
+        assert market[small]["available_count"] == 4 + 2
+        assert market[large]["available_count"] == 1
+
     async def test_no_capacity_rejects_create(self, client: AsyncClient, sm, fake):
         """With cap=0 creation is 409."""
         await seed_node_spec(sm, node_name="gpu-1", pool_label="hami")
-        sku_id = await self._cpu_sku(sm, pool_label="hami")
+        sku_id = await self._cpu_sku(sm)
         async with sm() as session:
             await set_platform_settings(
                 session, {"gpu_node_cpu_instance_vcpu_cap": "0"}, updated_by=None
@@ -290,7 +321,7 @@ class TestCapacity:
 
 class TestSellableGate:
     async def test_cpu_sku_listing_checks_pool_only(self, client: AsyncClient, sm):
-        """Listing a CPU SKU only checks "the pool has a Ready node"."""
+        """Listing a CPU SKU only checks that a Ready node can take it."""
         async with sm() as session:
             sku = Sku(**{**CPU_SKU, "status": "off"})
             session.add(sku)
@@ -299,7 +330,7 @@ class TestSellableGate:
         headers = await admin_headers(sm, client)
         resp = await client.patch(
             f"/api/admin/v1/skus/{sku_id}",
-            json={"status": "on", "reason": "test case"},
+            json={"status": "on"},
             headers=headers,
         )
         assert resp.status_code == 409, resp.text
@@ -308,7 +339,7 @@ class TestSellableGate:
         await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
         resp = await client.patch(
             f"/api/admin/v1/skus/{sku_id}",
-            json={"status": "on", "reason": "test case"},
+            json={"status": "on"},
             headers=headers,
         )
         assert resp.status_code == 200, resp.text
@@ -344,7 +375,7 @@ class TestFullChain:
         pod = fake.pods[(f"tenant-{user_id}", uuid)].spec
         assert pod.gpu_resources == {}
         assert not any(k.startswith("nvidia.com/") for k in pod.gpu_resources)
-        assert pod.node_selector == {POOL_NODE_LABEL: "cpu"}
+        assert (pod.node_selector, pod.node_pools) == ({}, ("cpu", "hami"))
         assert pod.vcpu == 8 and pod.mem_gb == 16
 
         fake.mark_ready(f"tenant-{user_id}", uuid)

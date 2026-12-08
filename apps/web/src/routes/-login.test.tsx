@@ -58,9 +58,7 @@ vi.mock("@tanstack/react-router", () => ({
 function makeSku(over: Partial<SkuMarketOut>): SkuMarketOut {
   return {
     id: 1,
-    name: "sku",
     gpu_model: "H100 SXM",
-    pool_label: "dedicated",
     tier: "dedicated",
     price_hourly: "2.5000",
     available_count: 12,
@@ -69,7 +67,6 @@ function makeSku(over: Partial<SkuMarketOut>): SkuMarketOut {
     gpu_cores_pct: 100,
     max_gpus_per_instance: 8,
     mem_gb: 256,
-    mig_profile: null,
     period_enabled: true,
     spot_enabled: false,
     vcpu: 32,
@@ -246,7 +243,7 @@ describe("brand column", () => {
     skusState.current = {
       data: [
         makeSku({ id: 1, price_hourly: "2.5000", available_count: 12 }),
-        makeSku({ id: 2, gpu_model: "RTX 4090", pool_label: "shared", price_hourly: "0.9900", available_count: 8 }),
+        makeSku({ id: 2, gpu_model: "RTX 4090", tier: "shared", price_hourly: "0.9900", available_count: 8 }),
         makeSku({ id: 3, gpu_model: "", price_hourly: "0.1000", available_count: 99 }),
       ],
       isLoading: false,

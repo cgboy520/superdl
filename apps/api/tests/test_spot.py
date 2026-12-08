@@ -59,13 +59,11 @@ async def spot_sku(sm, **overrides) -> int:
     sku_id = await create_test_sku(
         sm,
         tier="dedicated",
-        pool_label="kata",
         gpu_model="RTX4090",
         gpu_cores_pct=100,
         vram_gb=24,
         vcpu=16,
         mem_gb=64,
-        name="RTX4090 · dedicated whole card",
         **overrides,
     )
     async with sm() as s:

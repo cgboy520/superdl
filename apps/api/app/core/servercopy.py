@@ -154,26 +154,38 @@ _COPY: dict[str, dict[str, str]] = {
         ),
     },
     "catalog.price_change_24h.title": {
-        "en-US": "SKU price changed sharply within 24 hours: {sku}",
-        "zh-CN": "SKU 单价 24 小时累计大幅调整:{sku}",  # cjk-ok
+        "en-US": "Price changed sharply within 24 hours: {sku}",
+        "zh-CN": "单价 24 小时累计大幅调整:{sku}",  # cjk-ok
     },
     "catalog.price_change_24h.content": {
         "en-US": (
             "{baseline}/h 24 hours ago → {new}/h now (cumulative change {pct}); this change"
-            " {old} → {new_raw}; reason: {reason}"
+            " {old} → {new_raw}"
         ),
         "zh-CN": (
             "24 小时前 {baseline} → 现 {new}/时(累计幅度 {pct});"  # cjk-ok
-            "本次 {old} → {new_raw};原因:{reason}"  # cjk-ok
+            "本次 {old} → {new_raw}"  # cjk-ok
         ),
     },
     "catalog.price_change.title": {
-        "en-US": "SKU price changed sharply: {sku}",
-        "zh-CN": "SKU 单价大幅调整:{sku}",  # cjk-ok
+        "en-US": "Price changed sharply: {sku}",
+        "zh-CN": "单价大幅调整:{sku}",  # cjk-ok
     },
     "catalog.price_change.content": {
-        "en-US": "{old}/h → {new}/h (change {pct}); reason: {reason}",
-        "zh-CN": "{old} → {new}/时(幅度 {pct});原因:{reason}",  # cjk-ok
+        "en-US": "{old}/h → {new}/h (change {pct})",
+        "zh-CN": "{old} → {new}/时(幅度 {pct})",  # cjk-ok
+    },
+    "catalog.sku_label.dedicated": {
+        "en-US": "{model} dedicated",
+        "zh-CN": "{model} 专用型",  # cjk-ok
+    },
+    "catalog.sku_label.shared": {
+        "en-US": "{model} shared {vram_gb} GB",
+        "zh-CN": "{model} 共享型 {vram_gb}G",  # cjk-ok
+    },
+    "catalog.sku_label.cpu": {
+        "en-US": "CPU {vcpu} vCPU / {mem_gb} GB",
+        "zh-CN": "CPU {vcpu} 核 {mem_gb}G",  # cjk-ok
     },
     "notify.low_balance.title": {
         "en-US": "Low balance warning",
@@ -639,3 +651,17 @@ def copy(key: str, *, locale: str | None = None, **params: object) -> str:
     table = _COPY[key]
     loc = locale or current_profile().default_locale
     return (table.get(loc) or table[DEFAULT_LOCALE]).format(**params)
+
+
+def sku_label(
+    *, tier: str, gpu_model: str, vram_gb: int, vcpu: int, mem_gb: int, locale: str | None = None
+) -> str:
+    """One-line name of a SKU in server copy: model + type (+ share), or the CPU shape."""
+    return copy(
+        f"catalog.sku_label.{tier}",
+        locale=locale,
+        model=gpu_model,
+        vram_gb=vram_gb,
+        vcpu=vcpu,
+        mem_gb=mem_gb,
+    )

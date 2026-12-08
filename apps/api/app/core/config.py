@@ -216,7 +216,6 @@ class Settings(BaseSettings):
     k8s_backend: Literal["fake", "real"] = "fake"
     tenant_pod_cidr: str = "10.42.0.0/16"
     tenant_service_cidr: str = "10.43.0.0/16"
-    shared_tier_allowed_pools: str = "mig,hami"
     hami_use_gputype: bool = False
     k8s_namespace_prefix: str = "tenant-"
     k8s_platform_namespace: str = "superdl"
@@ -312,11 +311,6 @@ class Settings(BaseSettings):
                 "cors_origins must not contain the wildcard *"
                 " (with allow_credentials=true it means any origin)"
             )
-        bad_pools = set(self.parsed_shared_tier_pools()) - {"mig", "hami"}
-        if bad_pools:
-            raise ValueError(
-                f"shared_tier_allowed_pools has unknown pools: {sorted(bad_pools)} (only mig/hami)"
-            )
         if not _URL_RE.match(self.public_base_url):
             raise ValueError(
                 "public_base_url is malformed: must be http(s)://<host>[:port][/path] without"
@@ -389,10 +383,6 @@ class Settings(BaseSettings):
                 f"billing_timezone {self.billing_timezone!r} is not an IANA zone name "
                 "(e.g. UTC, Asia/Shanghai, America/New_York)"
             ) from exc
-
-    def parsed_shared_tier_pools(self) -> tuple[str, ...]:
-        """Pools allowed for the shared tier (comma-separated, blanks and empty items dropped)."""
-        return tuple(p.strip() for p in self.shared_tier_allowed_pools.split(",") if p.strip())
 
     def _secret_domains(self) -> frozenset[str]:
         """Secret domains mounted into this process."""

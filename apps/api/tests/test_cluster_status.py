@@ -119,7 +119,7 @@ class TestGateWiring:
             row.hami_ready = False
             await session.commit()
         skus = (await client.get("/api/v1/skus")).json()
-        shared = next(s for s in skus if s["pool_label"] == "hami")
+        shared = next(s for s in skus if s["tier"] == "shared")
         dedicated = next(s for s in skus if s["tier"] == "dedicated")
         images = (await client.get("/api/v1/images")).json()
         body = {
@@ -153,7 +153,7 @@ class TestGateWiring:
             await session.commit()
         skus = (await client.get("/api/v1/skus")).json()
         dedicated = next(s for s in skus if s["tier"] == "dedicated")
-        shared = next(s for s in skus if s["pool_label"] == "hami")
+        shared = next(s for s in skus if s["tier"] == "shared")
         images = (await client.get("/api/v1/images")).json()
         body = {
             "sku_id": dedicated["id"],

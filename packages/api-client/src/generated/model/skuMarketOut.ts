@@ -7,8 +7,8 @@
 
 /**
  * Market card view (user console); display_model is the model tenants see, gpu_model when the
- * SKU sets none; archs are the CPU architectures of the pool's Ready nodes (an uploaded image
- * must match one).
+ * SKU sets none; archs are the CPU architectures of the Ready nodes the SKU lands on (an
+ * uploaded image must match one). The mechanism behind the type is not exposed.
  */
 export interface SkuMarketOut {
   archs?: string[];
@@ -21,10 +21,7 @@ export interface SkuMarketOut {
   id: number;
   max_gpus_per_instance: number;
   mem_gb: number;
-  mig_profile: string | null;
-  name: string;
   period_enabled: boolean;
-  pool_label: string;
   price_hourly: string;
   spot_enabled: boolean;
   tier: string;

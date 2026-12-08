@@ -6,7 +6,8 @@
  */
 
 /**
- * Inventory aggregated by canonical × pool. gpu_model=None is the unrecognised bucket.
+ * Inventory aggregated by canonical × pool. gpu_model=None is the unrecognised bucket; tier is
+ * the type the pool serves.
  */
 export interface GpuModelAggregateOut {
   gpu_model: string | null;
@@ -17,6 +18,7 @@ export interface GpuModelAggregateOut {
   pool_label: string | null;
   ready_gpu_free: number;
   ready_gpu_total: number;
+  tier?: string | null;
   vcpu_per_gpu: number;
   vram_gb: number;
 }

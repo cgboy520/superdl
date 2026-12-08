@@ -1,7 +1,7 @@
 """Admin routes (SKUs and images / prewarming, uploaded custom images)."""
 
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 
@@ -22,6 +22,7 @@ from app.modules.catalog.schemas import (
     SkuAdminOut,
     SkuCreate,
     SkuImpactOut,
+    SkuPlacementOut,
     SkuUpdate,
 )
 from app.modules.customimages import service as customimages_service
@@ -33,6 +34,8 @@ from app.modules.customimages.schemas import (
 
 router = APIRouter(tags=["admin"])
 
+SkuTier = Literal["dedicated", "shared", "cpu"]
+
 
 @router.get("/skus", dependencies=[require_roles("ops", "finance", "readonly")])
 async def admin_list_skus(session: DbSession) -> list[SkuAdminOut]:
@@ -43,25 +46,34 @@ async def admin_list_skus(session: DbSession) -> list[SkuAdminOut]:
 @router.get("/skus/capacity-preview", dependencies=[require_roles("ops", "readonly")])
 async def sku_capacity_preview(
     session: DbSession,
-    pool_label: str,
+    tier: SkuTier,
     gpu_model: str = "",
+    mig_profile: str | None = None,
     gpu_cores_pct: int = 100,
     oversell_cores: Decimal = Decimal("1.00"),
     vram_gb: int | None = None,
     vcpu: int | None = None,
     mem_gb: int | None = None,
 ) -> CapacityPreviewOut:
-    """Live capacity preview of the SKU form (pure inventory). Empty gpu_model = CPU SKU preview."""
+    """Live capacity preview of the SKU form by type (pure inventory)."""
     return await catalog_service.capacity_preview(
         session,
-        pool_label=pool_label,
+        tier=tier,
         gpu_model=gpu_model,
+        mig_profile_name=mig_profile,
         gpu_cores_pct=gpu_cores_pct,
         oversell_cores=oversell_cores,
         vram_gb=vram_gb,
         vcpu=vcpu,
         mem_gb=mem_gb,
     )
+
+
+@router.get("/skus/placement", dependencies=[require_roles("ops", "readonly")])
+async def sku_placement(session: DbSession, tier: SkuTier, gpu_model: str = "") -> SkuPlacementOut:
+    """How a type lands on a model: whether it can be sold, and for MIG models the slices and the
+    layout the model holds. Drives the SKU form."""
+    return await catalog_service.sku_placement(session, tier=tier, gpu_model=gpu_model)
 
 
 @router.get("/skus/{sku_id}/impact", dependencies=[require_roles("ops", "finance", "readonly")])
@@ -112,11 +124,7 @@ async def admin_update_sku(
     set_audit_target(
         request,
         f"sku:{sku.id}",
-        detail={
-            "before": before,
-            "after": body.model_dump(exclude_unset=True, exclude={"reason"}, mode="json"),
-            "reason": body.reason,
-        },
+        detail={"before": before, "after": body.model_dump(exclude_unset=True, mode="json")},
     )
     return SkuAdminOut.model_validate(sku)
 

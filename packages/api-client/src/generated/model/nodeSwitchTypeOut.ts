@@ -6,12 +6,14 @@
  */
 
 /**
- * Pool-switch acceptance receipt: cordon and desired pool are in the inventory; label
+ * Type-switch acceptance receipt: cordon and desired pool are in the inventory; label
  * convergence goes through the outbox, no node-side action needed.
  */
-export interface NodeSwitchPoolOut {
+export interface NodeSwitchTypeOut {
   from_pool: string;
+  from_tier: string;
   node_name: string;
   queued?: boolean;
   to_pool: string;
+  to_tier: string;
 }

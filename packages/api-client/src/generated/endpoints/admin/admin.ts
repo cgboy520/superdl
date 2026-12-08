@@ -87,7 +87,6 @@ import type {
   EnrollmentCommandOut,
   EnrollmentCreate,
   EnrollmentRegenerateRequest,
-  EnrollmentRevokeRequest,
   GpuModelAggregateOut,
   ImageCreate,
   ImageDeleteRequest,
@@ -109,14 +108,12 @@ import type {
   MfaSetupOut,
   MfaTicketRequest,
   NodeCordonOut,
-  NodeCordonRequest,
   NodeDecommissionOut,
-  NodeDecommissionRequest,
   NodeEnrollmentOut,
   NodeMetricsOut,
   NodeOut,
-  NodeSwitchPoolOut,
-  NodeSwitchPoolRequest,
+  NodeSwitchTypeOut,
+  NodeSwitchTypeRequest,
   OrderBackfillOut,
   OrderBackfillRequest,
   OrderVerifyOut,
@@ -163,6 +160,8 @@ import type {
   SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams,
   SkuCreate,
   SkuImpactOut,
+  SkuPlacementApiAdminV1SkusPlacementGetParams,
+  SkuPlacementOut,
   SkuUpdate,
   SmsTestOut,
   SmsTestRequest,
@@ -2417,29 +2416,14 @@ export const getAdminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevoke
 /**
  * @summary Admin Revoke Enrollment
  */
-export const adminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePost = async (enrollmentId: number,
-    enrollmentRevokeRequest: EnrollmentRevokeRequest, options?: Parameters<typeof customFetch>[1]): Promise<NodeEnrollmentOut> => {
+export const adminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePost = async (enrollmentId: number, options?: Parameters<typeof customFetch>[1]): Promise<NodeEnrollmentOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<NodeEnrollmentOut>(getAdminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePostUrl(enrollmentId),
+  return customFetch<NodeEnrollmentOut>(getAdminRevokeEnrollmentApiAdminV1NodeEnrollmentsEnrollmentIdRevokePostUrl(enrollmentId),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(enrollmentRevokeRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -2502,32 +2486,17 @@ export const getAdminCordonNodeApiAdminV1NodesNodeNameCordonPostUrl = (nodeName:
 }
 
 /**
- * Stop scheduling (reason required; runs via outbox, the request path never touches K8s).
+ * Stop scheduling (runs via outbox, the request path never touches K8s).
  * @summary Admin Cordon Node
  */
-export const adminCordonNodeApiAdminV1NodesNodeNameCordonPost = async (nodeName: string,
-    nodeCordonRequest: NodeCordonRequest, options?: Parameters<typeof customFetch>[1]): Promise<NodeCordonOut> => {
+export const adminCordonNodeApiAdminV1NodesNodeNameCordonPost = async (nodeName: string, options?: Parameters<typeof customFetch>[1]): Promise<NodeCordonOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<NodeCordonOut>(getAdminCordonNodeApiAdminV1NodesNodeNameCordonPostUrl(nodeName),
+  return customFetch<NodeCordonOut>(getAdminCordonNodeApiAdminV1NodesNodeNameCordonPostUrl(nodeName),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(nodeCordonRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -2557,29 +2526,14 @@ export const getAdminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPostUrl 
  * @summary Admin Decommission Node
  */
 export const adminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPost = async (nodeName: string,
-    nodeDecommissionRequest: NodeDecommissionRequest,
     params?: AdminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPostParams, options?: Parameters<typeof customFetch>[1]): Promise<NodeDecommissionOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<NodeDecommissionOut>(getAdminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPostUrl(nodeName,params),
+  return customFetch<NodeDecommissionOut>(getAdminDecommissionNodeApiAdminV1NodesNodeNameDecommissionPostUrl(nodeName,params),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(nodeDecommissionRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -2618,25 +2572,24 @@ export const adminNodeMetricsApiAdminV1NodesNodeNameMetricsGet = async (nodeName
 );}
 
 
-export const getAdminSwitchNodePoolApiAdminV1NodesNodeNameSwitchPoolPostUrl = (nodeName: string,) => {
+export const getAdminSwitchNodeTypeApiAdminV1NodesNodeNameSwitchTypePostUrl = (nodeName: string,) => {
 
 
 
 
-  return `/api/admin/v1/nodes/${nodeName}/switch-pool`
+  return `/api/admin/v1/nodes/${nodeName}/switch-type`
 }
 
 /**
- * Switch the node pool (kata / hami / mig). Preconditions: no unreleased instance on the node,
- * GPU model matches the target pool,
- * target pool runtime ready. Once accepted the node stops scheduling and the pool and GPU operand
- * labels change through the outbox;
- * the node-side software differences between pools are delivered by DaemonSets keyed on labels -
- * no login to the node, no reboot.
- * @summary Admin Switch Node Pool
+ * Switch the node's type (dedicated / shared); the platform resolves the pool from the type
+ * and the node's model. Preconditions: no instance on the node, the model can serve the type,
+ * the target pool's runtime is ready. Once accepted the node stops scheduling and its labels
+ * change through the outbox; the node-side software differences between pools are delivered by
+ * DaemonSets keyed on labels - no login to the node, no reboot.
+ * @summary Admin Switch Node Type
  */
-export const adminSwitchNodePoolApiAdminV1NodesNodeNameSwitchPoolPost = async (nodeName: string,
-    nodeSwitchPoolRequest: NodeSwitchPoolRequest, options?: Parameters<typeof customFetch>[1]): Promise<NodeSwitchPoolOut> => {
+export const adminSwitchNodeTypeApiAdminV1NodesNodeNameSwitchTypePost = async (nodeName: string,
+    nodeSwitchTypeRequest: NodeSwitchTypeRequest, options?: Parameters<typeof customFetch>[1]): Promise<NodeSwitchTypeOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -2652,12 +2605,12 @@ export const adminSwitchNodePoolApiAdminV1NodesNodeNameSwitchPoolPost = async (n
     }
     return headers;
   };
-return customFetch<NodeSwitchPoolOut>(getAdminSwitchNodePoolApiAdminV1NodesNodeNameSwitchPoolPostUrl(nodeName),
+return customFetch<NodeSwitchTypeOut>(getAdminSwitchNodeTypeApiAdminV1NodesNodeNameSwitchTypePostUrl(nodeName),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(nodeSwitchPoolRequest)
+    body: JSON.stringify(nodeSwitchTypeRequest)
   }
 );}
 
@@ -2671,32 +2624,17 @@ export const getAdminUncordonNodeApiAdminV1NodesNodeNameUncordonPostUrl = (nodeN
 }
 
 /**
- * Resume scheduling (reason required).
+ * Resume scheduling.
  * @summary Admin Uncordon Node
  */
-export const adminUncordonNodeApiAdminV1NodesNodeNameUncordonPost = async (nodeName: string,
-    nodeCordonRequest: NodeCordonRequest, options?: Parameters<typeof customFetch>[1]): Promise<NodeCordonOut> => {
+export const adminUncordonNodeApiAdminV1NodesNodeNameUncordonPost = async (nodeName: string, options?: Parameters<typeof customFetch>[1]): Promise<NodeCordonOut> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<NodeCordonOut>(getAdminUncordonNodeApiAdminV1NodesNodeNameUncordonPostUrl(nodeName),
+  return customFetch<NodeCordonOut>(getAdminUncordonNodeApiAdminV1NodesNodeNameUncordonPostUrl(nodeName),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(nodeCordonRequest)
+    method: 'POST'
+
+
   }
 );}
 
@@ -3724,12 +3662,44 @@ export const getSkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetUrl = (params:
 }
 
 /**
- * Live capacity preview of the SKU form (pure inventory). Empty gpu_model = CPU SKU preview.
+ * Live capacity preview of the SKU form by type (pure inventory).
  * @summary Sku Capacity Preview
  */
 export const skuCapacityPreviewApiAdminV1SkusCapacityPreviewGet = async (params: SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams, options?: Parameters<typeof customFetch>[1]): Promise<CapacityPreviewOut> => {
 
   return customFetch<CapacityPreviewOut>(getSkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getSkuPlacementApiAdminV1SkusPlacementGetUrl = (params: SkuPlacementApiAdminV1SkusPlacementGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/skus/placement?${stringifiedParams}` : `/api/admin/v1/skus/placement`
+}
+
+/**
+ * How a type lands on a model: whether it can be sold, and for MIG models the slices and the
+ * layout the model holds. Drives the SKU form.
+ * @summary Sku Placement
+ */
+export const skuPlacementApiAdminV1SkusPlacementGet = async (params: SkuPlacementApiAdminV1SkusPlacementGetParams, options?: Parameters<typeof customFetch>[1]): Promise<SkuPlacementOut> => {
+
+  return customFetch<SkuPlacementOut>(getSkuPlacementApiAdminV1SkusPlacementGetUrl(params),
   {
     ...options,
     method: 'GET'

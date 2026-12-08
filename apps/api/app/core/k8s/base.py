@@ -222,6 +222,9 @@ class InstancePodSpec:
     secret_env: dict[str, str] = field(default_factory=dict)
     authorized_keys: tuple[str, ...] = ()
     node_selector: dict[str, str] = field(default_factory=dict)
+    #: Pools the Pod may land in when it is not pinned by node_selector: a node affinity over the
+    #: pool label, the first pool preferred.
+    node_pools: tuple[str, ...] = ()
     extra_mounts: tuple[PodVolumeMount, ...] = ()
     scheduler_name: str | None = None
     annotations: dict[str, str] = field(default_factory=dict)
@@ -657,6 +660,10 @@ INFRA_ROLE_LABELS = (
     "node-role.kubernetes.io/etcd",
 )
 GPU_WORKLOAD_CONFIG_LABEL = "nvidia.com/gpu.workload.config"
+# MIG layout of a node: the platform writes the config label, mig-manager reports the state.
+MIG_CONFIG_LABEL = "nvidia.com/mig.config"
+MIG_CONFIG_STATE_LABEL = "nvidia.com/mig.config.state"
+MIG_RESOURCE_PREFIX = "nvidia.com/mig-"
 # Kata whole-card passthrough: the RuntimeClass kata-deploy creates for its qemu-nvidia-gpu shim
 # (NVIDIA guest kernel + rootfs, cold-plugged PCIe root ports) and the resource the gpu-operator
 # sandbox device plugin advertises for cards bound to vfio-pci.
@@ -686,3 +693,12 @@ class NodeInfo:
     cuda_version_label: str = ""
     infra: bool = False
     arch: str = ""
+    #: nvidia.com/gpu.memory of GFD (MiB per card), 0 when absent.
+    gpu_memory_mib: int = 0
+    #: nvidia.com/mig.config and nvidia.com/mig.config.state as the node carries them.
+    mig_config: str = ""
+    mig_state: str = ""
+    #: MIG profile → slices the node advertises (allocatable nvidia.com/mig-<profile>) and
+    #: slices requested by managed Pods there.
+    mig_slices: dict[str, int] = field(default_factory=dict)
+    mig_slices_used: dict[str, int] = field(default_factory=dict)

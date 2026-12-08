@@ -8,13 +8,13 @@ describe("useSpecLine", () => {
   const line = () => renderHook(() => useSpecLine()).result.current;
 
   it("GPU spec: model and VRAM, with a multiplier only for more than one GPU", () => {
-    const spec = { tier: "full", display_model: "RTX 4090", vram_gb: 24, sku_name: "RTX4090-FULL" };
+    const spec = { tier: "full", display_model: "RTX 4090", vram_gb: 24 };
     expect(line()({ spec, gpu_count: 1 })).toBe("RTX 4090 · 24G");
     expect(line()({ spec, gpu_count: 2 })).toBe("RTX 4090 · 24G × 2");
   });
 
   it("CPU spec: cores and memory, never a GPU multiplier or the SKU name", () => {
-    const spec = { tier: "cpu", vcpu: 8, mem_gb: 16, sku_name: "CPU-8C16G" };
+    const spec = { tier: "cpu", vcpu: 8, mem_gb: 16 };
     expect(line()({ spec, gpu_count: 0 })).toBe("8 核 · 16G"); // cjk-ok
   });
 });

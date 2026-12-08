@@ -319,8 +319,9 @@ def _pod(
     node_name: str | None,
     gpu: int,
     cores: int | None = None,
+    extra: dict[str, str] | None = None,
 ) -> Any:
-    limits = {"nvidia.com/gpu": str(gpu)}
+    limits = {"nvidia.com/gpu": str(gpu), **(extra or {})}
     if cores is not None:
         limits["nvidia.com/gpucores"] = str(cores)
     return SimpleNamespace(
@@ -487,7 +488,13 @@ class TestHamiCapacityAccounting:
             == 0.6
         )
         assert RealOrchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "1"}) == 1.0
-        assert RealOrchestrator._pod_gpu_occupancy({"nvidia.com/mig-1g.10gb": "2"}) == 2.0
+
+    def test_mig_slices_are_counted_apart_from_whole_cards(self):
+        """A MIG request occupies slices of its profile, not whole cards."""
+        limits = {"nvidia.com/mig-1g.10gb": "2", "nvidia.com/mig-3g.40gb": "0", "cpu": "8"}
+        assert RealOrchestrator._pod_gpu_occupancy(limits) == 0.0
+        assert RealOrchestrator._mig_amounts(limits) == {"1g.10gb": 2}
+        assert RealOrchestrator._mig_amounts(None) == {}
 
     def test_used_by_node_ceils_after_share_sum(self):
         """Shares are summed before rounding up (0.5 + 0.3 → 1); unscheduled Pods belong to no
@@ -497,7 +504,17 @@ class TestHamiCapacityAccounting:
             _pod(pool="hami", node_name="n1", gpu=1, cores=30),
             _pod(pool=None, node_name=None, gpu=9),
         ]
-        assert _orch_with(pods)._used_gpus_by_node() == {"n1": 1}
+        assert _orch_with(pods)._used_gpus_by_node() == ({"n1": 1}, {})
+
+    def test_mig_slices_used_summed_per_node_and_profile(self):
+        pods = [
+            _pod(pool="mig", node_name="m1", gpu=0, extra={"nvidia.com/mig-1g.10gb": "2"}),
+            _pod(pool="mig", node_name="m1", gpu=0, extra={"nvidia.com/mig-1g.10gb": "1"}),
+            _pod(pool="mig", node_name=None, gpu=0, extra={"nvidia.com/mig-1g.10gb": "4"}),
+        ]
+        cards, slices = _orch_with(pods)._used_gpus_by_node()
+        assert cards == {"m1": 0}
+        assert slices == {"m1": {"1g.10gb": 3}}
 
 
 def _api_exc(status: int, body: str = "") -> k8s_client.ApiException:
@@ -806,6 +823,30 @@ class TestDataDiskMount:
             "/mnt/datasets",
             True,
         )
+
+
+class TestInstancePodPlacement:
+    """A Pod with several placement pools carries node affinity instead of a pool selector."""
+
+    def test_two_pools_become_required_in_and_a_preference_for_the_first(self):
+        from app.core.k8s.real import build_instance_pod
+
+        spec = InstancePodSpec(
+            **{**_spec().__dict__, "node_selector": {}, "node_pools": ("cpu", "hami")}
+        )
+        affinity = cast(Any, build_instance_pod(spec)).spec.affinity.node_affinity
+        [required] = (
+            affinity.required_during_scheduling_ignored_during_execution.node_selector_terms
+        )
+        [req] = required.match_expressions
+        assert (req.key, req.operator, req.values) == (POOL_NODE_LABEL, "In", ["cpu", "hami"])
+        [preferred] = affinity.preferred_during_scheduling_ignored_during_execution
+        assert preferred.preference.match_expressions[0].values == ["cpu"]
+
+    def test_single_pool_keeps_the_plain_selector(self):
+        from app.core.k8s.real import build_instance_pod
+
+        assert cast(Any, build_instance_pod(_spec())).spec.affinity is None
 
 
 class TestInstancePodBandwidth:

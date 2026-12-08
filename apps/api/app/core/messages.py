@@ -276,7 +276,11 @@ MESSAGES: dict[str, str] = {
     "billing.wechatQueryFailed": "WeChat Pay order query failed: {message}",
     "catalog.cpuSkuGpuFieldsMustBeZero": (
         "CPU specs carry no GPU: leave the GPU model and its display model empty, set compute "
-        "share / VRAM / GPUs per instance to 0, and leave the MIG profile blank"
+        "share / VRAM / GPUs per instance to 0, and leave the slice blank"
+    ),
+    "catalog.dedicatedUnsupported": (
+        "{model} cannot be sold as dedicated: the model is not recognised, or it cannot be "
+        "passed through whole"
     ),
     "catalog.gpuSkuNeedsGpuFields": (
         "GPU specs need a GPU model, and compute share / VRAM / GPUs per instance cannot be 0"
@@ -284,12 +288,23 @@ MESSAGES: dict[str, str] = {
     "catalog.imageNotFound": "Image not found",
     "catalog.imageRefExists": "This image_ref already exists",
     "catalog.isolationChangeNeedsOffSale": (
-        "A listed SKU cannot change its pool or MIG profile: both decide the isolation "
-        "mechanism and the spec buyers see, so changing them makes it a different product. "
-        "Delist it first, or create a new SKU"
+        "A listed spec cannot change its slice. Delist it first, or create a new spec"
     ),
-    "catalog.migProfileMismatch": (
-        "The mig pool requires a slice profile; other pools must leave it empty"
+    "catalog.migLayoutConflict": (
+        "{model} is already sold in {profile} slices, and one model is cut one way across the "
+        "platform. Delist those specs first"
+    ),
+    "catalog.migLayoutInUse": (
+        "{count} instance(s) on {model} still use another slice. Release them before listing "
+        "this one"
+    ),
+    "catalog.migModelNeedsVram": (
+        "{model} comes in several memory sizes; add the size to the model name, as in A100-80G"
+    ),
+    "catalog.migProfileRequired": "Choose a slice for shared {model}",
+    "catalog.migProfileUnsupported": "{profile} is not a slice {model} can be cut into",
+    "catalog.modelUnrecognized": (
+        "{model} is not a recognised GPU model, so the spec cannot be listed"
     ),
     "catalog.prewarmDisabled": "Prewarming is disabled for this image — enable it first",
     "catalog.priceHourlyTwoDecimals": (
@@ -299,20 +314,19 @@ MESSAGES: dict[str, str] = {
     ),
     "catalog.priceTooSmall": "Unit price too small: it must not round to 0 at four decimal places",
     "catalog.skuBusinessKeyExists": (
-        "A SKU with the same model, tier, pool, MIG profile, cores share and vCPU/memory "
-        "already exists — edit that one instead"
+        "A spec with the same model, type, share and vCPU/memory already exists — edit that "
+        "one instead"
     ),
     "catalog.skuNotSellable": (
-        "No Ready node of “{model} × {pool} pool” exists in the cluster; instances of this "
-        "spec would never start. Confirm to force-list it"
+        "No online node of this type carries {model}; instances of this spec would not start. "
+        "Confirm to list it anyway"
     ),
     "catalog.skuNotSellableCpu": (
-        "No Ready node in the {pool} pool; users will not be able to start instances after "
-        "listing. Confirm to force listing"
+        "No online node has room for this CPU spec; instances would not start. Confirm to list "
+        "it anyway"
     ),
     "catalog.skuNotFound": "Spec not found",
     "catalog.skuOffSale": "This spec has been delisted",
-    "catalog.tierPoolMismatch": "Tier {tier} may only run on the {pools} pool, but this is {pool}",
     "common.auditUnavailable": (
         "Audit writes are failing persistently; write operations are temporarily rejected — "
         "retry later or contact the platform"
@@ -489,6 +503,18 @@ MESSAGES: dict[str, str] = {
         "Live cluster probe returned nothing — the values below are still the latest patrol "
         "snapshot"
     ),
+    "nodes.enrollMixedModels": (
+        "This machine carries several GPU models ({models}); a node serves one model"
+    ),
+    "nodes.enrollModelUnknown": (
+        "{model} is not a recognised GPU model, so the node cannot serve dedicated instances. "
+        "Add it as shared instead"
+    ),
+    "nodes.enrollNoGpu": "No GPU was found on this machine. Add it as a CPU node instead",
+    "nodes.enrollPassthroughUnsupported": (
+        "{model} cannot be passed through whole, so the node cannot serve dedicated "
+        "instances. Add it as shared instead"
+    ),
     "nodes.enrollTransition": "Enrollment status transition {from} → {to} is not allowed",
     "nodes.hostnameMismatch": (
         "Hostname does not match the registration; the token is revoked — verify in the admin "
@@ -503,24 +529,17 @@ MESSAGES: dict[str, str] = {
         "Node is not in the ledger: check the node name, or wait for the next patrol round "
         "(60s) to pick it up and retry"
     ),
-    "nodes.poolIncompatible": (
-        "A node without GPUs can only stay in the cpu pool, and a node with GPUs cannot move "
-        "into it."
-    ),
-    "nodes.poolMigUnsupported": (
-        "{model} does not support MIG partitioning, so it cannot move to the mig pool."
-    ),
-    "nodes.poolModelUnknown": (
-        "The node's GPU model is not known yet; wait for the node patrol before switching pools."
-    ),
-    "nodes.poolNotSwitchable": "Node pools can only be switched among {pools}.",
-    "nodes.poolPassthroughUnsupported": (
-        "{model} does not support whole-GPU passthrough, so it cannot move to the kata pool."
-    ),
-    "nodes.poolUnchanged": "This node is already in the {pool} pool.",
     "nodes.regenerateNotAllowed": (
         "Status {status} does not allow regeneration (only pending/expired/failed)"
     ),
+    "nodes.typeModelUnknown": (
+        "The node's GPU model is not recognised, so it cannot serve dedicated instances"
+    ),
+    "nodes.typeNotSwitchable": "Only nodes with GPUs switch between dedicated and shared",
+    "nodes.typePassthroughUnsupported": (
+        "{model} cannot be passed through whole, so the node cannot serve dedicated instances"
+    ),
+    "nodes.typeUnchanged": "This node already serves that type",
     "nodes.storageNotReady": (
         "Cluster storage is not ready, so this cannot be provisioned right now — please contact "
         "platform operations"

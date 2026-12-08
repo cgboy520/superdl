@@ -459,6 +459,43 @@ async def running_spot_gpus_by_pool(session: AsyncSession) -> dict[str, int]:
     return by_pool
 
 
+async def _count_mig_instances(session: AsyncSession, gpu_model: str, *criteria: Any) -> int:
+    """Unreleased instances (stopped and frozen included) created in the mig pool on the model."""
+    return int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(Instance)
+                .where(
+                    Instance.status.notin_((sm_def.RELEASED, sm_def.FAILED)),
+                    Instance.spec["pool_label"].astext == "mig",
+                    Instance.spec["gpu_model_selector"].astext == gpu_model,
+                    *criteria,
+                )
+            )
+        ).scalar_one()
+    )
+
+
+async def count_mig_instances_on_other_profile(
+    session: AsyncSession, gpu_model: str, profile: str
+) -> int:
+    """Unreleased MIG instances of the model on another slice: while any exists the model's
+    layout cannot change."""
+    return await _count_mig_instances(
+        session, gpu_model, Instance.spec["mig_profile"].astext != profile
+    )
+
+
+async def count_mig_instances_on_profile(
+    session: AsyncSession, gpu_model: str, profile: str
+) -> int:
+    """Unreleased MIG instances of the model on this slice."""
+    return await _count_mig_instances(
+        session, gpu_model, Instance.spec["mig_profile"].astext == profile
+    )
+
+
 async def pool_by_instance(session: AsyncSession, instance_ids: Iterable[int]) -> dict[int, str]:
     """Instance → pool label (any status, released included)."""
     return {i.id: i.spec["pool_label"] for i in await instances_by_ids(session, instance_ids)}

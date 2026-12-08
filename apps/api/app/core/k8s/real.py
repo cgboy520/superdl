@@ -36,6 +36,9 @@ from app.core.k8s.base import (
     KATA_GPU_RESOURCE,
     KATA_RUNTIME_CLASS,
     MANAGED_LABEL,
+    MIG_CONFIG_LABEL,
+    MIG_CONFIG_STATE_LABEL,
+    MIG_RESOURCE_PREFIX,
     NETGW_CONTAINER,
     NETGW_L3_LABEL,
     NETGW_LABEL,
@@ -171,6 +174,11 @@ def _container_started_at(pod: Any) -> Any:
             if state.terminated is not None and state.terminated.started_at is not None:
                 starts.append(state.terminated.started_at)
     return min(starts) if starts else None
+
+
+def _label_int(value: str | None) -> int:
+    """A node label holding a non-negative integer; anything else is 0."""
+    return int(value) if value and value.isdigit() else 0
 
 
 def _node_is_infra(labels: dict[str, str]) -> bool:
@@ -372,6 +380,28 @@ def _terminating(obj: Any) -> bool:
     return obj is not None and obj.metadata.deletion_timestamp is not None
 
 
+def _pool_affinity(pools: tuple[str, ...]) -> "client.V1Affinity":
+    """Required: the node's pool is one of pools; preferred: the first of them."""
+
+    def term(values: list[str]) -> "client.V1NodeSelectorTerm":
+        return client.V1NodeSelectorTerm(
+            match_expressions=[
+                client.V1NodeSelectorRequirement(key=POOL_NODE_LABEL, operator="In", values=values)
+            ]
+        )
+
+    return client.V1Affinity(
+        node_affinity=client.V1NodeAffinity(
+            required_during_scheduling_ignored_during_execution=client.V1NodeSelector(
+                node_selector_terms=[term(list(pools))]
+            ),
+            preferred_during_scheduling_ignored_during_execution=[
+                client.V1PreferredSchedulingTerm(weight=100, preference=term([pools[0]]))
+            ],
+        )
+    )
+
+
 def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
     """Build the instance Pod without calling the API; secret_env is injected via Secret
     references."""
@@ -416,6 +446,7 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
             host_users=False if spec.host_users is False else None,
             restart_policy=spec.restart_policy,
             node_selector=spec.node_selector or None,
+            affinity=_pool_affinity(spec.node_pools) if spec.node_pools else None,
             termination_grace_period_seconds=30,
             automount_service_account_token=False,
             enable_service_links=False,
@@ -1452,20 +1483,30 @@ class RealOrchestrator:
 
     @staticmethod
     def _gpu_amount(resources: dict[str, Any] | None) -> int:
-        """Whole cards (nvidia.com/gpu, kata passthrough cards KATA_GPU_RESOURCE) + MIG slices
-        counted together (in the hami pool nvidia.com/gpu is the virtualised share)."""
+        """Whole cards: nvidia.com/gpu and kata passthrough cards KATA_GPU_RESOURCE (in the hami
+        pool nvidia.com/gpu is the virtualised share). MIG slices are counted by _mig_amounts."""
         total = 0
         for key, value in (resources or {}).items():
-            if key in ("nvidia.com/gpu", KATA_GPU_RESOURCE) or key.startswith("nvidia.com/mig-"):
+            if key in ("nvidia.com/gpu", KATA_GPU_RESOURCE):
                 total += int(value)
         return total
+
+    @staticmethod
+    def _mig_amounts(resources: dict[str, Any] | None) -> dict[str, int]:
+        """MIG profile → slice count of the nvidia.com/mig-<profile> entries; zero counts are
+        dropped."""
+        out: dict[str, int] = {}
+        for key, value in (resources or {}).items():
+            if key.startswith(MIG_RESOURCE_PREFIX) and str(value).isdigit() and int(value) > 0:
+                out[key.removeprefix(MIG_RESOURCE_PREFIX)] = int(value)
+        return out
 
     @staticmethod
     def _physical_gpu_amount(node: Any) -> int:
         """Take the GFD count when it is a positive integer below allocatable; otherwise a HAMi node
         with quota logs an error and counts 0.
 
-        Every other case returns the allocatable whole-card / MIG count.
+        Every other case returns the allocatable whole-card count.
         """
         labels = node.metadata.labels or {}
         gfd = labels.get("nvidia.com/gpu.count")
@@ -1489,7 +1530,7 @@ class RealOrchestrator:
     @staticmethod
     def _pod_gpu_occupancy(limits: dict[str, Any]) -> float:
         """Physical card equivalent held by a Pod: HAMi converts by gpucores (N virtual cards × X% =
-        N·X/100); whole cards / MIG count 1 each."""
+        N·X/100); whole cards count 1 each; MIG slices are not cards."""
         whole = RealOrchestrator._gpu_amount(limits)
         cores = limits.get("nvidia.com/gpucores")
         if cores is not None and str(cores).isdigit() and whole > 0:
@@ -1526,15 +1567,16 @@ class RealOrchestrator:
             if not cont:
                 return items
 
-    def _used_gpus_by_node(self) -> dict[str, int]:
-        """Sum the GPU equivalents of non-Failed managed Pods per node, rounded up; unscheduled Pods
-        skipped."""
+    def _used_gpus_by_node(self) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+        """Per node, over non-Failed managed Pods (unscheduled ones skipped): the GPU card
+        equivalents rounded up, and the MIG slices requested per profile."""
         pods = self._list_all(
             self.core.list_pod_for_all_namespaces,
             label_selector=MANAGED_LABEL,
             field_selector="status.phase!=Failed",
         )
         used: dict[str, float] = {}
+        mig: dict[str, dict[str, int]] = {}
         for pod in pods:
             node = pod.spec.node_name
             if not node:
@@ -1542,7 +1584,10 @@ class RealOrchestrator:
             for c in pod.spec.containers:
                 limits = (c.resources and c.resources.limits) or {}
                 used[node] = used.get(node, 0.0) + self._pod_gpu_occupancy(limits)
-        return {node: math.ceil(v) for node, v in used.items()}
+                for profile, count in self._mig_amounts(limits).items():
+                    by_profile = mig.setdefault(node, {})
+                    by_profile[profile] = by_profile.get(profile, 0) + count
+        return {node: math.ceil(v) for node, v in used.items()}, mig
 
     async def list_nodes(
         self, include_unlabeled: bool = False, *, gpu_usage: bool = True
@@ -1604,7 +1649,7 @@ class RealOrchestrator:
     ) -> list[NodeInfo]:
         selector = None if include_unlabeled else POOL_NODE_LABEL
         nodes = self._list_all(self.core.list_node, label_selector=selector)
-        used_by_node = self._used_gpus_by_node() if gpu_usage else {}
+        used_by_node, mig_used_by_node = self._used_gpus_by_node() if gpu_usage else ({}, {})
         out: list[NodeInfo] = []
         for node in nodes:
             labels = node.metadata.labels or {}
@@ -1628,6 +1673,11 @@ class RealOrchestrator:
                     cuda_version_label=self._gfd_version(labels, "runtime")[:16],
                     infra=_node_is_infra(labels),
                     arch=labels.get("kubernetes.io/arch", "")[:16],
+                    gpu_memory_mib=_label_int(labels.get("nvidia.com/gpu.memory")),
+                    mig_config=labels.get(MIG_CONFIG_LABEL, ""),
+                    mig_state=labels.get(MIG_CONFIG_STATE_LABEL, ""),
+                    mig_slices=self._mig_amounts(node.status.allocatable),
+                    mig_slices_used=mig_used_by_node.get(node.metadata.name, {}),
                 )
             )
         return out

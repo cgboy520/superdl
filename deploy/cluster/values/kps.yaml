@@ -479,6 +479,11 @@ additionalPrometheusRulesMap:
             for: 5m
             labels: {severity: critical}
             annotations: {summary: "An unenrolled node joined the cluster and has been cordoned: check whether the agent token leaked", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/README.md#server-token-and-agent-token-rotation-and-snapshot-custody"}
+          - alert: NodeMigConfigFailed
+            expr: max by (node) (superdl_node_mig_config_failed) > 0
+            for: 10m
+            labels: {severity: warning}
+            annotations: {summary: "The MIG layout could not be applied on {{ $labels.node }}: the node sells nothing until mig-manager reports success", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/README.md#mig-layout"}
           - alert: SubscriptionUnpaidRunning
             expr: max(superdl_subscription_unpaid_running_instances) > 0
             for: 45m

@@ -333,7 +333,7 @@ step_driver() {
     if nvidia-smi > /dev/null 2>&1 || lsmod | grep -q '^nvidia' \
       || dpkg -l 'nvidia-driver-*' 2> /dev/null | grep -q '^ii'; then
       echo "!! kata pool requires a host without the NVIDIA driver: vfio-manager fails on a pre-installed driver and the GPU never binds to vfio-pci" >&2
-      echo "   uninstall the driver and rerun this command (steps in runbook node-pool-switch.md):" >&2
+      echo "   uninstall the driver and rerun this command (steps in runbook node-type-switch.md):" >&2
       echo "   systemctl disable --now nvidia-persistenced; apt-get purge -y 'nvidia-driver-*'; update-initramfs -u; reboot" >&2
       return 1
     fi

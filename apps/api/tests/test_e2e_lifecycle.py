@@ -408,11 +408,9 @@ async def test_subscription_drill(client, sm, fake):
         vcpu=16,
         mem_gb=64,
         tier="dedicated",
-        pool_label="kata",
         gpu_model="RTX4090",
         vram_gb=24,
         price_hourly=Decimal("3.9900"),
-        name="RTX4090 · dedicated whole card",
     )
     await seed_node_spec(sm, node_name="node-sub", pool_label="kata")
     resp = await client.post(

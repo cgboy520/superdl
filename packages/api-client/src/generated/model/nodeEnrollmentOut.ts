@@ -6,7 +6,7 @@
  */
 
 /**
- * List / progress view, without the token.
+ * List / progress view, without the token; pool is null until bootstrap.
  */
 export interface NodeEnrollmentOut {
   created_at: string;
@@ -19,7 +19,8 @@ export interface NodeEnrollmentOut {
   node_name: string | null;
   note: string | null;
   phase: string | null;
-  pool: string;
+  pool: string | null;
   reported_ip: string | null;
   status: string;
+  tier: string;
 }

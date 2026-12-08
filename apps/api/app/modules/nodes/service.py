@@ -1,5 +1,7 @@
-"""Node enrollment, pool management and the cluster capability view.
+"""Node enrollment, node types and the cluster capability view.
 
+Operators pick a node's type (tier); the pool is derived from it and the GPU model
+(core/gpu_adapter) at bootstrap or at a type switch and then stays pinned.
 Enrollment and progress tokens are stored as HMAC digests only; bootstrap requires pending, progress
 reports use their own token.
 Anonymous resolution returns 404 for invalid, expired or terminal tokens alike.
@@ -10,7 +12,7 @@ import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from fastapi import status as http_status
 from sqlalchemy import select
@@ -22,8 +24,27 @@ from app.core.ceph.status import StorageStatus, get_storage_status, storage_read
 from app.core.config import get_settings
 from app.core.crypto import hash_node_token, hash_node_token_candidates
 from app.core.errors import AppError, ErrorCode, conflict, not_found
-from app.core.gpu_adapter import POOL_CPU, POOL_HAMI, POOL_KATA, POOL_MIG, SWITCHABLE_POOLS
-from app.core.gpu_models import model_matches, supports_mig, supports_passthrough
+from app.core.gpu_adapter import (
+    BLOCK_MODEL_UNKNOWN,
+    GPU_POOLS,
+    GPU_TIERS,
+    MIG_STATE_FAILED,
+    MIG_STATE_SUCCESS,
+    POOL_CPU,
+    POOL_HAMI,
+    POOL_KATA,
+    POOL_MIG,
+    TIER_CPU,
+    resolve_pool,
+    tier_block,
+    tier_of_pool,
+)
+from app.core.gpu_models import (
+    canonical_gpu_model,
+    mig_profile,
+    model_matches,
+    qualify_gpu_model,
+)
 from app.core.idempotency import find_replay
 from app.core.k8s import get_orchestrator
 from app.core.k8s.base import (
@@ -42,7 +63,7 @@ from app.core.platform_config import RuntimeConfig, get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.registry import parse_proxy_projects
 from app.core.timeutil import now_utc
-from app.modules.nodes.models import ClusterStatus, NodeEnrollment, NodeSpec
+from app.modules.nodes.models import ClusterStatus, MigLayout, NodeEnrollment, NodeSpec
 from app.modules.nodes.schemas import (
     ClusterComponentOut,
     ComponentFactOut,
@@ -51,6 +72,8 @@ from app.modules.nodes.schemas import (
     ComponentProbeOut,
     ComponentStateOut,
     EnrollmentCreate,
+    NodeMigOut,
+    NodeTypeOptionOut,
 )
 from app.modules.orchestrator import queries as orchestrator_queries
 
@@ -125,11 +148,6 @@ def enrollment_commands(token: str) -> tuple[str, str]:
     return curl_cmd, wget_cmd
 
 
-def pool_matches(enrolled_pool: str, observed_pool: str | None) -> bool:
-    """Whether the pool label matches; unlabeled or unknown returns False."""
-    return bool(observed_pool) and observed_pool != "unknown" and observed_pool == enrolled_pool
-
-
 async def require_cluster_config(session: AsyncSession) -> RuntimeConfig:
     """Precondition for creating an enrollment token: the cluster group must be configured,
     otherwise 409."""
@@ -187,7 +205,7 @@ def _add_enrollment(
     token, token_hash = _new_token()
     enrollment = NodeEnrollment(
         token_hash=token_hash,
-        pool=data.pool,
+        tier=data.tier,
         hostname=data.hostname,
         note=data.note,
         expires_at=now_utc() + timedelta(hours=data.ttl_hours),
@@ -236,6 +254,7 @@ async def regenerate_enrollment(
         raise conflict(key="nodes.regenerateNotAllowed", params={"status": enrollment.status})
     token, enrollment.token_hash = _new_token()
     enrollment.progress_token_hash = None
+    enrollment.pool = None
     enrollment.status = "pending"
     enrollment.phase = None
     enrollment.error = None
@@ -262,18 +281,15 @@ async def _assert_node_empty(session: AsyncSession, node_name: str) -> None:
         raise conflict(key="nodes.nodeHasInstances", params={"count": active})
 
 
-async def switch_node_pool(
-    session: AsyncSession,
-    node_name: str,
-    *,
-    pool: str,
-    reason: str,
-) -> tuple[NodeSpec, str]:
-    """Under the inventory row lock, check the node is empty and the target pool and runtime are
+async def switch_node_tier(
+    session: AsyncSession, node_name: str, *, tier: str
+) -> tuple[NodeSpec, str, str]:
+    """Under the inventory row lock, check the node is empty and the type's pool and runtime are
     valid, write cordon and desired pool in one transaction, enqueue the switch and commit.
 
-    Returns (inventory row, previous desired or observed pool); only GPU pools within
-    SWITCHABLE_POOLS.
+    Returns (inventory row, previous pinned pool, target pool). The target pool is resolved from
+    the type and the node's model; re-applying the node's own type applies a pool the resolver
+    now gives (nodes.typeUnchanged only when the pool would not change).
     """
     row = (
         await session.execute(
@@ -282,25 +298,26 @@ async def switch_node_pool(
     ).scalar_one_or_none()
     if row is None:
         raise not_found(key="nodes.nodeNotFound")
-    if pool not in SWITCHABLE_POOLS:
-        raise AppError(
-            ErrorCode.VALIDATION_ERROR,
-            key="nodes.poolNotSwitchable",
-            params={"pools": " / ".join(SWITCHABLE_POOLS)},
-        )
     current = row.desired_pool or row.pool_label
-    if current == pool:
-        raise conflict(key="nodes.poolUnchanged", params={"pool": pool})
     # the observed card count drops to 0 when the target pool's components fail to start, so a node
     # already in a GPU pool must keep a way back
-    if current == POOL_CPU or (row.gpu_count <= 0 and current not in SWITCHABLE_POOLS):
-        raise conflict(key="nodes.poolIncompatible")
-    if pool in (POOL_MIG, POOL_KATA) and not row.gpu_model:
-        raise conflict(key="nodes.poolModelUnknown")
-    if pool == POOL_MIG and not supports_mig(row.gpu_model):
-        raise conflict(key="nodes.poolMigUnsupported", params={"model": row.gpu_model})
-    if pool == POOL_KATA and not supports_passthrough(row.gpu_model):
-        raise conflict(key="nodes.poolPassthroughUnsupported", params={"model": row.gpu_model})
+    if (
+        tier not in GPU_TIERS
+        or current == POOL_CPU
+        or (row.gpu_count <= 0 and current not in GPU_POOLS)
+    ):
+        raise conflict(key="nodes.typeNotSwitchable")
+    block = tier_block(tier, row.gpu_model)
+    if block is not None:
+        raise conflict(
+            key="nodes.typeModelUnknown"
+            if block == BLOCK_MODEL_UNKNOWN
+            else "nodes.typePassthroughUnsupported",
+            params={"model": row.gpu_model or row.gpu_model_raw or "-"},
+        )
+    pool = resolve_pool(tier, row.gpu_model)
+    if current == pool:
+        raise conflict(key="nodes.typeUnchanged")
     await _assert_node_empty(session, node_name)
     await require_pool_runtime(session, pool)
 
@@ -309,23 +326,15 @@ async def switch_node_pool(
     enqueue(
         session,
         "node.switch_pool",
-        {"node_name": node_name, "from_pool": current, "to_pool": pool, "reason": reason},
+        {"node_name": node_name, "from_pool": current, "to_pool": pool},
     )
     await session.commit()
     await session.refresh(row)
-    logger.warning(
-        "node_pool_switch_requested",
-        node=node_name,
-        from_pool=current,
-        to_pool=pool,
-        reason=reason,
-    )
-    return row, current or ""
+    logger.warning("node_type_switch_requested", node=node_name, from_pool=current, to_pool=pool)
+    return row, current or "", pool
 
 
-async def decommission_node(
-    session: AsyncSession, node_name: str, *, reason: str, force: bool = False
-) -> int:
+async def decommission_node(session: AsyncSession, node_name: str, *, force: bool = False) -> int:
     """Under the inventory row lock: cordon, revoke the node's enrollments and enqueue the
     decommission in one transaction, commit, return the revoked count.
 
@@ -353,23 +362,20 @@ async def decommission_node(
         ).scalars()
     )
     for enrollment in enrollments:
-        transition_enrollment(enrollment, "revoked", error=f"node decommissioned: {reason}")
-    enqueue(session, "node.decommission", {"node_name": node_name, "reason": reason})
+        transition_enrollment(enrollment, "revoked", error="node decommissioned")
+    enqueue(session, "node.decommission", {"node_name": node_name})
     await session.commit()
     logger.warning(
-        "node_decommissioned",
-        node=node_name,
-        revoked_enrollments=len(enrollments),
-        reason=reason,
-        force=force,
+        "node_decommissioned", node=node_name, revoked_enrollments=len(enrollments), force=force
     )
     return len(enrollments)
 
 
 async def request_cordon(
-    session: AsyncSession, node_name: str, *, unschedulable: bool, reason: str
+    session: AsyncSession, node_name: str, *, unschedulable: bool, reason: str | None = None
 ) -> None:
-    """Update the schedulable desired state of an existing node and commit a node.cordon task."""
+    """Update the schedulable desired state of an existing node and commit a node.cordon task;
+    reason is the platform's own note when a patrol cordons."""
     row = (
         await session.execute(select(NodeSpec).where(NodeSpec.node_name == node_name))
     ).scalar_one_or_none()
@@ -419,6 +425,53 @@ async def _resolve_progress_token(session: AsyncSession, token: str) -> NodeEnro
     return _check_usable(row)
 
 
+def gpu_entry_vram_gb(entry: dict[str, Any]) -> int:
+    """VRAM GB of a gpu_info entry {name, memory_mib?}; no memory_mib → 0."""
+    mib = entry.get("memory_mib")
+    if isinstance(mib, (int, float)) and mib > 0:
+        return round(float(mib) / 1024)
+    return 0
+
+
+def reported_gpu_model(gpu_info: list[dict[str, Any]]) -> tuple[str | None, str]:
+    """(canonical model, raw name) of the first reported card that canonicalises, VRAM-qualified
+    when the entry carries memory; (None, first raw name) when none does."""
+    for entry in gpu_info:
+        raw = str(entry.get("name") or "")
+        canonical = qualify_gpu_model(canonical_gpu_model(raw), gpu_entry_vram_gb(entry))
+        if canonical:
+            return canonical, raw
+    return None, str(gpu_info[0].get("name") or "") if gpu_info else ""
+
+
+def enrollment_pool(tier: str, gpu_details: list[dict[str, Any]]) -> str:
+    """The pool a joining node lands in. 409 when the reported cards cannot serve the type: none
+    reported, more than one recognised model, or (dedicated) a model that is unrecognised or
+    cannot be passed through whole."""
+    if tier == TIER_CPU:
+        return POOL_CPU
+    if not gpu_details:
+        raise conflict(key="nodes.enrollNoGpu")
+    models = {
+        qualify_gpu_model(canonical_gpu_model(str(e.get("name") or "")), gpu_entry_vram_gb(e))
+        for e in gpu_details
+    } - {None}
+    if len(models) > 1:
+        raise conflict(
+            key="nodes.enrollMixedModels", params={"models": ", ".join(sorted(map(str, models)))}
+        )
+    model = next(iter(models), None)
+    block = tier_block(tier, model)
+    if block is not None:
+        raise conflict(
+            key="nodes.enrollModelUnknown"
+            if block == BLOCK_MODEL_UNKNOWN
+            else "nodes.enrollPassthroughUnsupported",
+            params={"model": model or str(gpu_details[0].get("name") or "-")},
+        )
+    return resolve_pool(tier, model)
+
+
 async def bootstrap(
     session: AsyncSession,
     token: str,
@@ -428,11 +481,12 @@ async def bootstrap(
     gpu_details: list[dict[str, Any]],
     client_ip: str | None,
 ) -> tuple[NodeEnrollment, RuntimeConfig, str]:
-    """Check the pending enrollment and hostname, move to installing and commit; return the
-    enrollment, runtime configuration and progress token.
+    """Check the pending enrollment and hostname, derive the pool from the type and the reported
+    cards, move to installing and commit; return the enrollment, runtime configuration and
+    progress token.
 
-    A hostname mismatch commits failed and returns 409; the caller must restrict the configuration
-    fields handed out.
+    A hostname mismatch, or cards that cannot serve the type, commit failed and return 409; the
+    caller must restrict the configuration fields handed out.
     """
     row = await _resolve_token(session, token)
     if row.status != "pending":
@@ -451,6 +505,12 @@ async def bootstrap(
     row.os_info = os_info
     row.gpu_info = gpu_details
     row.last_report_at = now_utc()
+    try:
+        row.pool = enrollment_pool(row.tier, gpu_details)
+    except AppError as exc:
+        transition_enrollment(row, "failed", error=exc.message)
+        await session.commit()
+        raise
     progress_token, row.progress_token_hash = _new_token(PROGRESS_TOKEN_PREFIX)
     transition_enrollment(row, "installing", phase="bootstrap")
     cfg = await get_runtime_config(session)
@@ -522,9 +582,117 @@ def matching_specs(
     ]
 
 
-def pool_specs(specs: Iterable[NodeSpec], pool_label: str) -> list[NodeSpec]:
-    """Inventory rows matching the pool label, not filtered by model or status."""
-    return [s for s in specs if s.pool_label == pool_label]
+def pool_specs(specs: Iterable[NodeSpec], pools: Iterable[str]) -> list[NodeSpec]:
+    """Inventory rows in any of the pools, not filtered by model or status."""
+    wanted = frozenset(pools)
+    return [s for s in specs if s.pool_label in wanted]
+
+
+def node_tier(spec: NodeSpec) -> str | None:
+    """The node's type: from the pinned pool (desired, else observed); None when unlabeled."""
+    return tier_of_pool(spec.desired_pool or spec.pool_label)
+
+
+def expected_pool(spec: NodeSpec) -> str | None:
+    """The pool the node's type resolves to for its model today; differs from the pinned pool
+    when the model was recognised later or the capability table changed (never applied
+    automatically, re-applying the type switches it)."""
+    tier = node_tier(spec)
+    if tier is None:
+        return None
+    if tier_block(tier, spec.gpu_model) is not None:
+        return spec.desired_pool or spec.pool_label
+    return resolve_pool(tier, spec.gpu_model)
+
+
+def free_units(spec: NodeSpec, mig_profile_name: str | None = None) -> int:
+    """Idle sellable units of a Ready node: MIG slices of the profile on a mig node whose layout
+    is applied (0 while another profile is advertised or mig-manager has not reported success),
+    idle cards in every other pool."""
+    if spec.status != "Ready":
+        return 0
+    if spec.pool_label == POOL_MIG:
+        if not mig_profile_name or spec.mig_profile != mig_profile_name:
+            return 0
+        if spec.mig_state != MIG_STATE_SUCCESS:
+            return 0
+        return max(0, spec.mig_slices - spec.mig_slices_used)
+    return max(0, spec.gpu_count - spec.gpu_used)
+
+
+def node_type_options(spec: NodeSpec) -> list[NodeTypeOptionOut]:
+    """The types the node could be switched to and why each is unavailable; a CPU node has none."""
+    current = spec.desired_pool or spec.pool_label
+    if current == POOL_CPU:
+        return []
+    no_gpu = spec.gpu_count <= 0 and current not in GPU_POOLS
+    out: list[NodeTypeOptionOut] = []
+    for tier in GPU_TIERS:
+        pool = resolve_pool(tier, spec.gpu_model)
+        blocked = tier_block(tier, spec.gpu_model)
+        if no_gpu:
+            blocked = "no_gpu"
+        elif blocked is None and pool == current:
+            blocked = "current"
+        out.append(
+            NodeTypeOptionOut.model_validate({"tier": tier, "pool": pool, "blocked": blocked})
+        )
+    return out
+
+
+def node_mig_view(spec: NodeSpec, layouts: dict[str, str]) -> NodeMigOut | None:
+    """MIG layout of a node pinned to the mig pool: observed profile against the model's."""
+    if POOL_MIG not in (spec.desired_pool, spec.pool_label):
+        return None
+    wanted = layouts.get(spec.gpu_model or "")
+    applied = spec.mig_state == MIG_STATE_SUCCESS
+    state: Literal["disabled", "pending", "applied", "failed", "mismatch"]
+    if spec.mig_state == MIG_STATE_FAILED:
+        state = "failed"
+    elif not wanted:
+        state = "applied" if spec.mig_profile else "disabled"
+    elif spec.mig_profile == wanted and applied:
+        state = "applied"
+    elif spec.mig_profile and spec.mig_profile != wanted and applied:
+        state = "mismatch"
+    else:
+        state = "pending"
+    return NodeMigOut(
+        profile=spec.mig_profile,
+        wanted_profile=wanted,
+        state=state,
+        slices_total=spec.mig_slices,
+        slices_used=spec.mig_slices_used,
+    )
+
+
+async def mig_layouts(session: AsyncSession) -> dict[str, str]:
+    """Canonical model → desired MIG profile."""
+    rows = (await session.execute(select(MigLayout))).scalars()
+    return {r.gpu_model: r.profile for r in rows}
+
+
+async def get_mig_layout(session: AsyncSession, gpu_model: str) -> str | None:
+    row = await session.get(MigLayout, gpu_model)
+    return row.profile if row else None
+
+
+async def set_mig_layout(session: AsyncSession, gpu_model: str, profile: str) -> bool:
+    """Upsert the model's desired layout and enqueue its convergence; returns whether it changed.
+    No commit: the caller's transaction (listing a SKU) carries it. The profile must be in the
+    model's table."""
+    if mig_profile(gpu_model, profile) is None:
+        raise ValueError(f"{profile} is not a MIG profile of {gpu_model}")
+    row = await session.get(MigLayout, gpu_model)
+    if row is not None and row.profile == profile:
+        return False
+    if row is None:
+        session.add(MigLayout(gpu_model=gpu_model, profile=profile))
+    else:
+        row.profile = profile
+    enqueue(session, "node.mig_layout", {"gpu_model": gpu_model})
+    logger.warning("mig_layout_set", gpu_model=gpu_model, profile=profile)
+    return True
 
 
 async def gpu_model_aggregates(session: AsyncSession) -> list["GpuModelAggregate"]:
@@ -538,7 +706,10 @@ async def gpu_model_aggregates(session: AsyncSession) -> list["GpuModelAggregate
         item = agg.get(key)
         if item is None:
             item = GpuModelAggregate(
-                gpu_model=r.gpu_model, gpu_model_raw=r.gpu_model_raw, pool_label=r.pool_label
+                gpu_model=r.gpu_model,
+                gpu_model_raw=r.gpu_model_raw,
+                pool_label=r.pool_label,
+                tier=tier_of_pool(r.pool_label),
             )
             agg[key] = item
         item.node_count += 1
@@ -562,6 +733,7 @@ class GpuModelAggregate:
     gpu_model: str | None
     gpu_model_raw: str | None
     pool_label: str | None
+    tier: str | None = None
     node_count: int = 0
     gpu_total: int = 0
     ready_gpu_total: int = 0
@@ -686,8 +858,8 @@ async def require_kata_runtimeclass(session: AsyncSession) -> None:
 
 
 async def require_pool_runtime(session: AsyncSession, pool_label: str) -> None:
-    """Check the target GPU pool runtime; hami checks HAMi, kata the RuntimeClass, mig the GPU
-    Operator."""
+    """Dispatch gate of a GPU pool; hami checks HAMi, kata the RuntimeClass, mig the GPU
+    Operator; other pools pass."""
     if pool_label == POOL_HAMI:
         await require_hami_ready(session)
         return
@@ -921,11 +1093,12 @@ async def pools_by_node(session: AsyncSession) -> dict[str, str]:
     return {name: pool for name, pool in rows.all() if pool}
 
 
-async def pool_archs(session: AsyncSession, pool_label: str) -> set[str]:
-    """CPU architectures of the pool's Ready nodes (kubernetes.io/arch); empty when unknown."""
+async def pool_archs(session: AsyncSession, pools: Iterable[str]) -> set[str]:
+    """CPU architectures of the Ready nodes of the pools (kubernetes.io/arch); empty when
+    unknown."""
     rows = await session.scalars(
         select(NodeSpec.arch).where(
-            NodeSpec.pool_label == pool_label,
+            NodeSpec.pool_label.in_(tuple(pools)),
             NodeSpec.status == "Ready",
             NodeSpec.arch.is_not(None),
         )

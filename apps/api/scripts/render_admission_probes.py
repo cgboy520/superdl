@@ -20,7 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import yaml
 from kubernetes import client
 
-from app.core.gpu_adapter import POOL_HAMI, POOL_KATA, POOL_MIG, build_gpu_request
+from app.core.gpu_adapter import POOL_CPU, POOL_HAMI, POOL_KATA, POOL_MIG, build_gpu_request
 from app.core.k8s.base import (
     NETGW_NAMESPACE,
     PRIVATE_CIDRS,
@@ -84,6 +84,7 @@ def _instance_spec(name: str, gpu_req: object) -> InstancePodSpec:
         jupyter_host=f"{name}.app.example.invalid",
         secret_env={"JUPYTER_TOKEN": "probe"},
         node_selector=req.node_selector,  # type: ignore[attr-defined]
+        node_pools=req.node_pools,  # type: ignore[attr-defined]
         scheduler_name=req.scheduler_name,  # type: ignore[attr-defined]
         annotations=dict(req.annotations),  # type: ignore[attr-defined]
         image_pull_secret="superdl-registry-pull",
@@ -240,7 +241,12 @@ def main(out_dir: pathlib.Path) -> None:
 
     shapes = {
         "instance-cpu": build_gpu_request(
-            pool_label=POOL_HAMI, gpu_count=0, gpu_cores_pct=100, vram_gb=0, mig_profile=None
+            pool_label=POOL_CPU,
+            gpu_count=0,
+            gpu_cores_pct=0,
+            vram_gb=0,
+            mig_profile=None,
+            cpu_pools=(POOL_CPU, POOL_HAMI),
         ),
         "instance-hami-k3s": build_gpu_request(
             pool_label=POOL_HAMI,

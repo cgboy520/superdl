@@ -72,11 +72,11 @@ test("tenant gateway: an admin attaches a member's instance, the member detaches
   const member = { Authorization: `Bearer ${memberToken}` };
   const skus = (await (await page.request.get("/api/v1/skus", { headers: member })).json()) as {
     id: number;
-    pool_label: string;
+    tier: string;
     available_count: number;
     max_gpus_per_instance: number;
   }[];
-  const sku = skus.find((s) => s.pool_label !== "kata" && s.available_count > 0);
+  const sku = skus.find((s) => s.tier !== "dedicated" && s.available_count > 0);
   test.skip(!sku, "no user-namespaced SKU with stock");
   const keys = (await (await page.request.get("/api/v1/ssh-keys", { headers: member })).json()) as { id: number }[];
   const created = await page.request.post("/api/v1/instances", {

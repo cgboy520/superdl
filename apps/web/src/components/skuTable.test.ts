@@ -7,11 +7,9 @@ import { matchesSkuFilters, monthlyHourlyPrice, normalizeSkuFilters, sortSkus } 
 function sku(over: Partial<SkuMarketOut>): SkuMarketOut {
   return {
     id: 1,
-    name: "internal-name",
     gpu_model: "RTX4090",
     display_model: "RTX4090",
     tier: "dedicated",
-    mig_profile: null,
     gpu_cores_pct: 100,
     vram_gb: 24,
     vcpu: 16,
@@ -20,7 +18,6 @@ function sku(over: Partial<SkuMarketOut>): SkuMarketOut {
     price_hourly: "3.9900",
     max_gpus_per_instance: 8,
     cuda_max: "13.2",
-    pool_label: "kata",
     period_enabled: true,
     spot_enabled: true,
     available_count: 4,

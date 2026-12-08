@@ -41,7 +41,7 @@ Boot-time configuration validation, rate limiting, transport and tenant isolatio
 
 #### Isolation levels
 
-Three GPU isolation levels; the single source of truth for the tier is `pool_label`:
+Three GPU isolation levels. The operator picks the type (dedicated / shared); the level follows from the type and the card model through `core/gpu_adapter.resolve_pool` and cannot be chosen separately: dedicated → kata, shared → mig on models with a MIG table, hami otherwise.
 
 | Level                     | Pool | Mechanism                                               | Security property                                                           | Use                                          |
 | ------------------------- | ---- | ------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------- |
@@ -53,7 +53,8 @@ Three GPU isolation levels; the single source of truth for the tier is `pool_lab
 
 - The HAMi pool is **performance isolation / resource limiting**, not **security isolation**. Tenant containers run as root.
 - Cross-tenant VRAM residue: HAMi places several tenants on the same unpartitioned GPU (MIG does not have this problem).
-- Default `shared_tier_allowed_pools = "mig,hami"`; dropping hami means the shared tier sells MIG only.
+- A shared SKU on a model without a MIG table is always software-limited; the platform has no switch that turns such a model into a hardware-partitioned one.
+- The platform SA may write `nvidia.com/mig.config` on nodes (admission policy ③) and nothing else of the MIG labels; `nvidia.com/mig.config.state` is written by mig-manager only.
 - The user console asks for no consent on a shared spec; the disclosure (on some shared specs the share only limits usage and is not a security boundary) is the `shared` section of the help centre's GPU article (`apps/web/src/locales/*/help/gpu.md`); copy and code change in one commit.
 
 - Tenant container hardening baseline (`core/k8s/real.py::tenant_security_context`, applied unconditionally): `allowPrivilegeEscalation=false`, `seccompProfile=RuntimeDefault`, `capabilities.drop=[ALL]` then only `SYS_CHROOT` / `SETUID` / `SETGID` added back. `runAsNonRoot` is not set. The one platform container in a tenant Pod that adds anything else is the L3 attach init container `netgw-attach` (`NET_ADMIN` only, see [netgw.md](./netgw.md)): platform image pinned by digest, finished before the workspace starts, and in a user-namespaced Pod, so the capability reaches nothing but that Pod's own network namespace.

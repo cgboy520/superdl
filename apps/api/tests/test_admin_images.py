@@ -193,11 +193,9 @@ class TestPoolCoverageAndDownloadSize:
         image_id = await _cached_everywhere_but_kata(client, sm, ah)
         hami = await create_test_sku(sm)
         kata = await create_test_sku(
-            sm, tier="dedicated", pool_label="kata", gpu_cores_pct=100, oversell_cores=Decimal("1")
+            sm, tier="dedicated", gpu_cores_pct=100, oversell_cores=Decimal("1")
         )
-        cpu = await create_test_sku(
-            sm, gpu_model="CPU", tier="cpu", pool_label="cpu", gpu_cores_pct=0, vram_gb=0
-        )
+        cpu = await create_test_sku(sm, gpu_model="CPU", tier="cpu", gpu_cores_pct=0, vram_gb=0)
         assert await _image_field(client, image_id, "is_prewarmed", hami) is True
         assert await _image_field(client, image_id, "is_prewarmed", kata) is False
         assert await _image_field(client, image_id, "is_prewarmed", cpu) is False

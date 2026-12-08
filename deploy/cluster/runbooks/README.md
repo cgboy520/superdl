@@ -7,7 +7,7 @@ Write new incident-response runbooks in that structure and add `runbook_url` to 
 |---|---|---|
 | [gpu-fault-sop.md](./gpu-fault-sop.md) | Incident response | GPU Xid fatal error: isolate → stop and settle → notify → compensate → return to service |
 | [pg-backup-restore.md](./pg-backup-restore.md) | Incident response + SOP | Billing database backup layers, logical backup restore, quarterly drill and RTO log |
-| [node-pool-switch.md](./node-pool-switch.md) | SOP | Moving a node between the kata / hami / mig pools: prerequisites, execution, verification |
+| [node-type-switch.md](./node-type-switch.md) | SOP | Moving a GPU node between dedicated and shared: prerequisites, execution, verification |
 | [ceph-storage.md](./ceph-storage.md) | SOP + incident response | External Ceph prerequisites, upload volume, cut-over from node-local storage, unreachable cluster, group capacity, tenant mounts |
 | [image-prewarm.md](./image-prewarm.md) | SOP | Harbor onboarding and pull credentials, platform image release, Spegel P2P and prewarming |
 | [acme-dns.md](./acme-dns.md) | SOP | Wildcard certificate DNS01 (acme-dns) deployment and credential rotation; **full tier only** |

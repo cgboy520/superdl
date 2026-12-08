@@ -36,7 +36,9 @@ COMPONENT_OUTBOX_TYPES: dict[WorkerComponent, frozenset[str]] = {
             "netgw.delete",
         }
     ),
-    WorkerComponent.NODE_MGR: frozenset({"node.cordon", "node.decommission", "node.switch_pool"}),
+    WorkerComponent.NODE_MGR: frozenset(
+        {"node.cordon", "node.decommission", "node.switch_pool", "node.mig_layout"}
+    ),
     WorkerComponent.PREWARM: frozenset({"image.prewarm"}),
     WorkerComponent.IMAGE_OPS: frozenset({"image.import", "image.delete"}),
 }

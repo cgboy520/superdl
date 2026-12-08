@@ -4,8 +4,11 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
-import type { EnrollmentCreatePool } from './enrollmentCreatePool';
+import type { EnrollmentCreateTier } from './enrollmentCreateTier';
 
+/**
+ * tier is the node's type; the pool is derived when the node reports its cards.
+ */
 export interface EnrollmentCreate {
   /**
      * @minLength 1
@@ -14,7 +17,7 @@ export interface EnrollmentCreate {
      */
   hostname: string;
   note?: string | null;
-  pool: EnrollmentCreatePool;
+  tier: EnrollmentCreateTier;
   /**
      * @minimum 1
      * @maximum 168

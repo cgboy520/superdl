@@ -80,6 +80,17 @@ NODE_POOL_LABEL_MISMATCH_TOTAL = Counter(
     "corrections of a node pool label that disagreed with the enrollment (node_enrollments.pool);"
     " non-zero is abnormal",
 )
+NODE_MIG_CONFIG_FAILED = Gauge(
+    "superdl_node_mig_config_failed",
+    "mig nodes whose MIG layout mig-manager failed to apply (nvidia.com/mig.config.state=failed);"
+    " such a node sells nothing",
+    ["node"],
+)
+NODE_POOL_DRIFT = Gauge(
+    "superdl_node_pool_drift",
+    "nodes whose type would resolve to another pool for their model today; re-applying the type"
+    " switches them",
+)
 NODE_UNENROLLED = Gauge(
     "superdl_node_unenrolled",
     "non-infra nodes without an enrollment row, desired pool or pool label; non-zero = an unknown"

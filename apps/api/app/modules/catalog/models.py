@@ -6,10 +6,16 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.gpu_adapter import resolve_pool
+from app.core.gpu_models import canonical_gpu_model
 
 
 class Sku(Base):
-    """Product spec; changes affect new instances only (snapshotted when the instance is stored)."""
+    """Product spec; changes affect new instances only (snapshotted when the instance is stored).
+
+    tier (dedicated / shared / cpu) is what the operator picks; the node pool is computed from the
+    tier and the model, never stored. mig_profile is the slice of a shared SKU on a MIG model.
+    """
 
     __tablename__ = "skus"
     __table_args__ = (
@@ -17,7 +23,6 @@ class Sku(Base):
             "uq_skus_business_key",
             "gpu_model",
             "tier",
-            "pool_label",
             "mig_profile",
             "gpu_cores_pct",
             "vcpu",
@@ -28,7 +33,6 @@ class Sku(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(64))
     gpu_model: Mapped[str] = mapped_column(String(32), index=True)
     display_model: Mapped[str | None] = mapped_column(String(32))
     tier: Mapped[str] = mapped_column(String(16), index=True)
@@ -36,7 +40,6 @@ class Sku(Base):
     gpu_cores_pct: Mapped[int] = mapped_column(default=100)
     vram_gb: Mapped[int]
     oversell_cores: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("1.00"))
-    pool_label: Mapped[str] = mapped_column(String(32))
     vcpu: Mapped[int]
     mem_gb: Mapped[int]
     disk_gb: Mapped[int] = mapped_column(default=100)
@@ -47,6 +50,11 @@ class Sku(Base):
     spot_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     status: Mapped[str] = mapped_column(String(8), default="off", index=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    @property
+    def pool_label(self) -> str:
+        """Node pool the SKU's instances land in (core/gpu_adapter.resolve_pool)."""
+        return resolve_pool(self.tier, canonical_gpu_model(self.gpu_model))
 
 
 class PlatformImage(Base):
