@@ -220,6 +220,14 @@ jobs:
             # shellcheck disable=SC2086
             need superdl-node-mgr $pair
           done
+          need superdl-node-mgr get configmaps/superdl-removed-nodes -n superdl
+          need superdl-node-mgr patch configmaps/superdl-removed-nodes -n superdl
+          deny superdl-node-mgr create configmaps -n superdl
+          deny superdl-node-mgr delete configmaps/superdl-removed-nodes -n superdl
+          deny superdl-node-mgr patch configmaps/superdl-api-config -n superdl
+          for sa in superdl-api superdl-worker superdl-tenant-mgr superdl-prewarm superdl-image-ops; do
+            deny "$sa" patch configmaps/superdl-removed-nodes -n superdl
+          done
           for pair in "create nodes" "list secrets" "get secrets" "create pods" \
                       "create namespaces" "escalate roles" "bind roles" \
                       "escalate clusterroles" "bind clusterroles"; do
@@ -250,7 +258,8 @@ jobs:
           kubectl apply -f deploy/cluster/admission/tenant-restrictions.yaml
           for b in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-field-scope \
                    superdl-global-pod-guard superdl-platform-pod-secret-scope \
-                   superdl-platform-job-secret-scope superdl-node-delete-scope; do
+                   superdl-platform-job-secret-scope superdl-node-delete-scope \
+                   superdl-node-registration; do
             if ! kubectl get validatingadmissionpolicy "$b" > /dev/null 2>&1; then
               echo "::error::ValidatingAdmissionPolicy $b not accepted by the apiserver (CEL error?) = the policy is silently ineffective"
               exit 1
@@ -480,6 +489,50 @@ jobs:
             *) echo "::error::nvidia.com/mig.config.state was refused but not by the admission policy: ${out}"; exit 1 ;;
           esac
           kubectl delete node vap-probe-infra vap-probe-gpu
+
+          probe_node() {
+            kubectl create --dry-run=server -f - 2>&1 <<EOF
+          apiVersion: v1
+          kind: Node
+          metadata: {name: $1}
+          EOF
+          }
+          if ! out=$(probe_node vap-probe-removed); then
+            echo "::error::a node name that was never removed is refused at registration: ${out}"
+            exit 1
+          fi
+          kubectl --as="$NODE_MGR" -n superdl patch configmap superdl-removed-nodes --type merge \
+            -p '{"data":{"vap-probe-removed":"removed"}}'
+          refused=""
+          for i in $(seq 1 30); do
+            if out=$(probe_node vap-probe-removed); then sleep 1; continue; fi
+            case "$out" in
+              *superdl-node-registration*) refused=1; break ;;
+              *) echo "::error::the removed node was refused but not by the registration policy: ${out}"; exit 1 ;;
+            esac
+          done
+          if [ -z "$refused" ]; then
+            echo "::error::a removed node can still register 30s after the platform barred it: ${out}"
+            exit 1
+          fi
+          echo "  ✓ denied: a removed node registers again (probe $i)"
+          if ! out=$(probe_node vap-probe-other); then
+            echo "::error::barring one node refused another: ${out}"
+            exit 1
+          fi
+          echo "  ✓ allowed: another node registers while one name is barred"
+          kubectl --as="$NODE_MGR" -n superdl patch configmap superdl-removed-nodes --type merge \
+            -p '{"data":{"vap-probe-removed":null}}'
+          admitted=""
+          for i in $(seq 1 30); do
+            if out=$(probe_node vap-probe-removed); then admitted=1; break; fi
+            sleep 1
+          done
+          if [ -z "$admitted" ]; then
+            echo "::error::a node installed again is still refused 30s after the platform admitted it: ${out}"
+            exit 1
+          fi
+          echo "  ✓ allowed: a node installed again registers (probe $i)"
       - name: "Admission policies: every platform-generated object is admitted, every deny-* variant refused (dry-run)"
         working-directory: apps/api
         run: |

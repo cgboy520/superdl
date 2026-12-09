@@ -121,10 +121,10 @@ export function EnrollmentsCard({ writable }: { writable: boolean }) {
                               }}
                             />
                           )}
-                          {isJoining(r) && (
+                          {(isJoining(r) || r.status === "failed") && (
                             <ActionButton
-                              label={t("nodes.revoke")}
-                              title={t("nodes.revoke")}
+                              label={isJoining(r) ? t("nodes.revoke") : t("nodes.dismiss")}
+                              title={isJoining(r) ? t("nodes.revoke") : t("nodes.dismiss")}
                               disabledReason={gate}
                               onSubmit={async () => {
                                 await revoke.mutateAsync({ enrollmentId: r.id });

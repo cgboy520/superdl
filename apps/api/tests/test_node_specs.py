@@ -112,7 +112,7 @@ async def test_node_mid_join_is_left_alone(sm, fake_auto_ready):
             idempotency_key=None,
         )
     async with sm() as session:
-        row, _cfg, _progress = await service.bootstrap(
+        row, _cfg, _progress, _guard = await service.bootstrap(
             session,
             token,
             hostname="joining-1",
@@ -211,7 +211,7 @@ async def test_enrollment_report_wins_over_gfd(sm, fake_auto_ready):
             idempotency_key=None,
         )
     async with sm() as session:
-        _row, _cfg, progress = await service.bootstrap(
+        _row, _cfg, progress, _guard = await service.bootstrap(
             session,
             token,
             hostname="fake-hami-node-1",

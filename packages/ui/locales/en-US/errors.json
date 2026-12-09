@@ -290,6 +290,7 @@
     "enrollTransition": "Enrollment status transition {{from}} → {{to}} is not allowed",
     "enrollmentNotFound": "Enrollment record not found",
     "hostnameMismatch": "Hostname does not match the registration; the token is revoked — verify in the admin console and regenerate",
+    "infraNode": "This node runs the platform itself and cannot be removed",
     "nodeHasInstances": "{{count}} instance(s) still run on this node. Stop or release them first (stopped instances keep their disks on the storage cluster and start on any node).",
     "nodeNotFound": "Node is not in the ledger: check the node name, or wait for the next patrol round (60s) to pick it up and retry",
     "regenerateNotAllowed": "Status {{status}} does not allow regeneration (only pending/expired/failed)",

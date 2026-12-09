@@ -7,6 +7,7 @@ from app.core.gpu_adapter import POOL_MIG
 from app.core.k8s import get_orchestrator
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
+from app.modules.nodes import service
 from app.modules.nodes.labels import apply_label_step, plan_label_steps
 from app.modules.nodes.models import NodeSpec
 
@@ -75,11 +76,30 @@ async def handle_node_mig_layout(session: AsyncSession, task: OutboxTask) -> Non
     )
 
 
+async def _converge_bar(session: AsyncSession, node_name: str) -> bool:
+    """Write the node's bar as node_removals has it now, so a replay after a later install or
+    removal lands on the current state."""
+    barred = node_name in await service.removed_node_names(session)
+    await get_orchestrator().set_node_barred(node_name, barred)
+    return barred
+
+
 @outbox_handler("node.decommission")
-async def handle_node_decommission(session: AsyncSession, task: OutboxTask) -> None:  # noqa: ARG001
-    """K8s side of node decommissioning: cordon, then delete the Node object (delete_node); reads
-    the payload (one-way terminal state);
-    a node already gone from the cluster counts as success."""
+async def handle_node_decommission(session: AsyncSession, task: OutboxTask) -> None:
+    """K8s side of node removal: bar the name at registration first, then cordon and delete the
+    Node object (delete_node), so a restarting kubelet cannot register in between; a node already
+    gone from the cluster counts as success. A replay after the node was installed again deletes
+    nothing."""
     node_name = task.payload["node_name"]
-    await get_orchestrator().delete_node(node_name)
-    logger.warning("node_decommission_applied", node=node_name)
+    barred = await _converge_bar(session, node_name)
+    if barred:
+        await get_orchestrator().delete_node(node_name)
+    logger.warning("node_decommission_applied", node=node_name, barred=barred)
+
+
+@outbox_handler("node.admit")
+async def handle_node_admit(session: AsyncSession, task: OutboxTask) -> None:
+    """K8s side of installing a removed node again: lift its bar."""
+    node_name = task.payload["node_name"]
+    barred = await _converge_bar(session, node_name)
+    logger.info("node_admit_applied", node=node_name, barred=barred)

@@ -105,11 +105,11 @@ render_checked() {
   printf '%s\n' "$out"
 }
 
-echo "==> preflight: the seven VAP admission policies must exist in the cluster as Deny"
+echo "==> preflight: the eight VAP admission policies must exist in the cluster as Deny"
 vap_missing=0
 for b in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-field-scope \
   superdl-global-pod-guard superdl-platform-pod-secret-scope superdl-platform-job-secret-scope \
-  superdl-node-delete-scope; do
+  superdl-node-delete-scope superdl-node-registration; do
   actions="$(kubectl get validatingadmissionpolicybinding "$b" \
     -o jsonpath='{.spec.validationActions[*]}' 2> /dev/null || true)"
   if [[ -z "$actions" ]]; then
@@ -127,7 +127,7 @@ if [[ "$vap_missing" -ne 0 ]]; then
   echo "::error::admission policies incomplete, aborting the release (deploy/cluster/admission/tenant-restrictions.yaml)" >&2
   exit 1
 fi
-echo "all seven admission policy Bindings are Deny"
+echo "all eight admission policy Bindings are Deny"
 
 echo "==> preflight: namespace and platform image pull Secret"
 # First install bootstraps the namespace and Secrets out of band, before any dry-run.

@@ -7,6 +7,7 @@ Pinned pool: desired_pool > enrollment; labels converge through nodes/labels.py.
 would resolve to differently today is only reported (drift).
 Unenrolled isolation: non-infra nodes without an enrollment row, desired pool or pool label get a
 cordon request.
+Removed nodes: the cluster's refusal list is converged to node_removals every round.
 """
 
 import math
@@ -107,6 +108,7 @@ async def node_spec_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, in
         "unenrolled_cordoned": 0,
         "mig_failed": 0,
         "pool_drift": 0,
+        "bar_converged": 0,
     }
     async with advisory_lock(sm, LockKey.NODE_SPEC_PATROL) as got:
         if not got:
@@ -128,7 +130,32 @@ async def node_spec_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, in
         await _sync_model_labels(sm, orch, plan.labels, counts)
         await _fix_pool_labels(sm, orch, plan.steps, counts)
         await _converge_cordon(sm, orch, nodes, counts)
+        await _converge_bars(sm, orch, counts)
     return counts
+
+
+async def _converge_bars(
+    sm: async_sessionmaker[AsyncSession], orch: K8sOrchestrator, counts: dict[str, int]
+) -> None:
+    """Level-triggered copy of node_removals into the cluster's refusal list: repairs a list that
+    was lost or edited, and a bar written out of order by replayed tasks."""
+    async with sm() as session:
+        wanted = await service.removed_node_names(session)
+    try:
+        current = await orch.barred_nodes()
+        for name in wanted - current:
+            await orch.set_node_barred(name, True)
+        for name in current - wanted:
+            await orch.set_node_barred(name, False)
+    except Exception as exc:
+        logger.error(
+            "node_bar_converge_failed",
+            error=repr(exc),
+            hint="removed nodes are not refused at registration until the refusal list"
+            " (ConfigMap superdl-removed-nodes and its Role) is in place",
+        )
+        return
+    counts["bar_converged"] = len(wanted ^ current)
 
 
 async def _merge_prometheus_facts(probe: ClusterProbe) -> ClusterProbe:
@@ -167,7 +194,7 @@ async def _converge_ledger(
 ) -> _Plan:
     """Converge the probe cache and inventory in one transaction, return the K8s write work items;
     vanished nodes become Missing or are deleted past retention, removed ones are deleted at once.
-    A removed node still in the cluster after the grace, or enrolled again, is listed again."""
+    A removed node still in the cluster after the grace, or installed again, is listed again."""
     plan = _Plan()
     now = now_utc()
     async with sm() as session:
@@ -338,6 +365,7 @@ def _upsert_node_spec(
     )
     row.cuda_version = n.cuda_version_label or enrolled.get("cuda_version") or row.cuda_version
     row.arch = n.arch or row.arch
+    row.infra = n.infra
     row.status = n.status
     row.last_seen = now
     return canonical

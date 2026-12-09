@@ -9,6 +9,8 @@ import type {
   BootstrapRequest,
   EnrollBootstrapApiV1NodeEnrollBootstrapPostHeaders,
   EnrollProgressApiV1NodeEnrollProgressPostHeaders,
+  EnrollStateApiV1NodeEnrollStateGetHeaders,
+  NodeStateOut,
   ProgressRequest
 } from '../../model';
 
@@ -113,6 +115,44 @@ export const getJoinScriptApiV1NodeEnrollScriptGet = async ( options?: Parameter
     ...options,
     method: 'GET'
 
+
+  }
+);}
+
+
+export const getEnrollStateApiV1NodeEnrollStateGetUrl = () => {
+
+
+
+
+  return `/api/v1/node-enroll/state`
+}
+
+/**
+ * Removal check a joined machine runs on a timer: `removed` tells it to uninstall itself.
+ * @summary Enroll State
+ */
+export const enrollStateApiV1NodeEnrollStateGet = async (headers?: EnrollStateApiV1NodeEnrollStateGetHeaders, options?: Parameters<typeof customFetch>[1]): Promise<NodeStateOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<NodeStateOut>(getEnrollStateApiV1NodeEnrollStateGetUrl(),
+  {
+    ...options,
+    method: 'GET',
+    headers: { ...headers, ...getHeaders(options?.headers) }
 
   }
 );}

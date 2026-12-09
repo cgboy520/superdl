@@ -29,6 +29,8 @@ class NodeEnrollmentOut(BaseModel):
     status: str
     phase: str | None
     error: str | None
+    #: Cause of a failure as the console words it; null for failures recorded without one.
+    error_code: str | None
     node_name: str | None
     reported_ip: str | None
     expires_at: datetime
@@ -95,7 +97,16 @@ class BootstrapOut(BaseModel):
     registry_ca_pem: str = ""
     install_mirror: str = "official"
     progress_token: str
+    #: Standing credential of the machine for GET /node-enroll/state.
+    guard_token: str
     script_sha256: str
+
+
+class NodeStateOut(BaseModel):
+    """Answer to a machine's removal check."""
+
+    node_name: str
+    removed: bool
 
 
 class ProgressRequest(BaseModel):
@@ -228,6 +239,8 @@ class NodeOut(BaseModel):
     last_seen: str = ""
     desired_pool: str = ""
     active_instances: int = 0
+    #: Runs the platform itself (control plane or infra placement): cannot be removed.
+    infra: bool = False
     #: The node's type (from its pinned pool); "" while unlabeled.
     tier: str = ""
     #: The pool the type resolves to for the model today; differs from the pinned pool on drift.

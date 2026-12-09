@@ -626,6 +626,12 @@
     "nvidia_runtimeclass": "显卡运行环境",
     "storage": "存储"
   },
+  "enroll": {
+    "hostname_mismatch": "机器的主机名和填写的不一致",
+    "step_failed": "这一步安装失败",
+    "timed_out": "安装中断，长时间没有上报",
+    "type_unsupported": "这台机器的显卡不支持所选类型"
+  },
   "job": {
     "balance_patrol": "检查余额",
     "cleanup_expired_rows": "清理过期记录",
@@ -680,6 +686,7 @@
     "instance_stop": "关机",
     "netgw_apply": "配置私网网关",
     "netgw_delete": "删除私网网关",
+    "node_admit": "放行重新添加的节点",
     "node_cordon": "停售或恢复节点",
     "node_decommission": "移除节点",
     "node_mig_layout": "设置显卡切分",

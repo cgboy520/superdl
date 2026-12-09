@@ -347,6 +347,36 @@ def test_cordon_of_a_node_absent_from_the_cluster_succeeds() -> None:
         orch._set_node_unschedulable_sync("broken", True)
 
 
+async def test_node_bar_is_one_key_of_the_refusal_list() -> None:
+    """Fails when barring or admitting one node rewrites other entries of the refusal list, or
+    writes outside the platform namespace: the admission policy would read the wrong names."""
+    orch = RealOrchestrator.__new__(RealOrchestrator)
+    orch.settings = cast(Any, SimpleNamespace(k8s_platform_namespace="superdl"))
+    patches: list[tuple[str, str, Any]] = []
+    stored = SimpleNamespace(data={"gone-node": "removed"})
+    orch.core = cast(
+        Any,
+        SimpleNamespace(
+            patch_namespaced_config_map=lambda name, ns, body: patches.append((name, ns, body)),
+            read_namespaced_config_map=lambda name, ns: stored,
+        ),
+    )
+
+    async def run(fn: Any, *args: Any) -> Any:
+        return fn(*args)
+
+    orch._run = cast(Any, run)
+    await orch.set_node_barred("gone-node", True)
+    await orch.set_node_barred("back-node", False)
+    assert patches == [
+        ("superdl-removed-nodes", "superdl", {"data": {"gone-node": "removed"}}),
+        ("superdl-removed-nodes", "superdl", {"data": {"back-node": None}}),
+    ]
+    assert await orch.barred_nodes() == {"gone-node"}
+    stored.data = None
+    assert await orch.barred_nodes() == set()
+
+
 def _orch_with(pods: list[Any]) -> RealOrchestrator:
     """A bare RealOrchestrator with a CoreStub attached."""
     orch = _bare()

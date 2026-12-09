@@ -555,3 +555,39 @@ metadata:
 spec:
   policyName: superdl-node-delete-scope
   validationActions: [Deny]
+---
+# Removed nodes stay out: the platform lists the names it removed as keys of the ConfigMap
+# superdl/superdl-removed-nodes (written by superdl-node-mgr only), and a Node object of a listed
+# name cannot be created by anyone, the kubelet included. A new install command run on the machine
+# takes the name off the list. A cluster without the ConfigMap admits every name.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: superdl-node-registration
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["nodes"]
+        operations: ["CREATE"]
+        scope: "Cluster"
+  validations:
+    - expression: "!has(params.data) || !(object.metadata.name in params.data)"
+      messageExpression: "'node ' + object.metadata.name + ' was removed from the platform and may not register; generate a new install command under Nodes > Add node in the admin console and run it on the machine'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: superdl-node-registration
+spec:
+  policyName: superdl-node-registration
+  paramRef:
+    name: superdl-removed-nodes
+    namespace: superdl
+    parameterNotFoundAction: Allow
+  validationActions: [Deny]

@@ -1,8 +1,10 @@
-"""Anonymous side of node enrollment: script download + token exchange + progress reports.
+"""Anonymous side of node enrollment: script download + token exchange + progress reports + the
+removal check.
 /script has no auth (zero secrets, light rate limit); /bootstrap takes the Bearer enrollment token,
-one-off, and issues the narrow progress token;
+one-off, and issues the narrow progress token and the guard token;
 invalid / expired / revoked / terminal tokens all get 404, rate-limited per IP. The join token
 plaintext appears only in the bootstrap response body, never in logs.
+/state takes the guard token and tells the machine whether its node was removed.
 """
 
 import hashlib
@@ -19,7 +21,12 @@ from app.core.errors import unauthorized
 from app.core.http import client_ip
 from app.core.ratelimit import check_rate_limit
 from app.modules.nodes import service
-from app.modules.nodes.schemas import BootstrapOut, BootstrapRequest, ProgressRequest
+from app.modules.nodes.schemas import (
+    BootstrapOut,
+    BootstrapRequest,
+    NodeStateOut,
+    ProgressRequest,
+)
 
 router = APIRouter(tags=["node-enroll"])
 
@@ -67,7 +74,7 @@ async def enroll_bootstrap(
     one-off: the first run consumes it and issues the progress token."""
     await check_rate_limit(f"node-enroll:{_client_ip(request)}", max_attempts=30, window_seconds=60)
     token = _bearer_token(authorization)
-    enrollment, cfg, progress_token = await service.bootstrap(
+    enrollment, cfg, progress_token, guard_token = await service.bootstrap(
         session,
         token,
         hostname=body.hostname,
@@ -86,6 +93,7 @@ async def enroll_bootstrap(
         registry_ca_pem=cfg.registry_ca_pem,
         install_mirror=cfg.node_install_mirror or "official",
         progress_token=progress_token,
+        guard_token=guard_token,
         script_sha256=hashlib.sha256(_served_script().encode()).hexdigest(),
     )
 
@@ -109,3 +117,17 @@ async def enroll_progress(
         driver_version=body.driver_version,
         cuda_version=body.cuda_version,
     )
+
+
+@router.get("/node-enroll/state")
+async def enroll_state(
+    session: DbSession,
+    request: Request,
+    authorization: Annotated[str | None, Header()] = None,
+) -> NodeStateOut:
+    """Removal check a joined machine runs on a timer: `removed` tells it to uninstall itself."""
+    await check_rate_limit(
+        f"node-enroll-state:{_client_ip(request)}", max_attempts=120, window_seconds=60
+    )
+    node_name, removed = await service.guard_state(session, _bearer_token(authorization))
+    return NodeStateOut(node_name=node_name, removed=removed)

@@ -167,6 +167,24 @@ async def test_ensure_namespace_under_tenant_mgr_sa(orch_restricted: RealOrchest
         await asyncio.to_thread(k8s_client.CoreV1Api().delete_namespace, ns)
 
 
+async def test_removed_node_bar_round_trip(orch: RealOrchestrator) -> None:
+    """Fails when the patch does not add or drop exactly one key of the refusal list on a real API
+    server: a removed node would stay admitted, or admitting one node would admit the others."""
+    name = f"bar-probe-{uuid.uuid4().hex[:8]}"
+    other = f"{name}-other"
+    await orch.set_node_barred(other, True)
+    try:
+        await orch.set_node_barred(name, True)
+        assert {name, other} <= await orch.barred_nodes()
+        await orch.set_node_barred(name, False)
+        barred = await orch.barred_nodes()
+        assert name not in barred
+        assert other in barred
+        await orch.set_node_barred(name, False)
+    finally:
+        await orch.set_node_barred(other, False)
+
+
 async def test_instance_lifecycle_and_disk_reclaim(orch: RealOrchestrator, namespace: str) -> None:
     """Full instance lifecycle: create (idempotent) → hardening assertions → delete the instance,
     keep the disk → reclaim the disk explicitly."""

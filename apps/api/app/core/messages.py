@@ -471,6 +471,7 @@ MESSAGES: dict[str, str] = {
     "netgw.unavailable": "Private-network gateways are not available on this platform",
     "netgw.wireguardKeyInvalid": "{field} is not a WireGuard key",
     "nodes.alreadyTerminal": "Status {status} is already terminal — no need to revoke",
+    "nodes.infraNode": "This node runs the platform itself and cannot be removed",
     "nodes.clusterNotConfigured": (
         "Cluster access not configured: a super admin must enter the RKE2 server address and "
         "join token under Platform Config · Cluster Access"
