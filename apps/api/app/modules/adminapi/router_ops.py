@@ -2,7 +2,7 @@
 dead letters)."""
 
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -13,7 +13,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.audit import AuditLog, mark_audited_read, set_audit_target
+from app.core.audit import (
+    AuditLog,
+    AuditRoute,
+    action_key_resolver,
+    audit_route_table,
+    legacy_action_patterns,
+    mark_audited_read,
+    set_audit_target,
+)
 from app.core.compliance import current_profile
 from app.core.config import get_settings
 from app.core.csvexport import CSV_RESPONSES, csv_response
@@ -166,6 +174,7 @@ AuditCategory = Literal["operator", "auth", "tenant", "system"]
 
 async def _audit_filter_params(
     session: DbSession,
+    request: Request,
     actor_type: Literal["admin", "user", "anonymous", "system"] | None = None,
     actor_id: str | None = Query(default=None, max_length=64),
     actor: str | None = Query(default=None, max_length=64),
@@ -191,6 +200,9 @@ async def _audit_filter_params(
         until=until,
         category=tuple(category or ()),
         action_key=action_key,
+        legacy_actions=(
+            legacy_action_patterns(_route_table(request), action_key) if action_key else None
+        ),
         result=result,
         request_id=request_id,
     )
@@ -221,8 +233,22 @@ async def _actor_labels(session: AsyncSession, rows: Sequence[AuditLog]) -> dict
     return labels
 
 
+def _route_table(request: Request) -> list[AuditRoute]:
+    """Routes of this process with their function names, built once."""
+    table = getattr(request.app.state, "audit_route_table", None)
+    if table is None:
+        table = request.app.state.audit_route_table = audit_route_table(request.app.openapi())
+    return table
+
+
+def _action_keys(request: Request) -> Callable[[AuditLog], str | None]:
+    """Resolver of the operation a record names."""
+    return action_key_resolver(_route_table(request))
+
+
 @router.get("/audit", dependencies=[require_roles("readonly", "ops", "finance")])
 async def admin_audit_log(
+    request: Request,
     session: DbSession,
     filters: AuditFilterParams,
     limit: int = Query(default=100, ge=1, le=500),
@@ -230,7 +256,7 @@ async def admin_audit_log(
 ) -> list[AuditLogOut]:
     """Operation records, newest first: filter by actor, category, operation, result, request id,
     action or target substring and time range; cursor pages backwards (a full page means older
-    rows exist)."""
+    rows exist). A row stored without action_key gets the one its method and path match today."""
     stmt = admin_export.audit_filters(
         sa_select(AuditLog).order_by(AuditLog.id.desc()).limit(limit), filters
     )
@@ -239,6 +265,7 @@ async def admin_audit_log(
         stmt = stmt.where(AuditLog.id < last_id)
     rows = (await session.execute(stmt)).scalars().all()
     labels = await _actor_labels(session, rows)
+    action_key = _action_keys(request)
     return [
         AuditLogOut(
             id=r.id,
@@ -246,7 +273,7 @@ async def admin_audit_log(
             actor_id=r.actor_id,
             actor_label=labels.get(r.id),
             action=r.action,
-            action_key=r.action_key,
+            action_key=action_key(r),
             category=r.category,
             target=r.target,
             ip=str(r.ip) if r.ip else None,
@@ -285,7 +312,11 @@ async def admin_audit_export(
     )
     return csv_response(
         admin_export.stream_audit_csv(
-            session, filters, tz_offset_minutes=tz_offset_minutes, lang=lang
+            session,
+            filters,
+            tz_offset_minutes=tz_offset_minutes,
+            lang=lang,
+            action_key=_action_keys(request),
         ),
         "superdl-audit.csv",
     )
@@ -426,6 +457,7 @@ async def admin_get_platform_config(session: DbSession) -> PlatformConfigOut:
 def _deployment_identity() -> DeploymentIdentityOut:
     settings = get_settings()
     return DeploymentIdentityOut(
+        environment=settings.environment,
         compliance_profile=current_profile().name,
         currency=settings.platform_currency,
         billing_timezone=settings.billing_timezone,
@@ -434,8 +466,9 @@ def _deployment_identity() -> DeploymentIdentityOut:
 
 @router.get("/deployment", dependencies=[require_roles("ops", "finance", "readonly")])
 async def admin_get_deployment() -> DeploymentIdentityOut:
-    """Read-only deployment identity (compliance profile, currency, billing time zone) for every
-    console role; the consoles format money with it."""
+    """Read-only deployment identity (environment, compliance profile, currency, billing time
+    zone) for every console role; the console formats money and shows its environment badge with
+    it."""
     return _deployment_identity()
 
 

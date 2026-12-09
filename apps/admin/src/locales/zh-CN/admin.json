@@ -329,6 +329,7 @@
     "forceStopTitle": "强制停止实例",
     "image": "镜像",
     "keptUntil": "保留到",
+    "lastNode": "上次所在节点",
     "logs": {
       "empty": "这段时间没有日志",
       "failed": "日志加载失败",
@@ -1646,7 +1647,7 @@
       "save": "保存",
       "saved": "配额已保存",
       "title": "配额",
-      "updatedBy": "上次修改：#{{id}} · {{time}}"
+      "updatedBy": "上次修改：{{name}} · {{time}}"
     },
     "search": "邮箱、手机号、用户名或用户 ID",
     "tabDeletions": "注销申请",

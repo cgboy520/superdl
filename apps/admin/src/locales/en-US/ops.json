@@ -672,6 +672,13 @@
     "prewarm": "Image prewarm",
     "tenant-mgr": "Instances"
   },
+  "pull": {
+    "denied": "The registry refused the pull",
+    "failed": "The pull failed",
+    "no_space": "The node is out of disk space",
+    "not_found": "Image or tag not found",
+    "unreachable": "The registry is unreachable"
+  },
   "task": {
     "disk_deprovision": "Delete disk",
     "disk_provision": "Create disk",

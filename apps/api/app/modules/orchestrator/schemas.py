@@ -169,15 +169,25 @@ class InstanceOut(BaseModel):
 
 class AdminInstanceOut(InstanceOut):
     """Admin global instance view: with tenant, node and the full snapshot (not exposed to the
-    user console)."""
+    user console). node_name is the node the instance's Pod is on, null while it has none;
+    last_node_name is the node it ran on last."""
 
     user_id: int
     node_name: str | None
+    last_node_name: str | None = None
 
     @field_validator("spec", mode="after")
     @classmethod
     def _visible_spec(cls, v: dict[str, Any]) -> dict[str, Any]:
         return v
+
+    @model_validator(mode="after")
+    def _placed_node(self) -> "AdminInstanceOut":
+        if self.last_node_name is None:
+            self.last_node_name = self.node_name
+        if self.status not in sm_def.POD_STATUSES:
+            self.node_name = None
+        return self
 
 
 class InstanceEventOut(BaseModel):

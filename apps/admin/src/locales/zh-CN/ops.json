@@ -672,6 +672,13 @@
     "prewarm": "镜像预热",
     "tenant-mgr": "实例"
   },
+  "pull": {
+    "denied": "镜像仓库拒绝拉取",
+    "failed": "拉取失败",
+    "no_space": "节点磁盘空间不足",
+    "not_found": "镜像或标签不存在",
+    "unreachable": "镜像仓库连接不上"
+  },
   "task": {
     "disk_deprovision": "删除数据盘",
     "disk_provision": "创建数据盘",

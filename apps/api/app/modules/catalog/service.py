@@ -48,6 +48,7 @@ from app.modules.catalog.schemas import (
     SkuPlacementOut,
     SkuUpdate,
     mig_share,
+    prewarm_error_code,
     sku_spec_error,
 )
 from app.modules.nodes import service as nodes_service
@@ -470,7 +471,7 @@ async def _alert_large_price_change(
     session: AsyncSession, sku: Sku, old: Decimal, new: Decimal
 ) -> None:
     """Cumulative ≥50 % against the 24-hour baseline writes a critical alert; otherwise a single
-    step ≥50 % writes a warning. Never blocks."""
+    step ≥50 % writes a warning. Every such change raises its own notice. Never blocks."""
     baseline = await _price_baseline_24h(session, sku.id, old)
     cumulative = abs(new - baseline) / baseline
     step = abs(new - old) / old
@@ -496,7 +497,6 @@ async def _alert_large_price_change(
                 new_raw=price_label(new),
             ),
             params={"sku_id": sku.id, "old": price_label(baseline), "new": price_label(new)},
-            dedup_key=f"sku_price_24h:{sku.id}:{new}",
         )
         return
     if step < PRICE_CHANGE_ALERT_RATIO:
@@ -514,7 +514,6 @@ async def _alert_large_price_change(
             pct=f"{step:.0%}",
         ),
         params={"sku_id": sku.id, "old": price_label(old), "new": price_label(new)},
-        dedup_key=f"sku_price:{sku.id}:{new}",
     )
 
 
@@ -626,6 +625,7 @@ async def image_node_rows(session: AsyncSession, image_id: int) -> list[ImageNod
                 "pool_label": pools.get(r.node_name),
                 "status": r.status,
                 "last_error": r.last_error,
+                "error_code": prewarm_error_code(r.last_error),
                 "checked_at": r.checked_at,
                 "updated_at": r.updated_at,
             }

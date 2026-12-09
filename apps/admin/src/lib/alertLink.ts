@@ -94,7 +94,15 @@ export function useAlertText() {
     if (component) return ops.label("process", component, ops.label("component", component));
     const job = pick("job_id");
     if (job) return ops.label("job", job);
-    return pick("daemonset") ?? pick("deployment") ?? pick("pod") ?? pick("namespace") ?? "";
+    return (
+      pick("daemonset") ??
+      pick("deployment") ??
+      pick("statefulset") ??
+      pick("name") ??
+      pick("pod") ??
+      pick("namespace") ??
+      ""
+    );
   };
   return { title, groupTitle, object, action: ops.alertAction };
 }

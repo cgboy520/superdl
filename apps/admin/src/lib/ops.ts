@@ -1,12 +1,12 @@
 /** Operator copy keyed by backend codes (the `ops` namespace): audit actions, alert rules, health causes and
- *  checks, journeys, processes, components, task types and scheduled jobs. Unknown codes fall back to the raw value. */
+ *  checks, journeys, processes, components, task types, scheduled jobs and image pull failures. Unknown codes fall back to the raw value. */
 
 import { paymentChannelLabelKey } from "@superdl/ui";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 export type OpsSection =
-  "audit" | "category" | "check" | "journey" | "process" | "component" | "task" | "job" | "enroll";
+  "audit" | "category" | "check" | "journey" | "process" | "component" | "task" | "job" | "enroll" | "pull";
 
 /** Codes carry dots; the namespace stores them with underscores. */
 export function opsLeaf(code: string): string {

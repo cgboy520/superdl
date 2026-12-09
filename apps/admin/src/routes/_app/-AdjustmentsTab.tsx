@@ -258,8 +258,8 @@ export function AdjustmentsTab() {
           {
             title: t("finance.colOperator"),
             dataIndex: "created_by",
-            width: 100,
-            render: (v: number) => `#${v}`,
+            width: 140,
+            render: (v: number, r) => r.created_by_name ?? `#${v}`,
           },
         ]}
       />

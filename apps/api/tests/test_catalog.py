@@ -91,6 +91,21 @@ class TestPriceChangeAlerts:
         assert alerts[1].title == "Price changed sharply: A100 dedicated"
         assert "100%" in alerts[1].summary
 
+    async def test_returning_to_an_earlier_price_is_reported_again(self, client: AsyncClient, sm):
+        """Each sharp change raises its own notice. Broken = moving a price back to a value it
+        already had (a second mistake, or someone repeating one) goes unreported."""
+        headers = await admin_headers(sm, client)
+        resp = await client.post("/api/admin/v1/skus", json=_SKU_BODY, headers=headers)
+        sku_id = resp.json()["id"]
+        for price in ("5.0000", "10.0000", "5.0000", "10.0000"):
+            assert (await _set_price(client, headers, sku_id, price)).status_code == 200
+        assert [a.severity for a in await _admin_alerts(sm)] == [
+            "critical",
+            "warning",
+            "critical",
+            "warning",
+        ]
+
     async def test_pricing_writes_rate_limited_per_admin(self, client: AsyncClient, sm):
         """SKU create / update share the per-admin 20-per-hour bucket: the 21st is 429."""
         headers = await admin_headers(sm, client)

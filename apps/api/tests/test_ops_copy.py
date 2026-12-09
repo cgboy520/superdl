@@ -7,10 +7,11 @@ import importlib.util
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from app.core import opscopy
 from app.core.timeutil import now_utc
+from app.modules.catalog.schemas import PrewarmErrorCode
 from app.modules.health import checks
 from app.modules.nodes import service as nodes_service
 from app.modules.notify import alert_catalog
@@ -63,6 +64,11 @@ def test_every_task_job_process_and_journey_has_a_label() -> None:
     assert set(opscopy.PROCESSES) == {"api"} | {c.value for c in SPLIT_COMPONENTS}
     assert set(opscopy.JOURNEYS) == set(alert_catalog.JOURNEYS)
     assert set(opscopy.COMPONENTS) == set(nodes_service._COMPONENT_KEYS) | {"logging"}
+
+
+def test_every_pull_failure_has_a_label() -> None:
+    """A cause without a label shows its raw code beside the failed prewarm."""
+    assert set(opscopy.PULL_FAILURES) == set(get_args(PrewarmErrorCode))
 
 
 def test_every_health_check_has_a_label() -> None:

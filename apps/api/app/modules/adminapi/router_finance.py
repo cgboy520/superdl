@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import mark_audited_read, set_audit_target, write_audit_sync
@@ -23,7 +22,14 @@ from app.modules.account import service as account_service
 from app.modules.adminapi import auth_service, export as admin_export, finance_service
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
 from app.modules.adminapi.models import AdminAdjustment, AdminUser
-from app.modules.adminapi.router_shared import DayRange, ExportLang, day_suffix, parse_day
+from app.modules.adminapi.router_shared import (
+    DayRange,
+    ExportLang,
+    day_suffix,
+    operator_names,
+    parse_day,
+    with_operator_names,
+)
 from app.modules.adminapi.schemas import (
     AdjustmentOut,
     AdminAlertOut,
@@ -88,6 +94,10 @@ async def reconciliation_export(
     )
 
 
+#: Username field → id field of the operators a refund names.
+_REFUND_OPERATORS = {"review_by_name": "review_by", "payout_by_name": "payout_by"}
+
+
 def _iso(value: Any) -> str | None:
     return value.isoformat() if value is not None else None
 
@@ -123,15 +133,17 @@ def _alert_out(r: "AdminAlert", usernames: dict[int, str]) -> AdminAlertOut:
 
 async def _ack_usernames(session: AsyncSession, rows: "list[AdminAlert]") -> dict[int, str]:
     """Acknowledger id → username."""
-    ids = {r.acked_by for r in rows if r.acked_by is not None}
-    if not ids:
-        return {}
-    pairs = (
-        await session.execute(
-            sa_select(AdminUser.id, AdminUser.username).where(AdminUser.id.in_(ids))
-        )
-    ).all()
-    return {row.id: row.username for row in pairs}
+    return await operator_names(session, (r.acked_by for r in rows))
+
+
+async def _refund_named(session: AsyncSession, refund: AdminRefundOut) -> AdminRefundOut:
+    (named,) = await with_operator_names(session, [refund], **_REFUND_OPERATORS)
+    return named
+
+
+async def _invoice_named(session: AsyncSession, invoice: AdminInvoiceOut) -> AdminInvoiceOut:
+    (named,) = await with_operator_names(session, [invoice], issued_by_name="issued_by")
+    return named
 
 
 @router.get("/alerts", dependencies=[require_roles("ops", "finance", "readonly")])
@@ -245,13 +257,15 @@ async def admin_list_adjustments(
 ) -> Page[AdjustmentOut]:
     """Adjustment list (cursor pagination, descending). user_id exact filter; day=YYYY-MM-DD
     filters by the day it was made."""
-    return await finance_service.list_adjustments(
+    page = await finance_service.list_adjustments(
         session,
         user_id=user_id,
         day_range=day_range,
         cursor=cursor,
         limit=limit,
     )
+    page.items = await with_operator_names(session, page.items, created_by_name="created_by")
+    return page
 
 
 @router.get(
@@ -312,7 +326,10 @@ async def admin_create_adjustment(
     )
     if not created:
         mark_idempotent_replay(response)
-    return finance_service.adjustment_out(adj)
+    (made,) = await with_operator_names(
+        session, [finance_service.adjustment_out(adj)], created_by_name="created_by"
+    )
+    return made
 
 
 @router.post("/finance/reversals/{order_no}/resolve", status_code=200)
@@ -349,9 +366,11 @@ async def admin_list_refunds(
     limit: int | None = Limit,
 ) -> Page[AdminRefundOut]:
     """Refund list (cursor pagination, descending). day=YYYY-MM-DD filters by request time."""
-    return await billing_service.admin_list_refunds(
+    page = await billing_service.admin_list_refunds(
         session, status, day_range=day_range, cursor=cursor, limit=limit
     )
+    page.items = await with_operator_names(session, page.items, **_REFUND_OPERATORS)
+    return page
 
 
 @router.get(
@@ -400,7 +419,7 @@ async def admin_review_refund(
         f"refund:{req.id}",
         detail={"refund_no": req.refund_no, "approve": body.approve, "comment": body.comment},
     )
-    return await billing_service.admin_refund_out(session, req)
+    return await _refund_named(session, await billing_service.admin_refund_out(session, req))
 
 
 @router.post("/refunds/{refund_id}/payout")
@@ -434,7 +453,7 @@ async def admin_payout_refund(
     )
     if replayed:
         mark_idempotent_replay(response)
-    return await billing_service.admin_refund_out(session, req)
+    return await _refund_named(session, await billing_service.admin_refund_out(session, req))
 
 
 @router.post("/refunds/{refund_id}/cancel", dependencies=[require_roles("finance")])
@@ -449,7 +468,7 @@ async def admin_cancel_refund(
     set_audit_target(
         request, f"refund:{req.id}", detail={"refund_no": req.refund_no, "reason": body.reason}
     )
-    return await billing_service.admin_refund_out(session, req)
+    return await _refund_named(session, await billing_service.admin_refund_out(session, req))
 
 
 @router.get("/invoices")
@@ -468,7 +487,11 @@ async def admin_list_invoices(
     """
     if reveal:
         auth_service.ensure_reveal_allowed(role=admin.role)
-    rows = await billing_service.admin_list_invoices(session, status=status, period=period)
+    rows = await with_operator_names(
+        session,
+        await billing_service.admin_list_invoices(session, status=status, period=period),
+        issued_by_name="issued_by",
+    )
     if not reveal:
         return [
             r.model_copy(
@@ -563,7 +586,7 @@ async def admin_issue_invoice(
     set_audit_target(
         request, f"invoice:{req.id}", detail={"period": req.period, "invoice_no": body.invoice_no}
     )
-    return AdminInvoiceOut.model_validate(req)
+    return await _invoice_named(session, AdminInvoiceOut.model_validate(req))
 
 
 @router.post("/invoices/{invoice_id}/reject")
@@ -581,7 +604,7 @@ async def admin_reject_invoice(
     set_audit_target(
         request, f"invoice:{req.id}", detail={"period": req.period, "reason": body.reason}
     )
-    return AdminInvoiceOut.model_validate(req)
+    return await _invoice_named(session, AdminInvoiceOut.model_validate(req))
 
 
 @router.get("/orders", dependencies=[require_roles("finance", "readonly")])

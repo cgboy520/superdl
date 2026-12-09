@@ -1,6 +1,7 @@
 """Export the operator copy as i18next JSON to apps/admin/src/locales/en-US/ops.json: audit
 actions, alert titles and actions, health cause sentences, the labels of checks, tasks, jobs,
-processes, components and journeys, and the causes of a failed node install."""
+processes, components and journeys, and the causes of a failed node install and of a failed
+image pull."""
 
 import json
 import re
@@ -50,6 +51,7 @@ def build() -> dict[str, Any]:
         "task": {leaf(key): label for key, label in opscopy.TASKS.items()},
         "job": dict(opscopy.JOBS),
         "enroll": dict(opscopy.ENROLL_FAILURES),
+        "pull": dict(opscopy.PULL_FAILURES),
     }
 
 

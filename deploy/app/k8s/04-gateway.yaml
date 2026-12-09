@@ -314,10 +314,12 @@ spec:
   rateLimit:
     local:
       rules:
-        - limit: {requests: 30, unit: Second}
+        # The route serves the console's static files and its API: one page load is a burst of
+        # several dozen requests, and operators behind one NAT share a bucket.
+        - limit: {requests: 120, unit: Second}
           clientSelectors:
             - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
-        - limit: {requests: 600, unit: Minute}
+        - limit: {requests: 3000, unit: Minute}
           clientSelectors:
             - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
 ---

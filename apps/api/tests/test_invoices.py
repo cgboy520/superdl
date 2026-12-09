@@ -344,6 +344,9 @@ class TestAdminFlow:
         assert body["status"] == "issued"
         assert body["invoice_no"] == "24XXXXXX01"
         assert body["issued_by"] is not None and body["issued_at"] is not None
+        assert body["issued_by_name"] == "finance-user"
+        (listed,) = (await client.get("/api/admin/v1/invoices", headers=finance)).json()
+        assert listed["issued_by_name"] == "finance-user"
         async with sm() as session:
             req = await session.get(InvoiceRequest, iid)
             assert req is not None and req.period == p1

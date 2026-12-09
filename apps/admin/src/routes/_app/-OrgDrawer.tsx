@@ -1,6 +1,6 @@
 /** Organization drawer (?org=<uuid>): code, members and invitations, storage mounts (path and account, never the key), link to its gateways; dissolve and remove a member (ops), transfer ownership (super admin), each with an optional note. */
 
-import { drawerWidth, formatDateTime, orgMountStatusMap, space } from "@superdl/ui";
+import { drawerWidth, formatDateTime, orgMountErrorMap, orgMountStatusMap, space } from "@superdl/ui";
 import { EntityHeader, Mono, StatusTag, TableErrorEmpty, type KeyValueItem } from "@superdl/ui/components";
 import { Link } from "@tanstack/react-router";
 import { Drawer, Skeleton, Space, Table, Tag, Typography } from "antd";
@@ -15,6 +15,7 @@ import {
   useAdminTransferOrg,
 } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
+import { FailureCause } from "../../components/FailureCause";
 import { TenantLink } from "../../components/TenantLink";
 import { canWriteOps, useAdminRole } from "../../stores/auth";
 
@@ -236,7 +237,9 @@ export function OrgDrawer({
                   render: (_, m) => (
                     <Space orientation="vertical" size={0}>
                       <StatusTag map={orgMountStatusMap} value={m.status} variant="badge" />
-                      {m.last_error && <Typography.Text type="danger">{m.last_error}</Typography.Text>}
+                      {m.status === "failed" && m.error_code && (
+                        <FailureCause label={t(orgMountErrorMap[m.error_code].labelKey)} raw={m.last_error} />
+                      )}
                     </Space>
                   ),
                 },

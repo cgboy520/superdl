@@ -6,9 +6,9 @@
  */
 
 /**
- * Admin refund request view: operators / times and the write-off ledger link;
- * `order_payout_channel` is the registry's payout counterpart of `order_channel` (None = offline
- * only).
+ * Admin refund request view: operators (ids, usernames filled in by the admin API) / times
+ * and the write-off ledger link; `order_payout_channel` is the registry's payout counterpart of
+ * `order_channel` (None = offline only).
  */
 export interface AdminRefundOut {
   amount: string;
@@ -19,12 +19,14 @@ export interface AdminRefundOut {
   order_payout_channel?: string | null;
   payout_at: string | null;
   payout_by: number | null;
+  payout_by_name?: string | null;
   payout_channel: string | null;
   payout_ref: string | null;
   reason: string;
   refund_no: string;
   review_at: string | null;
   review_by: number | null;
+  review_by_name?: string | null;
   review_comment: string | null;
   status: string;
   user_id: number;

@@ -25,6 +25,7 @@ import { useOps } from "../../lib/ops";
 import {
   detailView,
   type LogsSearch,
+  LEGAL_DOC_LABEL_KEY,
   parseTarget,
   RECORD_VIEWS,
   recordFilters,
@@ -165,10 +166,20 @@ export function OperationsTab({
   const target = (row: AuditRow) => {
     const parsed = parseTarget(row.target);
     if (!parsed) return <EmptyValue />;
-    const label = targetText(parsed, (kind) => {
-      const key = `logs.target.${kind}`;
-      return i18n.exists(key) ? loose(key) : null;
-    });
+    const label = targetText(
+      parsed,
+      (kind) => {
+        const key = `logs.target.${kind}`;
+        return i18n.exists(key) ? loose(key) : null;
+      },
+      (kind, id) => {
+        if (kind === "alert_rule") return ops.alertTitle(id, id);
+        if (kind !== "legal") return null;
+        const [doc = "", locale] = id.split(":");
+        const key = LEGAL_DOC_LABEL_KEY[doc];
+        return key ? [loose(key), locale].filter(Boolean).join(" · ") : null;
+      },
+    );
     const link = parsed.kind && LINKED_KINDS.has(parsed.kind) ? targetLink(parsed.kind, parsed.id) : null;
     return link ? <Link {...link}>{label}</Link> : label;
   };

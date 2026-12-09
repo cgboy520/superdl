@@ -42,15 +42,14 @@ function textOf(row: Parameters<typeof EnrollStatus>[0]["row"]): string {
 }
 
 describe("EnrollStatus", () => {
-  it("names the step and the cause of a failed install and keeps the raw report behind Details", () => {
+  it("names the step and the cause of a failed install and keeps the raw report out of the row", () => {
     const text = textOf({ status: "failed", phase: "driver", error: RAW, error_code: "step_failed" });
     expect(text).toContain(zhCNAdmin.nodes.phase.driver);
     expect(text).toContain(zhCNOps.enroll.step_failed);
-    expect(text).toContain(DETAILS);
     expect(text).not.toContain("log tail");
   });
 
-  it("shows no raw report for a failure recorded without a cause", () => {
+  it("offers the report under Details for a failure recorded without a cause", () => {
     const text = textOf({ status: "failed", phase: "driver", error: RAW, error_code: null });
     expect(text).toContain(DETAILS);
     expect(text).not.toContain("log tail");

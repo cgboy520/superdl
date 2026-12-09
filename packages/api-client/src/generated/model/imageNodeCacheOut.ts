@@ -4,9 +4,14 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { ImageNodeCacheOutErrorCode } from './imageNodeCacheOutErrorCode';
 
+/**
+ * last_error is the runtime's own text, error_code what it means.
+ */
 export interface ImageNodeCacheOut {
   checked_at: string | null;
+  error_code?: ImageNodeCacheOutErrorCode;
   last_error: string | null;
   node_name: string;
   pool_label?: string | null;

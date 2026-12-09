@@ -1484,14 +1484,14 @@ async def admin_list_instances(
     limit: int | None = None,
 ) -> RawPage[Instance]:
     """Admin instance list (cursor pagination, descending): q by instance name or uuid prefix,
-    node_name exact."""
+    node_name the instances whose Pod is on that node."""
     stmt = select(Instance).order_by(Instance.id.desc())
     if status_filter:
         stmt = stmt.where(Instance.status == status_filter)
     if user_id:
         stmt = stmt.where(Instance.user_id == user_id)
     if node_name:
-        stmt = stmt.where(Instance.node_name == node_name)
+        stmt = stmt.where(Instance.node_name == node_name, Instance.status.in_(sm_def.POD_STATUSES))
     q = (q or "").strip()
     if q:
         stmt = stmt.where(

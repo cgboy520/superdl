@@ -9,14 +9,14 @@ Admin CRUD of the platform image catalog, in-cluster P2P cache and per-node prew
 
 ## Contract
 
-| Endpoint                                       | Role / auth  | Notes                                                                                                                                              |
-| ---------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/admin/v1/images`                     | ops/readonly | List + `coverage{cached,total,pct}` over every target node + `coverage_by_pool[]` + `download_bytes_by_arch` + `failed_nodes`, pure DB aggregation |
-| `POST /api/admin/v1/images`                    | ops          | Create; image_ref conflict 409; audited                                                                                                            |
-| `PATCH /api/admin/v1/images/{image_id}`        | ops          | Incl. prewarm_enabled; an image_ref change clears that image's cache rows in the same transaction; audited                                         |
-| `DELETE /api/admin/v1/images/{image_id}`       | ops          | No reason; cache rows CASCADE; audited                                                                                                             |
-| `POST /api/admin/v1/images/{image_id}/prewarm` | ops          | Sets non-cached rows to pending + enqueues in the same transaction, returns `{enqueued}`; zero K8s on the request path                             |
-| `GET /api/admin/v1/images/{image_id}/nodes`    | ops/readonly | Per-node pool (from the node inventory) / status / last_error / checked_at                                                                         |
+| Endpoint                                       | Role / auth  | Notes                                                                                                                                                                                    |
+| ---------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/admin/v1/images`                     | ops/readonly | List + `coverage{cached,total,pct}` over every target node + `coverage_by_pool[]` + `download_bytes_by_arch` + `failed_nodes`, pure DB aggregation                                       |
+| `POST /api/admin/v1/images`                    | ops          | Create; image_ref conflict 409; audited                                                                                                                                                  |
+| `PATCH /api/admin/v1/images/{image_id}`        | ops          | Incl. prewarm_enabled; an image_ref change clears that image's cache rows in the same transaction; audited                                                                               |
+| `DELETE /api/admin/v1/images/{image_id}`       | ops          | No reason; cache rows CASCADE; audited                                                                                                                                                   |
+| `POST /api/admin/v1/images/{image_id}/prewarm` | ops          | Sets non-cached rows to pending + enqueues in the same transaction, returns `{enqueued}`; zero K8s on the request path                                                                   |
+| `GET /api/admin/v1/images/{image_id}/nodes`    | ops/readonly | Per-node pool (from the node inventory) / status / `error_code` (denied / not_found / unreachable / no_space / failed, classified from `last_error` when read) / last_error / checked_at |
 
 ## Default image catalog (shipped with the platform)
 

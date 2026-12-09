@@ -7,6 +7,7 @@ caller's business transaction; admin actions carry the admin. prefix.
 """
 
 import re
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -137,6 +138,88 @@ class AuditLog(Base):
     request_id: Mapped[str | None] = mapped_column(String(REQUEST_ID_MAX_LENGTH))
     user_agent: Mapped[str | None] = mapped_column(String(USER_AGENT_MAX_LENGTH))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+
+
+_HTTP_ACTION_RE = re.compile(r"^(?:admin\.)?([A-Z]+) (/\S*)$")
+_PATH_PARAM_RE = re.compile(r"\\\{[^/]+?\\\}")
+
+#: (method, path pattern, number of path parameters, route function name)
+AuditRoute = tuple[str, re.Pattern[str], int, str]
+
+
+def audit_route_table(openapi: dict[str, Any]) -> list[AuditRoute]:
+    """Every route of the OpenAPI document with the name of its function, read back from the
+    operation id (`<name><path>_<method>`, non-word characters as underscores)."""
+    table: list[AuditRoute] = []
+    for path, operations in openapi.get("paths", {}).items():
+        pattern = re.compile(_PATH_PARAM_RE.sub("[^/]+", re.escape(path)) + "$")
+        for method, operation in operations.items():
+            suffix = re.sub(r"\W", "_", path) + "_" + method
+            operation_id = str(operation.get("operationId") or "")
+            if operation_id.endswith(suffix) and len(operation_id) > len(suffix):
+                name = operation_id[: -len(suffix)]
+                table.append((method.upper(), pattern, path.count("{"), name))
+    return table
+
+
+def _sample_path(route: AuditRoute) -> str:
+    """One concrete path the route serves."""
+    return re.sub(r"\\(.)", r"\1", route[1].pattern.removesuffix("$").replace("[^/]+", "x"))
+
+
+def legacy_action_patterns(
+    table: Sequence[AuditRoute], action_key: str
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """Patterns over the stored action of rows written without action_key: such a row names
+    action_key when it matches one of the first and none of the second (routes that win the same
+    method and path, ranked as action_key_resolver ranks them). None when no route has the key."""
+
+    def named(route: AuditRoute) -> str:
+        return _clip(route[3], ACTION_KEY_MAX_LENGTH) or ""
+
+    def stored(route: AuditRoute) -> str:
+        return rf"^(admin\.)?{route[0]} {route[1].pattern}"
+
+    own = [route for route in table if named(route) == action_key]
+    if not own:
+        return None
+    shadowing = {
+        stored(other)
+        for route in own
+        for other in table
+        if other[0] == route[0]
+        and (other[2], other[3]) < (route[2], route[3])
+        and named(other) != action_key
+        and (route[1].match(_sample_path(other)) or other[1].match(_sample_path(route)))
+    }
+    return tuple(sorted({stored(route) for route in own})), tuple(sorted(shadowing))
+
+
+def action_key_resolver(table: Sequence[AuditRoute]) -> Callable[[AuditLog], str | None]:
+    """The operation a row names: its stored action_key, or for a row written without one the
+    route its method and path match today (the route with the fewest path parameters wins).
+    None when no route matches any more."""
+    cache: dict[str, str | None] = {}
+
+    def from_action(action: str) -> str | None:
+        parsed = _HTTP_ACTION_RE.match(action)
+        if parsed is None:
+            return None
+        hits = [
+            (params, name)
+            for method, pattern, params, name in table
+            if method == parsed[1] and pattern.match(parsed[2])
+        ]
+        return _clip(min(hits)[1], ACTION_KEY_MAX_LENGTH) if hits else None
+
+    def resolve(row: AuditLog) -> str | None:
+        if row.action_key:
+            return row.action_key
+        if row.action not in cache:
+            cache[row.action] = from_action(row.action)
+        return cache[row.action]
+
+    return resolve
 
 
 class AuditActor:

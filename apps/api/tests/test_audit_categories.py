@@ -9,7 +9,14 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 
 from app.core import opscopy
-from app.core.audit import AUDIT_CATEGORIES, AuditLog, audit_category, audit_excluded
+from app.core.audit import (
+    AUDIT_CATEGORIES,
+    AuditLog,
+    audit_category,
+    audit_excluded,
+    audit_route_table,
+    legacy_action_patterns,
+)
 from app.core.outbox import OutboxTask
 from app.main import app
 from tests.helpers import (
@@ -257,3 +264,126 @@ class TestListFilters:
         assert await listed(actor="nobody-by-that-name") == []
         bad = await client.get("/api/admin/v1/audit", params={"category": "typo"}, headers=ops)
         assert bad.status_code == 422
+
+
+class TestRowsWithoutActionKey:
+    async def test_the_operation_is_read_from_the_stored_method_and_path(
+        self, client: AsyncClient, sm
+    ):
+        """A row stored without action_key names its operation through the route its method and
+        path match today; a path no route serves any more keeps none. Broken = older records show
+        the raw path instead of the operation."""
+        ops = await admin_headers(sm, client, role="ops")
+        async with sm() as session:
+            session.add_all(
+                [
+                    AuditLog(
+                        actor_type="admin",
+                        actor_id="1",
+                        action="admin.POST /api/admin/v1/tenants/42/freeze",
+                        category="operator",
+                        target="user:42",
+                        result=200,
+                    ),
+                    AuditLog(
+                        actor_type="admin",
+                        actor_id="1",
+                        action="admin.POST /api/admin/v1/gone/42/retired",
+                        category="operator",
+                        result=200,
+                    ),
+                    AuditLog(
+                        actor_type="system",
+                        action="settlement.replay",
+                        category="system",
+                        result=200,
+                    ),
+                ]
+            )
+            await session.commit()
+        listed = (
+            await client.get(
+                "/api/admin/v1/audit", params={"category": ["operator", "system"]}, headers=ops
+            )
+        ).json()
+        keys = {r["action"]: r["action_key"] for r in listed}
+        assert keys == {
+            "admin.POST /api/admin/v1/tenants/42/freeze": "admin_freeze_tenant",
+            "admin.POST /api/admin/v1/gone/42/retired": None,
+            "settlement.replay": None,
+        }
+        exported = await client.get(
+            "/api/admin/v1/audit/export", params={"category": "operator"}, headers=ops
+        )
+        assert exported.status_code == 200, exported.text
+        lines = [line for line in exported.text.splitlines() if "admin.POST" in line]
+        named = [line for line in lines if ",admin_freeze_tenant," in line]
+        assert len(lines) == 2
+        assert len(named) == 1 and "/tenants/42/freeze" in named[0]
+
+    async def test_filtering_by_operation_finds_rows_stored_without_action_key(
+        self, client: AsyncClient, sm
+    ):
+        """Broken = the operation filter lists only rows written with action_key, so older records
+        of the same operation drop out of the list that shows them."""
+        ops = await admin_headers(sm, client, role="ops")
+        async with sm() as session:
+            session.add_all(
+                [
+                    AuditLog(
+                        actor_type="admin",
+                        actor_id="1",
+                        action="admin.POST /api/admin/v1/tenants/42/freeze",
+                        category="operator",
+                        result=200,
+                    ),
+                    AuditLog(
+                        actor_type="admin",
+                        actor_id="1",
+                        action="admin.POST /api/admin/v1/tenants/42/unfreeze",
+                        category="operator",
+                        result=200,
+                    ),
+                    AuditLog(
+                        actor_type="admin",
+                        actor_id="1",
+                        action="POST /api/admin/v1/tenants/7/freeze",
+                        action_key="admin_freeze_tenant",
+                        category="operator",
+                        result=200,
+                    ),
+                ]
+            )
+            await session.commit()
+        listed = (
+            await client.get(
+                "/api/admin/v1/audit", params={"action_key": "admin_freeze_tenant"}, headers=ops
+            )
+        ).json()
+        assert sorted(r["action"] for r in listed) == [
+            "POST /api/admin/v1/tenants/7/freeze",
+            "admin.POST /api/admin/v1/tenants/42/freeze",
+        ]
+        assert {r["action_key"] for r in listed} == {"admin_freeze_tenant"}
+
+    def test_a_route_that_wins_the_same_path_is_left_out_of_the_legacy_match(self):
+        """Broken = filtering by a parameterised operation also lists older rows of a fixed route
+        under the same prefix (an export listed as a read of one object)."""
+        table = audit_route_table(
+            {
+                "paths": {
+                    "/x/{item_id}": {"get": {"operationId": "get_x_x__item_id__get"}},
+                    "/x/export": {"get": {"operationId": "export_x_x_export_get"}},
+                    "/y/{item_id}": {"get": {"operationId": "get_y_y__item_id__get"}},
+                }
+            }
+        )
+        matching, shadowing = legacy_action_patterns(table, "get_x") or ((), ())
+        assert len(matching) == 1 and len(shadowing) == 1
+        assert re.search(matching[0], "admin.GET /x/42") and re.search(matching[0], "GET /x/export")
+        assert re.search(shadowing[0], "GET /x/export") and not re.search(shadowing[0], "GET /x/42")
+        assert legacy_action_patterns(table, "export_x") == (
+            (matching[0].replace("[^/]+", "export"),),
+            (),
+        )
+        assert legacy_action_patterns(table, "no_such_operation") is None

@@ -391,11 +391,52 @@ class AdminImageOut(ImageOut):
     failed_nodes: int
 
 
+PrewarmErrorCode = Literal["denied", "not_found", "unreachable", "no_space", "failed"]
+
+#: Fragments of the container runtime's pull error, first match wins.
+_PREWARM_ERROR_MARKS: tuple[tuple[PrewarmErrorCode, tuple[str, ...]], ...] = (
+    ("no_space", ("no space left",)),
+    (
+        "denied",
+        ("unauthorized", "authentication required", "access denied", "insufficient_scope", "403"),
+    ),
+    ("not_found", ("not found", "manifest unknown", "404")),
+    (
+        "unreachable",
+        (
+            "no such host",
+            "connection refused",
+            "connection reset",
+            "network is unreachable",
+            "i/o timeout",
+            "deadline exceeded",
+            "dial tcp",
+            "x509",
+            "tls",
+        ),
+    ),
+)
+
+
+def prewarm_error_code(last_error: str | None) -> PrewarmErrorCode | None:
+    """Why a prewarm failed, read from the stored runtime text; failed when nothing is known."""
+    if not last_error:
+        return None
+    text = last_error.lower()
+    for code, marks in _PREWARM_ERROR_MARKS:
+        if any(mark in text for mark in marks):
+            return code
+    return "failed"
+
+
 class ImageNodeCacheOut(BaseModel):
+    """last_error is the runtime's own text, error_code what it means."""
+
     node_name: str
     pool_label: str | None = None
     status: str
     last_error: str | None
+    error_code: PrewarmErrorCode | None = None
     checked_at: datetime | None
     updated_at: datetime
 

@@ -11,7 +11,8 @@ from app.core.outbox import OutboxTask
 from app.core.timeutil import now_utc
 from app.modules.catalog.models import ImageNodeCache, PlatformImage
 from app.modules.catalog.prewarm import prewarm_patrol
-from tests.helpers import IMAGE_PYTORCH, drain, drain_strict
+from app.modules.catalog.schemas import prewarm_error_code
+from tests.helpers import IMAGE_PYTORCH, admin_headers, drain, drain_strict
 
 pytestmark = pytest.mark.usefixtures("fake")
 
@@ -154,6 +155,50 @@ class TestPrewarmFailure:
         counts = await prewarm_patrol(sm)
         assert counts["requeued"] == 1
         assert await pending_tasks(sm) == 1
+
+    @pytest.mark.parametrize(
+        ("text", "code"),
+        [
+            (
+                'ErrImagePull: failed to pull and unpack image "r.example/a:1": failed to resolve'
+                ' reference "r.example/a:1": r.example/a:1: not found',
+                "not_found",
+            ),
+            (
+                "ErrImagePull: pull access denied, repository does not exist or may require"
+                " authorization: server message: insufficient_scope: authorization failed",
+                "denied",
+            ),
+            ("ErrImagePull: unexpected status from HEAD request: 401 Unauthorized", "denied"),
+            (
+                'ImagePullBackOff: Back-off pulling image "r.example/a:1": dial tcp: lookup'
+                " r.example: no such host",
+                "unreachable",
+            ),
+            ("ErrImagePull: write /var/lib/containerd/x: no space left on device", "no_space"),
+            ("job failed (BackoffLimitExceeded/DeadlineExceeded)", "failed"),
+            ("prewarm job failed", "failed"),
+            (None, None),
+        ],
+    )
+    def test_cause_of_a_failed_pull(self, text: str | None, code: str | None) -> None:
+        """The console words a failed prewarm by this code; a wrong mapping sends the operator
+        to the registry when the node's disk is full, or the other way round."""
+        assert prewarm_error_code(text) == code
+
+    async def test_node_rows_carry_the_cause(self, client, sm, fake: FakeOrchestrator) -> None:
+        """The per-node list returns the cause next to the runtime's text."""
+        fake.auto_prewarm = False
+        image_id = await make_image(sm)
+        await prewarm_patrol(sm)
+        await drain(sm)
+        fake.set_prewarm_state("fake-kata-node-1", IMAGE_REF, "failed")
+        await prewarm_patrol(sm)
+        ah = await admin_headers(sm, client, role="ops")
+        nodes = (await client.get(f"/api/admin/v1/images/{image_id}/nodes", headers=ah)).json()
+        codes = {n["node_name"]: (n["error_code"], n["last_error"]) for n in nodes}
+        assert codes["fake-kata-node-1"] == ("failed", "fake: ErrImagePull")
+        assert {v for name, v in codes.items() if name != "fake-kata-node-1"} == {(None, None)}
 
     async def test_absent_job_requeued(self, sm, fake: FakeOrchestrator) -> None:
         """Job cleaned by TTL (pulling row dangling) → the patrol resets to pending and

@@ -4,7 +4,7 @@ import copy
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.timeutil import now_utc
 from app.modules.billing import wallet
@@ -345,6 +345,49 @@ class TestAlertLifecycle:
         await post_am(client, am_alert("fp-unknown", "Ghost", status="resolved"))
         assert (await alert_rows(sm, "DiskPressure"))[0].state == "firing"
         assert await alert_rows(sm, "Ghost") == []
+
+    async def test_the_reporting_pod_is_not_kept_as_the_object(self, client, sm, fake):
+        """A platform metric carries the pod that reported it, a kube-state-metrics series the pod
+        it describes, an aggregated rule only what it grouped by. Broken = the alert list names
+        the API or worker replica as the object of a billing or audit alert."""
+        own = {"job": "superdl-worker", "namespace": "superdl", "pod": "superdl-worker-0"}
+        await post_am(
+            client,
+            am_alert("fp-own", "SettlementFailed", labels={**own, "container": "worker"}),
+            am_alert(
+                "fp-ksm",
+                "KubePodCrashLooping",
+                labels={"job": "kube-state-metrics", "namespace": "tenant-7", "pod": "inst-1"},
+            ),
+            am_alert("fp-agg", "TenantEgressHigh", labels={"namespace": "tenant-7"}),
+            am_alert("fp-task", "OutboxTaskDead", labels={**own, "task_type": "instance.create"}),
+        )
+        rows = {r.rule: r for r in await alert_rows(sm)}
+        assert (rows["SettlementFailed"].labels, rows["SettlementFailed"].target_kind) == ({}, None)
+        assert rows["OutboxTaskDead"].labels == {"task_type": "instance.create"}
+        assert rows["KubePodCrashLooping"].labels == {"namespace": "tenant-7", "pod": "inst-1"}
+        assert rows["KubePodCrashLooping"].target_id == "7"
+        assert (rows["TenantEgressHigh"].target_kind, rows["TenantEgressHigh"].target_id) == (
+            "tenant",
+            "7",
+        )
+
+    async def test_a_repeat_rewrites_the_stored_labels(self, client, sm, fake):
+        """A row stored with the reporter's labels drops them at the next repeat."""
+        fire = am_alert(
+            "fp-heal", "AuditWriteFailed", labels={"job": "superdl-api", "pod": "superdl-api-0"}
+        )
+        await post_am(client, fire)
+        async with sm() as session:
+            await session.execute(
+                update(AdminAlert)
+                .where(AdminAlert.rule == "AuditWriteFailed")
+                .values(labels={"pod": "superdl-api-0"})
+            )
+            await session.commit()
+        await post_am(client, fire)
+        (row,) = await alert_rows(sm, "AuditWriteFailed")
+        assert (row.labels, row.occurrences) == ({}, 1)
 
     async def test_watchdog_is_hidden_but_proves_delivery(self, client, sm, fake):
         await post_am(client, am_alert("fp-watchdog", "Watchdog", severity="none"))

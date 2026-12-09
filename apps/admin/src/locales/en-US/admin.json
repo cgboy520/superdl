@@ -338,6 +338,7 @@
     "forceStopTitle": "Force stop instance",
     "image": "Image",
     "keptUntil": "Kept until",
+    "lastNode": "Last node",
     "logs": {
       "empty": "No logs in this period",
       "failed": "Could not load the logs",
@@ -1670,7 +1671,7 @@
       "save": "Save",
       "saved": "Quota saved",
       "title": "Quota",
-      "updatedBy": "Last changed: #{{id}} · {{time}}"
+      "updatedBy": "Last changed: {{name}} · {{time}}"
     },
     "search": "Email, phone, username or user ID",
     "tabDeletions": "Deletion requests",

@@ -708,7 +708,7 @@ export const getAdminAuditLogApiAdminV1AuditGetUrl = (params?: AdminAuditLogApiA
 /**
  * Operation records, newest first: filter by actor, category, operation, result, request id,
  * action or target substring and time range; cursor pages backwards (a full page means older
- * rows exist).
+ * rows exist). A row stored without action_key gets the one its method and path match today.
  * @summary Admin Audit Log
  */
 export const adminAuditLogApiAdminV1AuditGet = async (params?: AdminAuditLogApiAdminV1AuditGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AuditLogOut[]> => {
@@ -1262,8 +1262,9 @@ export const getAdminGetDeploymentApiAdminV1DeploymentGetUrl = () => {
 }
 
 /**
- * Read-only deployment identity (compliance profile, currency, billing time zone) for every
- * console role; the consoles format money with it.
+ * Read-only deployment identity (environment, compliance profile, currency, billing time
+ * zone) for every console role; the console formats money and shows its environment badge with
+ * it.
  * @summary Admin Get Deployment
  */
 export const adminGetDeploymentApiAdminV1DeploymentGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<DeploymentIdentityOut> => {

@@ -264,6 +264,9 @@ _CEPH_PATH = re.compile(r"^/(?:[A-Za-z0-9._@+=-]+/?)*$")
 _CEPH_USER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _CEPH_KEY = re.compile(r"^[A-Za-z0-9+/]{20,120}={0,2}$")
 MountStatus = Literal["checking", "ready", "failed"]
+MountErrorCode = Literal[
+    "path_not_found", "permission_denied", "timeout", "not_configured", "failed"
+]
 
 
 def _mount_name(value: str) -> str:
@@ -328,7 +331,9 @@ class OrgMountUpdate(BaseModel):
 
 
 class OrgMountOut(BaseModel):
-    """ceph_path and ceph_user are shown to owners and admins only; the key never comes back."""
+    """ceph_path, ceph_user and error_code (why the last check failed) are shown to owners and
+    admins only, last_error (the storage client's own text) only in the admin console; the key
+    never comes back."""
 
     uuid: str
     name: str
@@ -336,6 +341,7 @@ class OrgMountOut(BaseModel):
     read_only: bool
     enabled: bool
     status: MountStatus
+    error_code: MountErrorCode | None = None
     last_error: str | None = None
     checked_at: datetime | None = None
     ceph_path: str | None = None

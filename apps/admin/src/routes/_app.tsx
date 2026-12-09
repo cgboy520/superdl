@@ -228,7 +228,8 @@ function AppLayout() {
       if (UNTITLED_GROUPS.includes(g) || collapsed) return children;
       return [{ key: `group:${g}`, type: "group" as const, label: t(MENU_GROUP_LABEL_KEY[g]), children }];
     });
-  const isProd = useEnvironment() === "prod";
+  const environment = useEnvironment();
+  const isProd = environment === "prod";
   const brand = useBrand();
 
   return (
@@ -311,7 +312,9 @@ function AppLayout() {
                 onClick={() => setNavOpen(true)}
               />
             )}
-            <Tag color={isProd ? "red" : "cyan"}>{isProd ? t("shell.envProd") : t("shell.envDev")}</Tag>
+            {environment && (
+              <Tag color={isProd ? "red" : "cyan"}>{isProd ? t("shell.envProd") : t("shell.envDev")}</Tag>
+            )}
           </Space>
           <Space size={space.xl}>
             {screens.md && (

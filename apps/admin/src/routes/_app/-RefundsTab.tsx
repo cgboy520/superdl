@@ -215,7 +215,11 @@ export function RefundsTab() {
                 {
                   label: t("finance.refundReview"),
                   value: r.review_by
-                    ? joined([`#${r.review_by}`, r.review_comment, r.review_at ? formatDateTime(r.review_at) : null])
+                    ? joined([
+                        r.review_by_name ?? `#${r.review_by}`,
+                        r.review_comment,
+                        r.review_at ? formatDateTime(r.review_at) : null,
+                      ])
                     : null,
                 },
                 {
@@ -224,7 +228,7 @@ export function RefundsTab() {
                     ? joined([
                         payoutMethod(r.payout_channel),
                         r.payout_ref,
-                        r.payout_by ? `#${r.payout_by}` : null,
+                        r.payout_by ? (r.payout_by_name ?? `#${r.payout_by}`) : null,
                         r.payout_at ? formatDateTime(r.payout_at) : null,
                       ])
                     : null,

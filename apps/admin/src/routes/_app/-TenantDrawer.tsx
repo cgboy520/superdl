@@ -542,7 +542,10 @@ function QuotaForm({ userId }: { userId: number }) {
       </Space>
       {q.updated_by != null && q.updated_at && (
         <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-          {t("tenants.quota.updatedBy", { id: q.updated_by, time: formatDateTime(q.updated_at) })}
+          {t("tenants.quota.updatedBy", {
+            name: q.updated_by_name ?? `#${q.updated_by}`,
+            time: formatDateTime(q.updated_at),
+          })}
           {q.note ? ` · ${q.note}` : ""}
         </Typography.Text>
       )}

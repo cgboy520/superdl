@@ -498,6 +498,7 @@ class Settings(BaseSettings):
                 "jupyter_domain_suffix",
                 "service_domain_suffix",
                 "public_base_url",
+                "web_base_url",
                 "admin_host",
             )
             if "example.com" in getattr(self, name)

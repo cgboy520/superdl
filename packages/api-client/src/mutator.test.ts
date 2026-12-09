@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { configureApiClient as configureClient, customFetch, withAuthSessionLock } from "./mutator";
+import {
+  configureApiClient as configureClient,
+  customFetch,
+  rateLimitRetryDelayMs,
+  withAuthSessionLock,
+} from "./mutator";
 
 /** Existing transport cases all run within one session, regardless of token rotation. */
 function configureApiClient(opts: Parameters<typeof configureClient>[0]): void {
@@ -467,5 +472,70 @@ describe("error body parsing", () => {
       }),
     ]);
     await expect(customFetch("/api/v1/billing/export", { method: "GET" })).resolves.toBe("a,b\r\n1,2\r\n");
+  });
+});
+
+describe("rate-limited requests", () => {
+  const limited = (retryAfter?: string) =>
+    new Response("", { status: 429, headers: retryAfter ? { "Retry-After": retryAfter } : {} });
+
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    configureApiClient({ baseUrl: "", getToken: () => "t", refreshToken: null, onUnauthorized: null });
+  });
+
+  it("a read that hits the limit is retried after a pause and succeeds", async () => {
+    vi.useFakeTimers();
+    const { auth } = mockFetch([limited(), limited("1"), ok()]);
+    const pending = customFetch("/api/admin/v1/overview", { method: "GET" });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(auth).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(pending).resolves.toEqual({ ok: true });
+    expect(auth).toHaveLength(3);
+  });
+
+  it("gives up after two retries and surfaces the 429", async () => {
+    vi.useFakeTimers();
+    const { auth } = mockFetch([limited()]);
+    const pending = customFetch("/api/admin/v1/overview", { method: "GET" });
+    const outcome = expect(pending).rejects.toMatchObject({ status: 429 });
+    await vi.advanceTimersByTimeAsync(2000);
+    await outcome;
+    expect(auth).toHaveLength(3);
+  });
+
+  it("a write is never sent twice, and a long Retry-After is not waited for", async () => {
+    const write = mockFetch([limited(), ok()]);
+    await expect(customFetch("/api/admin/v1/adjustments", { method: "POST" })).rejects.toMatchObject({ status: 429 });
+    expect(write.auth).toHaveLength(1);
+    const read = mockFetch([limited("3600"), ok()]);
+    await expect(customFetch("/api/admin/v1/overview", { method: "GET" })).rejects.toMatchObject({ status: 429 });
+    expect(read.auth).toHaveLength(1);
+  });
+
+  it("an aborted request stops waiting", async () => {
+    vi.useFakeTimers();
+    const { auth } = mockFetch([limited(), ok()]);
+    const controller = new AbortController();
+    const pending = customFetch("/api/admin/v1/overview", { method: "GET", signal: controller.signal });
+    const outcome = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    await outcome;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(auth).toHaveLength(1);
+  });
+
+  it("the pause follows Retry-After when it is short, the fixed steps otherwise", () => {
+    expect(rateLimitRetryDelayMs(0, null)).toBe(400);
+    expect(rateLimitRetryDelayMs(1, null)).toBe(1200);
+    expect(rateLimitRetryDelayMs(2, null)).toBeNull();
+    expect(rateLimitRetryDelayMs(0, "2")).toBe(2000);
+    expect(rateLimitRetryDelayMs(0, "0")).toBe(0);
+    expect(rateLimitRetryDelayMs(0, "6")).toBeNull();
+    expect(rateLimitRetryDelayMs(0, "soon")).toBe(400);
+    expect(rateLimitRetryDelayMs(2, "1")).toBeNull();
   });
 });

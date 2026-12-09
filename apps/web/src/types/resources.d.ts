@@ -698,6 +698,13 @@ export default interface Resources {
         "failed": "校验失败",
         "ready": "可用"
       },
+      "orgMountError": {
+        "failed": "挂载失败",
+        "not_configured": "存储未配置",
+        "path_not_found": "目录不存在",
+        "permission_denied": "密钥无权读取该目录",
+        "timeout": "存储未响应"
+      },
       "payoutChannel": {
         "alipay_transfer": "支付宝转账",
         "offline": "线下转账",

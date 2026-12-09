@@ -318,6 +318,13 @@
       "checking": "校验中",
       "ready": "可用",
       "failed": "校验失败"
+    },
+    "orgMountError": {
+      "path_not_found": "目录不存在",
+      "permission_denied": "密钥无权读取该目录",
+      "timeout": "存储未响应",
+      "not_configured": "存储未配置",
+      "failed": "挂载失败"
     }
   },
   "filter": {

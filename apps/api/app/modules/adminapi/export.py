@@ -2,12 +2,12 @@
 zone offset."""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import AuditLog
@@ -88,7 +88,8 @@ _TOTAL_LABEL = {"zh-CN": "合计", "en-US": "TOTAL"}  # cjk-ok
 @dataclass(frozen=True)
 class AuditFilters:
     """Audit search filters shared by the list and the CSV. category: any of the listed;
-    result: ok = 2xx / 3xx, failed = the rest."""
+    result: ok = 2xx / 3xx, failed = the rest. legacy_actions: the patterns that find the rows
+    stored without action_key for the same operation (core/audit.legacy_action_patterns)."""
 
     actor_type: str | None = None
     actor_id: str | None = None
@@ -97,6 +98,7 @@ class AuditFilters:
     until: datetime | None = None
     category: tuple[str, ...] = ()
     action_key: str | None = None
+    legacy_actions: tuple[tuple[str, ...], tuple[str, ...]] | None = None
     result: str | None = None
     request_id: str | None = None
 
@@ -120,7 +122,15 @@ def audit_filters(stmt: Select[Any], f: AuditFilters) -> Select[Any]:
     if f.category:
         stmt = stmt.where(AuditLog.category.in_(f.category))
     if f.action_key:
-        stmt = stmt.where(AuditLog.action_key == f.action_key)
+        named = AuditLog.action_key == f.action_key
+        if f.legacy_actions:
+            matching, shadowing = f.legacy_actions
+            named = named | and_(
+                AuditLog.action_key.is_(None),
+                or_(*(AuditLog.action.regexp_match(pattern) for pattern in matching)),
+                *(~AuditLog.action.regexp_match(pattern) for pattern in shadowing),
+            )
+        stmt = stmt.where(named)
     if f.result == "ok":
         stmt = stmt.where(AuditLog.result < 400)
     elif f.result == "failed":
@@ -136,9 +146,10 @@ def stream_audit_csv(
     *,
     tz_offset_minutes: int,
     lang: str = "zh-CN",
+    action_key: Callable[[AuditLog], str | None],
 ) -> AsyncIterator[str]:
     """Audit log CSV (descending, newest first; pulled by id in batches until the cap or the end, a
-    truncation marker row when the cap is hit)."""
+    truncation marker row when the cap is hit). action_key names the operation of a row."""
     stmt = audit_filters(select(AuditLog), filters)
 
     def row(r: AuditLog) -> list[object]:
@@ -152,7 +163,7 @@ def stream_audit_csv(
             r.result,
             json.dumps(r.detail, ensure_ascii=False) if r.detail else "",
             fmt_ts(r.created_at, tz_offset_minutes),
-            r.action_key or "",
+            action_key(r) or "",
             r.category,
             r.request_id or "",
         ]

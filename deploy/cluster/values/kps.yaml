@@ -203,7 +203,7 @@ grafana:
                 "targets": [
                   {
                     "refId": "A",
-                    "expr": "superdl_settlement_lag_windows",
+                    "expr": "max by (kind) (superdl_settlement_lag_windows)",
                     "legendFormat": "settlement lag windows ({{kind}})"
                   },
                   {
@@ -426,7 +426,7 @@ additionalPrometheusRulesMap:
             labels: {severity: critical}
             annotations: {summary: "Settlement failed ({{ $labels.kind }}): check the worker logs, the settlement function is idempotent and can be re-run"}
           - alert: SettlementLagging
-            expr: superdl_settlement_lag_windows > 1
+            expr: max by (kind) (superdl_settlement_lag_windows) > 1
             for: 15m
             labels: {severity: critical}
             annotations: {summary: "Settlement watermark {{ $value }} windows behind ({{ $labels.kind }}): periods not caught up, find the failing instances in the worker logs"}
@@ -576,17 +576,17 @@ additionalPrometheusRulesMap:
             labels: {severity: warning}
             annotations: {summary: "Leak reclamation aborted by the circuit breaker (unknown Pod share above threshold): this round reclaimed nothing, check node leftovers by hand"}
           - alert: SshPortPoolLow
-            expr: superdl_ssh_port_pool_ports{state="free"} < 0.1 * sum(superdl_ssh_port_pool_ports)
+            expr: max(superdl_ssh_port_pool_ports{state="free"}) < 0.1 * sum(max by (state) (superdl_ssh_port_pool_ports))
             for: 10m
             labels: {severity: warning}
             annotations: {summary: "SSH NodePort pool has {{ $value }} free ports (<10%): clean up long-stopped instances or extend the port range, see docs/reference/limits.md"}
           - alert: SshPortPoolExhausted
-            expr: superdl_ssh_port_pool_ports{state="free"} < 20
+            expr: max(superdl_ssh_port_pool_ports{state="free"}) < 20
             for: 5m
             labels: {severity: critical}
             annotations: {summary: "SSH NodePort pool about to run out ({{ $value }} free): new instances with SSH will fail, act now"}
           - alert: WalletNegativeExposure
-            expr: superdl_wallet_negative_sum > 1000
+            expr: max(superdl_wallet_negative_sum) > 1000
             for: 30m
             labels: {severity: warning}
             annotations: {summary: "Negative balance exposure totals {{ $value }} (platform currency) for 30 minutes (wallet count in superdl_wallet_negative_count): check that the arrears stop patrol is running, admin Finance › Anomalies"}

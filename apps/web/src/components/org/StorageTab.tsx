@@ -1,7 +1,7 @@
 /** Tenant storage (owners and admins): directories on the platform's Ceph cluster, each reached with the tenant's own cephx key, mounted at /mnt/org/<name> in every member's instances from their next start. The platform checks each path with the key before mounting it; the key never comes back. The page says where a mount lands; the rest is in the help centre. */
 
 import type { OrgMountOut } from "@superdl/api-client";
-import { fontSize, formatDateTime, orgMountStatusMap, space } from "@superdl/ui";
+import { fontSize, formatDateTime, orgMountErrorMap, orgMountStatusMap, space } from "@superdl/ui";
 import { GatedButton, RowActions, StatusTag, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
 import { App, Card, Checkbox, Input, Modal, Space, Switch, Typography } from "antd";
 import { useState } from "react";
@@ -143,7 +143,7 @@ function MountModal({ mount, open, onClose }: { mount: OrgMountOut | null; open:
 }
 
 export function StorageTab() {
-  const { t } = useTranslation();
+  const { t } = useTranslation(["web", "shared"]);
   const { message } = App.useApp();
   const confirm = useConfirm();
   const q = useOrgMounts();
@@ -207,9 +207,9 @@ export function StorageTab() {
                 render: (_, m) => (
                   <Space orientation="vertical" size={0} style={{ maxWidth: 280 }}>
                     <StatusTag map={orgMountStatusMap} value={m.status} variant="badge" />
-                    {m.status === "failed" && m.last_error && (
+                    {m.status === "failed" && m.error_code && (
                       <Typography.Text type="danger" style={{ fontSize: fontSize.caption }}>
-                        {m.last_error}
+                        {t(orgMountErrorMap[m.error_code].labelKey)}
                       </Typography.Text>
                     )}
                     {m.checked_at && (

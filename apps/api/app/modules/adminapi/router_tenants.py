@@ -26,7 +26,7 @@ from app.modules.adminapi import auth_service, overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
 from app.modules.adminapi.models import AdminUser
 from app.modules.adminapi.patrol import notify_deletion_rejected
-from app.modules.adminapi.router_shared import ExportLang, note_detail
+from app.modules.adminapi.router_shared import ExportLang, note_detail, operator_names
 from app.modules.adminapi.schemas import (
     AdjustContextOut,
     NoteBody,
@@ -182,6 +182,7 @@ async def admin_tenant_bills(
 async def _tenant_quota_out(session: AsyncSession, user_id: int) -> TenantQuotaOut:
     override = await account_service.get_quota_override(session, user_id)
     limits = await account_service.get_user_limits(session, user_id)
+    names = await operator_names(session, [override.updated_by] if override else [])
     return TenantQuotaOut(
         user_id=user_id,
         max_gpus=override.max_gpus if override else None,
@@ -192,6 +193,9 @@ async def _tenant_quota_out(session: AsyncSession, user_id: int) -> TenantQuotaO
         effective_max_disks=limits.max_disks,
         note=override.note if override else None,
         updated_by=override.updated_by if override else None,
+        updated_by_name=names.get(override.updated_by)
+        if override and override.updated_by
+        else None,
         updated_at=override.updated_at.isoformat() if override and override.updated_at else None,
     )
 

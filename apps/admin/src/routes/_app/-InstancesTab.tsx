@@ -309,14 +309,15 @@ function OverviewTab({ instance }: { instance: AdminInstanceOut }) {
   const sub = instance.subscription;
   const marketKey = marketLabelKey(instance.market, sub?.period);
   const diskGb = Number(instance.spec.disk_gb);
+  const lastNode = instance.node_name ?? instance.last_node_name;
   const items: KeyValueItem[] = [
     { label: t("instances.colUser"), value: <TenantLink id={instance.user_id} /> },
     { label: t("instances.colSpec"), value: skuName(instance.spec, instance.gpu_count) },
     {
-      label: t("instances.colNode"),
-      value: instance.node_name ? (
-        <Link to="/nodes" search={{ node: instance.node_name }}>
-          <Mono>{instance.node_name}</Mono>
+      label: instance.node_name || !lastNode ? t("instances.colNode") : t("instances.lastNode"),
+      value: lastNode ? (
+        <Link to="/nodes" search={{ node: lastNode }}>
+          <Mono>{lastNode}</Mono>
         </Link>
       ) : null,
     },

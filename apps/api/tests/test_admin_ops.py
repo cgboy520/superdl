@@ -30,6 +30,7 @@ from tests.helpers import (
     funded_user,
     provision_running,
     register,
+    seed_instance,
     seed_node_spec,
     set_platform_setting,
     user_headers_with_id,
@@ -75,7 +76,18 @@ class TestAdjustments:
         )
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert set(body) == {"id", "user_id", "amount", "reason", "created_by", "created_at"}
+        assert set(body) == {
+            "id",
+            "user_id",
+            "amount",
+            "reason",
+            "created_by",
+            "created_by_name",
+            "created_at",
+        }
+        assert body["created_by_name"] == "fin-a"
+        listed = (await client.get("/api/admin/v1/adjustments", headers=finance)).json()["items"]
+        assert [(a["id"], a["created_by_name"]) for a in listed] == [(body["id"], "fin-a")]
         assert (await client.get("/api/v1/wallet", headers=headers)).json()["balance"] == "125.50"
 
         (entry,) = await _adjust_entries(sm, user_id)
@@ -769,6 +781,35 @@ class TestAdminSearch:
             await client.get("/api/admin/v1/instances", params={"node_name": "nope"}, headers=h)
         ).json()["items"] == []
 
+    async def test_node_shown_only_while_the_pod_is_there(self, client, sm, fake):
+        """A stopped instance is not listed under the node it ran on; the node is kept as its
+        last node. Broken = the list shows a node the instance no longer occupies."""
+        h = await admin_headers(sm, client)
+        _uh, running, user_id = await provision_running(client, sm, fake, "u13611110014@test.local")
+        _id, stopped = await seed_instance(
+            sm, user_id=user_id, status="stopped", node_name="fake-node-1", wallet_credit=False
+        )
+        rows = {
+            i["uuid"]: i
+            for i in (
+                await client.get("/api/admin/v1/instances", params={"user_id": user_id}, headers=h)
+            ).json()["items"]
+        }
+        assert (rows[running]["node_name"], rows[running]["last_node_name"]) == (
+            "fake-node-1",
+            "fake-node-1",
+        )
+        assert (rows[stopped]["node_name"], rows[stopped]["last_node_name"]) == (
+            None,
+            "fake-node-1",
+        )
+        by_node = (
+            await client.get(
+                "/api/admin/v1/instances", params={"node_name": "fake-node-1"}, headers=h
+            )
+        ).json()["items"]
+        assert [i["uuid"] for i in by_node] == [running]
+
     async def test_order_lookup_by_order_no(self, client, sm, fake):
         from app.modules.billing.models import Order
 
@@ -1054,6 +1095,7 @@ class TestTenantQuotaOverride:
                 await session.execute(select(AdminUser.id).where(AdminUser.username == "ops-user"))
             ).scalar_one()
         assert body["updated_by"] == admin_id and body["updated_at"]
+        assert body["updated_by_name"] == "ops-user"
 
         await create_disk(client, headers, name="d1", size_gb=50)
         blocked = await client.post(

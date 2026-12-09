@@ -103,6 +103,17 @@
             "title": "Created By",
             "type": "integer"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -1171,7 +1182,7 @@
         "type": "object"
       },
       "AdminInstanceOut": {
-        "description": "Admin global instance view: with tenant, node and the full snapshot (not exposed to the\nuser console).",
+        "description": "Admin global instance view: with tenant, node and the full snapshot (not exposed to the\nuser console). node_name is the node the instance's Pod is on, null while it has none;\nlast_node_name is the node it ran on last.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -1209,6 +1220,17 @@
           "image_ref": {
             "title": "Image Ref",
             "type": "string"
+          },
+          "last_node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Node Name"
           },
           "market": {
             "title": "Market",
@@ -1341,7 +1363,7 @@
         "type": "object"
       },
       "AdminInvoiceOut": {
-        "description": "Admin invoice request view: with the tenant id and the issuing operator / time.",
+        "description": "Admin invoice request view: with the tenant id and the issuing operator (id, username\nfilled in by the admin API) / time.",
         "properties": {
           "amount": {
             "title": "Amount",
@@ -1393,6 +1415,17 @@
               }
             ],
             "title": "Issued By"
+          },
+          "issued_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued By Name"
           },
           "period": {
             "title": "Period",
@@ -1936,7 +1969,7 @@
         "type": "object"
       },
       "AdminRefundOut": {
-        "description": "Admin refund request view: operators / times and the write-off ledger link;\n`order_payout_channel` is the registry's payout counterpart of `order_channel` (None = offline\nonly).",
+        "description": "Admin refund request view: operators (ids, usernames filled in by the admin API) / times\nand the write-off ledger link; `order_payout_channel` is the registry's payout counterpart of\n`order_channel` (None = offline only).",
         "properties": {
           "amount": {
             "title": "Amount",
@@ -2000,6 +2033,17 @@
             ],
             "title": "Payout By"
           },
+          "payout_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payout By Name"
+          },
           "payout_channel": {
             "anyOf": [
               {
@@ -2052,6 +2096,17 @@
               }
             ],
             "title": "Review By"
+          },
+          "review_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By Name"
           },
           "review_comment": {
             "anyOf": [
@@ -3052,7 +3107,7 @@
         "type": "object"
       },
       "AuditLogOut": {
-        "description": "One audited request. action_key names the operation for the consoles' copy (None on rows\nwritten before it existed: show action); actor_label is the admin username or the user's\nmasked contact.",
+        "description": "One audited request. action_key names the operation for the consoles' copy; a row stored\nwithout one gets the route its method and path match today, None when that route is gone\n(show action). actor_label is the admin username or the user's masked contact.",
         "properties": {
           "action": {
             "title": "Action",
@@ -4624,7 +4679,7 @@
         "type": "object"
       },
       "DeploymentIdentityOut": {
-        "description": "Deployment-level identity set by env, shown read-only on the platform-config page.",
+        "description": "Deployment-level identity set by env, shown read-only on the platform-config page;\nenvironment drives the console's environment badge.",
         "properties": {
           "billing_timezone": {
             "title": "Billing Timezone",
@@ -4637,9 +4692,19 @@
           "currency": {
             "title": "Currency",
             "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "dev",
+              "test",
+              "prod"
+            ],
+            "title": "Environment",
+            "type": "string"
           }
         },
         "required": [
+          "environment",
           "compliance_profile",
           "currency",
           "billing_timezone"
@@ -5924,6 +5989,7 @@
         "type": "object"
       },
       "ImageNodeCacheOut": {
+        "description": "last_error is the runtime's own text, error_code what it means.",
         "properties": {
           "checked_at": {
             "anyOf": [
@@ -5936,6 +6002,24 @@
               }
             ],
             "title": "Checked At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "denied",
+                  "not_found",
+                  "unreachable",
+                  "no_space",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
           },
           "last_error": {
             "anyOf": [
@@ -10037,7 +10121,7 @@
         "type": "object"
       },
       "OrgMountOut": {
-        "description": "ceph_path and ceph_user are shown to owners and admins only; the key never comes back.",
+        "description": "ceph_path, ceph_user and error_code (why the last check failed) are shown to owners and\nadmins only, last_error (the storage client's own text) only in the admin console; the key\nnever comes back.",
         "properties": {
           "ceph_path": {
             "anyOf": [
@@ -10081,6 +10165,24 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "path_not_found",
+                  "permission_denied",
+                  "timeout",
+                  "not_configured",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
           },
           "last_error": {
             "anyOf": [
@@ -14825,6 +14927,17 @@
             ],
             "title": "Updated By"
           },
+          "updated_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Name"
+          },
           "user_id": {
             "title": "User Id",
             "type": "integer"
@@ -16757,7 +16870,7 @@
     },
     "/api/admin/v1/audit": {
       "get": {
-        "description": "Operation records, newest first: filter by actor, category, operation, result, request id,\naction or target substring and time range; cursor pages backwards (a full page means older\nrows exist).",
+        "description": "Operation records, newest first: filter by actor, category, operation, result, request id,\naction or target substring and time range; cursor pages backwards (a full page means older\nrows exist). A row stored without action_key gets the one its method and path match today.",
         "operationId": "admin_audit_log_api_admin_v1_audit_get",
         "parameters": [
           {
@@ -17929,7 +18042,7 @@
     },
     "/api/admin/v1/deployment": {
       "get": {
-        "description": "Read-only deployment identity (compliance profile, currency, billing time zone) for every\nconsole role; the consoles format money with it.",
+        "description": "Read-only deployment identity (environment, compliance profile, currency, billing time\nzone) for every console role; the console formats money and shows its environment badge with\nit.",
         "operationId": "admin_get_deployment_api_admin_v1_deployment_get",
         "responses": {
           "200": {

@@ -4,12 +4,15 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { DeploymentIdentityOutEnvironment } from './deploymentIdentityOutEnvironment';
 
 /**
- * Deployment-level identity set by env, shown read-only on the platform-config page.
+ * Deployment-level identity set by env, shown read-only on the platform-config page;
+ * environment drives the console's environment badge.
  */
 export interface DeploymentIdentityOut {
   billing_timezone: string;
   compliance_profile: string;
   currency: string;
+  environment: DeploymentIdentityOutEnvironment;
 }

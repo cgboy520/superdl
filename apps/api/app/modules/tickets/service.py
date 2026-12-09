@@ -280,6 +280,28 @@ async def _close_stale_notice(session: AsyncSession, ticket: Ticket) -> None:
     )
 
 
+async def close_for_deleted_user(session: AsyncSession, user_id: int) -> int:
+    """Close every open ticket of an account that is being deleted and its stale notices; no
+    commit. Returns the number closed."""
+    tickets = list(
+        (
+            await session.execute(
+                select(Ticket)
+                .where(Ticket.user_id == user_id, Ticket.status.in_(ACTIVE_STATUSES))
+                .with_for_update()
+            )
+        ).scalars()
+    )
+    now = now_utc()
+    for ticket in tickets:
+        ticket.status = "closed"
+        ticket.closed_at = now
+        await _close_stale_notice(session, ticket)
+    if tickets:
+        logger.info("tickets_closed_account_deleted", user_id=user_id, closed=len(tickets))
+    return len(tickets)
+
+
 async def admin_reply(
     session: AsyncSession, ticket_id: int, *, body: str, operator_id: int
 ) -> TicketMessage:

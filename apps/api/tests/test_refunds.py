@@ -232,6 +232,13 @@ class TestAdminFlow:
         assert body["status"] == "paid"
         assert body["payout_channel"] == "alipay_transfer"
         assert body["wallet_entry_id"] is not None
+        # the operators are named, in the action's answer and in the list
+        assert (body["review_by_name"], body["payout_by_name"]) == ("finance-user", "finance-payer")
+        (listed,) = (await client.get("/api/admin/v1/refunds", headers=payer)).json()["items"]
+        assert (listed["review_by_name"], listed["payout_by_name"]) == (
+            "finance-user",
+            "finance-payer",
+        )
 
         w = (await client.get("/api/v1/wallet", headers=headers)).json()
         assert w["balance"] == "30.00"

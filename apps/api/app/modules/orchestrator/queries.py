@@ -290,15 +290,6 @@ async def count_instances_by_status(session: AsyncSession) -> dict[str, int]:
     return {str(status): int(n) for status, n in rows}
 
 
-POD_STATUSES = (
-    sm_def.CREATING,
-    sm_def.STARTING,
-    sm_def.RUNNING,
-    sm_def.STOPPING,
-    sm_def.RELEASING,
-)
-
-
 async def count_active_instances_on_node(session: AsyncSession, node_name: str) -> int:
     """Instances whose Pod lives (or is going away) on the node. Stopped, frozen and failed
     instances hold nothing there: their disks are on the storage cluster and they start on any
@@ -308,7 +299,7 @@ async def count_active_instances_on_node(session: AsyncSession, node_name: str) 
             await session.execute(
                 select(func.count())
                 .select_from(Instance)
-                .where(Instance.node_name == node_name, Instance.status.in_(POD_STATUSES))
+                .where(Instance.node_name == node_name, Instance.status.in_(sm_def.POD_STATUSES))
             )
         ).scalar_one()
     )
@@ -319,7 +310,7 @@ async def count_active_instances_by_node(session: AsyncSession) -> dict[str, int
     rows = (
         await session.execute(
             select(Instance.node_name, func.count())
-            .where(Instance.node_name.is_not(None), Instance.status.in_(POD_STATUSES))
+            .where(Instance.node_name.is_not(None), Instance.status.in_(sm_def.POD_STATUSES))
             .group_by(Instance.node_name)
         )
     ).all()
