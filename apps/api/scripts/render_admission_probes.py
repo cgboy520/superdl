@@ -368,13 +368,6 @@ def main(out_dir: pathlib.Path) -> None:
             (name, build_instance_pod(_instance_spec(name, req)), SA + "superdl-tenant-mgr")
         )
 
-    kata_privileged = replace(
-        _instance_spec("instance-kata-privileged", shapes["instance-kata"]), guest_privileged=True
-    )
-    objects.append(
-        ("instance-kata-privileged", build_instance_pod(kata_privileged), SA + "superdl-tenant-mgr")
-    )
-
     disk_spec = _instance_spec("instance-with-disk", shapes["instance-hami-k3s"])
     disk_spec = replace(
         disk_spec,
@@ -429,7 +422,7 @@ def main(out_dir: pathlib.Path) -> None:
     rendered.extend(
         (name, pod, SA + "superdl-tenant-mgr") for name, pod in _deny_probes(attached_dict)
     )
-    kata_dict = next(d for n, d, _ in rendered if n == "instance-kata-privileged")
+    kata_dict = next(d for n, d, _ in rendered if n == "instance-kata")
     rendered.extend(
         (name, pod, SA + "superdl-tenant-mgr") for name, pod in _kata_deny_probes(kata_dict)
     )

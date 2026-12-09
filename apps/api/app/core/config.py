@@ -217,7 +217,6 @@ class Settings(BaseSettings):
     tenant_pod_cidr: str = "10.42.0.0/16"
     tenant_service_cidr: str = "10.43.0.0/16"
     hami_use_gputype: bool = False
-    kata_guest_privileged_enabled: bool = False
     k8s_namespace_prefix: str = "tenant-"
     k8s_platform_namespace: str = "superdl"
     k8s_connect_timeout_seconds: float = 5.0

@@ -59,9 +59,6 @@ data:
   # Pod and Service ranges of the cluster (tunnelled networks must not overlap them).
   SUPERDL_TENANT_POD_CIDR: "10.42.0.0/16"
   SUPERDL_TENANT_SERVICE_CIDR: "10.43.0.0/16"
-  # Dedicated (Kata) instances run privileged inside their VM. Turn on only after the kata pool
-  # passed section B of deploy/cluster/runbooks/cluster-validation.md.
-  SUPERDL_KATA_GUEST_PRIVILEGED_ENABLED: "false"
   SUPERDL_CORS_ORIGINS: '["https://console.superdl.example.com","https://admin.superdl.example.com"]'
   SUPERDL_ADMIN_HOST: "admin.superdl.example.com"
   SUPERDL_REGISTRY_HOST: "harbor.superdl.example.com"

@@ -111,7 +111,7 @@ TENANT_NS_PSA_LABELS = {
 
 def tenant_security_context(*, guest_privileged: bool = False) -> "client.V1SecurityContext":
     """Workspace container context: TENANT_CAPABILITIES only, RuntimeDefault seccomp;
-    guest_privileged (a Kata Pod) = privileged inside the VM."""
+    guest_privileged (a Kata Pod, whose boundary is the VM) = privileged inside the guest."""
     if guest_privileged:
         return client.V1SecurityContext(privileged=True)
     return client.V1SecurityContext(
@@ -482,8 +482,7 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
                     ports=_container_ports(spec),
                     volume_mounts=mounts,
                     security_context=tenant_security_context(
-                        guest_privileged=spec.guest_privileged
-                        and spec.runtime_class == KATA_RUNTIME_CLASS
+                        guest_privileged=spec.runtime_class == KATA_RUNTIME_CLASS
                     ),
                     startup_probe=_health_probe(
                         spec, failure_threshold=spec.startup_failure_threshold

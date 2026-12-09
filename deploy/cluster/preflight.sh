@@ -260,13 +260,6 @@ if [[ "$kata_nodes" -gt 0 ]]; then
   else
     miss "RuntimeClass kata-qemu-nvidia-gpu is missing or bound to handler '${kata_handler}': dedicated instances are not dispatched (kata-deploy creates the class; a class on another handler is not the VM tier)"
   fi
-  kata_privileged=$(kubectl -n superdl get configmap superdl-api-config \
-    -o jsonpath='{.data.SUPERDL_KATA_GUEST_PRIVILEGED_ENABLED}' 2>/dev/null || true)
-  if [[ "$kata_privileged" == "true" ]]; then
-    ok "dedicated instances run privileged inside their VM (SUPERDL_KATA_GUEST_PRIVILEGED_ENABLED=true; runbooks/cluster-validation.md section B must have passed on every kata node)"
-  else
-    say "  ⚠ $kata_nodes kata node(s) but SUPERDL_KATA_GUEST_PRIVILEGED_ENABLED is not true: dedicated instances get the shared-kernel rights, not the full VM rights the help centre describes; turn it on after runbooks/cluster-validation.md section B (notice only, not blocking)"
-  fi
 fi
 if [[ "$infra_nodes" -lt 2 ]]; then
   say "  ⚠ only $infra_nodes infra placement node: the 2 replicas of api / worker / frontends / Envoy share one machine without redundancy; with a second node the replicas split by hostname DoNotSchedule, after which a Pending replacement replica while one infra node is lost is the expected signal (notice only, not blocking)"

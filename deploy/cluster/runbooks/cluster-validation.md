@@ -28,15 +28,15 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
    python -c "import torch;print(torch.cuda.is_available())"
    ```
    Run 3 rounds of ResNet-50 training and record the throughput difference against the bare-metal baseline on the same hardware; criterion: loss <5%.
-4. The Kata handler on every kata node (gate of `SUPERDL_KATA_GUEST_PRIVILEGED_ENABLED`):
+4. The Kata handler on every kata node, before the pool is sold (dedicated instances run privileged inside the guest):
    ```bash
    kubectl get runtimeclass kata-qemu-nvidia-gpu -o jsonpath='{.handler}{"\n"}'
    crictl info | jq '.config.containerd.runtimes["kata-qemu-nvidia-gpu"] | {runtimeType, privileged_without_host_devices}'
    ```
    Criterion: the handler is `kata-qemu-nvidia-gpu`, `runtimeType` is the Kata shim (`io.containerd.kata-qemu-nvidia-gpu.v2`, not runc), and `privileged_without_host_devices` is `true`. Stop on any other value: a privileged workspace would be host root or carry the host's devices into the guest.
-5. Privileged canary, before the switch is turned on: a Pod in `kube-system` (exempt from the global Pod policy) with `runtimeClassName: kata-qemu-nvidia-gpu`, `nvidia.com/pgpu: 1` and `securityContext.privileged: true` on a kata node.
-   Criterion: `uname -r` is the guest kernel, not the node's; `lsblk` and `ls /dev` show none of the node's disks or other GPUs; `mount -t tmpfs none /mnt` succeeds. Then set `SUPERDL_KATA_GUEST_PRIVILEGED_ENABLED=true` in the app ConfigMap and roll the API and workers.
-6. A dedicated instance created through the console after the switch:
+5. Privileged canary, before the pool is sold: a Pod in `kube-system` (exempt from the global Pod policy) with `runtimeClassName: kata-qemu-nvidia-gpu`, `nvidia.com/pgpu: 1` and `securityContext.privileged: true` on a kata node.
+   Criterion: `uname -r` is the guest kernel, not the node's; `lsblk` and `ls /dev` show none of the node's disks or other GPUs; `mount -t tmpfs none /mnt` succeeds.
+6. A dedicated instance created through the console:
    - `capsh --print` lists the full set; `ip link add dummy0 type dummy` and a container runtime installed in the instance work.
    - Node addresses, the API server (6443), the platform database and another account's instance stay unreachable; a packet sent with a forged source address shows as `Invalid source ip` in `cilium-dbg monitor --type drop` on the node.
    - A read-only mount stays read-only: `mount -o remount,rw` on a read-only tenant storage mount or a disk in its grace period does not make it writable.

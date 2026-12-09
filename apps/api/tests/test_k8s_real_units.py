@@ -927,24 +927,17 @@ class TestInstancePodPrivileges:
         assert sc.seccomp_profile.type == "RuntimeDefault"
         assert sc.allow_privilege_escalation is None
 
-    def test_kata_workspace_is_privileged_only_when_the_deployment_enabled_it(self):
-        """Fails when a Kata workspace turns privileged without the deployment switch: on a node
-        whose runtime handler is not the VM, privileged is host root."""
-        default = self._workspace(runtime_class=KATA_RUNTIME_CLASS).security_context
-        assert default.privileged is None
-        assert default.capabilities.add == list(TENANT_CAPABILITIES)
-        enabled = self._workspace(
-            runtime_class=KATA_RUNTIME_CLASS, guest_privileged=True
-        ).security_context
-        assert enabled.privileged is True
-        assert enabled.capabilities is None and enabled.allow_privilege_escalation is None
+    def test_kata_workspace_is_privileged_inside_its_vm(self):
+        """Fails when a dedicated instance gets less than the rights of a full virtual machine
+        (no mounts, no network setup, no nested containers)."""
+        sc = self._workspace(runtime_class=KATA_RUNTIME_CLASS).security_context
+        assert sc.privileged is True
+        assert sc.capabilities is None and sc.allow_privilege_escalation is None
 
     def test_a_shared_kernel_pod_is_never_privileged(self):
-        """Fails when the switch leaks to a runc Pod: privileged there is host root."""
+        """Fails when a runc Pod turns privileged: privileged there is host root."""
         for runtime_class in (None, "nvidia"):
-            sc = self._workspace(
-                runtime_class=runtime_class, guest_privileged=True
-            ).security_context
+            sc = self._workspace(runtime_class=runtime_class).security_context
             assert sc.privileged is None
             assert sc.capabilities.drop == ["ALL"]
 

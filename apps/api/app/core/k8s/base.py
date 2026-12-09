@@ -245,8 +245,6 @@ class InstancePodSpec:
     with_ssh: bool = True
     startup_failure_threshold: int = 90
     netgw: NetgwAttach | None = None
-    #: Kata Pods only: the workspace runs privileged inside its VM.
-    guest_privileged: bool = False
 
 
 @dataclass(frozen=True)
