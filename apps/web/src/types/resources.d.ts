@@ -2160,7 +2160,7 @@ export default interface Resources {
       "idNumberRule": "请输入 18 位身份证号",
       "keyContentLabel": "公钥内容",
       "keyContentRequired": "请粘贴公钥",
-      "keyFormatHint": "须以 ssh-ed25519、ssh-rsa 或 ecdsa-sha2 开头",
+      "keyFormatHint": "格式：ssh-ed25519 AAAA…（支持 ed25519、rsa、ecdsa 与安全密钥）",
       "keyNameHint": "如:办公电脑",
       "keyNameRequired": "请填写名称",
       "logout": "退出登录",

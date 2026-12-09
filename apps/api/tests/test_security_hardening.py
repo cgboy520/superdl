@@ -538,7 +538,7 @@ class TestSmsCodeBruteForce:
 
     async def test_code_send_ip_rate_limited(self, client: AsyncClient):
         """One IP sending codes to many handles at high frequency → 429."""
-        for i in range(20):
+        for i in range(verification.SEND_IP_HOURLY_MAX):
             resp = await client.post(
                 "/api/v1/auth/verification-code",
                 json={

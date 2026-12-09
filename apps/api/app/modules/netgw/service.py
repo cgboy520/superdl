@@ -88,6 +88,7 @@ logger = get_logger(__name__)
 APPLY_TASK = "netgw.apply"
 DELETE_TASK = "netgw.delete"
 LOGS_MAX_TAIL_LINES = 2000
+LOGS_HOURLY_MAX = 120
 _SECRET_FIELDS = ("preshared_key", "psk", "config", "password")
 
 
@@ -1271,7 +1272,9 @@ async def org_gateway_view(session: AsyncSession, gw: NetGateway) -> OrgGatewayO
 
 
 async def _read_logs(gw: NetGateway, user_id: int, tail_lines: int) -> InstanceLogsOut:
-    await check_rate_limit(f"netgw-logs:{user_id}", max_attempts=20, window_seconds=3600.0)
+    await check_rate_limit(
+        f"netgw-logs:{user_id}", max_attempts=LOGS_HOURLY_MAX, window_seconds=3600.0
+    )
     tail = min(tail_lines, LOGS_MAX_TAIL_LINES)
     try:
         raw = await get_orchestrator().read_netgw_logs(gw.uuid, tail_lines=tail + 1)
