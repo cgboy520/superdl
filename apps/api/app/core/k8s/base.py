@@ -59,22 +59,7 @@ PRIVATE_CIDRS = [
     "100.64.0.0/10",
     "198.18.0.0/15",
 ]
-EGRESS_BLOCKED_TCP_PORTS = (
-    23,
-    25,
-    135,
-    139,
-    445,
-    465,
-    587,
-    3306,
-    3389,
-    5432,
-    6379,
-    9200,
-    11211,
-    27017,
-)
+EGRESS_BLOCKED_TCP_PORTS = (23, 25, 135, 139, 445, 3389)
 
 NETGW_NAMESPACE = "superdl-netgw"
 NETGW_LABEL = "superdl.io/netgw"

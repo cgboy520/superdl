@@ -113,7 +113,7 @@ class TestTenantNetpol:
             assert ip_block.cidr == "0.0.0.0/0"
             assert set(ip_block._except) == set(PRIVATE_CIDRS)
         udp_ports = spec.egress[2].ports
-        assert {(p.protocol, p.port) for p in udp_ports} == {("UDP", 53), ("UDP", 443)}
+        assert [(p.protocol, p.port, p.end_port) for p in udp_ports] == [("UDP", 1, 65535)]
         netgw_out = spec.egress[3]
         for peer in (netgw_in._from[0], netgw_out.to[0]):
             assert peer.namespace_selector.match_labels == {

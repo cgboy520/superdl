@@ -157,6 +157,19 @@ The MIG chain is verified on the fake cluster only; run this list when the first
 - [ ] **The Jupyter domain is not caught by the auth**: instance Jupyter on `app-https` still works by token (`superdl-svc-extauth` attached to `app-https` by mistake makes every Jupyter 403/503)
 - [ ] Service endpoint routes attach across namespaces: in `kubectl -n tenant-<uuid> get httproute -o yaml` the service endpoint route shows `status.parents[].conditions` `Accepted=True`
 
+## I-1. Instance rights and tenant network (shared and CPU pools)
+
+Two instances of one account and one of another account; commands run inside an instance.
+
+- [ ] Rights: `apt update && apt install -y sudo iputils-ping numactl libcap2-bin` and `chown nobody /tmp` succeed; `capsh --print` shows the sixteen capabilities of `TENANT_CAPABILITIES` and no `cap_sys_admin` / `cap_net_admin`; `numactl --membind=0 true` succeeds; `py-spy dump --pid <pid>` (or `gdb -p`) attaches to another process of the instance
+- [ ] Still refused: `mount -t tmpfs none /mnt`, `ip link add dummy0 type dummy`, `unshare -U true`
+- [ ] Ceilings: `df -h /dev/shm` shows the instance memory; `cat /sys/fs/cgroup/pids.max` is 32768; `ulimit -l` is `unlimited` (nodes joined earlier get both drop-ins rewritten and their agent restarted first)
+- [ ] Same account: the two instances reach each other on the internal address shown in the console, SSH and an arbitrary TCP and UDP port, across two nodes; the other account's instance is unreachable on every port
+- [ ] Outbound: `ping 1.1.1.1`, a UDP service on a high port, and TCP 3306 / 5432 / 587 to a public host connect; TCP 25 does not
+- [ ] Closed: every node address (`nc -zv <node> 10250`, 6443, the node's public address included), the platform database, 169.254.169.254 and private ranges; `kubectl -n kube-system exec ds/cilium -- hubble observe --verdict DROPPED --from-pod <ns>/<pod>` names `Policy denied by denylist` for the node attempts
+- [ ] Forged source: a raw packet with another source address (`scapy`, `hping3 -a`) shows as `Invalid source ip` in `cilium-dbg monitor --type drop` and never leaves the node
+- [ ] Node-opened connections still work with the node deny in place: SSH through the NodePort from outside, startup and readiness probes of a service instance
+
 ## K. Release checklist (every release)
 
 - [ ] **CSP and third-party SDK domains**: with the configured `captcha_provider` (turnstile or aliyun) walk the full register / login / password reset chain with no CSP violation in the browser console; new domains first go through `Content-Security-Policy-Report-Only` until clean, then enforce (see `deploy/app/security-headers-web-csp.conf`)

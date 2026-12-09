@@ -214,7 +214,6 @@ TENANT_LIMIT_DEFAULT = {"cpu": "8", "memory": "32Gi", "ephemeral-storage": "64Gi
 TENANT_MGR_ROLE_NAME = "superdl-tenant-mgr-secrets"
 TENANT_SECRETS_CLUSTER_ROLE = "superdl-tenant-secrets"
 TENANT_MGR_SA_NAME = "superdl-tenant-mgr"
-EGRESS_ALLOWED_UDP_PORTS = (53, 443)
 
 WIPE_IMAGE = "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 TENANT_EPHEMERAL_REQUEST = "10Gi"
@@ -964,10 +963,7 @@ class RealOrchestrator:
                                 ip_block=client.V1IPBlock(cidr="0.0.0.0/0", _except=PRIVATE_CIDRS)
                             )
                         ],
-                        ports=[
-                            client.V1NetworkPolicyPort(protocol="UDP", port=p)
-                            for p in EGRESS_ALLOWED_UDP_PORTS
-                        ],
+                        ports=[client.V1NetworkPolicyPort(protocol="UDP", port=1, end_port=65535)],
                     ),
                     client.V1NetworkPolicyEgressRule(to=[netgw]),
                     client.V1NetworkPolicyEgressRule(to=[same_account]),

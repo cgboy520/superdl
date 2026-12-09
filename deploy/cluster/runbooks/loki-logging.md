@@ -1,7 +1,7 @@
 # Logs and audit retention (Loki)
 
 Components: the helmfile releases `loki` (grafana-community/loki, single-replica Monolithic) + `alloy` (grafana/alloy, DaemonSet) + `alloy-events` (grafana/alloy, one-replica Deployment on the infra nodes).
-Collection surface: container logs of every namespace (discovery.kubernetes) + the apiserver audit file on control-plane nodes (`/var/lib/rancher/{rke2,k3s}/server/logs/audit.log`) + Kubernetes events (`alloy-events`, `loki.source.kubernetes_events`, `job="kubernetes-events"`, tenant `platform`).
+Collection surface: container logs of every namespace (discovery.kubernetes) + the apiserver audit file on control-plane nodes (`/var/lib/rancher/{rke2,k3s}/server/logs/audit.log`) + Kubernetes events (`alloy-events`, `loki.source.kubernetes_events`, `job="kubernetes-events"`, tenant `platform`) + the tenant egress flow log every Cilium agent writes on its node (`/var/run/cilium/hubble/events.log`, `job="tenant-egress-flows"`, tenant `platform`).
 
 Multi-tenancy (`auth_enabled: true`): Alloy assigns the tenant by namespace, platform components and the apiserver audit go to `platform`, `tenant-*` workloads to `tenant`; ingestion limits count per tenant. Two `stage.replace` steps run before ingestion: the value after `token=` in log lines, and the `value` of `"name":"JUPYTER_TOKEN"` / `"name":"AUTHORIZED_KEYS"` in Pod templates inside apiserver audit lines, are both replaced with `<redacted>`. The tenant header is self-declared; the network boundary is `../monitoring-netpol.yaml` (`loki-access`: only alloy / grafana / prometheus in `monitoring` and the `superdl-api` Pods of the `superdl` namespace can reach loki:3100).
 
@@ -31,6 +31,18 @@ The six queries below are, in order: full chain by request ID, API unhandled exc
 {job="kube-apiserver-audit"} |~ `"user":{"username":"system:serviceaccount:superdl`
 ```
 
+## Tracing an abuse report to an instance
+
+Outbound traffic of an instance leaves with its node's address, so a report names a node address, a destination and a time. The tenant egress flow log (`hubble.export.static` in `values/cilium.yaml`) holds one line per connection an instance opened to an address outside the cluster, forwarded or dropped: time, node, tenant namespace, Pod name (the instance uuid), Pod address, destination address, protocol and ports.
+
+```logql
+{job="tenant-egress-flows"} |= `"destination":"<reported address>"` | json | flow_l4_TCP_destination_port="<port>"
+
+sum by (flow_source_namespace, flow_source_pod_name) (count_over_time({job="tenant-egress-flows"} | json | flow_verdict="FORWARDED" [1h]))
+```
+
+The first query names the instances that reached the reported destination; the second ranks instances by new outbound connections in the last hour (scans and floods stand out). The namespace is `tenant-<user id>`; the admin console's instance page takes the uuid. Lines are kept for the Loki retention period.
+
 Platform logs in prod are JSON lines (structlog; `request_id` / `level` / `event` are keys); filter by key after `| json`, e.g. `{namespace="superdl"} | json | level="error"`.
 
 ## Admin console read-through
@@ -53,6 +65,8 @@ Unhandled exceptions, outbox dead letters and the like already alert through Pro
 Alloy should run one Pod per node, control-plane nodes included; when the apiserver audit stream is missing, first confirm the Alloy Pod on the server is ready, then check the tolerations and the audit file mount in `values/alloy.yaml`.
 
 The cluster-events source is empty when `alloy-events` is not running; it holds one replica so that each event is stored once.
+
+The tenant egress flow log is empty when the Cilium agents run without `hubble.export.static` (`kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.hubble-export-allowlist}'`) or Alloy lacks the `cilium-hubble` mount; `{job="tenant-egress-flows"}` must show a line within seconds of a `curl` from any instance.
 
 ```bash
 kubectl -n monitoring get pods -l app.kubernetes.io/name=alloy

@@ -24,5 +24,25 @@ hubble:
   enabled: true
   relay:
     enabled: true
+  # Tenant egress flow log: one line per connection an instance opens to an address outside the
+  # cluster (the policy verdict of its first packet, forwarded or dropped), written on the node and
+  # tailed into Loki by Alloy (job tenant-egress-flows). It names the instance behind a node address.
+  export:
+    static:
+      enabled: true
+      filePath: /var/run/cilium/hubble/events.log
+      fileMaxSizeMb: 50
+      fileMaxBackups: 2
+      allowList:
+        - '{"source_label":["superdl.io/instance"],"destination_label":["reserved:world"],"traffic_direction":["EGRESS"],"event_type":[{"type":5}]}'
+      fieldMask:
+        - time
+        - verdict
+        - node_name
+        - source.namespace
+        - source.pod_name
+        - IP.source
+        - IP.destination
+        - l4
 operator:
   replicas: 1

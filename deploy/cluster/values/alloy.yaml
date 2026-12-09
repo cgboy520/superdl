@@ -56,6 +56,22 @@ alloy:
         forward_to = [loki.process.tenant.receiver]
       }
 
+      // Only the live file: a rotated copy under a new name would be read again.
+      local.file_match "tenant_egress_flows" {
+        path_targets = [{
+          __path__   = "/host-cilium-hubble/events.log",
+          job        = "tenant-egress-flows",
+          component  = "cilium",
+          tenant     = "platform",
+        }]
+        sync_period = "10s"
+      }
+
+      loki.source.file "tenant_egress_flows" {
+        targets    = local.file_match.tenant_egress_flows.targets
+        forward_to = [loki.process.tenant.receiver]
+      }
+
       loki.process "tenant" {
         forward_to = [loki.write.default.receiver]
         stage.replace {
@@ -88,6 +104,9 @@ alloy:
       - name: k3s-audit-logs
         mountPath: /host-logs/k3s/server/logs
         readOnly: true
+      - name: cilium-hubble
+        mountPath: /host-cilium-hubble
+        readOnly: true
 # Keep only what discovery.kubernetes (pod) + loki.source.kubernetes need; no secrets / configmaps.
 # Alloy is a DaemonSet running on every tenant GPU node; its SA token must not be able to read any Secret (CI helm render assertion).
 rbac:
@@ -116,3 +135,5 @@ controller:
         hostPath: {path: /var/lib/rancher/rke2/server/logs, type: DirectoryOrCreate}
       - name: k3s-audit-logs
         hostPath: {path: /var/lib/rancher/k3s/server/logs, type: DirectoryOrCreate}
+      - name: cilium-hubble
+        hostPath: {path: /var/run/cilium/hubble, type: DirectoryOrCreate}
