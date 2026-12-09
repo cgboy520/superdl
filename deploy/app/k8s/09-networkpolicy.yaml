@@ -78,6 +78,9 @@ spec:
       ports:
         - {protocol: TCP, port: 8000}
 ---
+# The registry rule serves the admin console's connection test (the registry_host platform setting).
+# Third-party providers and the mail relay are allowed by FQDN in
+# deploy/cluster/cilium-policies.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -97,7 +100,7 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     - to:
-        - ipBlock: {cidr: "CHANGE_ME_GATEWAY_CIDR"}
+        - ipBlock: {cidr: "CHANGE_ME_REGISTRY_CIDR"}
       ports:
         - {protocol: TCP, port: 443}
     - to:
@@ -143,10 +146,6 @@ spec:
         - {protocol: TCP, port: 5432}
     - to:
         - ipBlock: {cidr: "CHANGE_ME_OSS_CIDR"}
-      ports:
-        - {protocol: TCP, port: 443}
-    - to:
-        - ipBlock: {cidr: "CHANGE_ME_GATEWAY_CIDR"}
       ports:
         - {protocol: TCP, port: 443}
     - to:
