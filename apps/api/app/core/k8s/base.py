@@ -17,6 +17,27 @@ ORG_MOUNT_LABEL = "superdl.io/org-mount"
 ORG_MOUNT_REV_LABEL = "superdl.io/org-mount-rev"
 
 WORKSPACE_CONTAINER = "workspace"
+# Capabilities of a workspace on the shared-kernel tiers (user-namespaced): the container runtime's
+# default set plus SYS_NICE and SYS_PTRACE. The tenant Pod baseline admission policy holds the same
+# list.
+TENANT_CAPABILITIES = (
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "MKNOD",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+    "SYS_NICE",
+    "SYS_PTRACE",
+)
 STARTUP_PROBE_PERIOD_SECONDS = 10
 
 GATEWAY_NAMESPACE = "superdl"
@@ -38,22 +59,7 @@ PRIVATE_CIDRS = [
     "100.64.0.0/10",
     "198.18.0.0/15",
 ]
-EGRESS_BLOCKED_TCP_PORTS = (
-    23,
-    25,
-    135,
-    139,
-    445,
-    465,
-    587,
-    3306,
-    3389,
-    5432,
-    6379,
-    9200,
-    11211,
-    27017,
-)
+EGRESS_BLOCKED_TCP_PORTS = (23, 25, 135, 139, 445, 3389)
 
 NETGW_NAMESPACE = "superdl-netgw"
 NETGW_LABEL = "superdl.io/netgw"
@@ -327,6 +333,7 @@ class PodStatus:
     name: str = ""
     labels: dict[str, str] = field(default_factory=dict)
     started_at: datetime | None = None
+    pod_ip: str | None = None
 
 
 ComponentState = Literal["ok", "degraded", "down", "disabled", "unknown"]

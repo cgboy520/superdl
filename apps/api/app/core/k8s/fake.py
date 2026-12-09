@@ -86,6 +86,7 @@ class _FakePod:
     deleting: bool = False
     labels: dict[str, str] = field(default_factory=lambda: {MANAGED_LABEL: "true"})
     started_at: datetime | None = None
+    pod_ip: str = "10.42.0.10"
 
 
 @dataclass
@@ -425,6 +426,7 @@ class FakeOrchestrator:
             namespace=namespace,
             name=name,
             started_at=pod.started_at,
+            pod_ip=pod.pod_ip,
         )
 
     async def read_instance_logs(self, namespace: str, name: str, *, tail_lines: int) -> str:
@@ -459,6 +461,7 @@ class FakeOrchestrator:
                 name=name,
                 labels=dict(pod.labels),
                 started_at=pod.started_at,
+                pod_ip=pod.pod_ip,
             )
             for (ns, name), pod in self.pods.items()
         ]

@@ -252,6 +252,15 @@ if [[ "$legacy_pool" -eq 0 ]]; then
 else
   miss "$legacy_pool node(s) still carry the legacy pool label superdl.io/pool (the pool label key is now node-restriction.kubernetes.io/superdl-pool, rewritten by the platform patrol; the hami/kata-deploy nodeSelectors accept only the new key; migration order in runbooks/node-type-switch.md, Pool label key migration)"
 fi
+kata_nodes=$(kubectl get nodes -l 'node-restriction.kubernetes.io/superdl-pool=kata' -o name 2>/dev/null | grep -c . || true)
+if [[ "$kata_nodes" -gt 0 ]]; then
+  kata_handler=$(kubectl get runtimeclass kata-qemu-nvidia-gpu -o jsonpath='{.handler}' 2>/dev/null || true)
+  if [[ "$kata_handler" == "kata-qemu-nvidia-gpu" ]]; then
+    ok "RuntimeClass kata-qemu-nvidia-gpu runs the Kata handler"
+  else
+    miss "RuntimeClass kata-qemu-nvidia-gpu is missing or bound to handler '${kata_handler}': dedicated instances are not dispatched (kata-deploy creates the class; a class on another handler is not the VM tier)"
+  fi
+fi
 if [[ "$infra_nodes" -lt 2 ]]; then
   say "  ⚠ only $infra_nodes infra placement node: the 2 replicas of api / worker / frontends / Envoy share one machine without redundancy; with a second node the replicas split by hostname DoNotSchedule, after which a Pending replacement replica while one infra node is lost is the expected signal (notice only, not blocking)"
 fi

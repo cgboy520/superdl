@@ -86,6 +86,7 @@ class TestCreateLifecycle:
 
         access = (await client.get(f"/api/v1/instances/{uuid}/access", headers=headers)).json()
         assert access["ssh_command"].startswith("ssh root@")
+        assert access["internal_ip"] == fake.pods[(f"tenant-{user_id}", uuid)].pod_ip
         assert uuid in access["jupyter_url"]
         assert "/superdl-bootstrap?" in access["jupyter_url"]
         assert "token=" not in access["jupyter_url"]
@@ -185,6 +186,31 @@ class TestStopStartRestart:
         assert data["ssh_port"] == port_before
         assert fake.ceph_volumes[(f"tenant-{user_id}", f"{uuid}-root")] == disk_before
         assert not ceph.removed
+
+    async def test_internal_address_follows_the_pod(self, client, sm, fake):
+        """Fails when the address shown to the owner is the one of a Pod that is gone: the
+        account's other instances would dial an address that is not this instance."""
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        key = (f"tenant-{user_id}", uuid)
+
+        async def shown() -> str | None:
+            resp = await client.get(f"/api/v1/instances/{uuid}/access", headers=headers)
+            return resp.json()["internal_ip"]
+
+        assert await shown() == fake.pods[key].pod_ip
+        fake.pods[key].pod_ip = "10.42.3.7"
+        await reconcile_once(sm)
+        assert await shown() == "10.42.3.7"
+
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        await drain(sm)
+        fake.pods[key].pod_ip = "10.42.5.9"
+        fake.mark_ready(*key)
+        await reconcile_once(sm)
+        assert await shown() == "10.42.5.9"
 
     async def test_restart_waits_for_pod_to_actually_disappear(self, client, sm, fake):
         """Restart waits for the old Pod to vanish before recreating it under the same name."""

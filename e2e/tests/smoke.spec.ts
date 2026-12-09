@@ -27,9 +27,15 @@ test("全生命周期冒烟", async ({ page }) => {
   await fillCustomImageForm(page);
   await page.getByRole("button", { name: "立即创建" }).click();
   await expect(page).toHaveURL(/\/instances\/[0-9a-f]{32}\?tab=access/, { timeout: 20_000 });
+  const instanceUrl = page.url();
 
   await page.goto("/instances");
   const row = await waitFirstRowRunning(page);
+
+  await page.goto(instanceUrl);
+  await expect(page.getByText("内网地址")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/^10\.42\.\d+\.\d+$/)).toBeVisible();
+  await page.goto("/instances");
 
   await row.getByRole("button", { name: /^关\s*机$/ }).click();
   await page

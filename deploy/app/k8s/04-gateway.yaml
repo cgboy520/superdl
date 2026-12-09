@@ -336,10 +336,11 @@ spec:
   rateLimit:
     local:
       rules:
-        - limit: {requests: 20, unit: Second}
+        # Users behind one NAT share a bucket; per-user and per-account limits are the application's.
+        - limit: {requests: 100, unit: Second}
           clientSelectors:
             - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
-        - limit: {requests: 600, unit: Minute}
+        - limit: {requests: 3000, unit: Minute}
           clientSelectors:
             - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
 ---
@@ -356,10 +357,11 @@ spec:
   rateLimit:
     local:
       rules:
-        - limit: {requests: 20, unit: Second}
+        # Users behind one NAT share a bucket; per-user and per-account limits are the application's.
+        - limit: {requests: 100, unit: Second}
           clientSelectors:
             - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
-        - limit: {requests: 600, unit: Minute}
+        - limit: {requests: 3000, unit: Minute}
           clientSelectors:
             - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
 ---

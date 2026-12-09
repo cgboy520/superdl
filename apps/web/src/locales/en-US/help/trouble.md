@@ -18,6 +18,14 @@ An instance that is not ready within a few minutes is marked failed and its reso
 - The entry link works once. Go back to **Connect** on the instance page and choose **Open JupyterLab** again.
 - If the image is not a platform image, make sure its JupyterLab listens on `0.0.0.0:8888` and uses the `JUPYTER_TOKEN` environment variable as its token.
 
+## The instance cannot reach an address {#outbound}
+
+Instances reach the internet on any TCP or UDP port, and `ping` works. A few destinations are closed:
+
+- Outbound email on port 25. Send mail through your provider's port 465 or 587.
+- Ports 23, 135, 139, 445 and 3389.
+- Private addresses. To reach your own network, see [Private network](network.md).
+
 ## My instance was stopped {#stopped}
 
 There are three usual causes. **Events** on the instance page and your in-app notices say which:

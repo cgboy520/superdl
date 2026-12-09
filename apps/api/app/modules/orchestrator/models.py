@@ -72,6 +72,7 @@ class Instance(Base):
     version: Mapped[int] = mapped_column(default=0)
     k8s_namespace: Mapped[str] = mapped_column(String(64))
     node_name: Mapped[str | None] = mapped_column(String(253))
+    internal_ip: Mapped[str | None] = mapped_column(String(45))
     ssh_port: Mapped[int | None]
     jupyter_token: Mapped[str] = mapped_column(String(160))
     authorized_keys: Mapped[list[str]] = mapped_column(JSONB, default=list)

@@ -1,3 +1,7 @@
+import base64
+import secrets
+import struct
+
 from httpx import AsyncClient
 
 from tests.helpers import register, seed_instance
@@ -55,6 +59,55 @@ class TestSshKeys:
                 "/api/v1/ssh-keys", json={"name": "x", "public_key": bad}, headers=headers
             )
             assert resp.json()["code"] == "SSH_KEY_INVALID", bad
+
+    async def test_security_key_types_accepted(self, client: AsyncClient):
+        """FIDO-backed keys (`sk-*`) are stored like any other type."""
+        headers = await auth_client(client)
+        for key_type in ("sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"):
+            name = key_type.encode()
+            blob = (
+                struct.pack(">I", len(name))
+                + name
+                + struct.pack(">I", 32)
+                + secrets.token_bytes(32)
+            )
+            resp = await client.post(
+                "/api/v1/ssh-keys",
+                json={
+                    "name": key_type[:16],
+                    "public_key": f"{key_type} {base64.b64encode(blob).decode()}",
+                },
+                headers=headers,
+            )
+            assert resp.status_code == 201, resp.text
+
+    async def test_short_rsa_key_rejected(self, client: AsyncClient):
+        """Fails when a factorable RSA key becomes a way into an instance."""
+        headers = await auth_client(client)
+
+        def rsa_key(bits: int) -> str:
+            def field(data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + data
+
+            modulus = (1 << (bits - 1)) | secrets.randbits(bits - 1) | 1
+            n = b"\x00" + modulus.to_bytes(bits // 8, "big")
+            blob = field(b"ssh-rsa") + field(b"\x01\x00\x01") + field(n)
+            return f"ssh-rsa {base64.b64encode(blob).decode()}"
+
+        for bits, status in ((1024, 400), (2048, 201)):
+            resp = await client.post(
+                "/api/v1/ssh-keys",
+                json={"name": f"rsa-{bits}", "public_key": rsa_key(bits)},
+                headers=headers,
+            )
+            assert resp.status_code == status, resp.text
+        truncated = base64.b64encode(struct.pack(">I", 7) + b"ssh-rsa" + b"\x00\x00").decode()
+        resp = await client.post(
+            "/api/v1/ssh-keys",
+            json={"name": "cut", "public_key": f"ssh-rsa {truncated}"},
+            headers=headers,
+        )
+        assert resp.json()["code"] == "SSH_KEY_INVALID"
 
     async def test_type_mismatch_rejected(self, client: AsyncClient):
         headers = await auth_client(client)

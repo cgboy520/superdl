@@ -31,6 +31,45 @@ spec:
         - ports:
             - {port: "22", protocol: TCP}
 ---
+# Tenant instances ping public addresses: the tenant NetworkPolicy cannot name ICMP. The excluded
+# ranges are PRIVATE_CIDRS of apps/api/app/core/k8s/base.py
+# (apps/api/tests/test_tenant_cilium_policies.py).
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: superdl-tenant-icmp-egress
+spec:
+  endpointSelector:
+    matchExpressions:
+      - {key: superdl.io/instance, operator: Exists}
+  egress:
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - 169.254.0.0/16
+            - 100.64.0.0/10
+            - 198.18.0.0/15
+      icmps:
+        - fields:
+            - {type: 8, family: IPv4}
+---
+# Tenant instances open no connection to a cluster node or the API server, whatever the node's
+# address: with policyCIDRMatchMode nodes, a node on a public address matches the public ranges the
+# tenant NetworkPolicy allows. Replies to connections a node opened (SSH NodePort, probes) pass.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: superdl-tenant-node-egress-deny
+spec:
+  endpointSelector:
+    matchExpressions:
+      - {key: superdl.io/instance, operator: Exists}
+  egressDeny:
+    - toEntities: [host, remote-node, kube-apiserver]
+---
 # Third-party providers by FQDN: every fixed host the backend calls (SMS, CAPTCHA, identity
 # verification, payment channels). apps/api/tests/test_egress_allowlist.py fails when the code
 # calls a host that is not listed here. The DNS rule lets the Cilium DNS proxy learn the addresses.

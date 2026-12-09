@@ -50,6 +50,7 @@ from app.core.k8s.base import (
     PRIVATE_CIDRS,
     REMOVED_NODES_CONFIGMAP,
     STARTUP_PROBE_PERIOD_SECONDS,
+    TENANT_CAPABILITIES,
     WORKSPACE_CONTAINER,
     CephVolumeSpec,
     ClusterProbe,
@@ -98,8 +99,9 @@ PREWARM_LABEL = "superdl.io/prewarm"
 GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
 
-# Enforcement is the tenant Pod baseline admission policy (a superset of PSA baseline that also
-# admits the platform's netgw-attach init container); PSA only audits / warns.
+# Enforcement is the tenant Pod baseline admission policy (PSA baseline with a fixed capability
+# list, plus the platform's netgw-attach init container and the privileged workspace of a Kata
+# Pod); PSA only audits / warns.
 TENANT_NS_PSA_LABELS = {
     "pod-security.kubernetes.io/enforce": "privileged",
     "pod-security.kubernetes.io/audit": "restricted",
@@ -107,12 +109,13 @@ TENANT_NS_PSA_LABELS = {
 }
 
 
-def tenant_security_context() -> "client.V1SecurityContext":
-    """Tenant container baseline: no privilege escalation, RuntimeDefault seccomp, only
-    SYS_CHROOT/SETUID/SETGID kept."""
+def tenant_security_context(*, guest_privileged: bool = False) -> "client.V1SecurityContext":
+    """Workspace container context: TENANT_CAPABILITIES only, RuntimeDefault seccomp;
+    guest_privileged (a Kata Pod, whose boundary is the VM) = privileged inside the guest."""
+    if guest_privileged:
+        return client.V1SecurityContext(privileged=True)
     return client.V1SecurityContext(
-        allow_privilege_escalation=False,
-        capabilities=client.V1Capabilities(drop=["ALL"], add=["SYS_CHROOT", "SETUID", "SETGID"]),
+        capabilities=client.V1Capabilities(drop=["ALL"], add=list(TENANT_CAPABILITIES)),
         seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
     )
 
@@ -211,7 +214,6 @@ TENANT_LIMIT_DEFAULT = {"cpu": "8", "memory": "32Gi", "ephemeral-storage": "64Gi
 TENANT_MGR_ROLE_NAME = "superdl-tenant-mgr-secrets"
 TENANT_SECRETS_CLUSTER_ROLE = "superdl-tenant-secrets"
 TENANT_MGR_SA_NAME = "superdl-tenant-mgr"
-EGRESS_ALLOWED_UDP_PORTS = (53, 443)
 
 WIPE_IMAGE = "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 TENANT_EPHEMERAL_REQUEST = "10Gi"
@@ -294,9 +296,19 @@ def _pod_volumes(
     spec: InstancePodSpec,
 ) -> tuple[list["client.V1Volume"], list["client.V1VolumeMount"]]:
     """System disk at /root, then data disks and organization storage at their own paths; every
-    claim is a static CephFS PVC in the tenant namespace."""
-    volumes = [_pvc_volume("system-disk", spec.system_disk_pvc)]
-    mounts = [client.V1VolumeMount(name="system-disk", mount_path="/root")]
+    claim is a static CephFS PVC in the tenant namespace. /dev/shm is memory-backed, sized to the
+    instance memory and charged to it."""
+    volumes = [
+        _pvc_volume("system-disk", spec.system_disk_pvc),
+        client.V1Volume(
+            name="shm",
+            empty_dir=client.V1EmptyDirVolumeSource(medium="Memory", size_limit=f"{spec.mem_gb}Gi"),
+        ),
+    ]
+    mounts = [
+        client.V1VolumeMount(name="system-disk", mount_path="/root"),
+        client.V1VolumeMount(name="shm", mount_path="/dev/shm"),
+    ]
     for i, extra in enumerate(spec.extra_mounts):
         name = f"mount-{i}"
         volumes.append(_pvc_volume(name, extra.pvc_name, read_only=extra.read_only))
@@ -425,6 +437,9 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
         for key in spec.secret_env
     )
     env.append(client.V1EnvVar(name="AUTHORIZED_KEYS", value="\n".join(spec.authorized_keys)))
+    if not spec.gpu_resources:
+        # Overrides an image's own value where the NVIDIA runtime is the node default.
+        env.append(client.V1EnvVar(name="NVIDIA_VISIBLE_DEVICES", value="void"))
     volumes, mounts = _pod_volumes(spec)
     labels = {INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"}
     attach = spec.netgw
@@ -466,7 +481,9 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
                     args=list(spec.args) if spec.args else None,
                     ports=_container_ports(spec),
                     volume_mounts=mounts,
-                    security_context=tenant_security_context(),
+                    security_context=tenant_security_context(
+                        guest_privileged=spec.runtime_class == KATA_RUNTIME_CLASS
+                    ),
                     startup_probe=_health_probe(
                         spec, failure_threshold=spec.startup_failure_threshold
                     ),
@@ -739,7 +756,7 @@ def _assemble_probe(
         dcgm_present=bool(w.dcgm),
         kps_present=w.kps_present,
         gpu_operator_present=w.gpu_operator_present,
-        kata_runtimeclass=KATA_RUNTIME_CLASS in rc_names,
+        kata_runtimeclass=health.kata_runtime_bound(rcs),
         nvidia_runtimeclass="nvidia" in rc_names,
         gateway_ready=gw.programmed,
         cert_manager_ready=any(d.name == "cert-manager" and d.ready > 0 for d in w.cert_manager),
@@ -876,13 +893,14 @@ class RealOrchestrator:
         )
 
     def _tenant_netpol(self, namespace: str) -> "client.V1NetworkPolicy":
-        """Tenant NetworkPolicy. Ingress: east-west denied by default, the gateway data plane (any
-        port) and SSH 22 allowed
-        (from excludes the Pod range, not private ranges); egress: the internet minus private /
-        metadata ranges, TCP minus the blocklist,
-        UDP allow-list 53/443, + CoreDNS. Both directions also admit this tenant's own private-
-        network gateways (label set by the platform only; matches nothing without a gateway).
+        """Tenant NetworkPolicy. Ingress: other namespaces denied by default, the gateway data
+        plane (any port) and SSH 22 allowed (from excludes the Pod range, not private ranges);
+        egress: the internet minus private / metadata ranges, TCP minus the blocklist, every UDP
+        port, + CoreDNS. Both directions also admit this tenant's own private-network gateways
+        (label set by the platform only; matches nothing without a gateway) and every Pod of the
+        namespace, which holds one account's instances.
         """
+        same_account = client.V1NetworkPolicyPeer(pod_selector=client.V1LabelSelector())
         netgw = client.V1NetworkPolicyPeer(
             namespace_selector=client.V1LabelSelector(
                 match_labels={"kubernetes.io/metadata.name": NETGW_NAMESPACE}
@@ -911,6 +929,7 @@ class RealOrchestrator:
                         ports=[client.V1NetworkPolicyPort(protocol="TCP", port=22)],
                     ),
                     client.V1NetworkPolicyIngressRule(_from=[netgw]),
+                    client.V1NetworkPolicyIngressRule(_from=[same_account]),
                 ],
                 egress=[
                     client.V1NetworkPolicyEgressRule(
@@ -943,12 +962,10 @@ class RealOrchestrator:
                                 ip_block=client.V1IPBlock(cidr="0.0.0.0/0", _except=PRIVATE_CIDRS)
                             )
                         ],
-                        ports=[
-                            client.V1NetworkPolicyPort(protocol="UDP", port=p)
-                            for p in EGRESS_ALLOWED_UDP_PORTS
-                        ],
+                        ports=[client.V1NetworkPolicyPort(protocol="UDP", port=1, end_port=65535)],
                     ),
                     client.V1NetworkPolicyEgressRule(to=[netgw]),
+                    client.V1NetworkPolicyEgressRule(to=[same_account]),
                 ],
             ),
         )
@@ -1296,6 +1313,7 @@ class RealOrchestrator:
             name=pod.metadata.name,
             labels=dict(pod.metadata.labels or {}),
             started_at=_container_started_at(pod),
+            pod_ip=pod.status.pod_ip,
         )
 
     async def read_instance_logs(self, namespace: str, name: str, *, tail_lines: int) -> str:

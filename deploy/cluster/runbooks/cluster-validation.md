@@ -28,6 +28,20 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
    python -c "import torch;print(torch.cuda.is_available())"
    ```
    Run 3 rounds of ResNet-50 training and record the throughput difference against the bare-metal baseline on the same hardware; criterion: loss <5%.
+4. The Kata handler on every kata node, before the pool is sold (dedicated instances run privileged inside the guest):
+   ```bash
+   kubectl get runtimeclass kata-qemu-nvidia-gpu -o jsonpath='{.handler}{"\n"}'
+   crictl info | jq '.config.containerd.runtimes["kata-qemu-nvidia-gpu"] | {runtimeType, privileged_without_host_devices}'
+   ```
+   Criterion: the handler is `kata-qemu-nvidia-gpu`, `runtimeType` is the Kata shim (`io.containerd.kata-qemu-nvidia-gpu.v2`, not runc), and `privileged_without_host_devices` is `true`. Stop on any other value: a privileged workspace would be host root or carry the host's devices into the guest.
+5. Privileged canary, before the pool is sold: a Pod in `kube-system` (exempt from the global Pod policy) with `runtimeClassName: kata-qemu-nvidia-gpu`, `nvidia.com/pgpu: 1` and `securityContext.privileged: true` on a kata node.
+   Criterion: `uname -r` is the guest kernel, not the node's; `lsblk` and `ls /dev` show none of the node's disks or other GPUs; `mount -t tmpfs none /mnt` succeeds.
+6. A dedicated instance created through the console:
+   - `capsh --print` lists the full set; `ip link add dummy0 type dummy` and a container runtime installed in the instance work.
+   - Node addresses, the API server (6443), the platform database and another account's instance stay unreachable; a packet sent with a forged source address shows as `Invalid source ip` in `cilium-dbg monitor --type drop` on the node.
+   - A read-only mount stays read-only: `mount -o remount,rw` on a read-only tenant storage mount or a disk in its grace period does not make it writable.
+   - GPU state between rentals: change the ECC and MIG mode in one instance (`nvidia-smi -e`, `nvidia-smi -mig`), release it, and record what the next instance on that card sees. Result recorded here: \_\_\_\_ (a card that keeps the change needs a reset step before the pool is sold).
+   - Multi-card instance: NCCL all-to-all test; peer-to-peer between passed-through cards needs the cards in one CDI `clique-id`.
 
 ## C. HAMi shared pool
 
@@ -87,7 +101,7 @@ The MIG chain is verified on the fake cluster only; run this list when the first
 - [ ] The bootstrap path of entering the server-side agent token (not node-token) into the admin console works
 - [ ] Install order: gpu-operator before the nodes join (re-apply the labels once when reversed)
 - [ ] GPU Operator workload labels in place (applied by the platform during join reconciliation, contract in [node-type-switch.md](./node-type-switch.md) "Verification"): kata pool `nvidia.com/gpu.workload.config=vm-passthrough`, hami pool `nvidia.com/gpu.deploy.device-plugin=false`; in the kata pool `nvidia.com/gpu` is registered by kata-sandbox-device-plugin
-- [ ] **GPU visibility forgery defences**: ① application layer: creating a service instance through the admin / API with an explicit `NVIDIA_*` env must answer 422; ② admission layer: `kubectl -n tenant-<uuid> apply` of a Pod with `env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]` must be refused by `superdl-tenant-pod-baseline`; ③ runtime depth (production only after CDI injection is verified effective on a test cluster): add `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false` to the toolkit section of `values/gpu-operator.yaml`. Verification matrix: one instance in each of the kata / mig / hami pools, `nvidia-smi` inside the container sees only the allocated cards, the hami pool VRAM over-limit is still refused inside the container
+- [ ] **GPU visibility forgery defences**: ① application layer: creating a service instance through the admin / API with an explicit `NVIDIA_*` env must answer 422; ② admission layer: `kubectl -n tenant-<uuid> apply` of a Pod with `env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]` must be refused by `superdl-tenant-pod-baseline` (the only admitted value is `void`, which the platform sets on Pods without GPUs); a CPU instance from a custom image built with `ENV NVIDIA_VISIBLE_DEVICES=all` on a GPU node must show no card (`nvidia-smi` absent or empty); ③ runtime depth (production only after CDI injection is verified effective on a test cluster): add `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false` to the toolkit section of `values/gpu-operator.yaml`. Verification matrix: one instance in each of the kata / mig / hami pools, `nvidia-smi` inside the container sees only the allocated cards, the hami pool VRAM over-limit is still refused inside the container
 
 ## G. Image cache and prewarm
 
@@ -142,6 +156,19 @@ The MIG chain is verified on the fake cluster only; run this list when the first
 - [ ] **Endpoint-level rate limiting works and endpoints are independent**: on one endpoint `for i in $(seq 40); do curl -s -o /dev/null -w '%{http_code} ' -H 'Authorization: Bearer <key>' https://svc-<slug>.svc.<domain>/; done` shows 429; **hitting another endpoint at the same time is unaffected**. Local rate limiting counts per Envoy instance; with 2 replicas the per-endpoint cap is about 20/s × 2
 - [ ] **The Jupyter domain is not caught by the auth**: instance Jupyter on `app-https` still works by token (`superdl-svc-extauth` attached to `app-https` by mistake makes every Jupyter 403/503)
 - [ ] Service endpoint routes attach across namespaces: in `kubectl -n tenant-<uuid> get httproute -o yaml` the service endpoint route shows `status.parents[].conditions` `Accepted=True`
+
+## I-1. Instance rights and tenant network (shared and CPU pools)
+
+Two instances of one account and one of another account; commands run inside an instance.
+
+- [ ] Rights: `apt update && apt install -y sudo iputils-ping numactl libcap2-bin` and `chown nobody /tmp` succeed; `capsh --print` shows the sixteen capabilities of `TENANT_CAPABILITIES` and no `cap_sys_admin` / `cap_net_admin`; `numactl --membind=0 true` succeeds; `py-spy dump --pid <pid>` (or `gdb -p`) attaches to another process of the instance
+- [ ] Still refused: `mount -t tmpfs none /mnt`, `ip link add dummy0 type dummy`, `unshare -U true`
+- [ ] Ceilings: `df -h /dev/shm` shows the instance memory; `cat /sys/fs/cgroup/pids.max` is 32768; `ulimit -l` is `unlimited` (nodes joined earlier get both drop-ins rewritten and their agent restarted first)
+- [ ] Same account: the two instances reach each other on the internal address shown in the console, SSH and an arbitrary TCP and UDP port, across two nodes; the other account's instance is unreachable on every port
+- [ ] Outbound: `ping 1.1.1.1`, a UDP service on a high port, and TCP 3306 / 5432 / 587 to a public host connect; TCP 25 does not
+- [ ] Closed: every node address (`nc -zv <node> 10250`, 6443, the node's public address included), the platform database, 169.254.169.254 and private ranges; `kubectl -n kube-system exec ds/cilium -- hubble observe --verdict DROPPED --from-pod <ns>/<pod>` names `Policy denied by denylist` for the node attempts
+- [ ] Forged source: a raw packet with another source address (`scapy`, `hping3 -a`) shows as `Invalid source ip` in `cilium-dbg monitor --type drop` and never leaves the node
+- [ ] Node-opened connections still work with the node deny in place: SSH through the NodePort from outside, startup and readiness probes of a service instance
 
 ## K. Release checklist (every release)
 

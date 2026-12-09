@@ -250,16 +250,23 @@ def nvidia_runtimeclass_facts(
     )
 
 
+def kata_runtime_bound(runtime_classes: Sequence[RuntimeClassRow]) -> bool:
+    """RuntimeClass KATA_RUNTIME_CLASS exists and runs the handler of the same name."""
+    return any(
+        r.name == KATA_RUNTIME_CLASS and r.handler == KATA_RUNTIME_CLASS for r in runtime_classes
+    )
+
+
 def kata_runtimeclass_facts(
     runtime_classes: Sequence[RuntimeClassRow],
     kata_deploy: WorkloadRow,
     kata_nodes: Sequence[NodeRow],
 ) -> ComponentFacts:
-    """Missing KATA_RUNTIME_CLASS = down; no ready schedulable node = disabled, otherwise judged by
-    the kata-deploy readiness ratio."""
+    """KATA_RUNTIME_CLASS missing or bound to another handler = down; no ready schedulable node =
+    disabled, otherwise judged by the kata-deploy readiness ratio."""
     row = next((r for r in runtime_classes if r.name == KATA_RUNTIME_CLASS), None)
     ready_nodes = [n for n in kata_nodes if n.ready and n.schedulable]
-    if row is None:
+    if not kata_runtime_bound(runtime_classes):
         state: ComponentState = "down"
     elif not ready_nodes:
         state = "disabled"

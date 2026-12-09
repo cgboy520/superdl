@@ -344,6 +344,7 @@ async def _reconcile_booting(
     port_ok = instance.ssh_port is not None or not instance.with_ssh
     if ready and port_ok:
         instance.node_name = st.node_name
+        instance.internal_ip = st.pod_ip
         await transition(session, instance, sm_def.RUNNING, reason="pod_ready", actor="system")
         ctx.counts["to_running"] += 1
         return None
@@ -442,6 +443,8 @@ async def _reconcile_running(
     unready_timeout = timedelta(seconds=ctx.settings.running_unready_timeout_seconds)
     lost = await _running_pod_lost_reason(session, instance, st, unready_timeout, node_not_ready)
     if lost is None:
+        if st.pod_ip and st.pod_ip != instance.internal_ip:
+            instance.internal_ip = st.pod_ip
         return None
     meta: dict[str, Any] = {"phase": st.phase if st.exists else "Missing", "ready": st.ready}
     if lost in ("node_lost", "pod_lost") and instance.unready_since is not None:

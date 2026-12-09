@@ -212,6 +212,10 @@ class InstanceAccessOut(BaseModel):
     ssh_command: str | None = None
     jupyter_url: str | None = None
     endpoint_url: str | None = None
+    internal_ip: str | None = Field(
+        default=None,
+        description="Address the account's other instances reach this one at, on any port",
+    )
 
 
 class InstanceLogsOut(BaseModel):

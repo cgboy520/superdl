@@ -196,7 +196,8 @@ function SshTab() {
             rules={[
               { required: true, message: t("settings.keyContentRequired") },
               {
-                pattern: /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\s+\S+/,
+                pattern:
+                  /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+\S+/,
                 message: t("settings.keyFormatHint"),
               },
             ]}
