@@ -120,12 +120,14 @@ async def test_namespace_security_baseline(orch: RealOrchestrator, namespace: st
     netpol: Any = orch.net.read_namespaced_network_policy("tenant-default", namespace)
     spec = netpol.spec
     assert spec is not None and set(spec.policy_types) == {"Ingress", "Egress"}
-    assert spec.egress is not None and len(spec.egress) == 4
+    assert spec.egress is not None and len(spec.egress) == 5
     tcp_rule = spec.egress[1]
     assert tcp_rule.ports is not None and any(p.end_port for p in tcp_rule.ports)
     assert tcp_rule.to is not None and tcp_rule.to[0].ip_block is not None
     assert set(tcp_rule.to[0].ip_block._except or []) == set(PRIVATE_CIDRS)
-    assert spec.ingress is not None and len(spec.ingress) == 3
+    assert spec.ingress is not None and len(spec.ingress) == 4
+    same_account = spec.egress[4].to[0]
+    assert same_account.pod_selector is not None and same_account.namespace_selector is None
     ssh_block = spec.ingress[1]._from[0].ip_block
     assert ssh_block is not None and ssh_block.cidr == "0.0.0.0/0"
     assert ssh_block._except == [get_settings().tenant_pod_cidr]

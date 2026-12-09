@@ -92,8 +92,8 @@ class TestTenantNetpol:
         spec: Any = policy.spec
         assert set(spec.policy_types) == {"Ingress", "Egress"}
 
-        assert len(spec.ingress) == 3
-        gateway, ssh, netgw_in = spec.ingress
+        assert len(spec.ingress) == 4
+        gateway, ssh, netgw_in = spec.ingress[:3]
         assert gateway.ports is None
         assert gateway._from[0].pod_selector is None
         assert gateway._from[0].namespace_selector.match_labels == {
@@ -104,7 +104,7 @@ class TestTenantNetpol:
         assert ssh._from[0].ip_block.cidr == "0.0.0.0/0"
         assert ssh._from[0].ip_block._except == ["10.42.0.0/16"]
 
-        assert len(spec.egress) == 4
+        assert len(spec.egress) == 5
         dns = spec.egress[0].to[0]
         assert dns.namespace_selector.match_labels == {"kubernetes.io/metadata.name": "kube-system"}
         assert dns.pod_selector.match_labels == {"k8s-app": "kube-dns"}
@@ -121,6 +121,21 @@ class TestTenantNetpol:
             }
             assert peer.pod_selector.match_labels == {NETGW_TENANT_LABEL: "tenant-x"}
         assert netgw_in.ports is None and netgw_out.ports is None
+
+    def test_one_account_instances_reach_each_other_and_nobody_else(self):
+        """Fails when instances of one account cannot talk on every port (multi-node training),
+        or when the rule reaches beyond the namespace: a peer with a namespace selector would
+        open the account to other tenants."""
+        spec: Any = self._orch()._tenant_netpol("tenant-x").spec
+        for rule, peers in (
+            (spec.ingress[3], spec.ingress[3]._from),
+            (spec.egress[4], spec.egress[4].to),
+        ):
+            assert rule.ports is None
+            (peer,) = peers
+            assert peer.namespace_selector is None and peer.ip_block is None
+            assert peer.pod_selector.match_labels is None
+            assert peer.pod_selector.match_expressions is None
 
     def test_ssh_ingress_except_is_pod_cidr_only(self):
         """Only the Pod range is excluded, not the whole private space."""

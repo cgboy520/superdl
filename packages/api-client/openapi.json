@@ -6231,6 +6231,18 @@
             ],
             "title": "Endpoint Url"
           },
+          "internal_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Address the account's other instances reach this one at, on any port",
+            "title": "Internal Ip"
+          },
           "jupyter_url": {
             "anyOf": [
               {

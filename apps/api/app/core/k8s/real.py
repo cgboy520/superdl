@@ -895,13 +895,14 @@ class RealOrchestrator:
         )
 
     def _tenant_netpol(self, namespace: str) -> "client.V1NetworkPolicy":
-        """Tenant NetworkPolicy. Ingress: east-west denied by default, the gateway data plane (any
-        port) and SSH 22 allowed
-        (from excludes the Pod range, not private ranges); egress: the internet minus private /
-        metadata ranges, TCP minus the blocklist,
-        UDP allow-list 53/443, + CoreDNS. Both directions also admit this tenant's own private-
-        network gateways (label set by the platform only; matches nothing without a gateway).
+        """Tenant NetworkPolicy. Ingress: other namespaces denied by default, the gateway data
+        plane (any port) and SSH 22 allowed (from excludes the Pod range, not private ranges);
+        egress: the internet minus private / metadata ranges, TCP minus the blocklist, every UDP
+        port, + CoreDNS. Both directions also admit this tenant's own private-network gateways
+        (label set by the platform only; matches nothing without a gateway) and every Pod of the
+        namespace, which holds one account's instances.
         """
+        same_account = client.V1NetworkPolicyPeer(pod_selector=client.V1LabelSelector())
         netgw = client.V1NetworkPolicyPeer(
             namespace_selector=client.V1LabelSelector(
                 match_labels={"kubernetes.io/metadata.name": NETGW_NAMESPACE}
@@ -930,6 +931,7 @@ class RealOrchestrator:
                         ports=[client.V1NetworkPolicyPort(protocol="TCP", port=22)],
                     ),
                     client.V1NetworkPolicyIngressRule(_from=[netgw]),
+                    client.V1NetworkPolicyIngressRule(_from=[same_account]),
                 ],
                 egress=[
                     client.V1NetworkPolicyEgressRule(
@@ -968,6 +970,7 @@ class RealOrchestrator:
                         ],
                     ),
                     client.V1NetworkPolicyEgressRule(to=[netgw]),
+                    client.V1NetworkPolicyEgressRule(to=[same_account]),
                 ],
             ),
         )
@@ -1315,6 +1318,7 @@ class RealOrchestrator:
             name=pod.metadata.name,
             labels=dict(pod.metadata.labels or {}),
             started_at=_container_started_at(pod),
+            pod_ip=pod.status.pod_ip,
         )
 
     async def read_instance_logs(self, namespace: str, name: str, *, tail_lines: int) -> str:

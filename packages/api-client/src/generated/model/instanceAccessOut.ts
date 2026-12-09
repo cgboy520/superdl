@@ -12,6 +12,8 @@
  */
 export interface InstanceAccessOut {
   endpoint_url?: string | null;
+  /** Address the account's other instances reach this one at, on any port */
+  internal_ip?: string | null;
   jupyter_url?: string | null;
   ssh_command?: string | null;
   ssh_host?: string | null;

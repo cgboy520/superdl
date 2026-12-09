@@ -1193,6 +1193,7 @@ export default interface Resources {
       "eventsEmpty": "暂无事件",
       "goMarket": "去算力市场",
       "imageLine": "镜像:{{ref}}",
+      "internalAddress": "内网地址",
       "labelBilling": "计费",
       "labelExpiresAt": "到期时间",
       "labelId": "ID",

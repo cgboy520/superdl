@@ -421,6 +421,7 @@
     "eventsEmpty": "No events yet",
     "goMarket": "Go to marketplace",
     "imageLine": "Image: {{ref}}",
+    "internalAddress": "Internal address",
     "labelBilling": "Billing",
     "labelExpiresAt": "Expires",
     "labelId": "ID",

@@ -58,6 +58,15 @@ function AccessTab({ instance, running }: { instance: InstanceOut; running: bool
               )}
             </Card>
           )}
+          {access?.internal_ip && (
+            <Card
+              size="small"
+              title={t("instances.internalAddress")}
+              extra={<HelpLink topic="connect" anchor="between" />}
+            >
+              <CopyField value={access.internal_ip} code />
+            </Card>
+          )}
           {!isService && (
             <Card size="small" title="JupyterLab">
               <Space wrap>

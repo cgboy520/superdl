@@ -35,6 +35,14 @@ Choose **Open JupyterLab** under **Connect** on the instance page. It opens dire
 - The entry link works once and expires quickly. If you see "unauthorized", go back to the page and open it again.
 - If the link may have leaked, reset the token on the same page. Old links stop working at once. A running instance restarts automatically, so save your work first.
 
+## Connecting instances to each other {#between}
+
+Your instances reach each other on any port and protocol. Other accounts cannot reach them.
+
+- Use the **Internal address** shown under **Connect** on the instance page, for example in an MPI hostfile or as the master address of a distributed training job. The address can change when the instance restarts.
+- For SSH from one instance to another, select the same key for both when you create them and connect with agent forwarding: `ssh -A -p <port> root@<host>`, then `ssh root@<internal address>`.
+- Traffic between instances on different servers shares the instance's network bandwidth.
+
 ## When a key takes effect {#keys}
 
 - The keys an instance accepts are chosen when it is created.

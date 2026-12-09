@@ -350,6 +350,7 @@ class PodStatus:
     name: str = ""
     labels: dict[str, str] = field(default_factory=dict)
     started_at: datetime | None = None
+    pod_ip: str | None = None
 
 
 ComponentState = Literal["ok", "degraded", "down", "disabled", "unknown"]
