@@ -100,7 +100,7 @@ These edge-layer settings "fail silently when misconfigured"; after a change run
 
 ### Hosts and backups
 
-- All hosts run sshd with public keys only (password / keyboard-interactive off, root key-only) + nftables `input` default deny (SSH per `ssh_allow_cidrs`, cluster ports only to `cluster_cidrs`, NodePorts and the server's 80/443 public), applied by `deploy/ansible/harden.yml`, which asserts the target already has a public key before disabling passwords.
+- Host access control (sshd policy, inbound filtering) is the operator's: the repository configures neither on control-plane or GPU hosts. Tenant isolation does not rest on it: instances open no connection to a node address (`superdl-tenant-node-egress-deny`) or to a private range.
 - The self-hosted single-instance PG has three backup chains (daily dump, weekly basebackup, WAL every 5 minutes), all gpg-encrypted before leaving the host, each with a node-exporter textfile metric (`superdl_pg_backup_last_success_timestamp_seconds` / `superdl_pg_basebackup_last_success_timestamp_seconds` / `superdl_pg_wal_sync_last_success_timestamp_seconds`); drift between the production `pg_hba.conf` and the repository writes `superdl_pg_hba_drift` (`deploy/pg/README.md`).
 - The k3s cluster state (`server/token`, `cred`, `tls`, etcd snapshots or the SQLite copy) is gpg-encrypted to another machine every 6 hours (`deploy/cluster/k3s/state-backup.sh`, metric `superdl_k3s_state_backup_last_success_timestamp_seconds`); a destroyed server without this backup = every Secret, including the configuration master key, is unrecoverable.
 - The backup mirror host must not be a node carrying tenant workloads.
