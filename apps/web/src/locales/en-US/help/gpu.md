@@ -20,6 +20,13 @@ You share one GPU with other users and get the memory and compute share listed o
 
 No GPU, billed per instance. Good for data preparation and other work that does not need one.
 
+## What you can do inside an instance {#permissions}
+
+You are `root` in every instance: install packages with `apt` or `pip`, add users, use `sudo`, run services on any port, and use tools such as `ping`, `tcpdump`, `gdb` and `numactl`.
+
+- **Dedicated** instances run in their own virtual machine, where you have full administrator rights.
+- **Shared** and **CPU** instances cannot run containers (Docker), mount file systems or change network settings.
+
 ## Reading a spec {#spec}
 
 Each spec in the Marketplace lists the GPU model and memory, CPU cores, RAM and instance disk size. On a shared spec the GPU memory is your share, not the whole card.

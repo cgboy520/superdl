@@ -42,6 +42,11 @@ spec:
          object.metadata.labels['superdl.io/managed'] == 'true')
       message: "the superdl.io/managed=true label of a tenant-* namespace cannot be removed"
     - expression: >-
+        !(request.resource.group == '' && request.resource.resource == 'namespaces') ||
+        request.operation == 'DELETE' || !has(object.metadata.annotations) ||
+        object.metadata.annotations.all(k, !k.startsWith('io.cilium') && !k.contains('cilium.io/'))
+      message: "platform SAs may not put Cilium annotations on a namespace (they delegate datapath overrides, such as source-address verification, to its Pods)"
+    - expression: >-
         (request.resource.group == '' && request.resource.resource == 'namespaces') ||
         (has(request.namespace) &&
          (request.namespace in ['superdl', 'superdl-netgw'] || request.namespace.startsWith('tenant-'))) ||
@@ -93,8 +98,9 @@ spec:
 
 ---
 # Tenant namespaces run PSA enforce=privileged (audit / warn restricted): this policy is the
-# enforced Pod baseline, a superset of PSA baseline plus the netgw-attach exception PSA cannot
-# express.
+# enforced Pod baseline. Shared-kernel Pods get PSA baseline with a fixed capability list plus the
+# netgw-attach exception; the workspace container of a Kata Pod may be privileged, which applies
+# inside its VM, and every control that reaches the host stays in force for it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -119,10 +125,33 @@ spec:
         (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
     - name: seLinuxTypes
       expression: "['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']"
+    - name: kata
+      expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu-nvidia-gpu'"
+    - name: workspaces
+      expression: "object.spec.containers.filter(c, c.name == 'workspace')"
+    - name: others
+      expression: >-
+        object.spec.containers.filter(c, c.name != 'workspace') +
+        (has(object.spec.initContainers) ? object.spec.initContainers : []) +
+        (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
+    # Containers held to the capability and seccomp rules: all but the workspace of a Kata Pod.
+    - name: confined
+      expression: "variables.others + variables.workspaces.filter(c, !variables.kata)"
   validations:
     - expression: >-
-        !variables.allContainers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)
-      message: "tenant Pods may not run privileged containers"
+        !variables.confined.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)
+      message: "tenant Pods may not run privileged containers; only the workspace container of a Kata Pod may (privileged inside its VM)"
+    - expression: >-
+        !variables.kata ||
+        (object.spec.containers.size() == 1 && variables.workspaces.size() == 1 &&
+         (!has(object.spec.initContainers) || object.spec.initContainers.size() == 0) &&
+         (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0) &&
+         (!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.persistentVolumeClaim) || has(v.emptyDir))))
+      message: "a Kata tenant Pod is the workspace container alone, with PVC and emptyDir volumes only (its guest root reads everything shared into the VM)"
+    - expression: >-
+        !has(object.metadata.annotations) || object.metadata.annotations.all(k,
+          !k.startsWith('io.katacontainers.') && !k.startsWith('io.cilium') && !k.contains('cilium.io/'))
+      message: "tenant Pods may not carry Kata or Cilium annotations (per-Pod overrides of the hypervisor and of the datapath, such as source-address verification)"
     - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
       message: "tenant Pods may not use hostPath volumes"
     - expression: "!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default'"
@@ -139,15 +168,15 @@ spec:
     - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
       message: "tenant Pods must set automountServiceAccountToken: false"
     - expression: >-
-        variables.allContainers.all(c, has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false)
-      message: "tenant containers (init/ephemeral included) must set allowPrivilegeEscalation: false explicitly"
+        variables.others.all(c, has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false)
+      message: "tenant containers other than the workspace (init/ephemeral included) must set allowPrivilegeEscalation: false explicitly"
     - expression: >-
-        variables.allContainers.all(c, has(c.securityContext) && has(c.securityContext.capabilities) &&
+        variables.confined.all(c, has(c.securityContext) && has(c.securityContext.capabilities) &&
           has(c.securityContext.capabilities.drop) && c.securityContext.capabilities.drop.exists(d, d == 'ALL') &&
           (!has(c.securityContext.capabilities.add) ||
-           c.securityContext.capabilities.add.all(a, a in ['SYS_CHROOT', 'SETUID', 'SETGID']) ||
+           c.securityContext.capabilities.add.all(a, a in ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE', 'NET_RAW', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT', 'SYS_NICE', 'SYS_PTRACE']) ||
            (c.name == 'netgw-attach' && c.securityContext.capabilities.add.all(a, a == 'NET_ADMIN'))))
-      message: "tenant containers (init/ephemeral included) must drop ALL capabilities and may only add SYS_CHROOT/SETUID/SETGID (needed by sshd privilege separation); only the netgw-attach init container may add NET_ADMIN"
+      message: "tenant containers (init/ephemeral included; the workspace of a Kata Pod excepted) must drop ALL capabilities and may only add the runtime default set plus SYS_NICE and SYS_PTRACE; only the netgw-attach init container may add NET_ADMIN"
     - expression: >-
         object.spec.containers.all(c, c.name != 'netgw-attach') &&
         (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.name != 'netgw-attach')) &&
@@ -196,9 +225,9 @@ spec:
           !has(c.securityContext.windowsOptions.hostProcess) || !c.securityContext.windowsOptions.hostProcess)
       message: "tenant Pods may not run Windows HostProcess containers"
     - expression: >-
-        variables.allContainers.all(c, has(c.securityContext) && has(c.securityContext.seccompProfile) &&
+        variables.confined.all(c, has(c.securityContext) && has(c.securityContext.seccompProfile) &&
           has(c.securityContext.seccompProfile.type) && c.securityContext.seccompProfile.type == 'RuntimeDefault')
-      message: "tenant containers (init/ephemeral included) must set seccompProfile: RuntimeDefault"
+      message: "tenant containers (init/ephemeral included; the workspace of a Kata Pod excepted) must set seccompProfile: RuntimeDefault"
     - expression: >-
         !has(object.spec.nodeName) ||
         (request.operation == 'UPDATE' && has(oldObject.spec.nodeName) && object.spec.nodeName == oldObject.spec.nodeName)
@@ -208,8 +237,9 @@ spec:
         object.spec.runtimeClassName in ['kata-qemu-nvidia-gpu', 'nvidia']
       message: "tenant Pod runtimeClassName may only be kata-qemu-nvidia-gpu / nvidia"
     - expression: >-
-        variables.allContainers.all(c, !has(c.env) || !c.env.exists(e, e.name.startsWith('NVIDIA_')))
-      message: "tenant Pods may not set NVIDIA_* environment variables (GPU visibility is controlled by the platform allocation chain; forged visibility = seeing every GPU on the machine)"
+        variables.allContainers.all(c, !has(c.env) || c.env.all(e, !e.name.startsWith('NVIDIA_') ||
+          (e.name == 'NVIDIA_VISIBLE_DEVICES' && has(e.value) && e.value == 'void')))
+      message: "tenant Pods may not set NVIDIA_* environment variables other than NVIDIA_VISIBLE_DEVICES=void (GPU visibility is controlled by the platform allocation chain; forged visibility = seeing every GPU on the machine)"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -310,6 +340,12 @@ spec:
   variables:
     - name: netgw
       expression: "request.namespace == 'superdl-netgw'"
+    # Workspace of a Kata Pod in a tenant namespace: privileged inside its VM.
+    - name: kataTenant
+      expression: >-
+        has(namespaceObject.metadata.labels) && 'superdl.io/managed' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['superdl.io/managed'] == 'true' &&
+        has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu-nvidia-gpu'
     - name: allContainers
       expression: >-
         object.spec.containers +
@@ -317,10 +353,11 @@ spec:
         (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
   validations:
     - expression: >-
-        !object.spec.containers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged) &&
+        !object.spec.containers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged &&
+          !(variables.kataTenant && c.name == 'workspace')) &&
         (!has(object.spec.initContainers) || !object.spec.initContainers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)) &&
         (!has(object.spec.ephemeralContainers) || !object.spec.ephemeralContainers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged))
-      message: "non-exempt namespaces may not run privileged containers"
+      message: "non-exempt namespaces may not run privileged containers (only the workspace container of a Kata Pod in a tenant namespace may)"
     - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
       message: "non-exempt namespaces may not use hostPath volumes"
     - expression: >-

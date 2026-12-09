@@ -78,6 +78,21 @@
         mode: "0644"
       notify: restart-server
 
+    - name: server unit drop-in directory
+      file:
+        path: "/etc/systemd/system/{{ 'rke2-server' if cluster_distro == 'rke2' else 'k3s' }}.service.d"
+        state: directory
+        mode: "0755"
+
+    - name: Distribute the server unit drop-in (unlimited locked memory, inherited by containers)
+      copy:
+        src: ../cluster/rke2/service-superdl.conf
+        dest: "/etc/systemd/system/{{ 'rke2-server' if cluster_distro == 'rke2' else 'k3s' }}.service.d/50-superdl.conf"
+        mode: "0644"
+      notify:
+        - reload-systemd
+        - restart-server
+
     - name: Distribute the apiserver audit policy (the apiserver does not start without it)
       copy:
         src: ../cluster/rke2/audit-policy.yaml
@@ -275,6 +290,10 @@
       when: cluster_distro == 'k3s'
 
   handlers:
+    - name: reload-systemd
+      systemd:
+        daemon_reload: true
+
     - name: restart-server
       systemd:
         name: "{{ 'rke2-server' if cluster_distro == 'rke2' else 'k3s' }}.service"

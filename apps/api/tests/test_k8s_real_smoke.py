@@ -19,6 +19,7 @@ from app.core.k8s.base import (
     HTTPROUTE_PLURAL,
     NETGW_LABEL,
     NETGW_NAMESPACE,
+    TENANT_CAPABILITIES,
     CephVolumeSpec,
     InstancePodSpec,
     NetgwInstanceForward,
@@ -224,9 +225,9 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: RealOrchestrator, names
     assert secret is not None
     sc = pod.spec.containers[0].security_context
     assert sc is not None
-    assert sc.allow_privilege_escalation is False
+    assert sc.privileged is None and sc.allow_privilege_escalation is None
     assert sc.capabilities is not None and sc.capabilities.drop == ["ALL"]
-    assert set(sc.capabilities.add or []) == {"SYS_CHROOT", "SETUID", "SETGID"}
+    assert set(sc.capabilities.add or []) == set(TENANT_CAPABILITIES)
     assert sc.seccomp_profile is not None and sc.seccomp_profile.type == "RuntimeDefault"
     assert pod.spec.automount_service_account_token is False
     res = pod.spec.containers[0].resources

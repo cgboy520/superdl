@@ -1,7 +1,7 @@
 """Export the instance Pod, the prewarm Job and its Pod template, the private-network gateway
 objects and a static CephFS PV as admission probe manifests, plus deny-*.yaml variants of an
-L3-attached instance Pod the tenant Pod baseline policy must refuse and of the PV the platform SA
-write scope must refuse.
+L3-attached instance Pod and of a privileged Kata instance Pod the tenant Pod baseline policy must
+refuse, and of the PV and the namespace the platform SA write scope must refuse.
 
 Usage: uv run python scripts/render_admission_probes.py <output dir>
 Output: <name>.yaml (object) and <name>.as (the --as identity for dry-run; empty = current
@@ -138,8 +138,40 @@ def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
     return apply
 
 
+def _drop(path: str) -> Callable[[dict[str, Any]], None]:
+    def mutate(obj: dict[str, Any]) -> None:
+        *parents, leaf = path.split(".")
+        node: Any = obj
+        for part in parents:
+            node = node[int(part)] if part.isdigit() else node[part]
+        node.pop(leaf)
+
+    return mutate
+
+
 def _attach_as_container(pod: dict[str, Any]) -> None:
     pod["spec"]["containers"].append(pod["spec"].pop("initContainers")[0])
+
+
+def _annotate(key: str, value: str) -> Callable[[dict[str, Any]], None]:
+    def apply(pod: dict[str, Any]) -> None:
+        pod["metadata"].setdefault("annotations", {})[key] = value
+
+    return apply
+
+
+def _add_container(field: str, container: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    def apply(pod: dict[str, Any]) -> None:
+        pod["spec"].setdefault(field, []).append(container)
+
+    return apply
+
+
+def _add_volume(volume: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    def apply(pod: dict[str, Any]) -> None:
+        pod["spec"]["volumes"].append(volume)
+
+    return apply
 
 
 def _deny_probes(attached: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -162,6 +194,15 @@ def _deny_probes(attached: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         "workspace-netadmin": _set(
             "spec.containers.0.securityContext.capabilities.add", ["NET_ADMIN"]
         ),
+        "workspace-sysadmin": _set(
+            "spec.containers.0.securityContext.capabilities.add", ["SYS_ADMIN"]
+        ),
+        "workspace-keeps-defaults": _drop("spec.containers.0.securityContext.capabilities.drop"),
+        "workspace-privileged": _set("spec.containers.0.securityContext.privileged", True),
+        "workspace-seccomp-unconfined": _set(
+            "spec.containers.0.securityContext.seccompProfile", {"type": "Unconfined"}
+        ),
+        "source-check-off": _annotate("config.cilium.io/disable-source-ip-verification", "true"),
         "host-port": _set("spec.containers.0.ports", [{"containerPort": 8080, "hostPort": 8080}]),
         "proc-unmasked": _set("spec.containers.0.securityContext.procMount", "Unmasked"),
         "sysctl": _set(
@@ -182,6 +223,67 @@ def _deny_probes(attached: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     return out
 
 
+#: A tenant namespace that would let its Pods switch off source-address verification.
+NAMESPACE_DENY: dict[str, Any] = {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+        "name": "tenant-deny-datapath-delegation",
+        "labels": {"superdl.io/managed": "true"},
+        "annotations": {"config.cilium.io/delegate-source-ip-verification": "true"},
+    },
+}
+
+
+def _kata_deny_probes(kata: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Variants of the privileged Kata instance Pod: the workspace is privileged inside its VM,
+    everything that reaches the host or widens the VM's contents stays refused."""
+    privileged = {"privileged": True}
+    plain = {
+        "allowPrivilegeEscalation": False,
+        "capabilities": {"drop": ["ALL"]},
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    cases: dict[str, Callable[[dict[str, Any]], None]] = {
+        "kata-host-path": _add_volume({"name": "host", "hostPath": {"path": "/"}}),
+        "kata-host-network": _set("spec.hostNetwork", True),
+        "kata-host-pid": _set("spec.hostPID", True),
+        "kata-host-port": _set(
+            "spec.containers.0.ports", [{"containerPort": 8080, "hostPort": 8080}]
+        ),
+        "kata-node-name": _set("spec.nodeName", "probe-node"),
+        "kata-token-mounted": _set("spec.automountServiceAccountToken", True),
+        "kata-privileged-init": _add_container(
+            "initContainers",
+            {"name": "setup", "image": "busybox:1.37", "securityContext": privileged},
+        ),
+        "kata-privileged-sidecar": _add_container(
+            "containers",
+            {"name": "helper", "image": "busybox:1.37", "securityContext": privileged},
+        ),
+        "kata-nvidia-env": _set(
+            "spec.containers.0.env", [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"}]
+        ),
+        "kata-plain-sidecar": _add_container(
+            "containers", {"name": "helper", "image": "busybox:1.37", "securityContext": plain}
+        ),
+        "kata-plain-init": _add_container(
+            "initContainers", {"name": "setup", "image": "busybox:1.37", "securityContext": plain}
+        ),
+        "kata-secret-volume": _add_volume({"name": "extra", "secret": {"secretName": "probe"}}),
+        "kata-hypervisor-annotation": _annotate(
+            "io.katacontainers.config.hypervisor.kernel_params", "probe"
+        ),
+    }
+    out: list[tuple[str, dict[str, Any]]] = []
+    for name, mutate in cases.items():
+        pod = copy.deepcopy(kata)
+        pod["metadata"]["name"] = f"deny-{name}"
+        mutate(pod)
+        out.append((f"deny-{name}", pod))
+    return out
+
+
 CEPH_PV_PROBE = CephVolumeSpec(
     namespace=TENANT_NS,
     pvc_name="disk-probe",
@@ -195,17 +297,6 @@ CEPH_PV_PROBE = CephVolumeSpec(
     size_gb=1,
     mount_options="ms_mode=prefer-crc",
 )
-
-
-def _drop(path: str) -> Callable[[dict[str, Any]], None]:
-    def mutate(obj: dict[str, Any]) -> None:
-        *parents, leaf = path.split(".")
-        node: Any = obj
-        for part in parents:
-            node = node[part]
-        node.pop(leaf)
-
-    return mutate
 
 
 def _pv_deny_probes(pv: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -277,6 +368,13 @@ def main(out_dir: pathlib.Path) -> None:
             (name, build_instance_pod(_instance_spec(name, req)), SA + "superdl-tenant-mgr")
         )
 
+    kata_privileged = replace(
+        _instance_spec("instance-kata-privileged", shapes["instance-kata"]), guest_privileged=True
+    )
+    objects.append(
+        ("instance-kata-privileged", build_instance_pod(kata_privileged), SA + "superdl-tenant-mgr")
+    )
+
     disk_spec = _instance_spec("instance-with-disk", shapes["instance-hami-k3s"])
     disk_spec = replace(
         disk_spec,
@@ -331,6 +429,16 @@ def main(out_dir: pathlib.Path) -> None:
     rendered.extend(
         (name, pod, SA + "superdl-tenant-mgr") for name, pod in _deny_probes(attached_dict)
     )
+    kata_dict = next(d for n, d, _ in rendered if n == "instance-kata-privileged")
+    rendered.extend(
+        (name, pod, SA + "superdl-tenant-mgr") for name, pod in _kata_deny_probes(kata_dict)
+    )
+    rendered.append(
+        ("deny-namespace-datapath-delegation", NAMESPACE_DENY, SA + "superdl-tenant-mgr")
+    )
+    elsewhere = copy.deepcopy(kata_dict)
+    elsewhere["metadata"].update(name="deny-kata-privileged-elsewhere", namespace="default")
+    rendered.append(("deny-kata-privileged-elsewhere", elsewhere, REPLICASET_CONTROLLER))
     pv_dict = next(d for n, d, _ in rendered if n == "ceph-pv")
     rendered.extend((name, pv, SA + "superdl-tenant-mgr") for name, pv in _pv_deny_probes(pv_dict))
     for name, data, as_user in rendered:

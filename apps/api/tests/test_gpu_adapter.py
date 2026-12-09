@@ -121,6 +121,19 @@ def test_build_pod_spec_multi_gpu_scales_cpu_mem():
     assert single.vcpu == 8 and single.mem_gb == 32
 
 
+def test_guest_privilege_needs_the_switch_and_the_kata_pool(monkeypatch):
+    """Fails when a dedicated instance turns privileged on a deployment that has not validated
+    its Kata nodes, or when the switch reaches a shared-kernel Pod (privileged there is host
+    root)."""
+    kata = make_instance(spec=gpu_spec("dedicated", "kata"))
+    hami = make_instance(spec=gpu_spec("shared", "hami"))
+    assert get_settings().kata_guest_privileged_enabled is False
+    assert build_pod_spec(kata).guest_privileged is False
+    monkeypatch.setattr(get_settings(), "kata_guest_privileged_enabled", True)
+    assert build_pod_spec(kata).guest_privileged is True
+    assert build_pod_spec(hami).guest_privileged is False
+
+
 @pytest.mark.parametrize(("pool", "host_users"), [("kata", True), ("mig", False), ("hami", False)])
 def test_userns_hardening_by_pool(pool: str, host_users: bool):
     """runc pools (mig / hami) always hostUsers=false; the kata pool relies on Kata's VM-level

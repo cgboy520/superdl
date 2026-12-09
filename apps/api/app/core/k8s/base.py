@@ -17,6 +17,27 @@ ORG_MOUNT_LABEL = "superdl.io/org-mount"
 ORG_MOUNT_REV_LABEL = "superdl.io/org-mount-rev"
 
 WORKSPACE_CONTAINER = "workspace"
+# Capabilities of a workspace on the shared-kernel tiers (user-namespaced): the container runtime's
+# default set plus SYS_NICE and SYS_PTRACE. The tenant Pod baseline admission policy holds the same
+# list.
+TENANT_CAPABILITIES = (
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "MKNOD",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+    "SYS_NICE",
+    "SYS_PTRACE",
+)
 STARTUP_PROBE_PERIOD_SECONDS = 10
 
 GATEWAY_NAMESPACE = "superdl"
@@ -239,6 +260,8 @@ class InstancePodSpec:
     with_ssh: bool = True
     startup_failure_threshold: int = 90
     netgw: NetgwAttach | None = None
+    #: Kata Pods only: the workspace runs privileged inside its VM.
+    guest_privileged: bool = False
 
 
 @dataclass(frozen=True)

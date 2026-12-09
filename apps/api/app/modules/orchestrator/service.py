@@ -37,6 +37,7 @@ from app.core.idempotency import (
 )
 from app.core.k8s import InstancePodSpec, get_orchestrator
 from app.core.k8s.base import (
+    KATA_RUNTIME_CLASS,
     STARTUP_PROBE_PERIOD_SECONDS,
     NetgwAttach,
     PodVolumeMount,
@@ -1318,6 +1319,8 @@ def build_pod_spec(
         with_ssh=instance.with_ssh,
         startup_failure_threshold=startup_failure_threshold(settings.creating_timeout_seconds),
         netgw=netgw if gpu_req.host_users is False and not is_service else None,
+        guest_privileged=settings.kata_guest_privileged_enabled
+        and gpu_req.runtime_class == KATA_RUNTIME_CLASS,
     )
 
 

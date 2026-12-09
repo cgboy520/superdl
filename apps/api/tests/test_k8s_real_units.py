@@ -2,21 +2,32 @@
 
 # pyright: reportPrivateUsage=false
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+import yaml
 from kubernetes import client as k8s_client
 
 from app.core.k8s.base import (
     INFRA_NODE_LABEL,
+    KATA_RUNTIME_CLASS,
     NETGW_NAMESPACE,
     NETGW_TENANT_LABEL,
     POOL_NODE_LABEL,
+    TENANT_CAPABILITIES,
     CephVolumeSpec,
     InstancePodSpec,
     NodePortTaken,
     PodVolumeMount,
+)
+from app.core.k8s.health import (
+    RuntimeClassRow,
+    WorkloadRow,
+    kata_runtime_bound,
+    kata_runtimeclass_facts,
 )
 from app.core.k8s.real import (
     EGRESS_BLOCKED_TCP_PORTS,
@@ -845,7 +856,7 @@ class TestDataDiskMount:
         from app.core.k8s.real import build_instance_pod
 
         pod_spec = cast(Any, build_instance_pod(_spec())).spec
-        assert [v.name for v in pod_spec.volumes] == ["system-disk"]
+        assert [v.name for v in pod_spec.volumes] == ["system-disk", "shm"]
 
     def test_system_disk_is_root_and_extra_mounts_keep_their_access(self):
         from app.core.k8s.real import build_instance_pod
@@ -867,6 +878,125 @@ class TestDataDiskMount:
             "/mnt/datasets",
             True,
         )
+
+
+class TestInstancePodPrivileges:
+    """What the workspace container may do, by isolation tier."""
+
+    @staticmethod
+    def _workspace(**over: Any) -> Any:
+        from app.core.k8s.real import build_instance_pod
+
+        pod = build_instance_pod(InstancePodSpec(**{**_spec().__dict__, **over}))
+        return cast(Any, pod).spec.containers[0]
+
+    def test_shared_kernel_workspace_gets_the_default_set_and_nothing_wider(self):
+        """Fails when a shared-kernel instance loses root's everyday abilities (apt, chown,
+        ping, debuggers) or gains one that opens mount / netfilter / bpf on the shared kernel."""
+        sc = self._workspace(host_users=False).security_context
+        assert sc.privileged is None
+        assert sc.capabilities.drop == ["ALL"]
+        assert sc.capabilities.add == list(TENANT_CAPABILITIES)
+        assert {"CHOWN", "DAC_OVERRIDE", "FOWNER", "NET_RAW", "SYS_PTRACE"} <= set(
+            TENANT_CAPABILITIES
+        )
+        assert not set(TENANT_CAPABILITIES) & {
+            "SYS_ADMIN",
+            "NET_ADMIN",
+            "BPF",
+            "PERFMON",
+            "SYS_MODULE",
+            "SYS_RAWIO",
+            "DAC_READ_SEARCH",
+        }
+        assert sc.seccomp_profile.type == "RuntimeDefault"
+        assert sc.allow_privilege_escalation is None
+
+    def test_kata_workspace_is_privileged_only_when_the_deployment_enabled_it(self):
+        """Fails when a Kata workspace turns privileged without the deployment switch: on a node
+        whose runtime handler is not the VM, privileged is host root."""
+        default = self._workspace(runtime_class=KATA_RUNTIME_CLASS).security_context
+        assert default.privileged is None
+        assert default.capabilities.add == list(TENANT_CAPABILITIES)
+        enabled = self._workspace(
+            runtime_class=KATA_RUNTIME_CLASS, guest_privileged=True
+        ).security_context
+        assert enabled.privileged is True
+        assert enabled.capabilities is None and enabled.allow_privilege_escalation is None
+
+    def test_a_shared_kernel_pod_is_never_privileged(self):
+        """Fails when the switch leaks to a runc Pod: privileged there is host root."""
+        for runtime_class in (None, "nvidia"):
+            sc = self._workspace(
+                runtime_class=runtime_class, guest_privileged=True
+            ).security_context
+            assert sc.privileged is None
+            assert sc.capabilities.drop == ["ALL"]
+
+    def test_shared_memory_is_sized_to_the_instance_memory(self):
+        """Fails when /dev/shm falls back to the runtime's 64 MiB (DataLoader workers and NCCL
+        die) or is no longer bounded by the instance memory."""
+        from app.core.k8s.real import build_instance_pod
+
+        pod_spec = cast(
+            Any, build_instance_pod(InstancePodSpec(**{**_spec().__dict__, "mem_gb": 48}))
+        ).spec
+        shm = next(v for v in pod_spec.volumes if v.name == "shm")
+        assert (shm.empty_dir.medium, shm.empty_dir.size_limit) == ("Memory", "48Gi")
+        mount = next(m for m in pod_spec.containers[0].volume_mounts if m.name == "shm")
+        assert mount.mount_path == "/dev/shm"
+
+    def test_a_pod_without_gpus_hides_every_card_from_its_image(self):
+        """Fails when a custom image that sets NVIDIA_VISIBLE_DEVICES=all sees the node's cards
+        from an instance that rents none (nodes whose default runtime is the NVIDIA one)."""
+
+        def nvidia_env(**over: Any) -> dict[str, str]:
+            return {
+                e.name: e.value for e in self._workspace(**over).env if e.name.startswith("NVIDIA_")
+            }
+
+        assert nvidia_env() == {"NVIDIA_VISIBLE_DEVICES": "void"}
+        assert nvidia_env(gpu_resources={"nvidia.com/gpu": "1"}) == {}
+
+    def test_admission_policy_holds_the_same_capability_list(self):
+        """Fails when the Pod builder and the tenant Pod baseline policy disagree: every instance
+        is refused at admission, or the policy admits more than the platform ever sets."""
+        path = (
+            Path(__file__).resolve().parents[3]
+            / "deploy/cluster/admission/tenant-restrictions.yaml"
+        )
+        policy = next(
+            d
+            for d in yaml.safe_load_all(path.read_text(encoding="utf-8"))
+            if d["kind"] == "ValidatingAdmissionPolicy"
+            and d["metadata"]["name"] == "superdl-tenant-pod-baseline"
+        )
+        rules = "\n".join(v["expression"] for v in policy["spec"]["validations"])
+        (allowed,) = re.findall(r"capabilities\.add\.all\(a, a in \[([^\]]+)\]\)", rules)
+        assert re.findall(r"'([A-Z_]+)'", allowed) == list(TENANT_CAPABILITIES)
+
+
+class TestKataRuntimeBinding:
+    """The dedicated tier dispatches only to a Kata RuntimeClass that runs the Kata handler."""
+
+    @pytest.mark.parametrize(
+        ("rows", "bound"),
+        [
+            ([RuntimeClassRow(KATA_RUNTIME_CLASS, KATA_RUNTIME_CLASS)], True),
+            ([RuntimeClassRow(KATA_RUNTIME_CLASS, "runc")], False),
+            ([RuntimeClassRow(KATA_RUNTIME_CLASS, "")], False),
+            ([RuntimeClassRow("nvidia", KATA_RUNTIME_CLASS)], False),
+            ([], False),
+        ],
+    )
+    def test_a_class_bound_to_another_handler_closes_the_gate(
+        self, rows: list[RuntimeClassRow], bound: bool
+    ):
+        """Fails when a RuntimeClass of the Kata name that runs runc passes for the VM tier:
+        dedicated instances would share the node kernel, privileged ones as host root."""
+        assert kata_runtime_bound(rows) is bound
+        facts = kata_runtimeclass_facts(rows, WorkloadRow("kata-deploy", ready=1, desired=1), [])
+        assert (facts.state == "down") is (not bound)
 
 
 class TestInstancePodPlacement:

@@ -50,6 +50,7 @@ from app.core.k8s.base import (
     PRIVATE_CIDRS,
     REMOVED_NODES_CONFIGMAP,
     STARTUP_PROBE_PERIOD_SECONDS,
+    TENANT_CAPABILITIES,
     WORKSPACE_CONTAINER,
     CephVolumeSpec,
     ClusterProbe,
@@ -98,8 +99,9 @@ PREWARM_LABEL = "superdl.io/prewarm"
 GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
 
-# Enforcement is the tenant Pod baseline admission policy (a superset of PSA baseline that also
-# admits the platform's netgw-attach init container); PSA only audits / warns.
+# Enforcement is the tenant Pod baseline admission policy (PSA baseline with a fixed capability
+# list, plus the platform's netgw-attach init container and the privileged workspace of a Kata
+# Pod); PSA only audits / warns.
 TENANT_NS_PSA_LABELS = {
     "pod-security.kubernetes.io/enforce": "privileged",
     "pod-security.kubernetes.io/audit": "restricted",
@@ -107,12 +109,13 @@ TENANT_NS_PSA_LABELS = {
 }
 
 
-def tenant_security_context() -> "client.V1SecurityContext":
-    """Tenant container baseline: no privilege escalation, RuntimeDefault seccomp, only
-    SYS_CHROOT/SETUID/SETGID kept."""
+def tenant_security_context(*, guest_privileged: bool = False) -> "client.V1SecurityContext":
+    """Workspace container context: TENANT_CAPABILITIES only, RuntimeDefault seccomp;
+    guest_privileged (a Kata Pod) = privileged inside the VM."""
+    if guest_privileged:
+        return client.V1SecurityContext(privileged=True)
     return client.V1SecurityContext(
-        allow_privilege_escalation=False,
-        capabilities=client.V1Capabilities(drop=["ALL"], add=["SYS_CHROOT", "SETUID", "SETGID"]),
+        capabilities=client.V1Capabilities(drop=["ALL"], add=list(TENANT_CAPABILITIES)),
         seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
     )
 
@@ -294,9 +297,19 @@ def _pod_volumes(
     spec: InstancePodSpec,
 ) -> tuple[list["client.V1Volume"], list["client.V1VolumeMount"]]:
     """System disk at /root, then data disks and organization storage at their own paths; every
-    claim is a static CephFS PVC in the tenant namespace."""
-    volumes = [_pvc_volume("system-disk", spec.system_disk_pvc)]
-    mounts = [client.V1VolumeMount(name="system-disk", mount_path="/root")]
+    claim is a static CephFS PVC in the tenant namespace. /dev/shm is memory-backed, sized to the
+    instance memory and charged to it."""
+    volumes = [
+        _pvc_volume("system-disk", spec.system_disk_pvc),
+        client.V1Volume(
+            name="shm",
+            empty_dir=client.V1EmptyDirVolumeSource(medium="Memory", size_limit=f"{spec.mem_gb}Gi"),
+        ),
+    ]
+    mounts = [
+        client.V1VolumeMount(name="system-disk", mount_path="/root"),
+        client.V1VolumeMount(name="shm", mount_path="/dev/shm"),
+    ]
     for i, extra in enumerate(spec.extra_mounts):
         name = f"mount-{i}"
         volumes.append(_pvc_volume(name, extra.pvc_name, read_only=extra.read_only))
@@ -425,6 +438,9 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
         for key in spec.secret_env
     )
     env.append(client.V1EnvVar(name="AUTHORIZED_KEYS", value="\n".join(spec.authorized_keys)))
+    if not spec.gpu_resources:
+        # Overrides an image's own value where the NVIDIA runtime is the node default.
+        env.append(client.V1EnvVar(name="NVIDIA_VISIBLE_DEVICES", value="void"))
     volumes, mounts = _pod_volumes(spec)
     labels = {INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"}
     attach = spec.netgw
@@ -466,7 +482,10 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
                     args=list(spec.args) if spec.args else None,
                     ports=_container_ports(spec),
                     volume_mounts=mounts,
-                    security_context=tenant_security_context(),
+                    security_context=tenant_security_context(
+                        guest_privileged=spec.guest_privileged
+                        and spec.runtime_class == KATA_RUNTIME_CLASS
+                    ),
                     startup_probe=_health_probe(
                         spec, failure_threshold=spec.startup_failure_threshold
                     ),
@@ -739,7 +758,7 @@ def _assemble_probe(
         dcgm_present=bool(w.dcgm),
         kps_present=w.kps_present,
         gpu_operator_present=w.gpu_operator_present,
-        kata_runtimeclass=KATA_RUNTIME_CLASS in rc_names,
+        kata_runtimeclass=health.kata_runtime_bound(rcs),
         nvidia_runtimeclass="nvidia" in rc_names,
         gateway_ready=gw.programmed,
         cert_manager_ready=any(d.name == "cert-manager" and d.ready > 0 for d in w.cert_manager),

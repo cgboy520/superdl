@@ -27,7 +27,7 @@ The only platform-injected headers a container may trust are `x-superdl-endpoint
 | Supplementary group naming | The entrypoint adds a `hostgrp<gid>` record for each host video/render supplementary group injected at runtime and writes `root` into its member list (sshd rebuilds supplementary groups from `/etc/group`) |
 | CUDA compat | Probe `cuInit` at startup: only on failure remove `*/compat` from `LD_LIBRARY_PATH`; restore it if it still fails |
 | SSH session environment | The entrypoint writes PID 1's environment to `/etc/environment` (PAM) and `/etc/profile.d/superdl-env.sh` (login shell). **Deny-list, not allow-list**: drop `JUPYTER_TOKEN` / `AUTHORIZED_KEYS`, variables containing TOKEN/SECRET/PASSWORD/KEY/CREDENTIAL, and shell-private variables; **sensitive values never touch disk** |
-| SSH availability | sshd needs the three capabilities `SYS_CHROOT` / `SETUID` / `SETGID`, which the platform adds back individually after drop ALL in `tenant_security_context()`. the entrypoint runs `chmod g-w,o-w /root` before starting sshd (StrictModes), whatever mode the instance disk arrives with |
+| SSH availability | sshd needs the capabilities `SYS_CHROOT` / `SETUID` / `SETGID`, part of the set `tenant_security_context()` adds back after drop ALL (the container runtime's default set plus `SYS_NICE` / `SYS_PTRACE`). The entrypoint runs `chmod g-w,o-w /root` before starting sshd (StrictModes), whatever mode the instance disk arrives with |
 | User-installed packages | Must land on the instance disk: the entrypoint sets `PYTHONUSERBASE=/root/.local` + `PIP_USER=1`, prepends `/root/.julia` to `JULIA_DEPOT_PATH` (copying the image's `environments/vX.Y` there). `/opt/conda`, `/opt/julia` live in the container's writable layer and vanish when the Pod is recreated. `profile.d` defines a `pip` wrapper that turns `--user` off while `$VIRTUAL_ENV` is set |
 | Lab settings directory | `lab-overrides.json` is placed at build time in the root-owned `/opt/superdl/labsettings`; the entrypoint points `--LabApp.app_settings_dir` at it instead of the base's default `<app_dir>/settings` |
 | SSH host key | Generated once and persisted on the instance disk (`/root/.ssh/host_keys`), with symlinks under `/etc/ssh` |
@@ -146,7 +146,7 @@ docker run --rm --entrypoint python $IMG -c "import sys; sys.path.insert(0,'/opt
 docker run --rm --entrypoint bash $IMG -lc 'pip list | grep -iE "jupyterlab |jupyter_ai|jupyter-resource-usage|language-pack|ipykernel";
   python -c "from importlib.metadata import entry_points,version; assert \"jupyternaut\" in [e.name for e in entry_points(group=\"jupyter_ai.personas\")]; version(\"jupyter-ai-litellm\"); print(\"ai ok\")"'
 FAKE=$(mktemp -d); chmod 2777 $FAKE; ssh-keygen -q -t ed25519 -f /tmp/tkey -N ""
-docker run -d --name jcheck --cap-drop=ALL --cap-add=SYS_CHROOT --cap-add=SETUID --cap-add=SETGID \
+docker run -d --name jcheck --cap-add=SYS_NICE --cap-add=SYS_PTRACE \
   -e JUPYTER_TOKEN=selfcheck -e AUTHORIZED_KEYS="$(cat /tmp/tkey.pub)" \
   -v $FAKE:/root -p 127.0.0.1:18888:8888 $IMG && sleep 28
 curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:18888/superdl-bootstrap?code=x&exp=1&sig=y'

@@ -33,7 +33,7 @@ PIN_RKE2_OFFICIAL="${SUPERDL_JOIN_PIN_RKE2_OFFICIAL:-9441e25b6750ef51647eb38f50d
 PIN_RKE2_CN="${SUPERDL_JOIN_PIN_RKE2_CN:-5541410b86d4d19d927d820be85156e787be3fdb24be72507af52932a1d12de1}"
 
 NVCTK_MIN_VERSION="${SUPERDL_JOIN_NVCTK_MIN_VERSION:-1.17.8}"
-POD_PIDS_LIMIT="${SUPERDL_JOIN_POD_PIDS_LIMIT:-4096}"
+POD_PIDS_LIMIT="${SUPERDL_JOIN_POD_PIDS_LIMIT:-32768}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -96,6 +96,10 @@ if [[ "$UNINSTALL" == "1" ]]; then
   systemctl disable --now "${GUARD_UNIT}.timer" 2>/dev/null || true
   rm -f "$ETC_DIR/systemd/system/${RESUME_UNIT}.service" \
     "$ETC_DIR/systemd/system/${GUARD_UNIT}.service" "$ETC_DIR/systemd/system/${GUARD_UNIT}.timer"
+  if [[ -n "$AGENT" && "$SERVER_HERE" == "0" ]]; then
+    rm -f "$ETC_DIR/systemd/system/${AGENT}.d/50-superdl.conf"
+    rmdir "$ETC_DIR/systemd/system/${AGENT}.d" 2>/dev/null || true
+  fi
   systemctl daemon-reload || true
   rm -f "$ETC_DIR/sysctl.d/99-superdl.conf"
   sysctl --system >/dev/null || true
@@ -536,6 +540,12 @@ step_agent_config() {
   printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\npodPidsLimit: %s\n' \
     "$POD_PIDS_LIMIT" > "$dropin_dir/50-superdl.conf"
   chmod 644 "$dropin_dir/50-superdl.conf"
+  # Containers inherit the agent's limits: locked memory is unlimited (RDMA and GPU memory
+  # registration) and stays charged to the Pod's memory limit.
+  local unit_dir="$ETC_DIR/systemd/system/${AGENT_UNIT}.d"
+  mkdir -p "$unit_dir"
+  printf '[Service]\nLimitMEMLOCK=infinity\n' > "$unit_dir/50-superdl.conf"
+  chmod 644 "$unit_dir/50-superdl.conf"
 }
 
 step_agent_install() {
@@ -595,6 +605,7 @@ step_agent_start() {
     echo "-- this host is $SERVER_UNIT; no agent to start"
     return 0
   fi
+  systemctl daemon-reload
   systemctl enable --now "$AGENT_UNIT"
   echo "-- ${AGENT_UNIT%.service} is running"
 }

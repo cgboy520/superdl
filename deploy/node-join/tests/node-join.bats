@@ -270,7 +270,8 @@ run_script() { run bash "$SCRIPT" --token-file "$TMP/token" --api-base http://fa
     [ -f "$SUPERDL_JOIN_STATE_DIR/done.d/$m" ]
   done
   [[ "$output" == *"nvidia-container-toolkit 1.17.8 >= 1.17.8, skipping"* ]]
-  grep -q 'podPidsLimit: 4096' "$TMP/rancher/rke2/agent/etc/kubelet.conf.d/50-superdl.conf"
+  grep -q 'podPidsLimit: 32768' "$TMP/rancher/rke2/agent/etc/kubelet.conf.d/50-superdl.conf"
+  grep -qx 'LimitMEMLOCK=infinity' "$TMP/etc/systemd/system/rke2-agent.service.d/50-superdl.conf"
   ! grep -q 'podPidsLimit' "$TMP/etc/rancher/rke2/config.yaml"
   grep -q '"phase":"agent_start","state":"ok"' "$CURL_LOG"
   grep -q '"phase":"waiting_node","state":"ok"' "$CURL_LOG"
@@ -585,7 +586,8 @@ EOF
   run_script
   [ "$status" -eq 0 ]
   ! grep -q "node-label" "$TMP/etc/rancher/k3s/config.yaml"
-  grep -q 'podPidsLimit: 4096' "$TMP/rancher/k3s/agent/etc/kubelet.conf.d/50-superdl.conf"
+  grep -q 'podPidsLimit: 32768' "$TMP/rancher/k3s/agent/etc/kubelet.conf.d/50-superdl.conf"
+  grep -qx 'LimitMEMLOCK=infinity' "$TMP/etc/systemd/system/k3s-agent.service.d/50-superdl.conf"
   ! grep -q 'podPidsLimit' "$TMP/etc/rancher/k3s/config.yaml"
   [ "$(stat -c %a "$TMP/etc/rancher/k3s/config.yaml")" = "600" ]
   grep -q 'mirrors:' "$TMP/etc/rancher/k3s/registries.yaml"
@@ -704,6 +706,7 @@ EOF
   [ ! -f "$TMP/etc/rancher/rke2/harbor-ca.crt" ]
   [ ! -f "$TMP/etc/sysctl.d/99-superdl.conf" ]
   [ ! -f "$TMP/etc/modprobe.d/blacklist-nouveau.conf" ]
+  [ ! -e "$TMP/etc/systemd/system/rke2-agent.service.d" ]
   ! grep -q "apt-get remove" "$SHIM_CALLS"
 }
 
