@@ -524,6 +524,7 @@
     "netgw": "Private network",
     "nodes": "Nodes",
     "overview": "Overview",
+    "publicIps": "Public IPs",
     "settings": "Settings",
     "skus": "Specs & pricing",
     "status": "Platform status",
@@ -875,6 +876,49 @@
     "yesterdayCount_one": "Yesterday {{count}}",
     "yesterdayCount_other": "Yesterday {{count}}"
   },
+  "publicIps": {
+    "add": "Add address",
+    "badAddress": "Enter an IPv4 address",
+    "colActions": "Actions",
+    "colAddress": "Address",
+    "colBound": "Bound",
+    "colInstance": "Instance",
+    "colNode": "Node",
+    "colNote": "Note",
+    "colPaidThrough": "Paid through",
+    "colPorts": "Open ports",
+    "colReason": "Release reason",
+    "colReleased": "Released",
+    "colState": "Status",
+    "delete": "Delete",
+    "deleteConsequence": "The address is removed from the list. Its binding records are kept.",
+    "disable": "Disable",
+    "disabled": "Disabled",
+    "empty": "No public IPs yet",
+    "emptyRecords": "No binding records yet",
+    "enable": "Enable",
+    "free": "Free",
+    "help": "How to add an address",
+    "internal": "Internal address",
+    "internalHelp": "When to fill this in",
+    "reason": {
+      "admin": "Taken back by an admin",
+      "instance_released": "Instance released",
+      "unpaid": "Renewal failed",
+      "user": "Released by the user"
+    },
+    "release": "Take back",
+    "releaseConsequence": "The address is removed from the instance at once and the user is notified. The paid month is not refunded.",
+    "releasing": "The address is being released",
+    "status": {
+      "active": "Bound",
+      "released": "Released",
+      "releasing": "Releasing"
+    },
+    "tabAddresses": "Addresses",
+    "tabRecords": "Binding records",
+    "userId": "User ID"
+  },
   "roles": {
     "admin": "Super admin",
     "finance": "Finance",
@@ -1143,6 +1187,10 @@
         "label": "Max instances per user",
         "unit": "instances"
       },
+      "max_public_ips_per_user": {
+        "label": "Max public IPs per user",
+        "unit": "IPs"
+      },
       "max_vcpus_per_user": {
         "label": "Max vCPUs per user",
         "unit": "vCPUs"
@@ -1174,6 +1222,10 @@
       "prewarm_recheck_hours": {
         "label": "Prewarm recheck interval",
         "unit": "hours"
+      },
+      "public_ip_price_month": {
+        "label": "Public IP monthly price",
+        "unit": "{{currency}}/month"
       },
       "recharge_max": {
         "label": "Maximum top-up",

@@ -24,6 +24,7 @@ const PAGES: [string, string][] = [
   ["用户", "/users"],
   ["实例", "/instances"],
   ["私网", "/netgw"],
+  ["公网 IP", "/public-ips"],
   ["财务", "/finance"],
   ["工单", "/tickets"],
   ["平台状态", "/status"],
@@ -110,6 +111,20 @@ test("adding a node asks for the use and the host name only", async () => {
   await expect(dialog.getByRole("button", { name: "生成安装命令" })).toBeVisible();
   await expect(dialog).not.toHaveText(MECHANISM);
   await page.keyboard.press("Escape");
+});
+
+test("a public IP is added by its address, and the binding records filter by address, user and status", async () => {
+  await page.goto(`${ADMIN}/public-ips`);
+  await page.getByRole("button", { name: "添加地址", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "添加地址" });
+  await expect(dialog.getByLabel("地址", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("内网地址")).toBeVisible();
+  await expect(dialog).not.toHaveText(MECHANISM);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "绑定记录" }).click();
+  await expect(page).toHaveURL(/tab=records/);
+  await expect(page.getByPlaceholder("用户 ID")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "释放原因" })).toBeVisible();
 });
 
 test("a new spec is a card, a type and a price; the share fields follow the type", async () => {

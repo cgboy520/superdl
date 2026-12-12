@@ -516,6 +516,7 @@ export default interface Resources {
       "netgw": "私网",
       "nodes": "节点",
       "overview": "总览",
+      "publicIps": "公网 IP",
       "settings": "设置",
       "skus": "规格与定价",
       "status": "平台状态",
@@ -861,6 +862,49 @@ export default interface Resources {
       "yesterday": "昨日 {{amount}}",
       "yesterdayCount": "昨日 {{count}}"
     },
+    "publicIps": {
+      "add": "添加地址",
+      "badAddress": "请输入 IPv4 地址",
+      "colActions": "操作",
+      "colAddress": "地址",
+      "colBound": "绑定时间",
+      "colInstance": "实例",
+      "colNode": "节点",
+      "colNote": "备注",
+      "colPaidThrough": "已付至",
+      "colPorts": "开放端口",
+      "colReason": "释放原因",
+      "colReleased": "释放时间",
+      "colState": "状态",
+      "delete": "删除",
+      "deleteConsequence": "地址从列表移除，绑定记录保留。",
+      "disable": "停用",
+      "disabled": "已停用",
+      "empty": "还没有公网 IP",
+      "emptyRecords": "还没有绑定记录",
+      "enable": "启用",
+      "free": "空闲",
+      "help": "如何添加地址",
+      "internal": "内网地址",
+      "internalHelp": "什么时候要填",
+      "reason": {
+        "admin": "管理员收回",
+        "instance_released": "实例释放",
+        "unpaid": "续费失败",
+        "user": "用户解绑"
+      },
+      "release": "收回",
+      "releaseConsequence": "地址立即从实例上撤下，用户会收到通知，已付费用不退。",
+      "releasing": "地址正在释放",
+      "status": {
+        "active": "绑定中",
+        "released": "已释放",
+        "releasing": "释放中"
+      },
+      "tabAddresses": "地址",
+      "tabRecords": "绑定记录",
+      "userId": "用户 ID"
+    },
     "roles": {
       "admin": "超级管理员",
       "finance": "财务",
@@ -1129,6 +1173,10 @@ export default interface Resources {
           "label": "每用户实例数上限",
           "unit": "台"
         },
+        "max_public_ips_per_user": {
+          "label": "每用户公网 IP 数上限",
+          "unit": "个"
+        },
         "max_vcpus_per_user": {
           "label": "每用户 vCPU 数上限",
           "unit": "核"
@@ -1160,6 +1208,10 @@ export default interface Resources {
         "prewarm_recheck_hours": {
           "label": "预热复检间隔",
           "unit": "小时"
+        },
+        "public_ip_price_month": {
+          "label": "公网 IP 月价",
+          "unit": "{{currency}}/月"
         },
         "recharge_max": {
           "label": "单笔充值上限",
@@ -3133,6 +3185,13 @@ export default interface Resources {
         "month": "包月",
         "week": "包周",
         "year": "包年"
+      },
+      "publicIp": {
+        "applying": "配置中",
+        "in_effect": "已生效",
+        "released": "已释放",
+        "releasing": "释放中",
+        "standby": "已保留"
       },
       "refund": {
         "approved": "待打款",

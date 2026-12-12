@@ -125,6 +125,13 @@
       "deleting": "删除中",
       "disconnected": "未连接"
     },
+    "publicIp": {
+      "applying": "配置中",
+      "in_effect": "已生效",
+      "released": "已释放",
+      "releasing": "释放中",
+      "standby": "已保留"
+    },
     "deletion": {
       "cancelled": "已撤销",
       "completed": "已注销",

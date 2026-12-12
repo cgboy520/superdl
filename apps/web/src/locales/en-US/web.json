@@ -1130,6 +1130,32 @@
     "unitWeek": "weeks",
     "unitYear": "years"
   },
+  "publicIp": {
+    "addPort": "Add port",
+    "address": "Address",
+    "bind": "Bind a public IP",
+    "bindConfirm": "Bind",
+    "bindNote": "The first month is charged now and it renews every month. Releasing it gives no refund.",
+    "bindTitle": "Bind a public IP to {{name}}",
+    "bound": "Bound {{address}}",
+    "copyCommand": "Copy public SSH command",
+    "editPorts": "Edit ports",
+    "none": "No address is available right now",
+    "port": "Port",
+    "ports": "Open ports",
+    "portsInvalid": "Ports must be between 1 and 65535 and not repeated",
+    "portsSaved": "Ports updated",
+    "price": "Price",
+    "protocol": "Protocol",
+    "removePort": "Remove port",
+    "renewsAt": "Renews",
+    "save": "Save",
+    "title": "Public IP",
+    "unbind": "Release",
+    "unbindBody": "The address is taken back at once. The paid month is not refunded.",
+    "unbindTitle": "Release public IP {{address}}?",
+    "unbound": "Released"
+  },
   "query": {
     "loadFailed": "Failed to load — network issue or service unavailable"
   },

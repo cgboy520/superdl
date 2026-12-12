@@ -10,6 +10,7 @@ import {
   CustomerServiceOutlined,
   DeploymentUnitOutlined,
   DashboardOutlined,
+  GlobalOutlined,
   LineChartOutlined,
   PayCircleOutlined,
   TagsOutlined,
@@ -39,6 +40,7 @@ export const MENU_ROLES = {
   "/users": ALL_ROLES,
   "/instances": ALL_ROLES,
   "/netgw": ALL_ROLES,
+  "/public-ips": ALL_ROLES,
   "/finance": ["admin", "finance", "readonly"],
   "/tickets": ALL_ROLES,
 
@@ -79,6 +81,7 @@ export const MENU = [
   { key: "/users", icon: TeamOutlined, labelKey: "menu.users", group: "business" },
   { key: "/instances", icon: CloudServerOutlined, labelKey: "menu.instances", group: "business" },
   { key: "/netgw", icon: ApartmentOutlined, labelKey: "menu.netgw", group: "business" },
+  { key: "/public-ips", icon: GlobalOutlined, labelKey: "menu.publicIps", group: "business" },
   { key: "/finance", icon: PayCircleOutlined, labelKey: "menu.finance", group: "business" },
   { key: "/tickets", icon: CustomerServiceOutlined, labelKey: "menu.tickets", group: "business" },
   { key: "/status", icon: DeploymentUnitOutlined, labelKey: "menu.status", group: "operations" },

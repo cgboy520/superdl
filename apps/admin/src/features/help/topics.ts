@@ -10,6 +10,7 @@ export const HELP_GROUPS = [
   "users",
   "instances",
   "netgw",
+  "publicip",
   "finance",
   "tickets",
   "status",
@@ -50,6 +51,7 @@ export const PAGE_TOPICS = {
   "/users": ["users.kyc", "users.reveal", "users.freeze", "users.delete", "users.quota", "users.orgs"],
   "/instances": ["instances.check", "instances.stop", "instances.reclaim", "instances.logs"],
   "/netgw": ["netgw.what", "netgw.delete"],
+  "/public-ips": ["publicip.add", "publicip.price", "publicip.release", "publicip.records"],
   "/finance": [
     "finance.adjust",
     "finance.refund",

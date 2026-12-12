@@ -24,6 +24,7 @@ import {
   listMountsApiV1OrgMountsGet,
   listTransfersApiV1OrgTransfersGet,
   getConfigApiV1NetgwConfigGet,
+  getPublicIpConfigApiV1PublicIpsConfigGet,
   getDisclosureApiV1OrgDisclosureGet,
   getMyOrgApiV1OrgGet,
   listInvitationsApiV1OrgInvitationsGet,
@@ -176,6 +177,9 @@ export const useCustomImage = (uuid: string, opts?: QueryOpts<CustomImageOut>) =
     queryFn: () => getImageApiV1CustomImagesUuidGet(uuid),
     ...opts,
   });
+/** Public IPs: whether they are offered, free addresses, monthly price and limits. */
+export const usePublicIpConfig = (opts?: QueryOpts) =>
+  useQuery({ queryKey: keys.publicIp.config, queryFn: () => getPublicIpConfigApiV1PublicIpsConfigGet(), ...opts });
 /** Private-network gateways: availability / limits / egress addresses, then the gateway list (with forwards). */
 export const useNetgwConfig = () =>
   useQuery({ queryKey: keys.netgw.config, queryFn: () => getConfigApiV1NetgwConfigGet() });

@@ -17,6 +17,7 @@ export function ConnectMenu({ instance, size = "small" }: { instance: InstanceOu
   const access = useInstanceAccess(instance.uuid, { enabled: open });
   const sshCommand = access.data?.ssh_command;
   const jupyterUrl = access.data?.jupyter_url;
+  const publicSshCommand = access.data?.public_ssh_command;
 
   const items: NonNullable<MenuProps["items"]> = [
     {
@@ -29,6 +30,7 @@ export function ConnectMenu({ instance, size = "small" }: { instance: InstanceOu
           : t("connect.copySsh"),
       disabled: !sshCommand,
     },
+    ...(publicSshCommand ? [{ key: "public-ssh", icon: <CopyOutlined />, label: t("publicIp.copyCommand") }] : []),
     {
       key: "jupyter",
       icon: <CodeOutlined />,
@@ -52,6 +54,8 @@ export function ConnectMenu({ instance, size = "small" }: { instance: InstanceOu
         onClick: ({ key }) => {
           if (key === "ssh" && sshCommand) {
             void navigator.clipboard.writeText(sshCommand).then(() => message.success(t("common.copied")));
+          } else if (key === "public-ssh" && publicSshCommand) {
+            void navigator.clipboard.writeText(publicSshCommand).then(() => message.success(t("common.copied")));
           } else if (key === "jupyter" && jupyterUrl) {
             window.open(jupyterUrl, "_blank", "noopener,noreferrer");
           } else if (key === "access") {
