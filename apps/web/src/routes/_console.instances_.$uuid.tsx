@@ -1,10 +1,18 @@
 /** Instance detail: connect (with storage usage), monitoring, logs, events and bills; the default tab follows the instance status. */
 
 import { type InstanceOut } from "@superdl/api-client";
-import { formatDateTime, isTransientInstanceStatus, localToday, POLL, space } from "@superdl/ui";
+import {
+  formatDateTime,
+  isTransientInstanceStatus,
+  isTransientPublicIpState,
+  localToday,
+  POLL,
+  space,
+} from "@superdl/ui";
 import { CopyField, DataErrorAlert, EntityHeader, moneyOr, PageContainer, useConfirm } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Alert, App, Breadcrumb, Button, Card, Skeleton, Space, Tabs, Typography } from "antd";
+import { useEffect } from "react";
 import { useFormat } from "@superdl/ui";
 import { useTranslation } from "react-i18next";
 
@@ -15,6 +23,7 @@ import { HourlyBillsTable } from "../components/HourlyBillsTable";
 import { EventsTab } from "../components/instance/EventsTab";
 import { LogsTab } from "../components/instance/LogsTab";
 import { MetricsPanel } from "../components/instance/MetricsPanel";
+import { PublicIpCard } from "../components/instance/PublicIpCard";
 import { InstanceStorageCard } from "../components/instance/StorageCard";
 import { InstanceActions } from "../components/InstanceActions";
 import { HelpLink } from "../features/help/HelpLink";
@@ -38,8 +47,12 @@ function AccessTab({ instance, running }: { instance: InstanceOut; running: bool
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirm();
-  const { data: access } = useInstanceAccess(instance.uuid, { enabled: running });
+  const { data: access, refetch: refetchAccess } = useInstanceAccess(instance.uuid, { enabled: running });
   const reset = useResetJupyterToken();
+  const publicIpState = instance.public_ip?.state;
+  useEffect(() => {
+    if (running && publicIpState) void refetchAccess();
+  }, [running, publicIpState, refetchAccess]);
   const isService = instance.workload_type === "service";
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
@@ -52,7 +65,12 @@ function AccessTab({ instance, running }: { instance: InstanceOut; running: bool
           {instance.with_ssh && (
             <Card size="small" title="SSH" extra={<HelpLink topic="connect" anchor="ssh" />}>
               {access?.ssh_command ? (
-                <CopyField value={access.ssh_command} code label={t("instances.copyCommand")} />
+                <Space orientation="vertical" size={space.sm}>
+                  <CopyField value={access.ssh_command} code label={t("instances.copyCommand")} />
+                  {access.public_ssh_command && (
+                    <CopyField value={access.public_ssh_command} code label={t("publicIp.copyCommand")} />
+                  )}
+                </Space>
               ) : (
                 <Typography.Text code>…</Typography.Text>
               )}
@@ -100,6 +118,7 @@ function AccessTab({ instance, running }: { instance: InstanceOut; running: bool
           )}
         </>
       )}
+      <PublicIpCard instance={instance} />
       <InstanceStorageCard instance={instance} />
     </Space>
   );
@@ -124,8 +143,14 @@ function InstanceDetail() {
     isError: instanceError,
     refetch: refetchInstance,
   } = useInstance(uuid, {
-    refetchInterval: (q) =>
-      q.state.data && isTransientInstanceStatus(q.state.data.status) ? POLL.transient : POLL.steady,
+    refetchInterval: (q) => {
+      const data = q.state.data;
+      const moving =
+        data &&
+        (isTransientInstanceStatus(data.status) ||
+          (data.public_ip != null && isTransientPublicIpState(data.public_ip.state)));
+      return moving ? POLL.transient : POLL.steady;
+    },
   });
   const { date, tzOffsetMinutes } = localToday();
   const { data: daily } = useDailySummary(date, tzOffsetMinutes, { refetchInterval: POLL.daily });

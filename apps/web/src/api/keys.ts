@@ -77,6 +77,10 @@ export const keys = {
       params,
     ],
   },
+  publicIp: {
+    all: ["public-ip"],
+    config: ["public-ip", "config"],
+  },
   org: {
     all: ["org"],
     mine: ["org", "mine"],

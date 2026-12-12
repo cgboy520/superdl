@@ -3,6 +3,9 @@
 import type { ApiError, SshKeyOut, UserOut } from "@superdl/api-client";
 import {
   addSshKeyApiV1SshKeysPost,
+  bindPublicIpApiV1InstancesUuidPublicIpPost,
+  unbindPublicIpApiV1InstancesUuidPublicIpDelete,
+  updatePublicIpPortsApiV1InstancesUuidPublicIpPut,
   appendMessageApiV1TicketsTicketIdMessagesPost,
   cancelDeletionRequestApiV1MeDeletionRequestCancelPost,
   closeTicketApiV1TicketsTicketIdClosePost,
@@ -122,6 +125,8 @@ import type {
   HandleConfirmRequest,
   InstanceCreate,
   InstanceOut,
+  PublicIpOut,
+  PublicIpPortsIn,
   InstanceRenew,
   InvoiceCreate,
   LoginRequest,
@@ -287,6 +292,25 @@ export const useSetAutoRenew = (uuid: string, o?: CallerOpts<InstanceOut>) =>
 export const useResetJupyterToken = () =>
   useApiMutation((uuid: string) => resetJupyterTokenApiV1InstancesUuidResetJupyterTokenPost(uuid), {
     invalidates: [keys.instances.all],
+  });
+
+const PUBLIC_IP_INVALIDATES = [keys.instances.all, keys.publicIp.all, keys.wallet, keys.ledger.all] as const;
+/** Bind a public IP: charges the first month; the idempotency key comes from the caller. */
+export const useBindPublicIp = (uuid: string, o?: CallerOpts<PublicIpOut>) =>
+  useApiMutation(
+    ({ idempotencyKey }: { idempotencyKey: string }) =>
+      bindPublicIpApiV1InstancesUuidPublicIpPost(uuid, null, { "Idempotency-Key": idempotencyKey }),
+    { ...o, invalidates: [...PUBLIC_IP_INVALIDATES] },
+  );
+export const useUpdatePublicIpPorts = (uuid: string, o?: CallerOpts<PublicIpOut>) =>
+  useApiMutation((body: PublicIpPortsIn) => updatePublicIpPortsApiV1InstancesUuidPublicIpPut(uuid, body), {
+    ...o,
+    invalidates: [keys.instances.all],
+  });
+export const useUnbindPublicIp = (uuid: string, o?: CallerOpts<PublicIpOut>) =>
+  useApiMutation(() => unbindPublicIpApiV1InstancesUuidPublicIpDelete(uuid), {
+    ...o,
+    invalidates: [keys.instances.all, keys.publicIp.all],
   });
 
 const SERVICE_INVALIDATES = [keys.services.all, keys.wallet, keys.bills.all, keys.billDailySummary.all] as const;

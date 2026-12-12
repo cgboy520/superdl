@@ -457,6 +457,19 @@ export const netgwStateMap = {
 
 export const isTransientNetgwState = (s: string): boolean => s === "applying" || s === "deleting";
 
+/** Public IP binding state (matches PublicIpOut.state exactly); applying / releasing poll transiently. */
+export type PublicIpState = "applying" | "in_effect" | "standby" | "releasing" | "released";
+
+export const publicIpStateMap = {
+  applying: { labelKey: "shared:status.publicIp.applying", color: statusColors.blue, badge: "processing" },
+  in_effect: { labelKey: "shared:status.publicIp.in_effect", color: statusColors.green, badge: "success" },
+  standby: { labelKey: "shared:status.publicIp.standby", color: statusColors.gray, badge: "default" },
+  releasing: { labelKey: "shared:status.publicIp.releasing", color: statusColors.gray, badge: "default" },
+  released: { labelKey: "shared:status.publicIp.released", color: statusColors.gray, badge: "default" },
+} as const satisfies Record<PublicIpState, StatusMeta>;
+
+export const isTransientPublicIpState = (s: string): boolean => s === "applying" || s === "releasing";
+
 /** Announcement status (matches announcements.status exactly) */
 export type AnnouncementStatus = "published" | "revoked";
 
@@ -561,6 +574,7 @@ export const ALL_STATUS_MAPS = [
   deletionStatusMap,
   diskStatusMap,
   netgwStateMap,
+  publicIpStateMap,
   announcementStatusMap,
   orderStatusMap,
   legalDocStatusMap,

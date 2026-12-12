@@ -14,6 +14,7 @@ const PAGES = [
   "/users",
   "/instances",
   "/netgw",
+  "/public-ips",
   "/finance",
   "/tickets",
   "/status",
