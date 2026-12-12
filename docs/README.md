@@ -31,6 +31,7 @@ Deployment guides and runbooks for operators live under [`deploy/`](../deploy/RE
 | [services.md](./reference/services.md)               | Online-service aggregate: data model and derived state, deploy / stop / delete contracts, domain rules, gateway API-key auth, rate limits |
 | [disks.md](./reference/disks.md)                     | Data-disk lifecycle on Ceph, mount paths and auto-mount, quotas, expansion and daily settlement                                           |
 | [netgw.md](./reference/netgw.md)                     | Private-network gateways: tenant VPN tunnels, forwards and SOCKS, gateway objects, network boundary, enabling                             |
+| [publicip.md](./reference/publicip.md)               | Public IPs of dedicated instances: data path, objects of a binding, node address agent, boundary, enabling                                |
 | [images.md](./reference/images.md)                   | Image catalog management, in-cluster P2P cache, per-node prewarming and the images users upload                                           |
 | [billing.md](./reference/billing.md)                 | Wallet, ledger, hourly settlement, subscription and spot pricing, arrears reclamation, policy parameters                                  |
 | [payment.md](./reference/payment.md)                 | Top-up orders, payment channels (registry, Stripe, WeChat Pay, Alipay), callbacks and lookups, refunds and invoices                       |
