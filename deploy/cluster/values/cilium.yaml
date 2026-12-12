@@ -20,6 +20,10 @@ bandwidthManager:
 # BBR for Pods needs BPF host routing, which iptables masquerading turns off (the agent refuses to start)
 bpf:
   masquerade: true
+# Public IPs: an instance with a bound address leaves the cluster with that address (one
+# CiliumEgressGatewayPolicy per binding, the gateway being the instance's own node).
+egressGateway:
+  enabled: true
 hubble:
   enabled: true
   relay:

@@ -122,6 +122,15 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
     verbs: ["get", "list", "create", "delete"]
+  # Public IPs: the platform writes the address of a binding's LoadBalancer Service itself, and one
+  # egress gateway policy per binding (shape pinned by admission policy 1). Its access to the
+  # address agent's namespace ships with the agent (deploy/pubip/agent.yaml).
+  - apiGroups: [""]
+    resources: ["services/status"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumegressgatewaypolicies"]
+    verbs: ["get", "list", "create", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

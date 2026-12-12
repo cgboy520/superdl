@@ -1,0 +1,174 @@
+# Public IPs (docs/reference/publicip.md): namespace, node address agent and the access the platform
+# and the agent have to each other. Applied by the operator once per cluster and on every agent
+# image change; clusters that offer no public IPs skip this file.
+#
+# Before applying, replace the image with the pushed digest of deploy/pubip
+# (<registry>/<project>/superdl-pubip@sha256:...). Admission policy 4 refuses any other image, any
+# capability beyond NET_ADMIN / NET_RAW and a writable root in this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: superdl-pubip
+  labels:
+    app.kubernetes.io/part-of: superdl
+    # The agent runs on the host network; the real limits are admission policy 4.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/audit-version: latest
+---
+# Node name -> bind addresses the node should hold. Shipped without data: the tenant worker owns
+# the keys, an apply of this file leaves them alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: desired
+  namespace: superdl-pubip
+---
+# Node name -> "<boot id>=<addresses>" the node holds. Shipped without data: the agents own the
+# keys.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: applied
+  namespace: superdl-pubip
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: superdl-pubip-agent
+  namespace: superdl-pubip
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: superdl-pubip-agent
+  namespace: superdl-pubip
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["desired"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["applied"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: superdl-pubip-agent
+  namespace: superdl-pubip
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: superdl-pubip-agent
+subjects:
+  - kind: ServiceAccount
+    name: superdl-pubip-agent
+    namespace: superdl-pubip
+---
+# The tenant worker writes the desired addresses and reads the applied ones; nothing else here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: superdl-pubip
+  namespace: superdl-pubip
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["desired"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["applied"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: superdl-pubip
+  namespace: superdl-pubip
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: superdl-pubip
+subjects:
+  - kind: ServiceAccount
+    name: superdl-tenant-mgr
+    namespace: superdl
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: superdl-pubip-agent
+  namespace: superdl-pubip
+  labels:
+    app.kubernetes.io/name: superdl-pubip-agent
+    app.kubernetes.io/part-of: superdl
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: superdl-pubip-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: superdl-pubip-agent
+        app.kubernetes.io/part-of: superdl
+    spec:
+      serviceAccountName: superdl-pubip-agent
+      hostNetwork: true
+      # Public IPs are bound to dedicated instances only.
+      nodeSelector:
+        node-restriction.kubernetes.io/superdl-pool: kata
+      tolerations:
+        - operator: Exists
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 5
+      imagePullSecrets:
+        - name: superdl-registry-pull
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: CHANGE_ME/superdl-pubip@sha256:CHANGE_ME
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_ADMIN", "NET_RAW"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          livenessProbe:
+            exec:
+              command: ["python3", "-m", "pubip_agent", "alive"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: run
+              mountPath: /run/pubip
+      volumes:
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

@@ -43,8 +43,8 @@ jobs:
           {
             echo "api=$(hit '^(apps/api/|packages/api-client/openapi\.json$|deploy/cluster/values/(kps\.yaml|light/kps-light\.yaml)$|pyrightconfig\.json$|\.python-version$|\.github/workflows/ci\.yml$)')"
             echo "frontend=$(hit '^(apps/web/|apps/admin/|packages/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|turbo\.json$|eslint\.config\.mjs$|\.prettierrc$|\.prettierignore$|scripts/check-cjk\.sh$|scripts/check-copy-banned\.sh$|scripts/check-csp-hash\.sh$|scripts/check-page-skeleton\.py$|deploy/app/security-headers-web-csp\.conf$|\.github/workflows/ci\.yml$)')"
-            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_orchestrator_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/k8s/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
-            echo "manifest=$(hit '^(deploy/app/k8s/|scripts/check-gateway-manifests\.py$|\.github/workflows/ci\.yml$)')"
+            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_orchestrator_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/k8s/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|deploy/pubip/(agent\.yaml$|tests/(admission\.sh|egress-policy-crd\.yaml)$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
+            echo "manifest=$(hit '^(deploy/app/k8s/|deploy/pubip/agent\.yaml$|scripts/check-gateway-manifests\.py$|\.github/workflows/ci\.yml$)')"
             echo "cluster=$(hit '^(deploy/cluster/|\.github/workflows/ci\.yml$)')"
             echo "pylock=$(hit '^apps/api/uv\.lock$')"
             echo "jslock=$(hit '^pnpm-lock\.yaml$')"
@@ -573,6 +573,8 @@ jobs:
           done
           kubectl delete namespace tenant-probe --wait=false
           exit "$fail"
+      - name: "Public IPs: RBAC surface, the address agent Pod and egress policy shapes (dry-run)"
+        run: bash deploy/pubip/tests/admission.sh
       - name: Delete the admission policies
         run: kubectl delete -f deploy/cluster/admission/tenant-restrictions.yaml
       - name: Generate the restricted superdl-tenant-mgr kubeconfig
@@ -696,13 +698,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: kubeconform(deploy/app/k8s)
+      - name: kubeconform(deploy/app/k8s, deploy/pubip/agent.yaml)
         run: |
           docker run --rm -v "$PWD:/work" \
             ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e \
             -skip Certificate,ClusterIssuer,ServiceMonitor,PodMonitor,Kustomization,GatewayClass,Gateway,HTTPRoute,HTTPRouteFilter,EnvoyProxy,SecurityPolicy,BackendTrafficPolicy,ClientTrafficPolicy \
             -ignore-filename-pattern '10-migrate-job' \
-            -summary /work/deploy/app/k8s
+            -summary /work/deploy/app/k8s /work/deploy/pubip/agent.yaml
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           python-version: "3.13"

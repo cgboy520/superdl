@@ -50,9 +50,37 @@ spec:
         (request.resource.group == '' && request.resource.resource == 'namespaces') ||
         (has(request.namespace) &&
          (request.namespace in ['superdl', 'superdl-netgw'] || request.namespace.startsWith('tenant-'))) ||
+        (has(request.namespace) && request.namespace == 'superdl-pubip' && request.operation == 'UPDATE' &&
+         request.resource.group == '' && request.resource.resource == 'configmaps' && request.name == 'desired') ||
         (!has(request.namespace) && request.resource.group == '' &&
-         request.resource.resource in ['nodes', 'persistentvolumes'])
-      message: "platform SA writes are limited to the superdl/superdl-netgw/tenant-* namespaces, nodes and persistentvolumes"
+         request.resource.resource in ['nodes', 'persistentvolumes']) ||
+        (!has(request.namespace) && request.resource.group == 'cilium.io' &&
+         request.resource.resource == 'ciliumegressgatewaypolicies')
+      message: "platform SA writes are limited to the superdl/superdl-netgw/tenant-* namespaces, the desired ConfigMap of superdl-pubip, nodes, persistentvolumes and ciliumegressgatewaypolicies"
+    # An egress gateway policy steers Pod traffic through a node of its choice: only the shape of a
+    # public IP binding is writable (one instance of a tenant namespace, one node, one address).
+    - expression: >-
+        !(request.resource.group == 'cilium.io' && request.resource.resource == 'ciliumegressgatewaypolicies') ||
+        (request.operation == 'DELETE'
+          ? oldObject.metadata.name.startsWith('superdl-pubip-')
+          : (object.metadata.name.startsWith('superdl-pubip-') &&
+             has(object.spec.selectors) && object.spec.selectors.size() == 1 &&
+             object.spec.selectors.all(s,
+               !has(s.namespaceSelector) && has(s.podSelector) &&
+               !has(s.podSelector.matchExpressions) && has(s.podSelector.matchLabels) &&
+               s.podSelector.matchLabels.size() == 2 &&
+               'superdl.io/instance' in s.podSelector.matchLabels &&
+               'io.kubernetes.pod.namespace' in s.podSelector.matchLabels &&
+               s.podSelector.matchLabels['io.kubernetes.pod.namespace'].startsWith('tenant-')) &&
+             has(object.spec.egressGateway) && has(object.spec.egressGateway.egressIP) &&
+             !has(object.spec.egressGateway.interface) &&
+             has(object.spec.egressGateway.nodeSelector) &&
+             !has(object.spec.egressGateway.nodeSelector.matchExpressions) &&
+             has(object.spec.egressGateway.nodeSelector.matchLabels) &&
+             object.spec.egressGateway.nodeSelector.matchLabels.size() == 1 &&
+             'kubernetes.io/hostname' in object.spec.egressGateway.nodeSelector.matchLabels &&
+             (!has(object.spec.egressGateways) || object.spec.egressGateways.size() == 0)))
+      message: "platform SAs may only write superdl-pubip-* egress gateway policies that select one instance of a tenant-* namespace and pin one node and one egress address"
     # Tenant volumes are static PVs of the external CephFS cluster; a PV is the one cluster-scoped
     # object that could hand a tenant Pod host storage or another namespace's Secret, so only this
     # exact shape is writable.
@@ -340,6 +368,8 @@ spec:
   variables:
     - name: netgw
       expression: "request.namespace == 'superdl-netgw'"
+    - name: pubip
+      expression: "request.namespace == 'superdl-pubip'"
     # Workspace of a Kata Pod in a tenant namespace: privileged inside its VM.
     - name: kataTenant
       expression: >-
@@ -361,10 +391,10 @@ spec:
     - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
       message: "non-exempt namespaces may not use hostPath volumes"
     - expression: >-
-        (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false) &&
+        (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false || variables.pubip) &&
         (!has(object.spec.hostPID) || object.spec.hostPID == false) &&
         (!has(object.spec.hostIPC) || object.spec.hostIPC == false)
-      message: "non-exempt namespaces may not use hostNetwork/hostPID/hostIPC"
+      message: "non-exempt namespaces may not use hostNetwork/hostPID/hostIPC (only the address agent in superdl-pubip runs on the host network)"
     - expression: "!has(object.spec.hostUsers) || object.spec.hostUsers == false"
       message: "non-exempt namespaces may not set hostUsers: true explicitly (an absent field passes; tenant namespaces are additionally forced to hostUsers: false by superdl-tenant-pod-baseline)"
     - expression: >-
@@ -396,6 +426,24 @@ spec:
            (has(v.secret) && has(v.secret.secretName) && v.secret.secretName.startsWith('netgw-')) ||
            has(v.emptyDir))))
       message: "superdl-netgw Pods mount no service-account token and only their own netgw-* Secret and emptyDir volumes"
+    - expression: >-
+        !variables.pubip || variables.allContainers.all(c,
+          c.image.matches('^[^@]+/superdl-pubip@sha256:[0-9a-f]{64}$') &&
+          has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) &&
+          c.securityContext.allowPrivilegeEscalation == false &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true &&
+          has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) &&
+          c.securityContext.capabilities.drop.exists(d, d == 'ALL') &&
+          (!has(c.securityContext.capabilities.add) ||
+           c.securityContext.capabilities.add.all(a, a in ['NET_ADMIN', 'NET_RAW'])))
+      message: "superdl-pubip Pods run only the digest-pinned superdl-pubip image with a read-only root, drop ALL capabilities, add at most NET_ADMIN / NET_RAW and never escalate"
+    - expression: >-
+        !variables.pubip ||
+        (has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'superdl-pubip-agent' &&
+         (!has(object.spec.volumes) || object.spec.volumes.all(v,
+           has(v.emptyDir) ||
+           (has(v.projected) && (!has(v.projected.sources) || v.projected.sources.all(src, !has(src.secret)))))))
+      message: "superdl-pubip Pods run as superdl-pubip-agent and mount only emptyDir volumes and the projected service-account token"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

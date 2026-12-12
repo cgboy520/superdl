@@ -170,6 +170,19 @@ Two instances of one account and one of another account; commands run inside an 
 - [ ] Forged source: a raw packet with another source address (`scapy`, `hping3 -a`) shows as `Invalid source ip` in `cilium-dbg monitor --type drop` and never leaves the node
 - [ ] Node-opened connections still work with the node deny in place: SSH through the NodePort from outside, startup and readiness probes of a service instance
 
+## L. Public IPs (dedicated pool)
+
+One bind address mapped to a public address by the site, one dedicated instance with the address bound and TCP 22 plus one UDP port opened; `<node>` is the instance's node.
+
+- [ ] Agent: `kubectl -n superdl-pubip get pods -o wide` shows one Running agent per dedicated-pool node; `kubectl -n superdl-pubip get configmap applied -o yaml` lists the bind address under `<node>`, prefixed with that node's `status.nodeInfo.bootID`; on the node `ip -br addr show dev sdl-pubip` holds it
+- [ ] Service: `kubectl -n <tenant ns> get service pubip-<instance>` shows the bind address as external IP; no `svclb-*` DaemonSet or Pod appeared for it (light tier: k3s ServiceLB ignores the class)
+- [ ] In, from the Internet: `ssh root@<public address>` logs in to the instance and `who` shows the client's own address; the UDP port answers; a TCP port that was not opened times out
+- [ ] Out, inside the instance: `curl -s https://ifconfig.me` prints the public address; a UDP exchange with a public host (`dig @1.1.1.1 example.com`) answers
+- [ ] The node is not exposed: from the Internet `nc -zv <public address> 10250` and the node's sshd port time out while `ping <public address>` answers; `nft list table inet superdl_pubip` on the node counts the drops
+- [ ] Private destinations keep the node path: from the instance another instance of the account answers on its internal address
+- [ ] Stop and start the instance: after it runs again (on any node of the pool) both directions work without operator action and `applied` names the node it runs on
+- [ ] Agent away: `kubectl -n superdl-pubip rollout restart daemonset/superdl-pubip-agent` interrupts neither an open SSH session on the public address nor a running download
+
 ## K. Release checklist (every release)
 
 - [ ] **CSP and third-party SDK domains**: with the configured `captcha_provider` (turnstile or aliyun) walk the full register / login / password reset chain with no CSP violation in the browser console; new domains first go through `Content-Security-Policy-Report-Only` until clean, then enforce (see `deploy/app/security-headers-web-csp.conf`)
