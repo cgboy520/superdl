@@ -6,6 +6,7 @@
  */
 import type { AdminInstanceOutSpec } from './adminInstanceOutSpec';
 import type { InstanceSubscriptionOut } from './instanceSubscriptionOut';
+import type { PublicIpOut } from './publicIpOut';
 
 /**
  * Admin global instance view: with tenant, node and the full snapshot (not exposed to the
@@ -25,6 +26,8 @@ export interface AdminInstanceOut {
   name: string;
   node_name: string | null;
   price_hourly: string;
+  /** The public IP bound to the instance, if any */
+  public_ip?: PublicIpOut | null;
   service_revision?: number | null;
   service_slug?: string | null;
   sku_id: number;

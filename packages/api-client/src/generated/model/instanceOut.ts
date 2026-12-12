@@ -6,6 +6,7 @@
  */
 import type { InstanceOutSpec } from './instanceOutSpec';
 import type { InstanceSubscriptionOut } from './instanceSubscriptionOut';
+import type { PublicIpOut } from './publicIpOut';
 
 export interface InstanceOut {
   created_at: string;
@@ -18,6 +19,8 @@ export interface InstanceOut {
   market: string;
   name: string;
   price_hourly: string;
+  /** The public IP bound to the instance, if any */
+  public_ip?: PublicIpOut | null;
   service_revision?: number | null;
   service_slug?: string | null;
   sku_id: number;

@@ -553,6 +553,8 @@ jobs:
           metadata: {name: kata-qemu-nvidia-gpu}
           handler: runc
           EOF
+          kubectl apply -f ../../deploy/pubip/tests/egress-policy-crd.yaml
+          kubectl wait --for=condition=Established crd/ciliumegressgatewaypolicies.cilium.io --timeout=60s
           uv run python scripts/render_admission_probes.py /tmp/admission-probes
           fail=0
           for f in /tmp/admission-probes/*.yaml; do

@@ -4,6 +4,7 @@ injection.
 fail_next_volume and fail_next_logs reset once consumed; fail_probe stays until cleared explicitly.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
@@ -32,6 +33,9 @@ from app.core.k8s.base import (
     NodePortTaken,
     PodStatus,
     PrewarmJobStatus,
+    PublicIpNode,
+    PublicIpObserved,
+    PublicIpSpec,
     derive_distro,
 )
 from app.core.k8s.health import (
@@ -131,6 +135,16 @@ class FakeOrchestrator:
     netgw_deleted: list[str] = field(default_factory=list)
     netgw_logs: dict[str, str] = field(default_factory=dict)
     fail_next_netgw: bool = False
+    # Public IPs: public_ips are the Service + NetworkPolicy pairs, public_ip_egress the egress
+    # policies as (spec, node, boot id), public_ip_table the `desired` table. The node agents
+    # confirm the table at once unless public_ip_agent is off; public_ip_boot overrides a node's
+    # boot id.
+    public_ips: dict[str, PublicIpSpec] = field(default_factory=dict)
+    public_ip_egress: dict[str, tuple[PublicIpSpec, str, str]] = field(default_factory=dict)
+    public_ip_table: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    public_ip_boot: dict[str, str] = field(default_factory=dict)
+    public_ip_agent: bool = True
+    public_ip_log: list[tuple[str, str]] = field(default_factory=list)
     node_arch: str = "amd64"
     # MIG: a written nvidia.com/mig.config is pending until mig-manager settles it. auto_mig
     # settles on the next node read (failed with fail_mig or a profile the model lacks);
@@ -697,6 +711,52 @@ class FakeOrchestrator:
             )
             for uuid, spec in self.netgw.items()
         ]
+
+    async def apply_public_ip(self, spec: PublicIpSpec) -> None:
+        self.public_ips[spec.instance] = spec
+        self.public_ip_log.append(("apply", spec.instance))
+
+    async def apply_public_ip_egress(self, spec: PublicIpSpec, *, node: str, boot_id: str) -> None:
+        self.public_ip_egress[spec.instance] = (spec, node, boot_id)
+        self.public_ip_log.append(("egress", spec.instance))
+
+    async def delete_public_ip_egress(self, instance: str) -> None:
+        if self.public_ip_egress.pop(instance, None) is not None:
+            self.public_ip_log.append(("egress-delete", instance))
+
+    async def delete_public_ip(self, namespace: str, instance: str) -> None:
+        spec = self.public_ips.get(instance)
+        if spec is not None and spec.namespace == namespace:
+            del self.public_ips[instance]
+            self.public_ip_log.append(("delete", instance))
+
+    async def write_public_ip_addresses(self, table: Mapping[str, Sequence[str]]) -> None:
+        self.public_ip_table = {node: tuple(sorted(held)) for node, held in table.items() if held}
+
+    async def public_ip_nodes(self) -> dict[str, PublicIpNode]:
+        if not self.public_ip_agent:
+            return {}
+        return {
+            node: PublicIpNode(
+                boot_id=self.public_ip_boot.get(node, "boot-1"), addresses=frozenset(held)
+            )
+            for node, held in self.public_ip_table.items()
+        }
+
+    async def list_public_ips(self) -> list[PublicIpObserved]:
+        out: list[PublicIpObserved] = []
+        for instance in sorted(self.public_ips.keys() | self.public_ip_egress.keys()):
+            spec = self.public_ips.get(instance)
+            _spec, node, boot = self.public_ip_egress.get(instance, (None, None, None))
+            out.append(
+                PublicIpObserved(
+                    instance=instance,
+                    namespace=spec.namespace if spec is not None else None,
+                    egress_node=node,
+                    egress_boot=boot,
+                )
+            )
+        return out
 
     async def read_netgw_logs(self, gateway_uuid: str, *, tail_lines: int) -> str:
         lines = self.netgw_logs.get(gateway_uuid, "").splitlines()

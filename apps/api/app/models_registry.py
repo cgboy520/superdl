@@ -17,6 +17,7 @@ from app.modules.nodes import models as nodes_models
 from app.modules.notify import models as notify_models
 from app.modules.orchestrator import models as orchestrator_models
 from app.modules.orgs import models as orgs_models
+from app.modules.publicip import models as publicip_models
 from app.modules.services import models as services_models
 from app.modules.tickets import models as tickets_models
 
@@ -39,6 +40,7 @@ __all__ = [
     "orgs_models",
     "outbox",
     "platform_config",
+    "publicip_models",
     "ratelimit",
     "services_models",
     "tickets_models",

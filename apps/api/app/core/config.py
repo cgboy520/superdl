@@ -109,6 +109,7 @@ class Settings(BaseSettings):
     email_reply_to: str | None = None
 
     disk_price_gb_month: str = "0.0350"
+    public_ip_price_month: str = "0.0000"
     recharge_min: str = "1.00"
     recharge_max: str = "50000.00"
     recharge_presets: str = "50,100,500"
@@ -179,6 +180,7 @@ class Settings(BaseSettings):
     max_vcpus_per_user: int = 64
     max_disks_per_user: int = 20
     max_disk_gb_per_user: int = 8192
+    max_public_ips_per_user: int = 8
     gpu_node_cpu_instance_vcpu_cap: int = 16
     tenant_egress_bandwidth_mbps: int = 200
     tenant_ingress_bandwidth_mbps: int = 0

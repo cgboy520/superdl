@@ -3,6 +3,7 @@ use Fake, production uses Real; business code must never
 import the kubernetes client directly."""
 
 import hashlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -73,6 +74,19 @@ NETGW_HEALTH_PORT = 9101
 NETGW_L3_LABEL = "superdl.io/netgw-l3"
 NETGW_ATTACH_CONTAINER = "netgw-attach"
 NETGW_HUB_PORT = 51820
+
+# Public IPs: objects carry PUBIP_LABEL=<instance name> (never MANAGED_LABEL, as for gateways).
+PUBIP_NAMESPACE = "superdl-pubip"
+PUBIP_LABEL = "superdl.io/public-ip"
+PUBIP_LB_CLASS = "superdl.io/public-ip"
+PUBIP_DESIRED_CONFIGMAP = "desired"
+PUBIP_APPLIED_CONFIGMAP = "applied"
+# Boot id of the node the egress policy was written for: a changed value makes Cilium resolve the
+# egress address again.
+PUBIP_BOOT_ANNOTATION = "superdl.io/node-boot"
+EGRESS_POLICY_GROUP = "cilium.io"
+EGRESS_POLICY_VERSION = "v2"
+EGRESS_POLICY_PLURAL = "ciliumegressgatewaypolicies"
 CLUSTER_DOMAIN = "cluster.local"
 
 
@@ -85,6 +99,16 @@ def service_endpoint_service_name(instance_name: str) -> str:
     """Name of the service endpoint's ClusterIP Service (separate from the SSH / Jupyter
     Services)."""
     return f"{instance_name}-svc"
+
+
+def pubip_object_name(instance_name: str) -> str:
+    """Service and NetworkPolicy of an instance's public IP (tenant namespace)."""
+    return f"pubip-{instance_name}"
+
+
+def pubip_egress_policy_name(instance_name: str) -> str:
+    """Cluster-scoped CiliumEgressGatewayPolicy of an instance's public IP."""
+    return f"superdl-pubip-{instance_name}"
 
 
 def instance_disk_pvc_name(instance_name: str) -> str:
@@ -307,6 +331,37 @@ class NetgwStatus:
     image: str
     ready: bool
     phase: str
+
+
+@dataclass(frozen=True)
+class PublicIpSpec:
+    """One public IP binding: the instance (Pod name = INSTANCE_LABEL value), the address the
+    cluster holds for it and the opened (protocol, port) pairs."""
+
+    namespace: str
+    instance: str
+    bind_address: str
+    ports: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class PublicIpNode:
+    """Bind addresses a node's agent confirmed during the node's current boot."""
+
+    boot_id: str
+    addresses: frozenset[str]
+
+
+@dataclass(frozen=True)
+class PublicIpObserved:
+    """Objects of one instance's public IP as found in the cluster. namespace is that of the
+    Service, None without one; egress_node / egress_boot are the node the egress policy is pinned
+    to and the boot id it was written for, None without a policy."""
+
+    instance: str
+    namespace: str | None = None
+    egress_node: str | None = None
+    egress_boot: str | None = None
 
 
 class NodePortTaken(Exception):
@@ -654,6 +709,42 @@ class K8sOrchestrator(Protocol):
 
     async def list_netgw(self) -> list[NetgwStatus]:
         """Every gateway Deployment in the gateway namespace with its Pod readiness."""
+        ...
+
+    async def apply_public_ip(self, spec: PublicIpSpec) -> None:
+        """Converge the inbound side of one binding in the tenant namespace: the LoadBalancer
+        Service of the platform's own class with the bind address in its status, and the
+        NetworkPolicy opening the ports to public sources. Idempotent; a port change keeps the
+        Service."""
+        ...
+
+    async def apply_public_ip_egress(self, spec: PublicIpSpec, *, node: str, boot_id: str) -> None:
+        """Write the egress policy of one binding, pinned to the node holding the address. Only
+        after the node confirmed the address: Cilium resolves it when it reads the policy."""
+        ...
+
+    async def delete_public_ip_egress(self, instance: str) -> None:
+        """Delete the egress policy; the instance leaves with its node's address again. A missing
+        policy is ignored."""
+        ...
+
+    async def delete_public_ip(self, namespace: str, instance: str) -> None:
+        """Delete the Service and the NetworkPolicy of one binding; missing objects are
+        ignored."""
+        ...
+
+    async def write_public_ip_addresses(self, table: Mapping[str, Sequence[str]]) -> None:
+        """Make ConfigMap `desired` say exactly this: node name → bind addresses. Nodes outside
+        the table lose their key; an unchanged table writes nothing."""
+        ...
+
+    async def public_ip_nodes(self) -> dict[str, PublicIpNode]:
+        """Per node, the addresses its agent reports in ConfigMap `applied`. A report made
+        during an earlier boot of the node is left out."""
+        ...
+
+    async def list_public_ips(self) -> list[PublicIpObserved]:
+        """Every instance with a public IP Service or egress policy, in any namespace."""
         ...
 
     async def read_netgw_logs(self, gateway_uuid: str, *, tail_lines: int) -> str:

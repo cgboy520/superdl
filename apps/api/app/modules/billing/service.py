@@ -25,6 +25,7 @@ from app.modules.billing.payment_service import (
     to_recharge_out,
     verify_order,
 )
+from app.modules.billing.public_ip import charge_public_ip
 from app.modules.billing.refunds import (
     admin_list_refunds,
     admin_refund_out,
@@ -94,6 +95,7 @@ __all__ = [
     "billed_by_user_since",
     "cancel_refund",
     "charge_new_subscription",
+    "charge_public_ip",
     "consumed_by_user",
     "convert_to_subscription",
     "credit",

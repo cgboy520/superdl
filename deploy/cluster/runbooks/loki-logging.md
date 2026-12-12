@@ -43,6 +43,8 @@ sum by (flow_source_namespace, flow_source_pod_name) (count_over_time({job="tena
 
 The first query names the instances that reached the reported destination; the second ranks instances by new outbound connections in the last hour (scans and floods stand out). The namespace is `tenant-<user id>`; the admin console's instance page takes the uuid. Lines are kept for the Loki retention period.
 
+A report that names a public IP needs no flow log to find its holder: `GET /api/admin/v1/public-ips/bindings?address=<address>` lists every binding of the address, live and released, with the account, the instance and the time span (`created_at` to `released_at`); the rows are kept after the address returns to the pool.
+
 Platform logs in prod are JSON lines (structlog; `request_id` / `level` / `event` are keys); filter by key after `| json`, e.g. `{namespace="superdl"} | json | level="error"`.
 
 ## Admin console read-through

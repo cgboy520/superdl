@@ -8,9 +8,9 @@ Services carry suffixes.
 import asyncio
 import hashlib
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from kubernetes import client, config
@@ -21,6 +21,9 @@ from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     CEPH_CSI_NODEPLUGIN_SUFFIX,
     EGRESS_BLOCKED_TCP_PORTS,
+    EGRESS_POLICY_GROUP,
+    EGRESS_POLICY_PLURAL,
+    EGRESS_POLICY_VERSION,
     GATEWAY_API_GROUP,
     GATEWAY_API_VERSION,
     GATEWAY_APP_LISTENER,
@@ -48,6 +51,11 @@ from app.core.k8s.base import (
     ORG_MOUNT_REV_LABEL,
     POOL_NODE_LABEL,
     PRIVATE_CIDRS,
+    PUBIP_APPLIED_CONFIGMAP,
+    PUBIP_BOOT_ANNOTATION,
+    PUBIP_DESIRED_CONFIGMAP,
+    PUBIP_LABEL,
+    PUBIP_NAMESPACE,
     REMOVED_NODES_CONFIGMAP,
     STARTUP_PROBE_PERIOD_SECONDS,
     TENANT_CAPABILITIES,
@@ -64,12 +72,17 @@ from app.core.k8s.base import (
     NodePortTaken,
     PodStatus,
     PrewarmJobStatus,
+    PublicIpNode,
+    PublicIpObserved,
+    PublicIpSpec,
     derive_distro,
     instance_env_secret_name,
     jupyter_service_name,
     netgw_attach_secret_name,
     netgw_l3_service_name,
     netgw_object_name,
+    pubip_egress_policy_name,
+    pubip_object_name,
     service_endpoint_service_name,
 )
 from app.core.k8s.health import (
@@ -92,10 +105,21 @@ from app.core.k8s.netgw import (
     build_tenant_services,
     service_shape,
 )
+from app.core.k8s.publicip import (
+    HOSTNAME_LABEL,
+    build_egress_policy,
+    build_public_ip_netpol,
+    build_public_ip_service,
+    parse_report,
+    public_ip_status,
+    render_addresses,
+)
 from app.core.logging import get_logger
 from app.core.registry import PULL_SECRET_FINGERPRINT_ANNOTATION, PULL_SECRET_NAME
 
 PREWARM_LABEL = "superdl.io/prewarm"
+# JSON merge patch: lists are replaced whole, and custom resources accept it.
+MERGE_PATCH = "application/merge-patch+json"
 GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
 
@@ -1380,6 +1404,8 @@ class RealOrchestrator:
             for p in svc.spec.ports or []:
                 if p.node_port:
                     ports.add(p.node_port)
+            if svc.spec.health_check_node_port:
+                ports.add(svc.spec.health_check_node_port)
         return ports
 
     @staticmethod
@@ -2116,6 +2142,130 @@ class RealOrchestrator:
             _ignore(deleter, 404)
         self._sync_netgw_services_sync(NETGW_NAMESPACE, gateway_uuid, [])
         self._sweep_netgw_tenant_sync(gateway_uuid, keep=set())
+
+    async def apply_public_ip(self, spec: PublicIpSpec) -> None:
+        await self._run(self._apply_public_ip_sync, spec)
+
+    def _apply_public_ip_sync(self, spec: PublicIpSpec) -> None:
+        """The Service is patched, not recreated: opening a port keeps the connections on the
+        others."""
+        name = pubip_object_name(spec.instance)
+        service = build_public_ip_service(spec)
+        body = cast(dict[str, Any], self.core.api_client.sanitize_for_serialization(service))
+        _create_or_patch(
+            lambda: self.core.create_namespaced_service(spec.namespace, service),
+            lambda: self.core.patch_namespaced_service(
+                name, spec.namespace, body, _content_type=MERGE_PATCH
+            ),
+        )
+        self.core.patch_namespaced_service_status(
+            name, spec.namespace, public_ip_status(spec), _content_type=MERGE_PATCH
+        )
+        policy = build_public_ip_netpol(spec)
+        _create_or_patch(
+            lambda: self.net.create_namespaced_network_policy(spec.namespace, policy),
+            lambda: self.net.patch_namespaced_network_policy(name, spec.namespace, policy),
+        )
+
+    async def apply_public_ip_egress(self, spec: PublicIpSpec, *, node: str, boot_id: str) -> None:
+        await self._run(self._apply_public_ip_egress_sync, spec, node, boot_id)
+
+    def _apply_public_ip_egress_sync(self, spec: PublicIpSpec, node: str, boot_id: str) -> None:
+        body = build_egress_policy(spec, node=node, boot_id=boot_id)
+        _create_or_patch(
+            lambda: self.custom.create_cluster_custom_object(
+                EGRESS_POLICY_GROUP, EGRESS_POLICY_VERSION, EGRESS_POLICY_PLURAL, body
+            ),
+            lambda: self.custom.patch_cluster_custom_object(
+                EGRESS_POLICY_GROUP,
+                EGRESS_POLICY_VERSION,
+                EGRESS_POLICY_PLURAL,
+                pubip_egress_policy_name(spec.instance),
+                body,
+                _content_type=MERGE_PATCH,
+            ),
+        )
+
+    async def delete_public_ip_egress(self, instance: str) -> None:
+        await self._run(
+            _ignore,
+            lambda: self.custom.delete_cluster_custom_object(
+                EGRESS_POLICY_GROUP,
+                EGRESS_POLICY_VERSION,
+                EGRESS_POLICY_PLURAL,
+                pubip_egress_policy_name(instance),
+            ),
+            404,
+        )
+
+    async def delete_public_ip(self, namespace: str, instance: str) -> None:
+        await self._run(self._delete_public_ip_sync, namespace, instance)
+
+    def _delete_public_ip_sync(self, namespace: str, instance: str) -> None:
+        name = pubip_object_name(instance)
+        _ignore(lambda: self.core.delete_namespaced_service(name, namespace), 404)
+        _ignore(lambda: self.net.delete_namespaced_network_policy(name, namespace), 404)
+
+    async def write_public_ip_addresses(self, table: Mapping[str, Sequence[str]]) -> None:
+        await self._run(self._write_public_ip_addresses_sync, table)
+
+    def _write_public_ip_addresses_sync(self, table: Mapping[str, Sequence[str]]) -> None:
+        """Needs get + patch on that ConfigMap only (deploy/pubip/agent.yaml); callers serialise
+        their writes."""
+        cm: Any = self.core.read_namespaced_config_map(PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
+        current: dict[str, str] = dict(cm.data or {})
+        wanted = {node: render_addresses(held) for node, held in table.items() if held}
+        patch: dict[str, str | None] = {k: v for k, v in wanted.items() if current.get(k) != v}
+        patch.update(dict.fromkeys(current.keys() - wanted.keys()))
+        if patch:
+            self.core.patch_namespaced_config_map(
+                PUBIP_DESIRED_CONFIGMAP,
+                PUBIP_NAMESPACE,
+                {"data": patch},
+                _content_type=MERGE_PATCH,
+            )
+
+    async def public_ip_nodes(self) -> dict[str, PublicIpNode]:
+        return await self._run(self._public_ip_nodes_sync)
+
+    def _public_ip_nodes_sync(self) -> dict[str, PublicIpNode]:
+        cm: Any = self.core.read_namespaced_config_map(PUBIP_APPLIED_CONFIGMAP, PUBIP_NAMESPACE)
+        reports = {node: parse_report(value) for node, value in (cm.data or {}).items()}
+        out: dict[str, PublicIpNode] = {}
+        for node in self._list_all(self.core.list_node, label_selector=POOL_NODE_LABEL):
+            report = reports.get(node.metadata.name)
+            info = node.status.node_info if node.status else None
+            if report is not None and info is not None and report[0] == info.boot_id:
+                out[node.metadata.name] = PublicIpNode(boot_id=report[0], addresses=report[1])
+        return out
+
+    async def list_public_ips(self) -> list[PublicIpObserved]:
+        return await self._run(self._list_public_ips_sync)
+
+    def _list_public_ips_sync(self) -> list[PublicIpObserved]:
+        found: dict[str, PublicIpObserved] = {}
+        for svc in self._list_all(
+            self.core.list_service_for_all_namespaces, label_selector=PUBIP_LABEL
+        ):
+            instance = svc.metadata.labels[PUBIP_LABEL]
+            found[instance] = PublicIpObserved(instance=instance, namespace=svc.metadata.namespace)
+        for policy in self._list_all_custom(
+            self.custom.list_cluster_custom_object,
+            EGRESS_POLICY_GROUP,
+            EGRESS_POLICY_VERSION,
+            EGRESS_POLICY_PLURAL,
+            label_selector=PUBIP_LABEL,
+        ):
+            meta = policy.get("metadata") or {}
+            instance = (meta.get("labels") or {}).get(PUBIP_LABEL, "")
+            gateway = (policy.get("spec") or {}).get("egressGateway") or {}
+            selector = (gateway.get("nodeSelector") or {}).get("matchLabels") or {}
+            found[instance] = replace(
+                found.get(instance) or PublicIpObserved(instance=instance),
+                egress_node=selector.get(HOSTNAME_LABEL, ""),
+                egress_boot=(meta.get("annotations") or {}).get(PUBIP_BOOT_ANNOTATION, ""),
+            )
+        return list(found.values())
 
     async def list_netgw(self) -> list[NetgwStatus]:
         return await self._run(self._list_netgw_sync)
