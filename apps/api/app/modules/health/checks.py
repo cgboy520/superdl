@@ -56,6 +56,7 @@ BILLING_JOBS = (
     "usage_aggregation",
     "balance_patrol",
     "subscription_patrol",
+    "public_ip_renewal",
     "fund_reconcile",
 )
 

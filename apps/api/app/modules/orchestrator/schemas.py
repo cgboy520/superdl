@@ -9,6 +9,7 @@ from app.core.money import MoneyOut
 from app.core.pricing import MARKET_ON_DEMAND, MARKET_SUBSCRIPTION, MAX_PERIOD_COUNT
 from app.modules.billing.schemas import SubscriptionQuoteOut
 from app.modules.orchestrator import statemachine as sm_def
+from app.modules.publicip.schemas import PublicIpOut
 
 NON_TERMINAL_STATUSES: tuple[str, ...] = tuple(sm_def.TRANSITIONS)
 
@@ -141,6 +142,9 @@ class InstanceOut(BaseModel):
     workload_type: str
     market: str
     subscription: InstanceSubscriptionOut | None = None
+    public_ip: PublicIpOut | None = Field(
+        default=None, description="The public IP bound to the instance, if any"
+    )
     with_ssh: bool
     ssh_port: int | None
     service_slug: str | None = None
@@ -210,6 +214,10 @@ class InstanceAccessOut(BaseModel):
     ssh_host: str | None = None
     ssh_port: int | None = None
     ssh_command: str | None = None
+    public_ssh_command: str | None = Field(
+        default=None,
+        description="SSH through the instance's public IP, while it is in effect with TCP 22 open",
+    )
     jupyter_url: str | None = None
     endpoint_url: str | None = None
     internal_ip: str | None = Field(

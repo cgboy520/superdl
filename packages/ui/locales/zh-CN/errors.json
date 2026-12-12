@@ -385,6 +385,19 @@
     "usernamesDuplicate": "名单中有重复的用户名",
     "usernamesTaken": "以下用户名已存在:{{names}}"
   },
+  "publicip": {
+    "addressInUse": "该地址已绑定实例,请先解绑",
+    "addressInvalid": "{{address}} 不是可用的 IPv4 主机地址",
+    "addressNotFound": "地址不存在",
+    "addressTaken": "该地址已录入",
+    "alreadyBound": "该实例已绑定公网 IP",
+    "instanceNotEligible": "仅专用型实例可绑定公网 IP",
+    "noneAvailable": "暂无可用的公网 IP",
+    "notBound": "该实例未绑定公网 IP",
+    "quota": "公网 IP 数量已达上限({{max}} 个)",
+    "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证",
+    "releasing": "该公网 IP 正在释放"
+  },
   "services": {
     "apiKeyInvalid": "访问密钥无效",
     "apiKeyNotFound": "访问密钥不存在",

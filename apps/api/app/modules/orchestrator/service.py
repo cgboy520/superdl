@@ -85,6 +85,7 @@ from app.modules.orchestrator.schemas import (
 )
 from app.modules.orchestrator.storage import ensure_data_volume, org_storage_mounts
 from app.modules.orchestrator.transitions import transition
+from app.modules.publicip import service as publicip_service
 
 if TYPE_CHECKING:
     from app.modules.catalog.models import Sku
@@ -833,8 +834,11 @@ async def list_instances_page(
 
 
 async def attach_instance_details(session: AsyncSession, items: "Sequence[InstanceOut]") -> None:
-    """Back-fill subscription summaries in batch."""
+    """Back-fill subscription summaries and public IPs in batch."""
     await _attach_subscriptions(session, items)
+    bound = await publicip_service.by_instance(session, [i.id for i in items])
+    for item in items:
+        item.public_ip = bound.get(item.id)
 
 
 async def list_expiring_instances(
@@ -1388,7 +1392,13 @@ def build_access(instance: Instance) -> InstanceAccessOut:
 
 async def get_access(session: AsyncSession, user_id: int, uuid: str) -> InstanceAccessOut:
     """Fetch the instance (owner check) and assemble the access information."""
-    return build_access(await get_instance(session, user_id, uuid))
+    instance = await get_instance(session, user_id, uuid)
+    out = build_access(instance)
+    if instance.with_ssh:
+        address = await publicip_service.ssh_address(session, instance)
+        if address is not None:
+            out.public_ssh_command = f"ssh root@{address}"
+    return out
 
 
 async def strip_ssh_key_from_instances(session: AsyncSession, user_id: int, public_key: str) -> int:

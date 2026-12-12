@@ -13,6 +13,7 @@ from app.modules.adminapi import (
     router_nodes,
     router_ops,
     router_orgs,
+    router_publicip,
     router_tenants,
 )
 
@@ -29,3 +30,4 @@ router.include_router(router_tenants.router)
 router.include_router(router_legal.router)
 router.include_router(router_netgw.router)
 router.include_router(router_orgs.router)
+router.include_router(router_publicip.router)

@@ -398,6 +398,41 @@ _COPY: dict[str, dict[str, str]] = {
             "请先转让所有者或解散租户后重新申请"  # cjk-ok
         ),
     },
+    "publicip.low_balance.title": {
+        "en-US": "Public IP renewal: balance too low",
+        "zh-CN": "公网 IP 即将续费:余额不足",  # cjk-ok
+    },
+    "publicip.low_balance.content": {
+        "en-US": (
+            'Public IP {address} of instance "{name}" renews on {date} for {amount}. The balance'
+            " does not cover it; without a top-up the address is released then."
+        ),
+        "zh-CN": (
+            "实例「{name}」的公网 IP {address} 将于 {date} 续费 {amount},"  # cjk-ok
+            "当前余额不足;届时仍不足将释放该地址。"  # cjk-ok
+        ),
+    },
+    "publicip.released_unpaid.title": {
+        "en-US": "Public IP released: renewal not paid",
+        "zh-CN": "公网 IP 已释放:续费未成功",  # cjk-ok
+    },
+    "publicip.released_unpaid.content": {
+        "en-US": (
+            'Public IP {address} of instance "{name}" was released: the balance did not cover'
+            " the renewal of {amount}."
+        ),
+        "zh-CN": (
+            "实例「{name}」的公网 IP {address} 已释放:余额不足以支付续费 {amount}。"  # cjk-ok
+        ),
+    },
+    "publicip.released_admin.title": {
+        "en-US": "Public IP released by an administrator",
+        "zh-CN": "公网 IP 已被管理员释放",  # cjk-ok
+    },
+    "publicip.released_admin.content": {
+        "en-US": 'Public IP {address} of instance "{name}" was released by an administrator.',
+        "zh-CN": "实例「{name}」的公网 IP {address} 已被管理员释放。",  # cjk-ok
+    },
     "netgw.org_attached.title": {
         "en-US": 'Instance "{name}" joined a tenant network',
         "zh-CN": "实例「{name}」已接入租户网络",  # cjk-ok
@@ -603,6 +638,14 @@ _COPY: dict[str, dict[str, str]] = {
     "billing.remark.subscription": {
         "en-US": "{instance} {period} plan ×{count}",
         "zh-CN": "{instance} 包{period}×{count}",  # cjk-ok
+    },
+    "billing.remark.public_ip": {
+        "en-US": "Public IP {address} ({instance}), 1 month",
+        "zh-CN": "公网 IP {address}({instance})1 个月",  # cjk-ok
+    },
+    "billing.remark.public_ip_renewal": {
+        "en-US": "Public IP {address} ({instance}) renewal, 1 month",
+        "zh-CN": "公网 IP {address}({instance})续费 1 个月",  # cjk-ok
     },
     "billing.remark.renewal": {
         "en-US": "{instance} renewal {period} plan ×{count}",

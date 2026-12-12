@@ -24,6 +24,7 @@ from app.modules.billing.models import (
     BalanceLedger,
     BillDailyDisk,
     BillHourly,
+    BillPublicIp,
     Order,
     Subscription,
     Wallet,
@@ -501,7 +502,7 @@ async def revenue_summary(session: AsyncSession, *, tz_offset_minutes: int = 0) 
 
     Metered bills window by bill attribution period (bills_hourly.hour_start /
     bills_daily_disk.day);
-    subscription prepayments by payment day (subscriptions.created_at). `*_revenue` is the sum,
+    subscription and public IP prepayments by payment day (created_at). `*_revenue` is the sum,
     `*_prepaid` is listed separately.
     """
     offset = timedelta(minutes=tz_offset_minutes)
@@ -528,9 +529,15 @@ async def revenue_summary(session: AsyncSession, *, tz_offset_minutes: int = 0) 
         stmt = select(func.coalesce(func.sum(Subscription.amount_paid), 0)).where(
             Subscription.created_at >= start
         )
+        ip_stmt = select(func.coalesce(func.sum(BillPublicIp.amount), 0)).where(
+            BillPublicIp.created_at >= start
+        )
         if end is not None:
             stmt = stmt.where(Subscription.created_at < end)
-        return Decimal((await session.execute(stmt)).scalar_one())
+            ip_stmt = ip_stmt.where(BillPublicIp.created_at < end)
+        subscriptions = (await session.execute(stmt)).scalar_one()
+        public_ips = (await session.execute(ip_stmt)).scalar_one()
+        return Decimal(subscriptions) + Decimal(public_ips)
 
     today_prepaid = await _prepaid_since(day_start)
     month_prepaid = await _prepaid_since(month_start)

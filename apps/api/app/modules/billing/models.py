@@ -46,7 +46,7 @@ class BalanceLedger(Base):
         CheckConstraint(
             "ref_type IS NULL OR ref_type IN"
             " ('bill_hourly', 'bill_daily_disk', 'order', 'adjustment', 'refund_request',"
-            " 'subscription', 'org_transfer')",
+            " 'subscription', 'org_transfer', 'bill_public_ip')",
             name="ref_type",
         ),
         Index("ix_balance_ledger_user_id_id", "user_id", "id"),
@@ -106,6 +106,28 @@ class BillDailyDisk(Base):
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 4))
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class BillPublicIp(Base):
+    """Prepayment of one period of a public IP binding. UNIQUE(binding_id, period_start)
+    idempotent; no row for a zero price."""
+
+    __tablename__ = "bills_public_ip"
+    __table_args__ = (
+        UniqueConstraint("binding_id", "period_start"),
+        CheckConstraint("amount > 0", name="amount_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    binding_id: Mapped[int]
+    user_id: Mapped[int] = mapped_column(index=True)
+    instance_id: Mapped[int]
+    address: Mapped[str] = mapped_column(String(15))
+    period_start: Mapped[datetime]
+    period_end: Mapped[datetime]
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
 class SettlementWatermark(Base):
