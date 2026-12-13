@@ -31,7 +31,7 @@ releases:
     condition: cilium.enabled
     namespace: kube-system
     chart: cilium/cilium
-    version: "1.20.4"
+    version: "1.20.5"
     values:
       - values/cilium.yaml
       {{- if eq .Environment.Name "light" }}
@@ -47,7 +47,7 @@ releases:
     condition: gpuOperator.enabled
     namespace: gpu-operator
     chart: nvidia/gpu-operator
-    version: "v26.7.2"
+    version: "v26.7.3"
     values:
       - values/gpu-operator.yaml
       {{- if eq .Environment.Name "light" }}
@@ -60,7 +60,7 @@ releases:
     condition: kataDeploy.enabled
     namespace: kube-system
     chart: oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy
-    version: "4.3.1"
+    version: "4.4.0"
     values: [values/kata-deploy.yaml]
     set:
       - name: k8sDistribution
@@ -70,7 +70,7 @@ releases:
     condition: hami.enabled
     namespace: kube-system
     chart: hami/hami
-    version: "2.11.0"
+    version: "2.11.1"
     values:
       - values/hami.yaml
       {{- if eq .Environment.Name "light" }}
@@ -81,7 +81,7 @@ releases:
     condition: kps.enabled
     namespace: monitoring
     chart: prometheus-community/kube-prometheus-stack
-    version: "93.1.1"
+    version: "96.2.1"
     values:
       - values/kps.yaml
       {{- if eq .Environment.Name "light" }}
@@ -107,7 +107,7 @@ releases:
     condition: topolvm.enabled
     namespace: topolvm-system
     chart: topolvm/topolvm
-    version: "17.3.1"
+    version: "17.4.0"
     values:
       - values/topolvm.yaml
       {{- if eq .Environment.Name "light" }}
@@ -142,7 +142,7 @@ releases:
     condition: envoyGateway.enabled
     namespace: envoy-gateway-system
     chart: oci://docker.io/envoyproxy/gateway-helm
-    version: "v1.10.0"
+    version: "v1.10.1"
     values:
       - values/envoy-gateway.yaml
       {{- if eq .Environment.Name "light" }}
@@ -160,7 +160,7 @@ releases:
     condition: cnpg.enabled
     namespace: cnpg-system
     chart: cloudnative-pg/cloudnative-pg
-    version: "0.29.1"
+    version: "0.30.0"
 
   - name: cnpg-cluster
     condition: cnpg.enabled
@@ -176,7 +176,7 @@ releases:
     condition: loki.enabled
     namespace: monitoring
     chart: grafana-community/loki
-    version: "21.0.0"
+    version: "22.0.1"
     values:
       - values/loki.yaml
       {{- if eq .Environment.Name "light" }}
@@ -194,7 +194,7 @@ releases:
     condition: logCollector.enabled
     namespace: monitoring
     chart: grafana/alloy
-    version: "1.15.0"
+    version: "1.16.1"
     needs:
       - monitoring/loki
     values: [values/alloy.yaml]
@@ -203,7 +203,7 @@ releases:
     condition: logCollector.enabled
     namespace: monitoring
     chart: grafana/alloy
-    version: "1.15.0"
+    version: "1.16.1"
     needs:
       - monitoring/loki
     values: [values/alloy-events.yaml]

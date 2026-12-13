@@ -1,6 +1,6 @@
 # RBAC of kube-prometheus-stack (shipped by the helmfile presync once values/kps.yaml sets global.rbac.create=false).
 # Difference from the chart's version: the operator's configmaps/secrets move from a cluster-wide ClusterRole to a Role in the monitoring namespace;
-# every other rule is copied verbatim from chart 93.1.1. Object names carry the superdl- prefix, so helm deleting the old objects of the same name on upgrade does not affect these.
+# every other rule is copied verbatim from chart 96.2.1. Object names carry the superdl- prefix, so helm deleting the old objects of the same name on upgrade does not affect these.
 # The Prometheus SA has no secrets verbs; no SA outside monitoring may hold secrets read access (CI helm render assertion + preflight can-i).
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -156,6 +156,7 @@ metadata:
 rules:
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
+    resourceNames: ["kube-prometheus-stack-admission"]
     verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -177,13 +178,14 @@ metadata:
   name: superdl-prometheus-admission
   namespace: monitoring
 rules:
+  # create cannot be restricted by resourceNames, so it is granted on its own
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "create"]
+    verbs: ["create"]
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["kube-prometheus-stack-admission"]
-    verbs: ["delete"]
+    verbs: ["get", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

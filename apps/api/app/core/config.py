@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.currencies import SUPPORTED_CURRENCIES
+from app.core.gpu_models import canonical_gpu_model
 from app.core.registry import is_valid_image_ref
 
 _DEV_JWT_SECRET = "dev-secret-change-me"
@@ -24,6 +25,8 @@ _URL_PATTERN = (
 )
 _URL_RE = re.compile(rf"^{_URL_PATTERN}$")
 _NETGW_IMAGE_RE = re.compile(r"[^@\s]+/superdl-netgw@sha256:[0-9a-f]{64}")
+# Kubernetes object name (RFC 1123 label), the form of a RuntimeClass name
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 _HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{1,5})?$"
@@ -210,10 +213,15 @@ class Settings(BaseSettings):
 
     cluster_server_url: str = ""
     cluster_join_token: str = ""
-    cluster_agent_version: str = "v1.36.6+rke2r1"
+    cluster_agent_version: str = "v1.36.7+rke2r1"
     node_driver_version: str = "580"
     node_registries_yaml: str = ""
     node_install_mirror: Literal["official", "cn"] = "official"
+    # Kata guest per GPU model, "MODEL=RuntimeClass[,...]" with canonical model names (e.g.
+    # RTX6000D=kata-qemu-nvidia-gpu-open): a site whose kata-deploy carries more than one NVIDIA
+    # guest (the closed R580 modules for Volta, the open modules for Turing and newer) names the
+    # extra RuntimeClass here; models not listed run on KATA_RUNTIME_CLASS.
+    kata_runtime_classes: str = ""
 
     k8s_backend: Literal["fake", "real"] = "fake"
     tenant_pod_cidr: str = "10.42.0.0/16"
@@ -341,6 +349,7 @@ class Settings(BaseSettings):
                     f"tenant_pod_cidr is not a valid network: {self.tenant_pod_cidr}"
                 ) from exc
         self._validate_netgw()
+        self.parsed_kata_runtime_classes()
         for name in ("config_encryption_key", "config_encryption_key_previous"):
             raw = getattr(self, name)
             if raw is not None:
@@ -371,6 +380,27 @@ class Settings(BaseSettings):
                 ipaddress.IPv4Address(ip)
             except ValueError as exc:
                 raise ValueError(f"netgw_egress_ips has an invalid IPv4 address: {ip}") from exc
+
+    def parsed_kata_runtime_classes(self) -> dict[str, str]:
+        """kata_runtime_classes as {canonical model: RuntimeClass}; ValueError when malformed."""
+        out: dict[str, str] = {}
+        for item in (p.strip() for p in self.kata_runtime_classes.split(",")):
+            if not item:
+                continue
+            model, sep, runtime_class = (s.strip() for s in item.partition("="))
+            if not sep or canonical_gpu_model(model) != model:
+                raise ValueError(
+                    f"kata_runtime_classes: {item!r} is not MODEL=RuntimeClass with a canonical"
+                    " model name"
+                )
+            if not _DNS_LABEL_RE.match(runtime_class):
+                raise ValueError(
+                    f"kata_runtime_classes: {runtime_class!r} is not a valid RuntimeClass name"
+                )
+            if model in out:
+                raise ValueError(f"kata_runtime_classes: {model} is listed twice")
+            out[model] = runtime_class
+        return out
 
     def parsed_netgw_egress_ips(self) -> tuple[str, ...]:
         """Public egress addresses of the gateway nodes, shown to tenants for their allow-lists."""

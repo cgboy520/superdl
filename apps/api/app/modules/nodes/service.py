@@ -1000,7 +1000,7 @@ async def require_hami_ready(session: AsyncSession) -> None:
 
 
 async def require_kata_runtimeclass(session: AsyncSession) -> None:
-    """Dedicated-tier dispatch gate: 409 when RuntimeClass KATA_RUNTIME_CLASS is missing."""
+    """Dedicated-tier dispatch gate: 409 when a kata RuntimeClass is missing."""
     await require_pool_runtime(session, POOL_KATA)
 
 
@@ -1041,7 +1041,7 @@ _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     (
         "kata_runtimeclass",
         "kata-deploy",
-        f"kubectl get runtimeclass {KATA_RUNTIME_CLASS};"
+        f"kubectl get runtimeclass | grep -E '^(NAME|{KATA_RUNTIME_CLASS})';"
         f" kubectl get node -l {POOL_NODE_LABEL}=kata",
     ),
     ("storage", "ceph-csi-cephfs", "kubectl get csidriver; kubectl -n ceph-csi-cephfs get ds,pod"),

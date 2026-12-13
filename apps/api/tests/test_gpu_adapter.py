@@ -24,6 +24,7 @@ from app.core.k8s.base import (
     LEGACY_POOL_NODE_LABEL,
     MIG_CONFIG_LABEL,
 )
+from app.core.k8s.health import RuntimeClassRow, kata_runtime_bound
 from app.modules.orchestrator.service import build_pod_spec
 from tests.helpers import gpu_spec, make_instance
 
@@ -81,6 +82,29 @@ def test_kata_requests_sandbox_cards_on_nvidia_gpu_runtime():
     assert KATA_RUNTIME_CLASS == "kata-qemu-nvidia-gpu"
     assert req.resources == {KATA_GPU_RESOURCE: "2"}
     assert req.runtime_class == KATA_RUNTIME_CLASS
+
+
+def test_kata_runtime_class_per_model(monkeypatch):
+    """A model listed in kata_runtime_classes runs on its own guest's RuntimeClass; every other
+    model keeps KATA_RUNTIME_CLASS."""
+    monkeypatch.setattr(
+        get_settings(), "kata_runtime_classes", "RTX6000D=kata-qemu-nvidia-gpu-open"
+    )
+    listed = spec_to_gpu_request(gpu_spec("dedicated", "kata", gpu_model_selector="RTX6000D"), 1)
+    other = spec_to_gpu_request(gpu_spec("dedicated", "kata", gpu_model_selector="V100-32G"), 1)
+    assert listed.runtime_class == "kata-qemu-nvidia-gpu-open"
+    assert other.runtime_class == KATA_RUNTIME_CLASS
+
+
+def test_kata_runtime_bound_needs_every_kata_runtime_class(monkeypatch):
+    """The kata gate stays down until the per-model RuntimeClasses exist too."""
+    monkeypatch.setattr(
+        get_settings(), "kata_runtime_classes", "RTX6000D=kata-qemu-nvidia-gpu-open"
+    )
+    default = RuntimeClassRow(KATA_RUNTIME_CLASS, KATA_RUNTIME_CLASS)
+    extra = RuntimeClassRow("kata-qemu-nvidia-gpu-open", "kata-qemu-nvidia-gpu-open")
+    assert not kata_runtime_bound([default])
+    assert kata_runtime_bound([default, extra])
 
 
 def test_hami_gputype_annotation_hami_pool_only_and_raw_value():

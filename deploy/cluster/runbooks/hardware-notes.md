@@ -11,7 +11,7 @@ page records what differs per platform so nobody re-discovers it on a live node.
   excludes GB10 / GB200, the admin console greys out the `kata` pool for these nodes
   (`NodeOut.supports_passthrough=false`) and the API answers 409 to a forced switch.
 - **GB10 (DGX Spark): unified memory that NVML does not report.** `nvidia-smi` shows the memory
-  as N/A and the HAMi device plugin (pinned 2.11.0) skips such a device unless
+  as N/A and the HAMi device plugin (pinned 2.11.1) skips such a device unless
   `devices.nvidia.preConfiguredDeviceMemory` is set; `values/hami.yaml` carries it as a commented
   example. Set it per deployment to the share of the unified pool tenants may use (the running
   Spark cluster uses 86016 MiB of 121 GiB, leaving the host and Ceph their reservation) and keep
@@ -39,6 +39,13 @@ page records what differs per platform so nobody re-discovers it on a live node.
   the closed kernel modules of a branch that still supports them (R580 for Volta), built with the
   kata `local-build` targets and shipped through the kata-deploy `image` override; the host stays
   driverless either way.
+- A cluster with both kinds of cards carries both guests in one kata-deploy: the default
+  `qemu-nvidia-gpu` shim boots one, a kata-deploy `customRuntimes` entry (base config
+  `qemu-nvidia-gpu`, a drop-in naming the other guest's kernel, image and verity parameters, its own
+  RuntimeClass with the same `overhead`) boots the other, and `SUPERDL_KATA_RUNTIME_CLASSES`
+  (`MODEL=RuntimeClass[,...]`, canonical model names) sends each listed model to its RuntimeClass;
+  unlisted models run on `kata-qemu-nvidia-gpu`. The kata health check and dispatch gate need every
+  listed RuntimeClass.
 - A kata GPU sandbox is sized `default_memory` + Pod limits and VFIO pins all of it, charged to the
   Pod cgroup; the RuntimeClass `overhead` in `values/kata-deploy.yaml` covers the guest base, so a
   card's sellable memory is the node memory minus one overhead per instance.

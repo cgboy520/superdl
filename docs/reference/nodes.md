@@ -88,7 +88,7 @@ Install state machine: pending → installing → rebooting ⇆ installing → j
 
 ### Cluster capabilities
 
-- The base components of the admin platform status page (`/status`) are ten component health checks: node readiness / HAMi / gpu-operator / DCGM / RuntimeClass nvidia / RuntimeClass kata-qemu-nvidia-gpu / storage (ceph-csi + the external Ceph cluster) / instance ingress (key `gateway`) / certificate issuance / monitoring stack.
+- The base components of the admin platform status page (`/status`) are ten component health checks: node readiness / HAMi / gpu-operator / DCGM / RuntimeClass nvidia / RuntimeClass kata-qemu-nvidia-gpu (plus every RuntimeClass of `SUPERDL_KATA_RUNTIME_CLASSES`) / storage (ceph-csi + the external Ceph cluster) / instance ingress (key `gateway`) / certificate issuance / monitoring stack.
 - **Five health states**: `ok` all ready / `degraded` partially ready / `down` missing or all down / `disabled` component present but the capability is off / `unknown` snapshot untrustworthy. The decision logic is centralised in `app/core/k8s/health.py`, shared by real and fake.
 - **A deliberate state is not a fault**: `nodes` judges Ready only and lists cordoned nodes without degrading; `hami` (device plugin) and `dcgm` read `disabled` when nothing is scheduled and no node is in a pool that carries them (hami; hami and mig), and `down` when such nodes exist.
 - **Readiness looks at ready counts, not at object existence**: `gpu_operator` takes `numberReady == desiredNumberScheduled` for every operand DaemonSet in the gpu-operator namespace, `dcgm` the same ratio for the dcgm-exporter DaemonSet, `monitoring` the ready replicas of the Prometheus StatefulSet.
