@@ -47,6 +47,8 @@ export default defineConfig({
       "orgs.account.*",
       "orgs.invitation.*",
       "netgw.protocol.*",
+      "publicIps.status.*",
+      "publicIps.reason.*",
       "instances.logs.window.*",
       "instances.logs.reason.*",
       "instances.actor.*",

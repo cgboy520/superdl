@@ -1124,6 +1124,32 @@
     "unitWeek": "周",
     "unitYear": "年"
   },
+  "publicIp": {
+    "addPort": "添加端口",
+    "address": "地址",
+    "bind": "绑定公网 IP",
+    "bindConfirm": "确认绑定",
+    "bindNote": "现在扣除首月费用,之后每月自动续费;解绑不退款。",
+    "bindTitle": "为 {{name}} 绑定公网 IP",
+    "bound": "已绑定 {{address}}",
+    "copyCommand": "复制公网 SSH 命令",
+    "editPorts": "修改端口",
+    "none": "暂无可用地址",
+    "port": "端口",
+    "ports": "开放端口",
+    "portsInvalid": "端口需在 1–65535 之间且不重复",
+    "portsSaved": "端口已更新",
+    "price": "价格",
+    "protocol": "协议",
+    "removePort": "移除端口",
+    "renewsAt": "下次续费",
+    "save": "保存",
+    "title": "公网 IP",
+    "unbind": "解绑",
+    "unbindBody": "地址立即收回,已付费用不退。",
+    "unbindTitle": "解绑公网 IP {{address}}?",
+    "unbound": "已解绑"
+  },
   "query": {
     "loadFailed": "数据加载失败,可能是网络异常或服务暂不可用"
   },

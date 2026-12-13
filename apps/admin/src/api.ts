@@ -1,6 +1,12 @@
 /** Data access layer: TanStack Query hooks over the fetchers generated in @superdl/api-client. */
 
 import {
+  adminAddPublicIpApiAdminV1PublicIpsPost,
+  adminDeletePublicIpApiAdminV1PublicIpsIpIdDelete,
+  adminListPublicIpBindingsApiAdminV1PublicIpsBindingsGet,
+  adminListPublicIpsApiAdminV1PublicIpsGet,
+  adminReleasePublicIpApiAdminV1PublicIpsBindingsUuidReleasePost,
+  adminUpdatePublicIpApiAdminV1PublicIpsIpIdPatch,
   adminDeleteGatewayApiAdminV1NetgwGatewaysUuidDeletePost,
   adminDissolveOrgApiAdminV1OrgsUuidDissolvePost,
   adminGetOrgApiAdminV1OrgsUuidGet,
@@ -194,7 +200,10 @@ import type {
   RefundReview,
   AdminForceStopRequest,
   AdminGatewayDelete,
+  AdminListPublicIpBindingsApiAdminV1PublicIpsBindingsGetParams,
   AdminLoginRequest,
+  AdminPublicIpIn,
+  AdminPublicIpPatch,
   SettlementGapResolve,
   SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams,
   SkuCreate,
@@ -220,6 +229,8 @@ export type {
   EnrollmentCommandOut,
   NodeSwitchTypeOut,
   AdminGatewayOut,
+  AdminPublicIpBindingOut,
+  AdminPublicIpOut,
   AdminOrgDetailOut,
   AdminOrgOut,
   AdminInstanceOut,
@@ -306,6 +317,7 @@ export const adminKeys = {
   tickets: { all: ["admin", "tickets"], detail: (id: number | null) => ["admin", "ticket", id] },
   services: ["admin", "services"],
   netgw: ["admin", "netgw"],
+  publicIps: ["admin", "public-ips"],
   nodes: ["admin", "nodes"],
   enrollments: ["admin", "node-enrollments"],
   skus: ["admin", "skus"],
@@ -998,6 +1010,35 @@ export function useAdminGateways(
     opts,
   );
 }
+
+/** The public IP pool in address order, each address with its live binding. */
+export function useAdminPublicIps(opts?: { refetchInterval?: number | false }) {
+  return useKeyedQuery([...adminKeys.publicIps, "pool"], () => adminListPublicIpsApiAdminV1PublicIpsGet(), opts);
+}
+/** Public IP bindings live and past (cursor pagination, newest first). */
+export function useAdminPublicIpBindings(
+  params?: Omit<AdminListPublicIpBindingsApiAdminV1PublicIpsBindingsGetParams, "cursor" | "limit">,
+  opts?: { enabled?: boolean },
+) {
+  return useCursorPages(
+    [...adminKeys.publicIps, "bindings", params],
+    adminListPublicIpBindingsApiAdminV1PublicIpsBindingsGet,
+    params,
+    opts,
+  );
+}
+export const useAdminAddPublicIp = adminMutation((body: AdminPublicIpIn) =>
+  adminAddPublicIpApiAdminV1PublicIpsPost(body),
+);
+export const useAdminUpdatePublicIp = adminMutation((v: { id: number; data: AdminPublicIpPatch }) =>
+  adminUpdatePublicIpApiAdminV1PublicIpsIpIdPatch(v.id, v.data),
+);
+export const useAdminDeletePublicIp = adminMutation((id: number) =>
+  adminDeletePublicIpApiAdminV1PublicIpsIpIdDelete(id),
+);
+export const useAdminReleasePublicIp = adminMutation((uuid: string) =>
+  adminReleasePublicIpApiAdminV1PublicIpsBindingsUuidReleasePost(uuid),
+);
 
 /** Organizations (cursor pagination, newest first); q = uuid, a member's user id or a name fragment. */
 export function useAdminOrgs(params?: Omit<AdminListOrgsApiAdminV1OrgsGetParams, "cursor" | "limit">) {

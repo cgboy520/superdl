@@ -19,6 +19,7 @@ import {
   layout,
   marketLabelKey,
   metaOf,
+  publicIpStateMap,
   space,
   useFormat,
   useUrlCommittedInput,
@@ -337,6 +338,21 @@ function OverviewTab({ instance }: { instance: AdminInstanceOut }) {
     { label: t("instances.colPrice"), value: formatHourlyPrice(instance.price_hourly) },
     { label: t("instances.image"), value: instance.image_ref, copy: instance.image_ref, mono: true },
     { label: t("instances.sshPort"), value: instance.ssh_port },
+    ...(instance.public_ip
+      ? [
+          {
+            label: t("menu.publicIps"),
+            value: (
+              <Space size={space.sm}>
+                <Link to="/public-ips" search={{ tab: "records", address: instance.public_ip.address }}>
+                  <Mono>{instance.public_ip.address}</Mono>
+                </Link>
+                <StatusTag map={publicIpStateMap} value={instance.public_ip.state} variant="badge" />
+              </Space>
+            ),
+          },
+        ]
+      : []),
     {
       label: t("instances.systemDisk"),
       value:

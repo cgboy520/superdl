@@ -132,6 +132,13 @@
       "deleting": "Deleting",
       "disconnected": "Not connected"
     },
+    "publicIp": {
+      "applying": "Applying",
+      "in_effect": "Active",
+      "released": "Released",
+      "releasing": "Releasing",
+      "standby": "Reserved"
+    },
     "deletion": {
       "cancelled": "Cancelled",
       "completed": "Deleted",

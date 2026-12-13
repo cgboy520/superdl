@@ -21,6 +21,7 @@ import { Route as AppLogsRouteImport } from './routes/_app/logs'
 import { Route as AppMonitoringRouteImport } from './routes/_app/monitoring'
 import { Route as AppNetgwRouteImport } from './routes/_app/netgw'
 import { Route as AppNodesRouteImport } from './routes/_app/nodes'
+import { Route as AppPublicIpsRouteImport } from './routes/_app/public-ips'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSkusRouteImport } from './routes/_app/skus'
 import { Route as AppStatusRouteImport } from './routes/_app/status'
@@ -86,6 +87,11 @@ const AppNodesRoute = AppNodesRouteImport.update({
   path: '/nodes',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPublicIpsRoute = AppPublicIpsRouteImport.update({
+  id: '/public-ips',
+  path: '/public-ips',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -124,6 +130,7 @@ export interface FileRoutesByFullPath {
   '/monitoring': typeof AppMonitoringRoute
   '/netgw': typeof AppNetgwRoute
   '/nodes': typeof AppNodesRoute
+  '/public-ips': typeof AppPublicIpsRoute
   '/settings': typeof AppSettingsRoute
   '/skus': typeof AppSkusRoute
   '/status': typeof AppStatusRoute
@@ -141,6 +148,7 @@ export interface FileRoutesByTo {
   '/monitoring': typeof AppMonitoringRoute
   '/netgw': typeof AppNetgwRoute
   '/nodes': typeof AppNodesRoute
+  '/public-ips': typeof AppPublicIpsRoute
   '/settings': typeof AppSettingsRoute
   '/skus': typeof AppSkusRoute
   '/status': typeof AppStatusRoute
@@ -161,6 +169,7 @@ export interface FileRoutesById {
   '/_app/monitoring': typeof AppMonitoringRoute
   '/_app/netgw': typeof AppNetgwRoute
   '/_app/nodes': typeof AppNodesRoute
+  '/_app/public-ips': typeof AppPublicIpsRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/skus': typeof AppSkusRoute
   '/_app/status': typeof AppStatusRoute
@@ -182,6 +191,7 @@ export interface FileRouteTypes {
     | '/monitoring'
     | '/netgw'
     | '/nodes'
+    | '/public-ips'
     | '/settings'
     | '/skus'
     | '/status'
@@ -199,6 +209,7 @@ export interface FileRouteTypes {
     | '/monitoring'
     | '/netgw'
     | '/nodes'
+    | '/public-ips'
     | '/settings'
     | '/skus'
     | '/status'
@@ -218,6 +229,7 @@ export interface FileRouteTypes {
     | '/_app/monitoring'
     | '/_app/netgw'
     | '/_app/nodes'
+    | '/_app/public-ips'
     | '/_app/settings'
     | '/_app/skus'
     | '/_app/status'
@@ -317,6 +329,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppNodesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/public-ips': {
+      id: '/_app/public-ips'
+      path: '/public-ips'
+      fullPath: '/public-ips'
+      preLoaderRoute: typeof AppPublicIpsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings': {
       id: '/_app/settings'
       path: '/settings'
@@ -365,6 +384,7 @@ interface AppRouteChildren {
   AppMonitoringRoute: typeof AppMonitoringRoute
   AppNetgwRoute: typeof AppNetgwRoute
   AppNodesRoute: typeof AppNodesRoute
+  AppPublicIpsRoute: typeof AppPublicIpsRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppSkusRoute: typeof AppSkusRoute
   AppStatusRoute: typeof AppStatusRoute
@@ -383,6 +403,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppMonitoringRoute: AppMonitoringRoute,
   AppNetgwRoute: AppNetgwRoute,
   AppNodesRoute: AppNodesRoute,
+  AppPublicIpsRoute: AppPublicIpsRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppSkusRoute: AppSkusRoute,
   AppStatusRoute: AppStatusRoute,

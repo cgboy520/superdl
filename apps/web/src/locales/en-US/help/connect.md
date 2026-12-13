@@ -43,6 +43,16 @@ Your instances reach each other on any port and protocol. Other accounts cannot 
 - For SSH from one instance to another, select the same key for both when you create them and connect with agent forwarding: `ssh -A -p <port> root@<host>`, then `ssh root@<internal address>`.
 - Traffic between instances on different servers shares the instance's network bandwidth.
 
+## Public IP {#public-ip}
+
+A dedicated instance can have a public IP of its own. Others reach the instance at this address, and the instance uses it when it connects to the Internet.
+
+- Bind it under **Connect** on the instance page. Only port 22 (SSH) is open at first; add other TCP or UDP ports in the same place.
+- The address works within a minute after the instance is Running; you can then log in with `ssh root@<public IP>`. A stopped instance keeps its address and gets the same one back when it starts.
+- It is billed by the month, also while the instance is stopped: the first month is charged when you bind it and it renews every month. The price is shown when you bind.
+- If your balance cannot cover a renewal, the address is taken back. You are notified before the month ends.
+- Releasing the address or the instance takes the address back at once. The paid month is not refunded.
+
 ## When a key takes effect {#keys}
 
 - The keys an instance accepts are chosen when it is created.

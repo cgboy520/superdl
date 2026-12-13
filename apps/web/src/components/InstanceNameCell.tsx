@@ -32,12 +32,20 @@ export function InstanceNameCell({ instance }: { instance: InstanceOut }) {
       <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
         <Mono truncate={12}>{instance.uuid}</Mono>
       </Typography.Text>
+      {instance.public_ip && (
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+          <Mono>{instance.public_ip.address}</Mono>
+        </Typography.Text>
+      )}
     </Space>
   );
 }
 
-/** Row-level memo: re-renders only when uuid / name change. */
+/** Row-level memo: re-renders only when uuid, name or the public IP change. */
 export const InstanceNameCellMemo = memo(
   InstanceNameCell,
-  (prev, next) => prev.instance.uuid === next.instance.uuid && prev.instance.name === next.instance.name,
+  (prev, next) =>
+    prev.instance.uuid === next.instance.uuid &&
+    prev.instance.name === next.instance.name &&
+    prev.instance.public_ip?.address === next.instance.public_ip?.address,
 );

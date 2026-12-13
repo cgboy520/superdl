@@ -34,6 +34,10 @@ Billed by size per day, a partial day counting as a full one, including while in
 - Expanding: that day is settled at the old size, later days at the new size.
 - Deleting: days not yet billed are settled on deletion. A disk created and deleted on the same day still costs one day.
 
+## Public IP {#public-ip}
+
+Prepaid by the month and renewed automatically. See [Public IP](connect.md#public-ip).
+
 ## Topping up {#recharge}
 
 Choose an amount and a payment method in [Billing]({{console}}/billing), then scan the code or follow the redirect to pay. The balance is credited automatically once the payment completes.
