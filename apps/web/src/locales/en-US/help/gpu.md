@@ -6,15 +6,14 @@ A dedicated instance cannot join the whole-subnet access of a private network co
 
 ## Shared {#shared}
 
-You share one GPU with other users and get the memory and compute share listed on the spec, at a lower price.
+Also a whole GPU: one card goes to one instance, with all of its memory and compute, at a lower price. The difference from Dedicated is how it runs: a shared instance is a container on the server, not its own virtual machine.
 
-- The memory share is a ceiling. The compute share is guaranteed on average, so your speed can vary when other jobs on the same card are busy.
-- On some shared specs the share only limits usage and is not a security boundary: users on the same card carry risks such as leftover data in GPU memory. Do not process sensitive data on a shared spec, and do not use one for work that must be strictly isolated.
+- A shared instance shares the operating system kernel with the other instances on the same server, so it is less isolated than a dedicated virtual machine. Use Dedicated for work whose data must be strictly isolated.
 
 ## Which one to pick {#choose}
 
-- Debugging, inference, light experiments: Shared.
-- Training runs, benchmarks, sensitive data: Dedicated.
+- Debugging, inference and training that need no containers inside the instance: Shared.
+- Docker or mounted file systems inside the instance, or sensitive data: Dedicated.
 
 ## CPU instances {#cpu}
 
@@ -29,7 +28,7 @@ You are `root` in every instance: install packages with `apt` or `pip`, add user
 
 ## Reading a spec {#spec}
 
-Each spec in the Marketplace lists the GPU model and memory, CPU cores, RAM and instance disk size. On a shared spec the GPU memory is your share, not the whole card.
+Each spec in the Marketplace lists the GPU model and memory, CPU cores, RAM and instance disk size.
 
 The CUDA version on a spec is the highest one an image can use there. It is set by the GPU driver on the servers.
 
