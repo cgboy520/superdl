@@ -6,6 +6,23 @@ USER root
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG DEBIAN_FRONTEND=noninteractive
 
+# Site package mirror (e.g. http://mirrors.yesgpu.com): Ubuntu + NVIDIA CUDA apt sources, pip and conda
+# point at it, for the build and for the users of the image. Empty = the base's upstream sources.
+# Layout: <MIRROR>/ubuntu/, <MIRROR>/cuda/<distro>/x86_64/, <MIRROR>/pypi/simple/,
+# <MIRROR>/conda/pkgs/main, <MIRROR>/conda/conda-forge.
+ARG MIRROR=""
+RUN if [[ -n "$MIRROR" ]]; then \
+      shopt -s nullglob; \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do \
+        sed -i -E "s#^(deb(-src)?( \[[^]]*\])? )https?://[^ ]+/ubuntu/? #\1${MIRROR}/ubuntu/ #; s#https?://developer\.download\.nvidia\.(com|cn)/compute/cuda/repos/#${MIRROR}/cuda/#" "$f"; \
+      done; \
+      for f in /etc/apt/sources.list.d/*.sources; do \
+        sed -i -E "s#^URIs: https?://[^ ]+/ubuntu/?\$#URIs: ${MIRROR}/ubuntu/#" "$f"; \
+      done; \
+      printf '[global]\nindex-url = %s/pypi/simple/\ntrusted-host = %s\n' "$MIRROR" "$(sed -E 's#^[a-z]+://##; s#[:/].*##' <<<"$MIRROR")" \
+        > /etc/pip.conf; \
+    fi
+
 ARG MINICONDA_INSTALLER=""
 ARG MINICONDA_SHA256=""
 ARG CONDA_PATH_PREFIX=""
@@ -22,6 +39,15 @@ RUN if [[ -n "$MINICONDA_INSTALLER" ]]; then \
       && bash /tmp/miniconda.sh -b -p /opt/conda \
       && rm -f /tmp/miniconda.sh \
       && /opt/conda/bin/conda clean -afy; \
+    fi
+# conda of this image (installed above or by the base) uses the site mirror: defaults = pkgs/main only
+# (no pkgs/r on the mirror), conda-forge through custom_channels; system-level config, /root is the
+# instance disk at runtime
+RUN if [[ -n "$MIRROR" ]] && command -v conda >/dev/null 2>&1; then \
+      conda config --system --remove-key default_channels >/dev/null 2>&1 || true; \
+      conda config --system --append default_channels "${MIRROR}/conda/pkgs/main"; \
+      conda config --system --set custom_channels.conda-forge "${MIRROR}/conda"; \
+      conda config --system --set show_channel_urls true; \
     fi
 
 ARG JUPYTER_PACKAGES=""
