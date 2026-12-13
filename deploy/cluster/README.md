@@ -168,6 +168,8 @@ An older cluster installed without `flannel-backend: none` that needs Cilium fac
 6. Leftover `cni0` / `flannel.1` interfaces and the iptables rules of flannel / kube-proxy (`KUBE-*` chains) **are only fully cleared by a node reboot**; without a reboot run `ip link delete cni0`, `ip link delete flannel.1` by hand and clear the `KUBE-*` chains.
 7. Read back: `kubectl -n kube-system exec ds/cilium -- cilium-dbg status`, every node Ready, the tenant SSH NodePort connects, the Envoy LoadBalancer external IP unchanged.
 
+Public IPs use Cilium's egress gateway (`egressGateway.enabled` in `values/cilium.yaml`, both tiers): an instance with a bound address leaves through its own node with that address. Turning it on restarts the Cilium agents node by node; the policies are written per binding by the platform, none ships here (`docs/reference/publicip.md`).
+
 **Five Cilium policy semantics must be supplied by `cilium-policies.yaml`** (shipped by the cilium release postsync); when it is missing the symptom is "every component Running but the platform cannot reach the database and tenant SSH is dead":
 
 - **`ipBlock` does not select nodes.** In Cilium a node is the reserved identity `host` / `remote-node`, independent of its IP. `policyCIDRMatchMode: [nodes]` in `values/cilium.yaml` only lets CIDR selectors cover `remote-node`; the local `host` (the platform database runs on the node host) still has to be allowed by identity.

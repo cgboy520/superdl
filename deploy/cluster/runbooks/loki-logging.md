@@ -33,7 +33,7 @@ The six queries below are, in order: full chain by request ID, API unhandled exc
 
 ## Tracing an abuse report to an instance
 
-Outbound traffic of an instance leaves with its node's address, so a report names a node address, a destination and a time. The tenant egress flow log (`hubble.export.static` in `values/cilium.yaml`) holds one line per connection an instance opened to an address outside the cluster, forwarded or dropped: time, node, tenant namespace, Pod name (the instance uuid), Pod address, destination address, protocol and ports.
+Outbound traffic of an instance leaves with its node's address, or with the bind address of its public IP when one is bound (`docs/reference/publicip.md`), so a report names such an address, a destination and a time. The tenant egress flow log (`hubble.export.static` in `values/cilium.yaml`) holds one line per connection an instance opened to an address outside the cluster, forwarded or dropped: time, node, tenant namespace, Pod name (the instance uuid), Pod address, destination address, protocol and ports.
 
 ```logql
 {job="tenant-egress-flows"} |= `"destination":"<reported address>"` | json | flow_l4_TCP_destination_port="<port>"
