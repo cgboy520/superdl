@@ -1,7 +1,7 @@
 scheduler:
   kubeScheduler:
     image:
-      tag: "v1.36.6"
+      tag: "v1.36.7"
 devices:
   nvidia:
     runtimeClassName: "nvidia"

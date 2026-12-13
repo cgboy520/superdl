@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
+from app.core.config import get_settings
+
 # Every tenant volume is a static PV of the external CephFS cluster mounted by ceph-csi's node
 # plugin (kernel client); the per-volume cephx key lives in a Secret next to the PVC.
 CEPH_CSI_DRIVER = "cephfs.csi.ceph.com"
@@ -781,6 +783,20 @@ MIG_RESOURCE_PREFIX = "nvidia.com/mig-"
 # sandbox device plugin advertises for cards bound to vfio-pci.
 KATA_RUNTIME_CLASS = "kata-qemu-nvidia-gpu"
 KATA_GPU_RESOURCE = "nvidia.com/pgpu"
+
+
+def kata_runtime_class_for(gpu_model: str | None) -> str:
+    """RuntimeClass of a kata instance of the model: the site's per-model guest
+    (Settings.kata_runtime_classes), otherwise KATA_RUNTIME_CLASS."""
+    return get_settings().parsed_kata_runtime_classes().get(gpu_model or "", KATA_RUNTIME_CLASS)
+
+
+def kata_runtime_classes() -> tuple[str, ...]:
+    """Every RuntimeClass a kata instance may run on, KATA_RUNTIME_CLASS first."""
+    extra = set(get_settings().parsed_kata_runtime_classes().values()) - {KATA_RUNTIME_CLASS}
+    return (KATA_RUNTIME_CLASS, *sorted(extra))
+
+
 GPU_DEPLOY_DEVICE_PLUGIN_LABEL = "nvidia.com/gpu.deploy.device-plugin"
 MANAGED_LABEL = "superdl.io/managed"
 INSTANCE_LABEL = "superdl.io/instance"

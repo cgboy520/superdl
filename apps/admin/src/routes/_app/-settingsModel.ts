@@ -318,7 +318,7 @@ export const FIELD_EXAMPLES: Record<string, string> = {
   business_license_url: "https://",
   support_email: "support@example.com",
   cluster_server_url: "https://10.0.0.1:6443",
-  cluster_agent_version: "v1.36.6+k3s1",
+  cluster_agent_version: "v1.36.7+k3s1",
   node_driver_version: "580",
   registry_host: "harbor.example.com",
   registry_robot_name: "robot$superdl",
