@@ -11,6 +11,7 @@ from app.core.k8s.base import (
     ComponentObject,
     ComponentState,
     FactTone,
+    kata_runtime_classes,
 )
 
 MAX_OBJECTS = 20
@@ -251,10 +252,10 @@ def nvidia_runtimeclass_facts(
 
 
 def kata_runtime_bound(runtime_classes: Sequence[RuntimeClassRow]) -> bool:
-    """RuntimeClass KATA_RUNTIME_CLASS exists and runs the handler of the same name."""
-    return any(
-        r.name == KATA_RUNTIME_CLASS and r.handler == KATA_RUNTIME_CLASS for r in runtime_classes
-    )
+    """Every kata RuntimeClass (KATA_RUNTIME_CLASS and the per-model ones of
+    Settings.kata_runtime_classes) exists and runs the handler of the same name."""
+    bound = {r.name for r in runtime_classes if r.name == r.handler}
+    return all(name in bound for name in kata_runtime_classes())
 
 
 def kata_runtimeclass_facts(
@@ -262,7 +263,7 @@ def kata_runtimeclass_facts(
     kata_deploy: WorkloadRow,
     kata_nodes: Sequence[NodeRow],
 ) -> ComponentFacts:
-    """KATA_RUNTIME_CLASS missing or bound to another handler = down; no ready schedulable node =
+    """A kata RuntimeClass missing or bound to another handler = down; no ready schedulable node =
     disabled, otherwise judged by the kata-deploy readiness ratio."""
     row = next((r for r in runtime_classes if r.name == KATA_RUNTIME_CLASS), None)
     ready_nodes = [n for n in kata_nodes if n.ready and n.schedulable]
