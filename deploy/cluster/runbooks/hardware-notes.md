@@ -45,7 +45,8 @@ page records what differs per platform so nobody re-discovers it on a live node.
   RuntimeClass with the same `overhead`) boots the other, and `SUPERDL_KATA_RUNTIME_CLASSES`
   (`MODEL=RuntimeClass[,...]`, canonical model names) sends each listed model to its RuntimeClass;
   unlisted models run on `kata-qemu-nvidia-gpu`. The kata health check and dispatch gate need every
-  listed RuntimeClass.
+  listed RuntimeClass. Every kata RuntimeClass name starts with `kata-qemu-nvidia-gpu`: the tenant
+  admission policies admit `nvidia` and that prefix only, and the setting refuses other names.
 - A kata GPU sandbox is sized `default_memory` + Pod limits and VFIO pins all of it, charged to the
   Pod cgroup; the RuntimeClass `overhead` in `values/kata-deploy.yaml` covers the guest base, so a
   card's sellable memory is the node memory minus one overhead per instance.

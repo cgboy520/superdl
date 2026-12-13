@@ -154,7 +154,7 @@ spec:
     - name: seLinuxTypes
       expression: "['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']"
     - name: kata
-      expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu-nvidia-gpu'"
+      expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu')"
     - name: workspaces
       expression: "object.spec.containers.filter(c, c.name == 'workspace')"
     - name: others
@@ -190,7 +190,7 @@ spec:
         (!has(object.spec.hostIPC) || object.spec.hostIPC == false)
       message: "tenant Pods may not use hostNetwork/hostPID/hostIPC"
     - expression: >-
-        (has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu-nvidia-gpu') ||
+        (has(object.spec.runtimeClassName) && object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu')) ||
         (has(object.spec.hostUsers) && object.spec.hostUsers == false)
       message: "non-Kata tenant Pods must set hostUsers: false explicitly (userns isolation); the Kata tier is VM-isolated and omits the field"
     - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
@@ -262,8 +262,8 @@ spec:
       message: "tenant Pods may not set or change spec.nodeName to bypass the scheduler"
     - expression: >-
         !has(object.spec.runtimeClassName) ||
-        object.spec.runtimeClassName in ['kata-qemu-nvidia-gpu', 'nvidia']
-      message: "tenant Pod runtimeClassName may only be kata-qemu-nvidia-gpu / nvidia"
+        (object.spec.runtimeClassName == 'nvidia' || object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu'))
+      message: "tenant Pod runtimeClassName may only be nvidia or a kata-qemu-nvidia-gpu* (Kata NVIDIA guest) class"
     - expression: >-
         variables.allContainers.all(c, !has(c.env) || c.env.all(e, !e.name.startsWith('NVIDIA_') ||
           (e.name == 'NVIDIA_VISIBLE_DEVICES' && has(e.value) && e.value == 'void')))
@@ -375,7 +375,7 @@ spec:
       expression: >-
         has(namespaceObject.metadata.labels) && 'superdl.io/managed' in namespaceObject.metadata.labels &&
         namespaceObject.metadata.labels['superdl.io/managed'] == 'true' &&
-        has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata-qemu-nvidia-gpu'
+        has(object.spec.runtimeClassName) && object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu')
     - name: allContainers
       expression: >-
         object.spec.containers +
@@ -406,8 +406,8 @@ spec:
       message: "setting spec.nodeName to bypass the scheduler is forbidden (only the platform prewarm Job is allowed)"
     - expression: >-
         !has(object.spec.runtimeClassName) ||
-        object.spec.runtimeClassName in ['kata-qemu-nvidia-gpu', 'nvidia']
-      message: "runtimeClassName may only be kata-qemu-nvidia-gpu / nvidia"
+        (object.spec.runtimeClassName == 'nvidia' || object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu'))
+      message: "runtimeClassName may only be nvidia or a kata-qemu-nvidia-gpu* (Kata NVIDIA guest) class"
     - expression: >-
         !variables.netgw || variables.allContainers.all(c,
           c.image.matches('^[^@]+/superdl-netgw@sha256:[0-9a-f]{64}$') &&
