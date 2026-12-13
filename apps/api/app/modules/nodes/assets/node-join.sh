@@ -419,6 +419,18 @@ step_nvidia_toolkit() {
       return 1
     fi
   fi
+  # GPU containers on runc run in a user namespace (tenant Pods: hostUsers: false). In auto mode the
+  # toolkit (>= 1.18) injects devices as jit-CDI, whose common edits bind /dev/null to
+  # /var/run/nvidia-container-devices/void; in a user namespace every mount is idmapped and devtmpfs
+  # refuses MOUNT_ATTR_IDMAP, so no GPU container starts. Legacy mode injects through the prestart
+  # hook and adds no OCI mount.
+  local nvcfg="$ETC_DIR/nvidia-container-runtime/config.toml"
+  if ! nvidia-ctk config --config-file "$nvcfg" --in-place --set nvidia-container-runtime.mode=legacy \
+    || ! grep -qE '^mode = "legacy"$' "$nvcfg"; then
+    echo "!! could not set the NVIDIA container runtime to legacy mode in $nvcfg" >&2
+    return 1
+  fi
+  echo "-- NVIDIA container runtime in legacy mode (user-namespaced GPU containers)"
   if systemctl is-active --quiet "$AGENT_UNIT" 2>/dev/null; then
     echo "-- $AGENT_UNIT is running; restarting it to detect the nvidia runtime"
     systemctl restart "$AGENT_UNIT"
