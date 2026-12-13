@@ -155,7 +155,8 @@ class TestKataRuntimeClasses:
             "RTX6000D",
             "rtx 6000d=kata-qemu-nvidia-gpu-open",
             "RTX6000D=Kata_Open",
-            "RTX6000D=a,RTX6000D=b",
+            "RTX6000D=kata-qemu-nvidia-gpu-a,RTX6000D=kata-qemu-nvidia-gpu-b",
+            "RTX6000D=kata-qemu-open",
         ],
     )
     def test_malformed_refused(self, value):

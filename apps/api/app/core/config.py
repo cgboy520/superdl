@@ -27,6 +27,9 @@ _URL_RE = re.compile(rf"^{_URL_PATTERN}$")
 _NETGW_IMAGE_RE = re.compile(r"[^@\s]+/superdl-netgw@sha256:[0-9a-f]{64}")
 # Kubernetes object name (RFC 1123 label), the form of a RuntimeClass name
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+# Every kata RuntimeClass starts with this: deploy/cluster/admission/tenant-restrictions.yaml admits
+# tenant Pods on `nvidia` and on runtimeClassName.startsWith(KATA_RUNTIME_CLASS_PREFIX) only.
+KATA_RUNTIME_CLASS_PREFIX = "kata-qemu-nvidia-gpu"
 _HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{1,5})?$"
@@ -393,9 +396,12 @@ class Settings(BaseSettings):
                     f"kata_runtime_classes: {item!r} is not MODEL=RuntimeClass with a canonical"
                     " model name"
                 )
-            if not _DNS_LABEL_RE.match(runtime_class):
+            if not _DNS_LABEL_RE.match(runtime_class) or not runtime_class.startswith(
+                KATA_RUNTIME_CLASS_PREFIX
+            ):
                 raise ValueError(
-                    f"kata_runtime_classes: {runtime_class!r} is not a valid RuntimeClass name"
+                    f"kata_runtime_classes: {runtime_class!r} is not a RuntimeClass name starting"
+                    f" with {KATA_RUNTIME_CLASS_PREFIX} (the admission policies admit only those)"
                 )
             if model in out:
                 raise ValueError(f"kata_runtime_classes: {model} is listed twice")
