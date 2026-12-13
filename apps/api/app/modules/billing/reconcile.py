@@ -22,6 +22,7 @@ from app.modules.billing.models import (
     BalanceLedger,
     BillDailyDisk,
     BillHourly,
+    BillPublicIp,
     ReconcileCheckpoint,
     Subscription,
     Wallet,
@@ -209,7 +210,7 @@ class _BillSource:
     primary key."""
 
     ref_type: str
-    table: type[BillHourly] | type[BillDailyDisk] | type[Subscription]
+    table: type[BillHourly] | type[BillDailyDisk] | type[Subscription] | type[BillPublicIp]
     amount_col: SQLColumnExpression[Decimal]
     period_col: SQLColumnExpression[datetime]
 
@@ -218,6 +219,7 @@ _BILL_SOURCES: tuple[_BillSource, ...] = (
     _BillSource("bill_hourly", BillHourly, BillHourly.amount, BillHourly.hour_start),
     _BillSource("bill_daily_disk", BillDailyDisk, BillDailyDisk.amount, BillDailyDisk.day),
     _BillSource("subscription", Subscription, Subscription.amount_paid, Subscription.created_at),
+    _BillSource("bill_public_ip", BillPublicIp, BillPublicIp.amount, BillPublicIp.created_at),
 )
 
 
@@ -226,9 +228,10 @@ async def bills_vs_consume(
 ) -> tuple[Decimal, Decimal]:
     """Return bills and linked net consumption for [since, until); the two must be equal.
 
-    Hourly bills window by hour_start, disk fees by day, subscriptions by created_at; the ledger is
-    joined by ref_id. Hourly refund credits offset consumption in the original bill's window,
-    regardless of posting date. Other refunds do not change the gross prepaid/disk basis.
+    Hourly bills window by hour_start, disk fees by day, subscriptions and public IP periods by
+    created_at; the ledger is joined by ref_id. Hourly refund credits offset consumption in the
+    original bill's window, regardless of posting date. Other refunds do not change the gross
+    prepaid/disk basis.
     """
     billed = consumed = Decimal("0.00")
     for src in _BILL_SOURCES:

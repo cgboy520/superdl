@@ -1255,6 +1255,17 @@
             "title": "Price Hourly",
             "type": "string"
           },
+          "public_ip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicIpOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The public IP bound to the instance, if any"
+          },
           "service_revision": {
             "anyOf": [
               {
@@ -1939,6 +1950,259 @@
           "role"
         ],
         "title": "AdminOut",
+        "type": "object"
+      },
+      "AdminPublicIpBindingOut": {
+        "description": "One binding, live or past: who held the address when, on which node it is in effect.",
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "applied_node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Node"
+          },
+          "bind_address": {
+            "title": "Bind Address",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instance_name": {
+            "title": "Instance Name",
+            "type": "string"
+          },
+          "instance_uuid": {
+            "title": "Instance Uuid",
+            "type": "string"
+          },
+          "paid_through": {
+            "format": "date-time",
+            "title": "Paid Through",
+            "type": "string"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PublicIpPort"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
+          "release_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Reason"
+          },
+          "released_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released At"
+          },
+          "state": {
+            "enum": [
+              "applying",
+              "in_effect",
+              "standby",
+              "releasing",
+              "released"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "releasing",
+              "released"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "uuid": {
+            "title": "Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid",
+          "address",
+          "bind_address",
+          "user_id",
+          "instance_uuid",
+          "instance_name",
+          "ports",
+          "status",
+          "state",
+          "applied_node",
+          "paid_through",
+          "release_reason",
+          "created_at",
+          "released_at"
+        ],
+        "title": "AdminPublicIpBindingOut",
+        "type": "object"
+      },
+      "AdminPublicIpIn": {
+        "description": "bind_address: the address the cluster holds for the public one (the site maps the two);\nomitted when the public address itself is routed to the nodes.",
+        "properties": {
+          "address": {
+            "maxLength": 15,
+            "title": "Address",
+            "type": "string"
+          },
+          "bind_address": {
+            "anyOf": [
+              {
+                "maxLength": 15,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bind Address"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "AdminPublicIpIn",
+        "type": "object"
+      },
+      "AdminPublicIpOut": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "bind_address": {
+            "title": "Bind Address",
+            "type": "string"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminPublicIpBindingOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unreleased binding, if any"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "bind_address",
+          "status",
+          "note",
+          "binding",
+          "created_at"
+        ],
+        "title": "AdminPublicIpOut",
+        "type": "object"
+      },
+      "AdminPublicIpPatch": {
+        "description": "disabled keeps the address with its bound instance and offers it to nobody else; an empty\nnote clears it.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "available",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "AdminPublicIpPatch",
         "type": "object"
       },
       "AdminRefreshOut": {
@@ -6254,6 +6518,18 @@
             ],
             "title": "Jupyter Url"
           },
+          "public_ssh_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SSH through the instance's public IP, while it is in effect with TCP 22 open",
+            "title": "Public Ssh Command"
+          },
           "ssh_command": {
             "anyOf": [
               {
@@ -6662,6 +6938,17 @@
           "price_hourly": {
             "title": "Price Hourly",
             "type": "string"
+          },
+          "public_ip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicIpOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The public IP bound to the instance, if any"
           },
           "service_revision": {
             "anyOf": [
@@ -10899,6 +11186,44 @@
         "title": "Page[AdminOrgOut]",
         "type": "object"
       },
+      "Page_AdminPublicIpBindingOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminPublicIpBindingOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[AdminPublicIpBindingOut]",
+        "type": "object"
+      },
       "Page_AdminRefundOut_": {
         "properties": {
           "items": {
@@ -12191,6 +12516,142 @@
         "title": "ProgressRequest",
         "type": "object"
       },
+      "PublicIpConfigOut": {
+        "description": "What the console needs to offer public IPs: whether the deployment has a pool, how many\naddresses are free, the monthly price (charged at binding and at every renewal, no refund on\nunbinding) and the limits.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_per_user": {
+            "title": "Max Per User",
+            "type": "integer"
+          },
+          "max_ports": {
+            "default": 32,
+            "title": "Max Ports",
+            "type": "integer"
+          },
+          "price_month": {
+            "title": "Price Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "available",
+          "price_month",
+          "max_per_user"
+        ],
+        "title": "PublicIpConfigOut",
+        "type": "object"
+      },
+      "PublicIpOut": {
+        "description": "A public IP bound to an instance. state: `applying` until the address is in effect on the\nrunning instance's node, `in_effect` from then on, `standby` while the instance is not running\n(the address stays reserved), `releasing` after unbinding, `released` once it is back in the\npool.",
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instance_name": {
+            "title": "Instance Name",
+            "type": "string"
+          },
+          "instance_uuid": {
+            "title": "Instance Uuid",
+            "type": "string"
+          },
+          "paid_through": {
+            "description": "End of the paid period; the next month is charged then",
+            "format": "date-time",
+            "title": "Paid Through",
+            "type": "string"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PublicIpPort"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "applying",
+              "in_effect",
+              "standby",
+              "releasing",
+              "released"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "uuid": {
+            "title": "Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid",
+          "address",
+          "instance_uuid",
+          "instance_name",
+          "ports",
+          "state",
+          "paid_through",
+          "created_at"
+        ],
+        "title": "PublicIpOut",
+        "type": "object"
+      },
+      "PublicIpPort": {
+        "properties": {
+          "port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "protocol": {
+            "default": "TCP",
+            "enum": [
+              "TCP",
+              "UDP"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "title": "PublicIpPort",
+        "type": "object"
+      },
+      "PublicIpPortsIn": {
+        "description": "Ports the address accepts connections on; everything else is closed. Default: SSH.",
+        "properties": {
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PublicIpPort"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Ports",
+            "type": "array"
+          }
+        },
+        "title": "PublicIpPortsIn",
+        "type": "object"
+      },
       "ReceivedInvitationOut": {
         "description": "blocked = \"member_of_org\" when the invitee already belongs to an organization.",
         "properties": {
@@ -12830,7 +13291,7 @@
         "type": "object"
       },
       "RevenueReportOut": {
-        "description": "Revenue definition: `*_revenue` = metered bills (on-demand + disk fees, by bill attribution\nperiod) + subscription prepayments (by payment day);\n`*_prepaid` is the prepaid part of it.",
+        "description": "Revenue definition: `*_revenue` = metered bills (on-demand + disk fees, by bill attribution\nperiod) + prepayments (subscriptions and public IPs, by payment day);\n`*_prepaid` is the prepaid part of it.",
         "properties": {
           "month_prepaid": {
             "title": "Month Prepaid",
@@ -22128,6 +22589,351 @@
         ]
       }
     },
+    "/api/admin/v1/public-ips": {
+      "get": {
+        "description": "The pool in address order, each address with its unreleased binding.",
+        "operationId": "admin_list_public_ips_api_admin_v1_public_ips_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdminPublicIpOut"
+                  },
+                  "title": "Response Admin List Public Ips Api Admin V1 Public Ips Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin List Public Ips",
+        "tags": [
+          "admin-public-ip"
+        ]
+      },
+      "post": {
+        "description": "Add an address the site delivers to the nodes of the dedicated pool. bind_address is the\naddress the cluster holds for it; omit it where the public address itself is routed to the\nnodes.",
+        "operationId": "admin_add_public_ip_api_admin_v1_public_ips_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPublicIpIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPublicIpOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Add Public Ip",
+        "tags": [
+          "admin-public-ip"
+        ]
+      }
+    },
+    "/api/admin/v1/public-ips/bindings": {
+      "get": {
+        "description": "Bindings live and past, newest first; address answers who held it when.",
+        "operationId": "admin_list_public_ip_bindings_api_admin_v1_public_ips_bindings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "address",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Address"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "releasing",
+                    "released"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminPublicIpBindingOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin List Public Ip Bindings",
+        "tags": [
+          "admin-public-ip"
+        ]
+      }
+    },
+    "/api/admin/v1/public-ips/bindings/{uuid}/release": {
+      "post": {
+        "description": "Take an address back from its instance; the owner is notified, nothing is refunded.",
+        "operationId": "admin_release_public_ip_api_admin_v1_public_ips_bindings__uuid__release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "title": "Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPublicIpBindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Release Public Ip",
+        "tags": [
+          "admin-public-ip"
+        ]
+      }
+    },
+    "/api/admin/v1/public-ips/{ip_id}": {
+      "delete": {
+        "description": "Remove an address nothing is bound to from the pool.",
+        "operationId": "admin_delete_public_ip_api_admin_v1_public_ips__ip_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ip_id",
+            "required": true,
+            "schema": {
+              "title": "Ip Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Delete Public Ip",
+        "tags": [
+          "admin-public-ip"
+        ]
+      },
+      "patch": {
+        "description": "Disable or enable an address for new bindings, or edit its note.",
+        "operationId": "admin_update_public_ip_api_admin_v1_public_ips__ip_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ip_id",
+            "required": true,
+            "schema": {
+              "title": "Ip Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPublicIpPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPublicIpOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Update Public Ip",
+        "tags": [
+          "admin-public-ip"
+        ]
+      }
+    },
     "/api/admin/v1/reconciliation": {
       "get": {
         "description": "Daily reconciliation: event billing vs metric estimate + diff % (> 2 % lists the divergent\ninstances).",
@@ -26472,6 +27278,190 @@
         ]
       }
     },
+    "/api/v1/instances/{uuid}/public-ip": {
+      "delete": {
+        "description": "Release the address back to the pool (state `releasing` until the cluster let go of it).\nThe paid period is not refunded.",
+        "operationId": "unbind_public_ip_api_v1_instances__uuid__public_ip_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "title": "Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicIpOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unbind Public Ip",
+        "tags": [
+          "public-ip"
+        ]
+      },
+      "post": {
+        "description": "Bind a free public IP to a dedicated dev instance (one per instance) and charge the first\nmonth. Inbound connections reach the instance on the listed ports only (default: TCP 22); its\nown Internet traffic leaves with the same address. The address stays with the instance while\nit is stopped and takes effect seconds after it runs. An idempotency-key replay returns 200 +\nX-Idempotent-Replay.",
+        "operationId": "bind_public_ip_api_v1_instances__uuid__public_ip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "title": "Uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PublicIpPortsIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicIpOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bind Public Ip",
+        "tags": [
+          "public-ip"
+        ]
+      },
+      "put": {
+        "description": "Replace the opened ports; connections on ports that stay open are kept.",
+        "operationId": "update_public_ip_ports_api_v1_instances__uuid__public_ip_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "title": "Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicIpPortsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicIpOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Public Ip Ports",
+        "tags": [
+          "public-ip"
+        ]
+      }
+    },
     "/api/v1/instances/{uuid}/renew": {
       "post": {
         "description": "Subscription renewal: re-quoted at the new period's discount and charged at once (402/400\nwhen\nshort); renewing while frozen unfreezes back to stopped.",
@@ -30014,6 +31004,64 @@
         "summary": "Get Policies",
         "tags": [
           "billing"
+        ]
+      }
+    },
+    "/api/v1/public-ips": {
+      "get": {
+        "description": "The user's bound public IPs, newest first.",
+        "operationId": "list_public_ips_api_v1_public_ips_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicIpOut"
+                  },
+                  "title": "Response List Public Ips Api V1 Public Ips Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Public Ips",
+        "tags": [
+          "public-ip"
+        ]
+      }
+    },
+    "/api/v1/public-ips/config": {
+      "get": {
+        "description": "Whether public IPs are offered here, how many are free, the monthly price and the limits.",
+        "operationId": "get_public_ip_config_api_v1_public_ips_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicIpConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Public Ip Config",
+        "tags": [
+          "public-ip"
         ]
       }
     },

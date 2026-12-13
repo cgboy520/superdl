@@ -385,6 +385,19 @@
     "usernamesDuplicate": "The list repeats a username",
     "usernamesTaken": "These usernames already exist: {{names}}"
   },
+  "publicip": {
+    "addressInUse": "This address is bound to an instance — release it there first",
+    "addressInvalid": "{{address}} is not a usable IPv4 host address",
+    "addressNotFound": "Address not found",
+    "addressTaken": "This address has already been added",
+    "alreadyBound": "This instance already has a public IP",
+    "instanceNotEligible": "Only dedicated instances can have a public IP",
+    "noneAvailable": "No public IP is available right now",
+    "notBound": "This instance has no public IP",
+    "quota": "You already have the maximum of {{max}} public IPs",
+    "realNameRequired": "Identity verification is required before binding a public IP",
+    "releasing": "This public IP is being released"
+  },
   "services": {
     "apiKeyInvalid": "Invalid API key",
     "apiKeyNotFound": "API key not found",

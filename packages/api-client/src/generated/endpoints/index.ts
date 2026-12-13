@@ -1,6 +1,7 @@
 export * from "./account/account";
 export * from "./admin/admin";
 export * from "./admin-netgw/admin-netgw";
+export * from "./admin-public-ip/admin-public-ip";
 export * from "./billing/billing";
 export * from "./catalog/catalog";
 export * from "./custom-images/custom-images";
@@ -12,6 +13,7 @@ export * from "./netgw/netgw";
 export * from "./node-enroll/node-enroll";
 export * from "./notify/notify";
 export * from "./orgs/orgs";
+export * from "./public-ip/public-ip";
 export * from "./services/services";
 export * from "./tickets/tickets";
 export * from "./webhooks/webhooks";

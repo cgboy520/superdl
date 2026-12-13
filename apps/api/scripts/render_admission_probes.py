@@ -1,7 +1,8 @@
 """Export the instance Pod, the prewarm Job and its Pod template, the private-network gateway
-objects and a static CephFS PV as admission probe manifests, plus deny-*.yaml variants of an
-L3-attached instance Pod and of a privileged Kata instance Pod the tenant Pod baseline policy must
-refuse, and of the PV and the namespace the platform SA write scope must refuse.
+objects, the objects of a public IP binding (its egress policy needs the CiliumEgressGatewayPolicy
+CRD in the cluster) and a static CephFS PV as admission probe manifests, plus deny-*.yaml variants
+of an L3-attached instance Pod and of a privileged Kata instance Pod the tenant Pod baseline policy
+must refuse, and of the PV and the namespace the platform SA write scope must refuse.
 
 Usage: uv run python scripts/render_admission_probes.py <output dir>
 Output: <name>.yaml (object) and <name>.as (the --as identity for dry-run; empty = current
@@ -31,6 +32,7 @@ from app.core.k8s.base import (
     NetgwIntranetForward,
     NetgwSpec,
     PodVolumeMount,
+    PublicIpSpec,
 )
 from app.core.k8s.netgw import (
     build_netgw_deployment,
@@ -38,6 +40,11 @@ from app.core.k8s.netgw import (
     build_netgw_secret,
     build_netgw_services,
     build_tenant_services,
+)
+from app.core.k8s.publicip import (
+    build_egress_policy,
+    build_public_ip_netpol,
+    build_public_ip_service,
 )
 from app.core.k8s.real import (
     build_ceph_pv,
@@ -62,6 +69,12 @@ NETGW_PROBE = NetgwSpec(
     bandwidth_mbps=100,
     image_pull_secret="superdl-registry-pull",
     l3=True,
+)
+PUBIP_PROBE = PublicIpSpec(
+    namespace=TENANT_NS,
+    instance="probe",
+    bind_address="10.24.2.5",
+    ports=(("TCP", 22), ("UDP", 5000)),
 )
 NETGW_ATTACH_PROBE = NetgwAttach(
     gateway_uuid="0" * 32, image=NETGW_PROBE.image, config_json='{"version": 1}'
@@ -123,6 +136,15 @@ def _netgw_objects() -> list[tuple[str, object, str]]:
     services = build_netgw_services(NETGW_PROBE) + build_tenant_services(NETGW_PROBE)
     out.extend((f"netgw-service-{i}", svc, mgr) for i, svc in enumerate(services))
     return out
+
+
+def _pubip_objects() -> list[tuple[str, object, str]]:
+    """What a public IP binding puts into the tenant namespace."""
+    mgr = SA + "superdl-tenant-mgr"
+    return [
+        ("pubip-service", build_public_ip_service(PUBIP_PROBE), mgr),
+        ("pubip-netpol", build_public_ip_netpol(PUBIP_PROBE), mgr),
+    ]
 
 
 def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
@@ -403,6 +425,7 @@ def main(out_dir: pathlib.Path) -> None:
     )
 
     objects.extend(_netgw_objects())
+    objects.extend(_pubip_objects())
     objects.append(("ceph-pv", build_ceph_pv(CEPH_PV_PROBE), SA + "superdl-tenant-mgr"))
 
     kinds = {
@@ -418,6 +441,8 @@ def main(out_dir: pathlib.Path) -> None:
     for name, obj, as_user in objects:
         obj.api_version, obj.kind = kinds[type(obj)]  # type: ignore[attr-defined]
         rendered.append((name, api.sanitize_for_serialization(obj), as_user))
+    egress = build_egress_policy(PUBIP_PROBE, node="probe-node", boot_id="probe-boot")
+    rendered.append(("pubip-egress-policy", egress, SA + "superdl-tenant-mgr"))
     attached_dict = next(d for n, d, _ in rendered if n == "instance-l3")
     rendered.extend(
         (name, pod, SA + "superdl-tenant-mgr") for name, pod in _deny_probes(attached_dict)

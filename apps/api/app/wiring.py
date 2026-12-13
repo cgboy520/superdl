@@ -1,5 +1,6 @@
 """Cross-module runtime wiring: outbox handlers + inventory provider + billing edge listeners +
-organization membership listeners; shared by the serve / worker entry points."""
+organization membership listeners + public IP transition listener; shared by the serve / worker
+entry points."""
 
 
 def wire_modules() -> None:
@@ -15,6 +16,8 @@ def wire_modules() -> None:
     from app.modules.orchestrator import handlers as _handlers  # noqa: F401
     from app.modules.orchestrator.service import estimate_available_many
     from app.modules.orgs import service as _orgs_service  # noqa: F401
+    from app.modules.publicip import handlers as _public_ip_handlers  # noqa: F401
+    from app.modules.publicip.service import register_listeners as register_public_ip_listeners
     from app.modules.services import handlers as _service_handlers  # noqa: F401
     from app.modules.services.service import register_service_listeners
 
@@ -22,3 +25,4 @@ def wire_modules() -> None:
     register_billing_edge_listener()
     register_service_listeners()
     register_org_listeners()
+    register_public_ip_listeners()

@@ -7,7 +7,7 @@
 
 /**
  * Revenue definition: `*_revenue` = metered bills (on-demand + disk fees, by bill attribution
- * period) + subscription prepayments (by payment day);
+ * period) + prepayments (subscriptions and public IPs, by payment day);
  * `*_prepaid` is the prepaid part of it.
  */
 export interface RevenueReportOut {

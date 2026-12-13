@@ -34,6 +34,8 @@ COMPONENT_OUTBOX_TYPES: dict[WorkerComponent, frozenset[str]] = {
             "service.retire",
             "netgw.apply",
             "netgw.delete",
+            "publicip.apply",
+            "publicip.release",
         }
     ),
     WorkerComponent.NODE_MGR: frozenset(

@@ -10,12 +10,14 @@ from app.modules.orchestrator.models import PortAllocation
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
+    admin_headers,
     backdate_running_event,
     create_test_sku,
     drain,
     funded_user,
     gen_ed25519_key,
     seed_node_spec,
+    set_platform_setting,
 )
 
 
@@ -506,3 +508,102 @@ async def test_subscription_drill(client, sm, fake):
     assert consume[0].amount == Decimal("-2298.24")
     wallet = (await client.get("/api/v1/wallet", headers=h)).json()
     assert Decimal(wallet["balance"]) == Decimal("701.76")
+
+
+async def test_public_ip_drill(client, sm, fake):
+    """Fails when a public IP stops following its instance through bind → stop → start →
+    release, or the month paid at binding is charged again or handed back along the way."""
+    h, user_id, key_id = await funded_user(client, sm, "u13411113333@test.local", "200.00")
+    ops = await admin_headers(sm, client, "ops")
+    await set_platform_setting(sm, "public_ip_price_month", "50")
+    resp = await client.post(
+        "/api/admin/v1/public-ips",
+        json={"address": "203.0.113.20", "bind_address": "10.24.2.20"},
+        headers=ops,
+    )
+    assert resp.status_code == 201, resp.text
+    sku_id = await create_test_sku(
+        sm,
+        gpu_cores_pct=100,
+        vcpu=16,
+        mem_gb=64,
+        tier="dedicated",
+        gpu_model="RTX4090",
+        vram_gb=24,
+        price_hourly=Decimal("3.9900"),
+    )
+    await seed_node_spec(sm, node_name="node-ip", pool_label="kata")
+    ns = f"tenant-{user_id}"
+
+    async def running() -> dict:
+        await drain(sm)
+        fake.mark_ready(ns, uuid)
+        await reconcile_once(sm)
+        await drain(sm)
+        return (await client.get(f"/api/v1/instances/{uuid}", headers=h)).json()
+
+    resp = await client.post(
+        "/api/v1/instances",
+        json={"sku_id": sku_id, "image_ref": IMAGE_PYTORCH, "ssh_key_ids": [key_id]},
+        headers=h,
+    )
+    assert resp.status_code == 202, resp.text
+    uuid = resp.json()["uuid"]
+    assert (await running())["status"] == "running"
+
+    bound = await client.post(f"/api/v1/instances/{uuid}/public-ip", headers=h)
+    assert bound.status_code == 201, bound.text
+    await drain(sm)
+    item = (await client.get(f"/api/v1/instances/{uuid}", headers=h)).json()
+    assert (item["public_ip"]["address"], item["public_ip"]["state"]) == (
+        "203.0.113.20",
+        "in_effect",
+    )
+    node = fake.pods[(ns, uuid)].node_name
+    assert fake.public_ip_table == {node: ("10.24.2.20",)}
+    assert fake.public_ip_egress[uuid][1] == node
+    access = (await client.get(f"/api/v1/instances/{uuid}/access", headers=h)).json()
+    assert access["public_ssh_command"] == "ssh root@203.0.113.20"
+
+    await client.post(f"/api/v1/instances/{uuid}/stop", headers=h)
+    await drain(sm)
+    await reconcile_once(sm)
+    await drain(sm)
+    item = (await client.get(f"/api/v1/instances/{uuid}", headers=h)).json()
+    assert (item["status"], item["public_ip"]["state"]) == ("stopped", "standby")
+    assert fake.public_ip_table == {} and uuid not in fake.public_ip_egress
+    assert uuid in fake.public_ips
+
+    await client.post(f"/api/v1/instances/{uuid}/start", headers=h)
+    item = await running()
+    assert (item["status"], item["public_ip"]["state"]) == ("running", "in_effect")
+    assert fake.public_ip_egress[uuid][1] == fake.pods[(ns, uuid)].node_name
+
+    await client.post(f"/api/v1/instances/{uuid}/stop", headers=h)
+    await drain(sm)
+    await reconcile_once(sm)
+    await client.delete(f"/api/v1/instances/{uuid}", headers=h)
+    await drain(sm)
+    await reconcile_once(sm)
+    await drain(sm)
+    assert (fake.public_ips, fake.public_ip_egress, fake.public_ip_table) == ({}, {}, {})
+    pool = (await client.get("/api/admin/v1/public-ips", headers=ops)).json()
+    assert [(p["address"], p["binding"]) for p in pool] == [("203.0.113.20", None)]
+    history = (await client.get("/api/admin/v1/public-ips/bindings", headers=ops)).json()["items"]
+    assert [(b["status"], b["release_reason"]) for b in history] == [
+        ("released", "instance_released")
+    ]
+
+    async with sm() as session:
+        entries = list(
+            await session.scalars(
+                select(BalanceLedger)
+                .where(BalanceLedger.user_id == user_id)
+                .order_by(BalanceLedger.id)
+            )
+        )
+    running_total = Decimal("0.00")
+    for e in entries:
+        running_total += e.amount
+        assert e.balance_after == running_total
+    assert [e.amount for e in entries if e.ref_type == "bill_public_ip"] == [Decimal("-50.00")]

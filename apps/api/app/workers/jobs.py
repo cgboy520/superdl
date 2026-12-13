@@ -24,6 +24,7 @@ from app.modules.nodes.patrol import node_spec_patrol
 from app.modules.nodes.reconciler import reconcile_enrollments_once
 from app.modules.orchestrator.reconciler import reconcile_once
 from app.modules.orchestrator.storage_patrol import storage_patrol
+from app.modules.publicip.patrol import public_ip_patrol, public_ip_renewal_patrol
 from app.modules.tickets.patrol import stale_ticket_patrol
 from app.workers.cleanup import cleanup_expired_rows
 from app.workers.components import WorkerComponent
@@ -75,6 +76,14 @@ JOBS: tuple[ScheduledJob, ...] = (
     ),
     ScheduledJob(
         "netgw_patrol", netgw_patrol, TENANT_MGR, 30, _interval(seconds=30), max_instances=1
+    ),
+    ScheduledJob(
+        "public_ip_patrol",
+        public_ip_patrol,
+        TENANT_MGR,
+        30,
+        _interval(seconds=30),
+        max_instances=1,
     ),
     ScheduledJob(
         "storage_patrol",
@@ -179,6 +188,14 @@ JOBS: tuple[ScheduledJob, ...] = (
     ScheduledJob(
         "subscription_patrol",
         subscription_patrol,
+        CORE,
+        1800,
+        _interval(minutes=30),
+        max_instances=1,
+    ),
+    ScheduledJob(
+        "public_ip_renewal",
+        public_ip_renewal_patrol,
         CORE,
         1800,
         _interval(minutes=30),

@@ -644,6 +644,12 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "1.0000",
         "Per GB·month in the platform currency; snapshot price for new disks",
     ),
+    "public_ip_price_month": _num(
+        "decimal",
+        "0",
+        "100000",
+        "Per public IP and month in the platform currency, charged ahead; 0 = no charge",
+    ),
     "recharge_min": _num("decimal", "0.01", "1000000", "Smallest top-up a user may submit"),
     "recharge_max": _num("decimal", "1", "10000000", "Largest single top-up"),
     "recharge_presets": SettingSpec(
@@ -671,6 +677,7 @@ SETTING_SPECS: dict[str, SettingSpec] = {
     "max_vcpus_per_user": _num("int", "1", "4096"),
     "max_disks_per_user": _num("int", "1", "1000"),
     "max_disk_gb_per_user": _num("int", "10", "1048576", "Total data-disk capacity per user"),
+    "max_public_ips_per_user": _num("int", "0", "1000", "Public IPs bound at once per user"),
     "gpu_node_cpu_instance_vcpu_cap": _num("int", "0", "1024"),
     "period_discount_day": _num("int", "50", "100"),
     "period_discount_week": _num("int", "50", "100"),
@@ -778,6 +785,7 @@ class RuntimeConfig:
     grafana_url: str
     oncall_phone: str
     disk_price_gb_month: Decimal
+    public_ip_price_month: Decimal
     recharge_min: Decimal
     recharge_max: Decimal
     recharge_presets: str
@@ -797,6 +805,7 @@ class RuntimeConfig:
     max_vcpus_per_user: int
     max_disks_per_user: int
     max_disk_gb_per_user: int
+    max_public_ips_per_user: int
     gpu_node_cpu_instance_vcpu_cap: int
     period_discount_day: int
     period_discount_week: int
