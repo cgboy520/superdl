@@ -186,6 +186,24 @@ EOF
 #!/usr/bin/env bash
 exit 0
 EOF
+  cat > "$TMP/bin/nvidia-ctk" <<'EOF'
+#!/usr/bin/env bash
+echo "nvidia-ctk $*" >> "$SHIM_CALLS"
+[[ "${NVCTK_CONFIG_FAIL:-0}" == "1" ]] && exit 1
+cfg="" mode=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config-file) cfg="$2"; shift ;;
+    --set) [[ "$2" == nvidia-container-runtime.mode=* ]] && mode="${2#*=}"; shift ;;
+  esac
+  shift
+done
+if [[ -n "$cfg" && -n "$mode" ]]; then
+  mkdir -p "$(dirname "$cfg")"
+  printf '[nvidia-container-runtime]\nmode = "%s"\n' "$mode" > "$cfg"
+fi
+exit 0
+EOF
   chmod +x "$TMP"/bin/*
 }
 
@@ -559,6 +577,28 @@ RKESHIM
   [ "$status" -eq 0 ]
   grep -q "apt-get install -y -qq nvidia-container-toolkit" "$SHIM_CALLS"
   grep -q '"phase":"nvidia_toolkit","state":"ok"' "$CURL_LOG"
+}
+
+@test "gpu pool: the NVIDIA container runtime is set to legacy mode (user-namespaced GPU containers)" {
+  run_script
+  [ "$status" -eq 0 ]
+  grep -q "nvidia-ctk config --config-file $TMP/etc/nvidia-container-runtime/config.toml --in-place --set nvidia-container-runtime.mode=legacy" "$SHIM_CALLS"
+  grep -qx 'mode = "legacy"' "$TMP/etc/nvidia-container-runtime/config.toml"
+  grep -q '"phase":"nvidia_toolkit","state":"ok"' "$CURL_LOG"
+}
+
+@test "gpu pool: a runtime mode that cannot be set fails the toolkit phase" {
+  export NVCTK_CONFIG_FAIL=1
+  run_script
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not set the NVIDIA container runtime to legacy mode"* ]]
+  grep -q '"phase":"nvidia_toolkit","state":"failed"' "$CURL_LOG"
+}
+
+@test "kata pool: the NVIDIA container runtime config is left alone" {
+  _write_fixture kata
+  run_script
+  ! grep -q "^nvidia-ctk config" "$SHIM_CALLS"
 }
 
 @test "toolkit still below the minimum after install reports failed instead of joining unhealthy" {

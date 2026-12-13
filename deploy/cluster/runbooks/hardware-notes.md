@@ -47,6 +47,12 @@ page records what differs per platform so nobody re-discovers it on a live node.
   unlisted models run on `kata-qemu-nvidia-gpu`. The kata health check and dispatch gate need every
   listed RuntimeClass. Every kata RuntimeClass name starts with `kata-qemu-nvidia-gpu`: the tenant
   admission policies admit `nvidia` and that prefix only, and the setting refuses other names.
+- GPU containers on runc (hami / mig pools) run in a user namespace (`hostUsers: false`). The NVIDIA
+  container toolkit in its default `auto` mode injects devices as jit-CDI, whose common edits bind
+  `/dev/null` to `/var/run/nvidia-container-devices/void`; in a user namespace every mount is
+  idmapped and devtmpfs refuses `MOUNT_ATTR_IDMAP`, so the container never starts (`failed to set
+  MOUNT_ATTR_IDMAP on /dev/null`). `node-join.sh` therefore sets `nvidia-container-runtime.mode =
+  "legacy"` (prestart-hook injection, no OCI mounts) on every GPU node outside the kata pool.
 - A kata GPU sandbox is sized `default_memory` + Pod limits and VFIO pins all of it, charged to the
   Pod cgroup; the RuntimeClass `overhead` in `values/kata-deploy.yaml` covers the guest base, so a
   card's sellable memory is the node memory minus one overhead per instance.
