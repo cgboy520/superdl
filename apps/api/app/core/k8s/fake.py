@@ -13,7 +13,6 @@ from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     GPU_MODEL_NODE_LABEL,
     KATA_GPU_RESOURCE,
-    KATA_RUNTIME_CLASS,
     MANAGED_LABEL,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
@@ -33,6 +32,7 @@ from app.core.k8s.base import (
     PodStatus,
     PrewarmJobStatus,
     derive_distro,
+    kata_runtime_classes,
 )
 from app.core.k8s.health import (
     CsiDriverRow,
@@ -249,7 +249,7 @@ class FakeOrchestrator:
             alertmanager=WorkloadRow("alertmanager-kps", "monitoring", 1, 1),
             runtime_classes=[
                 RuntimeClassRow("nvidia", "nvidia"),
-                RuntimeClassRow(KATA_RUNTIME_CLASS, KATA_RUNTIME_CLASS),
+                *(RuntimeClassRow(name, name) for name in kata_runtime_classes()),
             ],
             csi_drivers=[CsiDriverRow(CEPH_CSI_DRIVER)] if self.probe_ceph_csi_ready else [],
             ceph_nodeplugin=WorkloadRow(

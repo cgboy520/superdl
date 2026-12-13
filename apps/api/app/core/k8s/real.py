@@ -34,7 +34,6 @@ from app.core.k8s.base import (
     INFRA_ROLE_LABELS,
     INSTANCE_LABEL,
     KATA_GPU_RESOURCE,
-    KATA_RUNTIME_CLASS,
     MANAGED_LABEL,
     MIG_CONFIG_LABEL,
     MIG_CONFIG_STATE_LABEL,
@@ -67,6 +66,7 @@ from app.core.k8s.base import (
     derive_distro,
     instance_env_secret_name,
     jupyter_service_name,
+    kata_runtime_classes,
     netgw_attach_secret_name,
     netgw_l3_service_name,
     netgw_object_name,
@@ -482,7 +482,7 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
                     ports=_container_ports(spec),
                     volume_mounts=mounts,
                     security_context=tenant_security_context(
-                        guest_privileged=spec.runtime_class == KATA_RUNTIME_CLASS
+                        guest_privileged=spec.runtime_class in kata_runtime_classes()
                     ),
                     startup_probe=_health_probe(
                         spec, failure_threshold=spec.startup_failure_threshold

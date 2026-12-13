@@ -22,11 +22,11 @@ from app.core.k8s.base import (
     GPU_MODEL_NODE_LABEL,
     GPU_WORKLOAD_CONFIG_LABEL,
     KATA_GPU_RESOURCE,
-    KATA_RUNTIME_CLASS,
     LEGACY_POOL_NODE_LABEL,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
     POOL_NODE_LABEL,
+    kata_runtime_class_for,
 )
 
 HAMI_USE_GPUTYPE_ANNOTATION = "nvidia.com/use-gputype"
@@ -156,7 +156,7 @@ def build_gpu_request(
     if pool_label == POOL_KATA:
         return GpuRequest(
             resources={KATA_GPU_RESOURCE: str(gpu_count)},
-            runtime_class=KATA_RUNTIME_CLASS,
+            runtime_class=kata_runtime_class_for(gpu_model),
             host_users=True,
             node_selector=node_selector,
         )

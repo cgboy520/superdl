@@ -139,3 +139,25 @@ class TestNetgwSettings:
             Settings(**{**_prod_kwargs(), "netgw_image": good})
         except ValidationError as exc:
             assert "netgw_image" not in str(exc)
+
+
+class TestKataRuntimeClasses:
+    """kata_runtime_classes = MODEL=RuntimeClass pairs with canonical model names."""
+
+    def test_pairs_parsed(self):
+        s = _settings(kata_runtime_classes=" RTX6000D=kata-qemu-nvidia-gpu-open , ")
+        assert s.parsed_kata_runtime_classes() == {"RTX6000D": "kata-qemu-nvidia-gpu-open"}
+        assert _settings().parsed_kata_runtime_classes() == {}
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "RTX6000D",
+            "rtx 6000d=kata-qemu-nvidia-gpu-open",
+            "RTX6000D=Kata_Open",
+            "RTX6000D=a,RTX6000D=b",
+        ],
+    )
+    def test_malformed_refused(self, value):
+        with pytest.raises(ValidationError, match="kata_runtime_classes"):
+            _settings(kata_runtime_classes=value)

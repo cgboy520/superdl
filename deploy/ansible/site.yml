@@ -4,8 +4,8 @@
   vars:
     cluster_distro: rke2
     # Exact server versions; agents follow the platform configuration cluster_agent_version.
-    rke2_version: v1.36.6+rke2r1
-    k3s_version: v1.36.6+k3s1
+    rke2_version: v1.36.7+rke2r1
+    k3s_version: v1.36.7+k3s1
     # Installer origin: official = get.rke2.io / get.k3s.io (default); cn = rancher-mirror.rancher.cn.
     # The sha256 pins below must equal PIN_*_OFFICIAL / PIN_*_CN in
     # apps/api/app/modules/nodes/assets/node-join.sh (a bats test cross-checks them).
