@@ -620,7 +620,7 @@ export default interface Resources {
       },
       "gpuType": {
         "dedicated": "专用型",
-        "shared": "共享型"
+        "shared": "经济型"
       },
       "health": {
         "degraded": "需关注",

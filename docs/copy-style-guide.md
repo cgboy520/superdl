@@ -40,7 +40,7 @@ The user console says what a thing is and what to do. Why it works that way, the
 The admin console answers "is it normal, and what do I do" in the words of the business. What the platform does underneath is shown in a collapsed "Diagnostics" block and explained in the admin help articles (`apps/admin/src/locales/<lang>/help/*.md`), reached from the page through a `HelpLink`.
 
 - **Fixed admin nouns.** The first words of each line are the only ones used outside diagnostics:
-  - 专用型 / Dedicated, 共享型 / Shared, CPU — the type of a node and of a spec; never a pool name, a tier variant or an isolation mechanism. <!-- cjk-ok -->
+  - 专用型 / Dedicated, 共享型 / Shared, CPU — the type of a node and of a spec in the admin console (the user console says 经济型 for shared); never a pool name, a tier variant or an isolation mechanism. <!-- cjk-ok -->
   - 规格 / spec — never SKU. <!-- cjk-ok -->
   - 节点 / node — never 节点池 or 池 / pool. <!-- cjk-ok -->
   - 停售 / stop selling and 恢复 / resume — never 封锁 / cordon or 解封 / uncordon. <!-- cjk-ok -->
@@ -61,7 +61,7 @@ The admin console answers "is it normal, and what do I do" in the words of the b
 
 ## Glossary
 
-- **GPU type has two user-facing words**: 专用型 / Dedicated (a whole card) and 共享型 / Shared (a share of a card); CPU specs carry no type in the user console and are the third type, CPU, in the admin console. Pool and isolation-mechanism names appear only in the admin diagnostics and the admin help articles. <!-- cjk-ok -->
+- **GPU type has two user-facing words**: 专用型 / Dedicated (a whole card) and 经济型 / Shared (a share of a card; the admin console keeps 共享型 for the shared tier); CPU specs carry no type in the user console and are the third type, CPU, in the admin console. Pool and isolation-mechanism names appear only in the admin diagnostics and the admin help articles. <!-- cjk-ok -->
 - **Fixed user-console nouns**: 实例 / instance, 实例盘 / instance disk, 数据盘 / data disk, 租户 / tenant, 租用 / rent, 收支明细 / transactions. <!-- cjk-ok -->
 - Common technical abbreviations stay as-is in both languages: ID, IP, CUDA, Python, GPU, vCPU, SSH, API Key, JupyterLab, diff%.
 - The brand wordmark (the `site_name` setting, default `SuperDL`) is not translated; the allow-listed zh-CN phrases for "join" / "add" are used verbatim.

@@ -212,7 +212,7 @@
     },
     "gpuType": {
       "dedicated": "专用型",
-      "shared": "共享型"
+      "shared": "经济型"
     },
     "tier": {
       "dedicated": "专用型",

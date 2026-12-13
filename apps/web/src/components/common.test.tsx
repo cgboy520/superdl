@@ -57,7 +57,7 @@ describe("Tag rendering after the HexTag replacement", () => {
       </>,
       false,
     );
-    expect([...container.querySelectorAll(".ant-tag")].map((el) => el.textContent)).toEqual(["专用型", "共享型"]); // cjk-ok
+    expect([...container.querySelectorAll(".ant-tag")].map((el) => el.textContent)).toEqual(["专用型", "经济型"]); // cjk-ok
   });
 
   it("an expired subscription marker turns orange (statusColors.orange)", () => {

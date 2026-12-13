@@ -133,10 +133,10 @@ export async function addSshKeyViaUi(page: Page): Promise<void> {
   await expect(page.getByText("公钥已添加")).toBeVisible({ timeout: 10_000 });
 }
 
-/** 从市场页首个「共享型」规格点「租用」,进入创建页。 */
+/** 从市场页首个「经济型」规格点「租用」,进入创建页。 */
 export async function openCreateForSharedSku(page: Page): Promise<void> {
   await page.goto("/market");
-  const skuRow = page.locator("[data-row-key]", { hasText: "共享型" }).first();
+  const skuRow = page.locator("[data-row-key]", { hasText: "经济型" }).first();
   await expect(skuRow).toBeVisible({ timeout: 15_000 });
   await skuRow.getByRole("link", { name: /租\s*用/ }).click();
   await expect(page).toHaveURL(/market\/create/);
