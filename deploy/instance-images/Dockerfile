@@ -79,6 +79,12 @@ RUN if [[ -n "$FRAMEWORK_PIP" ]]; then \
         ${FRAMEWORK_PIP_INDEX:+--index-url ${FRAMEWORK_PIP_INDEX}} ${FRAMEWORK_PIP}; \
     fi
 
+# RDMA userspace (verbs, the mlx5 provider, RDMA CM) in every image: NCCL uses RoCE only when it can load
+# libibverbs and a provider, otherwise it falls back to TCP sockets (roadmap R9)
+RUN apt-get update \
+    && apt-get install -y libibverbs1 ibverbs-providers librdmacm1 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN apt-get update \
     && apt-get -y -o APT::Install-Recommends=false full-upgrade \
     && apt-get -y autoremove \
