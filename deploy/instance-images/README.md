@@ -34,6 +34,7 @@ The only platform-injected headers a container may trust are `x-superdl-endpoint
 | SSH public keys | Read the environment variable `AUTHORIZED_KEYS` (multi-line) and **unconditionally overwrite** `~/.ssh/authorized_keys` (an empty value empties the file too); sshd listens on `22`, key login only |
 | Working directory | User data lives in `/root` (the instance disk mount point); data disks mount at `/data` or the path the user chose (`/data*`, `/workspace*`, `/mnt/<name>`), tenant storage under `/mnt/org/<name>`. Jupyter's root is `/` with `/root` as the starting directory so all of them are browsable |
 | HOME and runtime directories | `HOME=/root`, Jupyter's data directory under `/root`. **The runtime and config directories live in the container's writable layer**: `JUPYTER_RUNTIME_DIR=/run/jupyter`, `JUPYTER_CONFIG_DIR=/run/jupyter-config`, neither on the instance disk |
+| RDMA userspace | `libibverbs1`, `ibverbs-providers` (mlx5 provider) and `librdmacm1` are installed: NCCL uses RoCE only when it can load libibverbs and a provider, otherwise it falls back to TCP sockets |
 | Base image | A CUDA runtime compatible with the SKU's `cuda_max`; the Dockerfile ends with `ENV NVIDIA_VISIBLE_DEVICES=void` overriding the nvidia/cuda base's `all`, so visible cards come only from the container env injected by HAMi / the device plugin |
 | Container logs | The entrypoint pipes its own and Jupyter's stdout/stderr through `sed` to strip `token=` values before they reach the container log; Alloy strips once more on the log pipeline side |
 
@@ -131,7 +132,7 @@ docker buildx build "${B[@]}" -t $REG/datascience:2026.12-py314 \
 Pre-push self-check (five steps; re-run after every rebuild that follows any file change under `deploy/instance-images`). Push only when the first four pass:
 
 1. The extension imports on the target base's jupyter_server and prints `ok`.
-2. The Jupyter package set is complete, the jupyternaut persona and jupyter-ai-litellm are present, prints `ai ok`.
+2. The Jupyter package set is complete, the jupyternaut persona and jupyter-ai-litellm are present, prints `ai ok`; the RDMA userspace libraries resolve, prints `rdma ok`.
 3. Start the container with the production capabilities and a `2777` instance disk: an invalid ticket answers 403, a valid ticket redirects to `/lab`, the language setting's default is `zh_CN`.
 4. Real SSH public key authentication succeeds and prints `SSHOK`, Python and the supplementary groups are fine; the count of sensitive test values in the session environment is 0 (`grep -c` exits 1 when nothing matches).
 5. Push with a robot that has push permission, then read this build's digest; register the digest in the admin console, never the mutable tag.
@@ -141,6 +142,7 @@ IMG=$REG/pytorch:2.14.1-cu130-py313
 docker run --rm --entrypoint python $IMG -c "import sys; sys.path.insert(0,'/opt/superdl'); import superdl_jupyter_auth; print('ok')"
 docker run --rm --entrypoint bash $IMG -lc 'pip list | grep -iE "jupyterlab |jupyter_ai|jupyter-resource-usage|language-pack|ipykernel";
   python -c "from importlib.metadata import entry_points,version; assert \"jupyternaut\" in [e.name for e in entry_points(group=\"jupyter_ai.personas\")]; version(\"jupyter-ai-litellm\"); print(\"ai ok\")"'
+docker run --rm --entrypoint bash $IMG -c 'for l in libibverbs.so.1 libmlx5.so.1 librdmacm.so.1; do ldconfig -p | grep -q "$l" || exit 1; done; echo rdma ok'
 FAKE=$(mktemp -d); chmod 2777 $FAKE; ssh-keygen -q -t ed25519 -f /tmp/tkey -N ""
 docker run -d --name jcheck --cap-add=SYS_NICE --cap-add=SYS_PTRACE \
   -e JUPYTER_TOKEN=selfcheck -e AUTHORIZED_KEYS="$(cat /tmp/tkey.pub)" \
