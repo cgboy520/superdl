@@ -9,6 +9,7 @@ from app.modules.adminapi import models as adminapi_models
 from app.modules.billing import models as billing_models
 from app.modules.catalog import models as catalog_models
 from app.modules.customimages import models as customimages_models
+from app.modules.fabric import models as fabric_models
 from app.modules.health import models as health_models
 from app.modules.legal import models as legal_models
 from app.modules.metering import models as metering_models
@@ -30,6 +31,7 @@ __all__ = [
     "catalog_models",
     "ceph_status",
     "customimages_models",
+    "fabric_models",
     "health_models",
     "legal_models",
     "metering_models",

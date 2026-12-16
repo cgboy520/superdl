@@ -119,6 +119,11 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "create", "delete", "patch"]
+  # R9 fabric: one NetworkAttachmentDefinition per tenant namespace (the account's VLAN; writes are
+  # limited to tenant-* by admission policy 1). Only used where the fabric is enabled.
+  - apiGroups: ["k8s.cni.cncf.io"]
+    resources: ["network-attachment-definitions"]
+    verbs: ["get", "create", "patch"]
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
     verbs: ["get", "list", "create", "delete"]

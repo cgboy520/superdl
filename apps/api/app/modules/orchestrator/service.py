@@ -37,7 +37,11 @@ from app.core.idempotency import (
 )
 from app.core.k8s import InstancePodSpec, get_orchestrator
 from app.core.k8s.base import (
+    FABRIC_INTERFACE,
+    FABRIC_NAD_NAME,
+    POD_NETWORKS_ANNOTATION,
     STARTUP_PROBE_PERIOD_SECONDS,
+    FabricAttach,
     NetgwAttach,
     PodVolumeMount,
     data_disk_pvc_name,
@@ -64,6 +68,7 @@ from app.modules.account import service as account_service
 from app.modules.billing import service as billing_service
 from app.modules.catalog import service as catalog_service
 from app.modules.customimages import service as customimages_service
+from app.modules.fabric import service as fabric_service
 from app.modules.netgw import service as netgw_service
 from app.modules.nodes import service as nodes_service
 from app.modules.notify import service as notify_service
@@ -1251,12 +1256,15 @@ def build_pod_spec(
     image_pull_secret: str | None = None,
     netgw: NetgwAttach | None = None,
     gpu_node_vcpu_cap: int = 0,
+    fabric: FabricAttach | None = None,
 ) -> InstancePodSpec:
     """Build the Pod spec. mounts (data disks, organization storage) are resolved by the caller;
     image_pull_secret is the pull-credential Secret name in that ns; the service form reads the
     snapshot columns of the instance row only. netgw (an L3 attachment) only lands on
     user-namespaced dev Pods. gpu_node_vcpu_cap decides whether a CPU instance may also land on
-    hami nodes (0 = GPU-less nodes only).
+    hami nodes (0 = GPU-less nodes only). fabric (R9) adds one VF of the account's fabric network
+    at its static address, pins the Pod to fabric nodes and sets the NCCL defaults (the user's own
+    environment wins); only on user-namespaced Pods.
     """
     settings = get_settings()
     gpu_req = spec_to_gpu_request(
@@ -1281,11 +1289,29 @@ def build_pod_spec(
         }
         secrets_ = {"JUPYTER_TOKEN": _token_plain(instance)}
     spec_n = instance.gpu_count if instance.gpu_count > 0 else 1
+    gpu_resources = dict(gpu_req.resources)
+    node_selector = {
+        **gpu_req.node_selector,
+        **(
+            {ARCH_NODE_LABEL: instance.spec["image_arch"]}
+            if instance.spec.get("image_arch")
+            else {}
+        ),
+    }
+    annotations = {**gpu_req.annotations, **bandwidth_annotations(settings)}
+    if fabric is not None and gpu_req.host_users is False:
+        gpu_resources[fabric.network.vf_resource] = "1"
+        node_selector[fabric.node_label[0]] = fabric.node_label[1]
+        annotations[POD_NETWORKS_ANNOTATION] = json.dumps(
+            [{"name": FABRIC_NAD_NAME, "interface": FABRIC_INTERFACE, "ips": [fabric.address]}],
+            separators=(",", ":"),
+        )
+        env = {**fabric.env, **env}
     return InstancePodSpec(
         namespace=instance.k8s_namespace,
         name=instance.uuid,
         image=instance.image_ref,
-        gpu_resources=gpu_req.resources,
+        gpu_resources=gpu_resources,
         runtime_class=gpu_req.runtime_class,
         host_users=gpu_req.host_users,
         vcpu=instance.spec["vcpu"] * spec_n,
@@ -1296,18 +1322,11 @@ def build_pod_spec(
         env=env,
         secret_env=secrets_,
         authorized_keys=tuple(instance.authorized_keys),
-        node_selector={
-            **gpu_req.node_selector,
-            **(
-                {ARCH_NODE_LABEL: instance.spec["image_arch"]}
-                if instance.spec.get("image_arch")
-                else {}
-            ),
-        },
+        node_selector=node_selector,
         node_pools=gpu_req.node_pools,
         extra_mounts=mounts,
         scheduler_name=gpu_req.scheduler_name,
-        annotations={**gpu_req.annotations, **bandwidth_annotations(settings)},
+        annotations=annotations,
         image_pull_secret=image_pull_secret,
         restart_policy="Always" if is_service else "Never",
         command=tuple(instance.container_command) if instance.container_command else None,
@@ -1359,7 +1378,8 @@ async def build_pod_spec_with_cluster(
     session: AsyncSession, instance: Instance, *, image_pull_secret: str | None = None
 ) -> InstancePodSpec:
     """For outbox handlers: with the cluster distribution context, the data-disk mounts of the
-    instance's snapshot and the instance's L3 attachment."""
+    instance's snapshot, the instance's L3 attachment and its fabric attachment (R9; allocates
+    the account slot / instance address and ensures the namespace's fabric network)."""
     row = await nodes_service.get_cluster_status(session)
     cfg = await get_runtime_config(session)
     return build_pod_spec(
@@ -1370,6 +1390,7 @@ async def build_pod_spec_with_cluster(
         image_pull_secret=image_pull_secret,
         netgw=await netgw_service.instance_attach(session, instance),
         gpu_node_vcpu_cap=cfg.gpu_node_cpu_instance_vcpu_cap,
+        fabric=await fabric_service.instance_attach(session, instance),
     )
 
 

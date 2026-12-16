@@ -25,6 +25,7 @@ from app.core.k8s.base import (
     ComponentDetail,
     ComponentFact,
     ComponentObject,
+    FabricNetwork,
     InstancePodSpec,
     NetgwSpec,
     NetgwStatus,
@@ -102,6 +103,7 @@ class FakeOrchestrator:
     )
     pods: dict[tuple[str, str], _FakePod] = field(default_factory=dict)
     namespaces: set[str] = field(default_factory=set)
+    fabric_networks: dict[str, FabricNetwork] = field(default_factory=dict)
     ceph_volumes: dict[tuple[str, str], CephVolumeSpec] = field(default_factory=dict)
     terminating_volumes: dict[tuple[str, str], CephVolumeSpec] = field(default_factory=dict)
     deleted_ceph_volumes: list[tuple[str, str]] = field(default_factory=list)
@@ -157,6 +159,9 @@ class FakeOrchestrator:
 
     async def ensure_namespace(self, namespace: str) -> None:
         self.namespaces.add(namespace)
+
+    async def ensure_fabric_network(self, network: FabricNetwork) -> None:
+        self.fabric_networks[network.namespace] = network
 
     async def ensure_pull_secret(
         self,

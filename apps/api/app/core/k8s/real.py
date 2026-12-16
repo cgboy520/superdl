@@ -42,6 +42,9 @@ from app.core.k8s.base import (
     MIG_CONFIG_LABEL,
     MIG_CONFIG_STATE_LABEL,
     MIG_RESOURCE_PREFIX,
+    NAD_GROUP,
+    NAD_PLURAL,
+    NAD_VERSION,
     NETGW_CONTAINER,
     NETGW_L3_LABEL,
     NETGW_LABEL,
@@ -65,6 +68,7 @@ from app.core.k8s.base import (
     ComponentDetail,
     ComponentFact,
     ComponentObject,
+    FabricNetwork,
     InstancePodSpec,
     NetgwSpec,
     NetgwStatus,
@@ -76,6 +80,7 @@ from app.core.k8s.base import (
     PublicIpObserved,
     PublicIpSpec,
     derive_distro,
+    fabric_nad_body,
     instance_env_secret_name,
     jupyter_service_name,
     kata_runtime_classes,
@@ -834,6 +839,28 @@ class RealOrchestrator:
 
     async def ensure_namespace(self, namespace: str) -> None:
         await self._run(self._ensure_namespace_sync, namespace)
+
+    async def ensure_fabric_network(self, network: FabricNetwork) -> None:
+        await self._run(self._ensure_fabric_network_sync, network)
+
+    def _ensure_fabric_network_sync(self, network: FabricNetwork) -> None:
+        body = fabric_nad_body(network)
+        _create_or_patch(
+            lambda: self.custom.create_namespaced_custom_object(
+                NAD_GROUP, NAD_VERSION, network.namespace, NAD_PLURAL, body
+            ),
+            lambda: self.custom.patch_namespaced_custom_object(
+                NAD_GROUP,
+                NAD_VERSION,
+                network.namespace,
+                NAD_PLURAL,
+                body["metadata"]["name"],
+                {
+                    "metadata": {"annotations": body["metadata"]["annotations"]},
+                    "spec": body["spec"],
+                },
+            ),
+        )
 
     def _ensure_namespace_sync(self, namespace: str) -> None:
         labels = {MANAGED_LABEL: "true", **TENANT_NS_PSA_LABELS}

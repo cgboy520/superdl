@@ -252,6 +252,24 @@ class Settings(BaseSettings):
     netgw_bandwidth_mbps: int = Field(default=100, ge=0, le=10000)
     netgw_egress_ips: str = ""
 
+    # R9 high-speed fabric: one SR-IOV VF per GPU instance on the storage NIC, in its account's
+    # VLAN (one VLAN + one /24 of fabric_subnet_pool per account, the /24 index = vlan -
+    # fabric_vlan_min). Off unless fabric_enabled; fabric_user_ids limits it to the listed accounts
+    # (empty = every account) while only part of the nodes carry the fabric (fabric_node_label).
+    fabric_enabled: bool = False
+    fabric_pools: str = "hami"
+    fabric_user_ids: str = ""
+    fabric_vf_resource: str = "nvidia.com/roce_vf"
+    fabric_node_label: str = "superdl.io/fabric=roce"
+    fabric_vlan_min: int = Field(default=2001, ge=2, le=4094)
+    fabric_vlan_max: int = Field(default=3000, ge=2, le=4094)
+    fabric_subnet_pool: str = "172.24.0.0/14"
+    fabric_vf_max_tx_mbps: int = Field(default=50000, ge=0, le=400000)
+    fabric_vlan_qos: int = Field(default=3, ge=0, le=7)
+    fabric_mtu: int = Field(default=9000, ge=1280, le=9216)
+    fabric_nccl_ib_tc: int = Field(default=106, ge=0, le=255)
+    fabric_nccl_gid_index: int = Field(default=3, ge=0, le=255)
+
     org_max_members: int = Field(default=50, ge=2, le=500)
     org_max_pending_invitations: int = Field(default=50, ge=1, le=500)
     org_max_mounts: int = Field(default=8, ge=0, le=64)
@@ -352,6 +370,7 @@ class Settings(BaseSettings):
                     f"tenant_pod_cidr is not a valid network: {self.tenant_pod_cidr}"
                 ) from exc
         self._validate_netgw()
+        self._validate_fabric()
         self.parsed_kata_runtime_classes()
         for name in ("config_encryption_key", "config_encryption_key_previous"):
             raw = getattr(self, name)
@@ -383,6 +402,46 @@ class Settings(BaseSettings):
                 ipaddress.IPv4Address(ip)
             except ValueError as exc:
                 raise ValueError(f"netgw_egress_ips has an invalid IPv4 address: {ip}") from exc
+
+    def _validate_fabric(self) -> None:
+        """VLAN range inside the subnet pool (one /24 per VLAN), node label shape, pools, ids."""
+        if self.fabric_vlan_max < self.fabric_vlan_min:
+            raise ValueError("fabric_vlan_max must not be below fabric_vlan_min")
+        try:
+            pool = ipaddress.IPv4Network(self.fabric_subnet_pool, strict=True)
+        except ValueError as exc:
+            raise ValueError(
+                f"fabric_subnet_pool is not an IPv4 network: {self.fabric_subnet_pool}"
+            ) from exc
+        if pool.prefixlen > 24:
+            raise ValueError("fabric_subnet_pool must be /24 or larger (one /24 per account)")
+        if self.fabric_vlan_max - self.fabric_vlan_min + 1 > 2 ** (24 - pool.prefixlen):
+            raise ValueError("fabric_subnet_pool holds fewer /24 networks than the VLAN range")
+        self.parsed_fabric_node_label()
+        self.parsed_fabric_user_ids()
+        if self.fabric_enabled and not self.parsed_fabric_pools():
+            raise ValueError("fabric_enabled needs at least one pool in fabric_pools")
+
+    def parsed_fabric_pools(self) -> tuple[str, ...]:
+        return tuple(p.strip() for p in self.fabric_pools.split(",") if p.strip())
+
+    def parsed_fabric_user_ids(self) -> frozenset[int]:
+        """fabric_user_ids as ids; empty = every account."""
+        out: set[int] = set()
+        for item in (p.strip() for p in self.fabric_user_ids.split(",")):
+            if not item:
+                continue
+            if not item.isdigit():
+                raise ValueError(f"fabric_user_ids: {item!r} is not a user id")
+            out.add(int(item))
+        return frozenset(out)
+
+    def parsed_fabric_node_label(self) -> tuple[str, str]:
+        """fabric_node_label as (key, value)."""
+        key, sep, value = (s.strip() for s in self.fabric_node_label.partition("="))
+        if not sep or not key or not value:
+            raise ValueError(f"fabric_node_label is not KEY=VALUE: {self.fabric_node_label!r}")
+        return key, value
 
     def parsed_kata_runtime_classes(self) -> dict[str, str]:
         """kata_runtime_classes as {canonical model: RuntimeClass}; ValueError when malformed."""

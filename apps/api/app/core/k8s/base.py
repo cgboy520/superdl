@@ -3,6 +3,7 @@ use Fake, production uses Real; business code must never
 import the kubernetes client directly."""
 
 import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -201,6 +202,79 @@ class NetgwAttach:
     gateway_uuid: str
     image: str
     config_json: str
+
+
+#: R9 fabric: the per-namespace NetworkAttachmentDefinition (Multus, k8s.cni.cncf.io/v1) and the
+#: interface its VF gets inside the Pod.
+FABRIC_NAD_NAME = "fabric"
+FABRIC_INTERFACE = "net1"
+NAD_GROUP = "k8s.cni.cncf.io"
+NAD_VERSION = "v1"
+NAD_PLURAL = "network-attachment-definitions"
+NAD_RESOURCE_ANNOTATION = "k8s.v1.cni.cncf.io/resourceName"
+POD_NETWORKS_ANNOTATION = "k8s.v1.cni.cncf.io/networks"
+
+
+@dataclass(frozen=True)
+class FabricNetwork:
+    """The account's fabric attachment in its tenant namespace: an SR-IOV VF of vf_resource in
+    `vlan` with a fixed VLAN priority (switch tagging on the PF), spoof check on, trust off and a
+    transmit cap; static IPAM (the platform assigns each instance's address), MTU via the tuning
+    plugin, the VF's RDMA device moved into the Pod's network namespace by the rdma plugin."""
+
+    namespace: str
+    vlan: int
+    vlan_qos: int
+    max_tx_mbps: int
+    mtu: int
+    vf_resource: str
+
+
+@dataclass(frozen=True)
+class FabricAttach:
+    """Instance side of the fabric: the network to ensure, the instance's address (CIDR form),
+    the node label that marks fabric nodes and the NCCL environment for RDMA over the VF."""
+
+    network: FabricNetwork
+    address: str
+    node_label: tuple[str, str]
+    env: dict[str, str] = field(default_factory=dict)
+
+
+def fabric_nad_config(network: FabricNetwork) -> dict[str, Any]:
+    """CNI configuration of the fabric NetworkAttachmentDefinition (sriov → tuning → rdma)."""
+    return {
+        "cniVersion": "0.4.0",
+        "name": FABRIC_NAD_NAME,
+        "plugins": [
+            {
+                "type": "sriov",
+                "vlan": network.vlan,
+                "vlanQoS": network.vlan_qos,
+                "spoofchk": "on",
+                "trust": "off",
+                "max_tx_rate": network.max_tx_mbps,
+                "link_state": "auto",
+                "capabilities": {"ips": True},
+                "ipam": {"type": "static"},
+            },
+            {"type": "tuning", "mtu": network.mtu},
+            {"type": "rdma"},
+        ],
+    }
+
+
+def fabric_nad_body(network: FabricNetwork) -> dict[str, Any]:
+    return {
+        "apiVersion": f"{NAD_GROUP}/{NAD_VERSION}",
+        "kind": "NetworkAttachmentDefinition",
+        "metadata": {
+            "name": FABRIC_NAD_NAME,
+            "namespace": network.namespace,
+            "annotations": {NAD_RESOURCE_ANNOTATION: network.vf_resource},
+        },
+        "spec": {"config": json.dumps(fabric_nad_config(network), sort_keys=True)},
+    }
 
 
 @dataclass(frozen=True)
@@ -561,6 +635,11 @@ class K8sOrchestrator(Protocol):
         """Write / overwrite the image pull Secret in the namespace (dockerconfigjson,
         core/registry.PULL_SECRET_NAME);
         skipped when the annotation fingerprint matches. Idempotent."""
+        ...
+
+    async def ensure_fabric_network(self, network: FabricNetwork) -> None:
+        """Create or update the fabric NetworkAttachmentDefinition of a tenant namespace (R9).
+        Idempotent."""
         ...
 
     async def create_instance(self, spec: InstancePodSpec) -> None:

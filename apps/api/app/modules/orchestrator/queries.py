@@ -29,6 +29,14 @@ async def instance_by_id(session: AsyncSession, instance_id: int) -> Instance:
     return (await session.execute(select(Instance).where(Instance.id == instance_id))).scalar_one()
 
 
+async def unreleased_instance_ids_of_user(session: AsyncSession, user_id: int) -> set[int]:
+    """Ids of the user's instances that are not released (fabric address reclaim)."""
+    rows = await session.execute(
+        select(Instance.id).where(Instance.user_id == user_id, Instance.status != sm_def.RELEASED)
+    )
+    return set(rows.scalars())
+
+
 async def instance_status(session: AsyncSession, instance_id: int) -> str | None:
     """Fetch the instance status by primary key; None when missing (no raise)."""
     instance = await session.get(Instance, instance_id)
