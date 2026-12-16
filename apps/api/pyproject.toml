@@ -123,6 +123,7 @@ modules = [
     "app.modules.tickets",
     "app.modules.legal",
     "app.modules.netgw",
+    "app.modules.fabric",
     "app.modules.orgs",
     "app.modules.publicip",
     "app.modules.health",

@@ -14,6 +14,7 @@ Write new incident-response runbooks in that structure and add `runbook_url` to 
 | [loki-logging.md](./loki-logging.md) | Reference | Log retention definitions, LogQL troubleshooting queries, collection self-check |
 | [key-rotation.md](./key-rotation.md) | SOP | Platform master key (crypto) two-key read rotation and the conditions for dropping PREVIOUS |
 | [cluster-validation.md](./cluster-validation.md) | Checklist | Real-hardware validation that CI cannot cover and the per-release checklist |
+| [r9-fabric.md](./r9-fabric.md) | SOP | High-speed fabric (R9): NVIDIA Network Operator, VFs, leaf ports, enabling accounts, acceptance |
 | [hardware-notes.md](./hardware-notes.md) | Reference | Platform-relevant hardware facts: Grace superchips (GB10 / GB200) cannot be passed through and use unified memory, x86 IOMMU arguments per vendor, distribution and installer source baseline |
 
 Releases are in [`../../README.md`](../../README.md); cluster install and token rotation in [`../README.md`](../README.md).
