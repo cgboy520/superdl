@@ -31,6 +31,7 @@ from app.core.k8s.base import (
     GATEWAY_NAMESPACE,
     GATEWAY_PLURAL,
     GATEWAY_SVC_LISTENER,
+    GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
     HTTPROUTE_PLURAL,
     INFRA_NODE_LABEL,
@@ -1551,6 +1552,12 @@ class RealOrchestrator:
         """Take the GFD count when it is a positive integer below allocatable; otherwise a HAMi node
         with quota logs an error and counts 0.
 
+        A HAMi node with deviceSplitCount 1 (one share per card) advertises exactly as many
+        shares as it has cards: the GFD count is taken there too when the NVIDIA device plugin is
+        switched off on the node (nvidia.com/gpu.deploy.device-plugin=false), so the shares can
+        only come from HAMi. With that plugin enabled, allocatable == cards is the plugin
+        advertising whole cards next to HAMi and the node stays at 0.
+
         Every other case returns the allocatable whole-card count.
         """
         labels = node.metadata.labels or {}
@@ -1560,14 +1567,21 @@ class RealOrchestrator:
             physical = int(gfd)
             if 0 < physical < allocatable:
                 return physical
+            if (
+                0 < physical == allocatable
+                and labels.get(POOL_NODE_LABEL) == "hami"
+                and labels.get(GPU_DEPLOY_DEVICE_PLUGIN_LABEL) == "false"
+            ):
+                return physical
         if labels.get(POOL_NODE_LABEL) == "hami" and allocatable > 0:
             logger.error(
                 "hami_node_missing_gfd_label",
                 node=node.metadata.name,
                 allocatable=allocatable,
-                hint="hami node lacks nvidia.com/gpu.count: managed as 0 against overselling, check"
-                " GFD"
-                " and the node labels",
+                hint="hami node lacks a usable nvidia.com/gpu.count: managed as 0 against"
+                " overselling; check GFD, and with one share per card the node label"
+                " nvidia.com/gpu.deploy.device-plugin=false (the NVIDIA device plugin must not"
+                " advertise next to HAMi)",
             )
             return 0
         return allocatable
