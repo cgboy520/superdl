@@ -12,6 +12,7 @@ import yaml
 from kubernetes import client as k8s_client
 
 from app.core.k8s.base import (
+    GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     INFRA_NODE_LABEL,
     KATA_RUNTIME_CLASS,
     NETGW_NAMESPACE,
@@ -522,6 +523,22 @@ class TestHamiCapacityAccounting:
         """A hami node without the GFD label: refused, counted as 0."""
         node = self._node(allocatable_gpu=80, gfd_count=None)
         assert RealOrchestrator._physical_gpu_amount(node) == 0
+
+    def test_one_share_per_card_counts_cards(self):
+        """deviceSplitCount 1: HAMi advertises one share per card, so allocatable equals the GFD
+        count; with the NVIDIA device plugin switched off the node counts its cards."""
+        node = self._node(allocatable_gpu=8, gfd_count="8")
+        node.metadata.labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] = "false"
+        assert RealOrchestrator._physical_gpu_amount(node) == 8
+
+    def test_one_share_per_card_with_device_plugin_refused(self):
+        """allocatable == cards while the NVIDIA device plugin may run (label true or missing):
+        the whole-card plugin advertising next to HAMi, refused as before."""
+        for value in ("true", None):
+            node = self._node(allocatable_gpu=8, gfd_count="8")
+            if value is not None:
+                node.metadata.labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] = value
+            assert RealOrchestrator._physical_gpu_amount(node) == 0
 
     def test_gfd_version_full_label(self):
         labels = {
