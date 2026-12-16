@@ -128,7 +128,9 @@ spec:
 # Tenant namespaces run PSA enforce=privileged (audit / warn restricted): this policy is the
 # enforced Pod baseline. Shared-kernel Pods get PSA baseline with a fixed capability list plus the
 # netgw-attach exception; the workspace container of a Kata Pod may be privileged, which applies
-# inside its VM, and every control that reaches the host stays in force for it.
+# inside its VM, and every control that reaches the host stays in force for it. A Kata Pod on the
+# R9 fabric also runs the platform's fabric-setup init container inside its VM (NET_ADMIN there,
+# digest-pinned superdl-netgw image, no mounts, address and MTU as its only environment).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -172,10 +174,11 @@ spec:
     - expression: >-
         !variables.kata ||
         (object.spec.containers.size() == 1 && variables.workspaces.size() == 1 &&
-         (!has(object.spec.initContainers) || object.spec.initContainers.size() == 0) &&
+         (!has(object.spec.initContainers) ||
+          (object.spec.initContainers.size() <= 1 && object.spec.initContainers.all(c, c.name == 'fabric-setup'))) &&
          (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0) &&
          (!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.persistentVolumeClaim) || has(v.emptyDir))))
-      message: "a Kata tenant Pod is the workspace container alone, with PVC and emptyDir volumes only (its guest root reads everything shared into the VM)"
+      message: "a Kata tenant Pod is the workspace container alone (plus the platform's fabric-setup init container), with PVC and emptyDir volumes only (its guest root reads everything shared into the VM)"
     - expression: >-
         !has(object.metadata.annotations) || object.metadata.annotations.all(k,
           !k.startsWith('io.katacontainers.') && !k.startsWith('io.cilium') && !k.contains('cilium.io/'))
@@ -203,8 +206,20 @@ spec:
           has(c.securityContext.capabilities.drop) && c.securityContext.capabilities.drop.exists(d, d == 'ALL') &&
           (!has(c.securityContext.capabilities.add) ||
            c.securityContext.capabilities.add.all(a, a in ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE', 'NET_RAW', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT', 'SYS_NICE', 'SYS_PTRACE']) ||
-           (c.name == 'netgw-attach' && c.securityContext.capabilities.add.all(a, a == 'NET_ADMIN'))))
-      message: "tenant containers (init/ephemeral included; the workspace of a Kata Pod excepted) must drop ALL capabilities and may only add the runtime default set plus SYS_NICE and SYS_PTRACE; only the netgw-attach init container may add NET_ADMIN"
+           ((c.name == 'netgw-attach' || c.name == 'fabric-setup') && c.securityContext.capabilities.add.all(a, a == 'NET_ADMIN'))))
+      message: "tenant containers (init/ephemeral included; the workspace of a Kata Pod excepted) must drop ALL capabilities and may only add the runtime default set plus SYS_NICE and SYS_PTRACE; only the netgw-attach and fabric-setup init containers may add NET_ADMIN"
+    - expression: >-
+        object.spec.containers.all(c, c.name != 'fabric-setup') &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.name != 'fabric-setup')) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, c.name != 'fabric-setup' ||
+          (variables.kata && c.image.matches('^[^@]+/superdl-netgw@sha256:[0-9a-f]{64}$') && !has(c.restartPolicy) &&
+           has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) &&
+           c.securityContext.readOnlyRootFilesystem &&
+           !has(c.volumeMounts) && !has(c.volumeDevices) && !has(c.envFrom) &&
+           (!has(c.env) || c.env.all(e, e.name in ['FABRIC_ADDRESS', 'FABRIC_MTU', 'GPU_CORE_UTILIZATION_POLICY'] && !has(e.valueFrom))))))
+      # GPU_CORE_UTILIZATION_POLICY: the HAMi webhook (gpuCorePolicy) sets it on every container of
+      # a GPU Pod, init containers included.
+      message: "fabric-setup (R9 VF inside a Kata guest) may only be an init container of a Kata Pod running the digest-pinned superdl-netgw image with a read-only root, no mounts and FABRIC_ADDRESS / FABRIC_MTU (plus the HAMi webhook's GPU_CORE_UTILIZATION_POLICY) as its only environment"
     - expression: >-
         object.spec.containers.all(c, c.name != 'netgw-attach') &&
         (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.name != 'netgw-attach')) &&

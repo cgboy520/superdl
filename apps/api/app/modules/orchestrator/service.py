@@ -39,13 +39,16 @@ from app.core.k8s import InstancePodSpec, get_orchestrator
 from app.core.k8s.base import (
     FABRIC_INTERFACE,
     FABRIC_NAD_NAME,
+    FABRIC_VM_NAD_NAME,
     POD_NETWORKS_ANNOTATION,
     STARTUP_PROBE_PERIOD_SECONDS,
     FabricAttach,
+    FabricSetup,
     NetgwAttach,
     PodVolumeMount,
     data_disk_pvc_name,
     instance_disk_pvc_name,
+    kata_runtime_classes,
 )
 from app.core.logging import get_logger
 from app.core.money import hourly_cost, money_str
@@ -1299,7 +1302,8 @@ def build_pod_spec(
         ),
     }
     annotations = {**gpu_req.annotations, **bandwidth_annotations(settings)}
-    if fabric is not None and gpu_req.host_users is False:
+    fabric_setup: FabricSetup | None = None
+    if fabric is not None and not fabric.network.vm and gpu_req.host_users is False:
         gpu_resources[fabric.network.vf_resource] = "1"
         node_selector[fabric.node_label[0]] = fabric.node_label[1]
         annotations[POD_NETWORKS_ANNOTATION] = json.dumps(
@@ -1307,6 +1311,23 @@ def build_pod_spec(
             separators=(",", ":"),
         )
         env = {**fabric.env, **env}
+    elif (
+        fabric is not None
+        and fabric.network.vm
+        and fabric.setup_image
+        and gpu_req.runtime_class in kata_runtime_classes()
+    ):
+        # Kata: the VF is cold-plugged into the VM (vfio-pci); the CNI only programs the PF side
+        # and the fabric-setup init container configures the VF inside the guest.
+        gpu_resources[fabric.network.vf_resource] = "1"
+        node_selector[fabric.node_label[0]] = fabric.node_label[1]
+        annotations[POD_NETWORKS_ANNOTATION] = json.dumps(
+            [{"name": FABRIC_VM_NAD_NAME}], separators=(",", ":")
+        )
+        env = {**fabric.env, **env}
+        fabric_setup = FabricSetup(
+            image=fabric.setup_image, address=fabric.address, mtu=fabric.network.mtu
+        )
     return InstancePodSpec(
         namespace=instance.k8s_namespace,
         name=instance.uuid,
@@ -1341,6 +1362,7 @@ def build_pod_spec(
         with_ssh=instance.with_ssh,
         startup_failure_threshold=startup_failure_threshold(settings.creating_timeout_seconds),
         netgw=netgw if gpu_req.host_users is False and not is_service else None,
+        fabric_setup=fabric_setup,
     )
 
 

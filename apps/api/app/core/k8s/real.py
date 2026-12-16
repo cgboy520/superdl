@@ -24,6 +24,8 @@ from app.core.k8s.base import (
     EGRESS_POLICY_GROUP,
     EGRESS_POLICY_PLURAL,
     EGRESS_POLICY_VERSION,
+    FABRIC_INTERFACE,
+    FABRIC_SETUP_CONTAINER,
     GATEWAY_API_GROUP,
     GATEWAY_API_VERSION,
     GATEWAY_APP_LISTENER,
@@ -69,6 +71,7 @@ from app.core.k8s.base import (
     ComponentFact,
     ComponentObject,
     FabricNetwork,
+    FabricSetup,
     InstancePodSpec,
     NetgwSpec,
     NetgwStatus,
@@ -147,6 +150,54 @@ def tenant_security_context(*, guest_privileged: bool = False) -> "client.V1Secu
     return client.V1SecurityContext(
         capabilities=client.V1Capabilities(drop=["ALL"], add=list(TENANT_CAPABILITIES)),
         seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
+    )
+
+
+#: Guest-side setup of a Kata Pod's fabric VF (R9): the only mlx5 netdev of the guest is the
+#: cold-plugged VF; it is renamed FABRIC_INTERFACE and gets the instance address and the fabric MTU.
+#: Waits up to 60 s for the guest driver to bind the VF.
+FABRIC_SETUP_SCRIPT = f"""set -eu
+dev=""; i=0
+while [ -z "$dev" ] && [ "$i" -lt 60 ]; do
+  for d in /sys/class/net/*; do
+    drv="$(readlink "$d/device/driver" 2>/dev/null || true)"
+    case "$drv" in */mlx5_core) dev="${{d##*/}}"; break;; esac
+  done
+  [ -n "$dev" ] || {{ i=$((i+1)); sleep 1; }}
+done
+[ -n "$dev" ] || {{ echo "fabric-setup: no mlx5 VF in the guest" >&2; exit 1; }}
+ip link set dev "$dev" down
+[ "$dev" = {FABRIC_INTERFACE} ] || ip link set dev "$dev" name {FABRIC_INTERFACE}
+ip link set dev {FABRIC_INTERFACE} mtu "$FABRIC_MTU"
+ip addr replace "$FABRIC_ADDRESS" dev {FABRIC_INTERFACE}
+ip link set dev {FABRIC_INTERFACE} up
+echo "fabric-setup: $dev -> {FABRIC_INTERFACE} $FABRIC_ADDRESS mtu $FABRIC_MTU"
+"""
+
+
+def fabric_setup_init_container(setup: FabricSetup) -> "client.V1Container":
+    """Runs once inside a Kata guest before the workspace: NET_ADMIN only (inside the VM), read-only
+    root, no mounts, the address and MTU as its only environment; image = the digest-pinned
+    superdl-netgw image (iproute2)."""
+    return client.V1Container(
+        name=FABRIC_SETUP_CONTAINER,
+        image=setup.image,
+        command=["/bin/sh", "-c", FABRIC_SETUP_SCRIPT],
+        env=[
+            client.V1EnvVar(name="FABRIC_ADDRESS", value=setup.address),
+            client.V1EnvVar(name="FABRIC_MTU", value=str(setup.mtu)),
+        ],
+        resources=client.V1ResourceRequirements(
+            requests={"cpu": "10m", "memory": "16Mi", "ephemeral-storage": "1Mi"},
+            limits={"cpu": "500m", "memory": "64Mi", "ephemeral-storage": "16Mi"},
+        ),
+        security_context=client.V1SecurityContext(
+            run_as_user=0,
+            allow_privilege_escalation=False,
+            read_only_root_filesystem=True,
+            capabilities=client.V1Capabilities(drop=["ALL"], add=["NET_ADMIN"]),
+            seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
+        ),
     )
 
 
@@ -486,7 +537,9 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
         spec=client.V1PodSpec(
             hostname=spec.name if attach is not None else None,
             subdomain=netgw_l3_service_name(attach.gateway_uuid) if attach is not None else None,
-            init_containers=[attach_init_container(attach)] if attach is not None else None,
+            init_containers=([attach_init_container(attach)] if attach is not None else [])
+            + ([fabric_setup_init_container(spec.fabric_setup)] if spec.fabric_setup else [])
+            or None,
             runtime_class_name=spec.runtime_class,
             scheduler_name=spec.scheduler_name,
             host_users=False if spec.host_users is False else None,
