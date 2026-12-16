@@ -269,6 +269,13 @@ class Settings(BaseSettings):
     fabric_mtu: int = Field(default=9000, ge=1280, le=9216)
     fabric_nccl_ib_tc: int = Field(default=106, ge=0, le=255)
     fabric_nccl_gid_index: int = Field(default=3, ge=0, le=255)
+    # Kata pool on the fabric (pool "kata" in fabric_pools): its VFs are bound to vfio-pci on
+    # nodes labelled fabric_vm_node_label and advertised as fabric_vm_vf_resource by a device
+    # plugin in CDI mode (Kata cold plug looks the device up as the CDI id
+    # `<resource>=<device id>`, so the resource name must equal the plugin's CDI kind
+    # `<prefix>/net-pci`); the guest-side setup runs netgw_image.
+    fabric_vm_vf_resource: str = "superdl.io/net-pci"
+    fabric_vm_node_label: str = "superdl.io/fabric=roce-vm"
 
     org_max_members: int = Field(default=50, ge=2, le=500)
     org_max_pending_invitations: int = Field(default=50, ge=1, le=500)
@@ -418,9 +425,12 @@ class Settings(BaseSettings):
         if self.fabric_vlan_max - self.fabric_vlan_min + 1 > 2 ** (24 - pool.prefixlen):
             raise ValueError("fabric_subnet_pool holds fewer /24 networks than the VLAN range")
         self.parsed_fabric_node_label()
+        self.parsed_fabric_vm_node_label()
         self.parsed_fabric_user_ids()
         if self.fabric_enabled and not self.parsed_fabric_pools():
             raise ValueError("fabric_enabled needs at least one pool in fabric_pools")
+        if self.fabric_enabled and "kata" in self.parsed_fabric_pools() and not self.netgw_image:
+            raise ValueError("the kata pool on the fabric needs netgw_image (its guest-side setup)")
 
     def parsed_fabric_pools(self) -> tuple[str, ...]:
         return tuple(p.strip() for p in self.fabric_pools.split(",") if p.strip())
@@ -441,6 +451,15 @@ class Settings(BaseSettings):
         key, sep, value = (s.strip() for s in self.fabric_node_label.partition("="))
         if not sep or not key or not value:
             raise ValueError(f"fabric_node_label is not KEY=VALUE: {self.fabric_node_label!r}")
+        return key, value
+
+    def parsed_fabric_vm_node_label(self) -> tuple[str, str]:
+        """fabric_vm_node_label as (key, value)."""
+        key, sep, value = (s.strip() for s in self.fabric_vm_node_label.partition("="))
+        if not sep or not key or not value:
+            raise ValueError(
+                f"fabric_vm_node_label is not KEY=VALUE: {self.fabric_vm_node_label!r}"
+            )
         return key, value
 
     def parsed_kata_runtime_classes(self) -> dict[str, str]:

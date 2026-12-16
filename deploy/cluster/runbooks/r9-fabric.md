@@ -1,8 +1,9 @@
 # High-speed fabric (R9): SOP
 
 Design: R9 in `docs/decisions.md`. Each GPU instance of an enabled account gets one SR-IOV VF of
-the storage NIC in its account's VLAN; RDMA runs on the VF only. Shared-tier (container) Pods
-only for now; the Kata tier needs the VF cold-plug described in R9.
+the storage NIC in its account's VLAN; RDMA runs on the VF only. Shared tier (containers): the VF
+netdev and its RDMA device move into the Pod. Kata tier (VMs): the VF stays on vfio-pci and is
+cold-plugged into the VM with the GPUs (section "Kata fabric nodes").
 
 ## Prerequisites per fabric node
 
@@ -39,8 +40,10 @@ The storage VLAN stays untagged. Leaf uplinks (`interface port-channel 1 switchp
 `allowed-vlan add`) and the spine port-channels to those leaves must carry the tenant VLANs, so an
 account spans leaves; never the trunks towards the management network. Order per node: switch port
 first, then the node label (a labelled node whose port drops tagged frames breaks RoCE for the
-instances placed there). `qos trust L2` puts every tenant packet in the lossless class by its VLAN
-priority, whatever DSCP the tenant writes.
+instances placed there). With `qos trust L2` the switch classifies tenant traffic by its VLAN
+priority, which the NIC (PF on DSCP trust) derives from the packet's DSCP: the platform's NCCL
+settings (traffic class 106 = DSCP 26 = priority 3) put RDMA in the lossless class; measured
+12-16, traffic class 0 went out with priority 0 into the lossy class.
 
 ## Cluster side
 
@@ -57,6 +60,30 @@ priority, whatever DSCP the tenant writes.
    `deviceType: netdevice`, PF by name, `resourceName: roce_vf` (resource `nvidia.com/roce_vf`, the
    default of `SUPERDL_FABRIC_VF_RESOURCE`), node selector = the fabric node label.
 
+## Kata fabric nodes
+
+The SR-IOV Network Operator stays off these nodes (it would advertise the VFs a second time).
+
+1. NIC firmware as above (`SRIOV_EN=1`, `NUM_OF_VFS=8`, `mstfwreset`; after a live NIC reset run the
+   host's RoCE setup again: the reset drops the DSCP trust and PFC settings). No `ib_core` netns mode
+   (the VF goes into the VM). IOMMU on; each VF needs its own IOMMU group (a NIC that shares its
+   group with the GPUs, as behind some PCIe switches, cannot be used).
+2. Host units, made by the site's node script: at boot, before the Kubernetes agent, create 8 VFs
+   with `sriov_drivers_autoprobe=0`, give each a fixed admin MAC (the guest's GID table needs the
+   netdev MAC to equal the HCA MAC), spoof check on, trust off and a quarantine VLAN that no switch
+   port carries (sriov-cni restores this state when a Pod ends), and bind them to vfio-pci; a path
+   unit on `/var/run/cdi` that rewrites the Kata VF device plugin's CDI spec
+   (`sriov-dp-superdl.io-net-pci-*.yaml`) from the legacy `/dev/vfio/<group>` nodes to the iommufd
+   cdev `/dev/vfio/devices/vfioN` each time the plugin writes it; PFC stall prevention as above.
+3. Switch port as above (hybrid, tenant VLANs, `qos trust L2`, `pfc-wd`); for a leaf behind another
+   leaf, both ends of the link between them carry the tenant VLANs.
+4. Cluster: `NicClusterPolicy` node affinity `superdl.io/fabric In [roce, roce-vm]` (Multus and the
+   CNI plugins there too) and `r9-kata-vf.yaml` (this directory): the SR-IOV device plugin in CDI
+   mode advertising the vfio-pci VFs as `superdl.io/net-pci` (Kata cold plug looks a device up as
+   the CDI id `<resource>=<device id>`, and the plugin's CDI kind is `<prefix>/net-pci`) and the
+   sriov-cni binary.
+5. Node label `superdl.io/fabric=roce-vm` (switch port first).
+
 ## Platform side
 
 - `SUPERDL_FABRIC_ENABLED=true`, optionally `SUPERDL_FABRIC_USER_IDS` (pilot accounts). Other
@@ -66,6 +93,12 @@ priority, whatever DSCP the tenant writes.
 - The platform allocates the account's VLAN and /24 on first use, the instance's address on each
   Pod build (kept across stop / start, reclaimed after release), writes the `fabric`
   NetworkAttachmentDefinition in the tenant namespace and pins the Pod to fabric nodes.
+- Kata tier: `kata` in `SUPERDL_FABRIC_POOLS` (needs `SUPERDL_NETGW_IMAGE`). Same account VLAN and
+  address pool; the `fabric-vm` NetworkAttachmentDefinition (sriov only: VLAN, priority, spoof
+  check, trust and cap on the PF), resource `SUPERDL_FABRIC_VM_VF_RESOURCE` (`superdl.io/net-pci`),
+  node label `SUPERDL_FABRIC_VM_NODE_LABEL` (`superdl.io/fabric=roce-vm`), the `fabric-setup` init
+  container inside the guest (renames the guest's mlx5 VF `net1`, sets address and MTU) and
+  `NCCL_NET_GDR_LEVEL=SYS`. The tenant Pod baseline admits exactly that init container.
 
 ## Acceptance
 
@@ -75,3 +108,6 @@ priority, whatever DSCP the tenant writes.
   on`, `trust off` and the cap.
 - Two instances of one account on two nodes: NCCL logs `NET/IB : Using [0]mlx5_N:1/RoCE` and
   runs `via NET/IB`; an instance of another account cannot reach their `net1` addresses.
+- Kata: the `fabric-setup` log reads `fabric-setup: ethN -> net1 <address> mtu 9000`; in the guest
+  `mlx5_0` is ACTIVE and GID 3 is `::ffff:<address>`; on the node the VF of the instance shows the
+  account VLAN instead of the quarantine VLAN.

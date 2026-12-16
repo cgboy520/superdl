@@ -205,9 +205,14 @@ class NetgwAttach:
 
 
 #: R9 fabric: the per-namespace NetworkAttachmentDefinition (Multus, k8s.cni.cncf.io/v1) and the
-#: interface its VF gets inside the Pod.
+#: interface its VF gets inside the Pod. Kata Pods use FABRIC_VM_NAD_NAME: the VF stays on
+#: vfio-pci and is cold-plugged into the VM, so the CNI only programs the PF side (VLAN, priority,
+#: spoof check, trust, rate cap) and FABRIC_SETUP_CONTAINER names it FABRIC_INTERFACE and sets its
+#: address inside the guest.
 FABRIC_NAD_NAME = "fabric"
+FABRIC_VM_NAD_NAME = "fabric-vm"
 FABRIC_INTERFACE = "net1"
+FABRIC_SETUP_CONTAINER = "fabric-setup"
 NAD_GROUP = "k8s.cni.cncf.io"
 NAD_VERSION = "v1"
 NAD_PLURAL = "network-attachment-definitions"
@@ -228,21 +233,55 @@ class FabricNetwork:
     max_tx_mbps: int
     mtu: int
     vf_resource: str
+    #: Kata (VM) form: a vfio-pci VF passed into the guest, no IPAM / tuning / rdma on the host.
+    vm: bool = False
+
+    @property
+    def nad_name(self) -> str:
+        return FABRIC_VM_NAD_NAME if self.vm else FABRIC_NAD_NAME
 
 
 @dataclass(frozen=True)
 class FabricAttach:
     """Instance side of the fabric: the network to ensure, the instance's address (CIDR form),
-    the node label that marks fabric nodes and the NCCL environment for RDMA over the VF."""
+    the node label that marks fabric nodes and the NCCL environment for RDMA over the VF.
+    setup_image (Kata only) runs FABRIC_SETUP_CONTAINER inside the guest."""
 
     network: FabricNetwork
     address: str
     node_label: tuple[str, str]
     env: dict[str, str] = field(default_factory=dict)
+    setup_image: str | None = None
+
+
+@dataclass(frozen=True)
+class FabricSetup:
+    """The guest-side step of a Kata Pod's fabric VF: image, the instance address (CIDR) and MTU."""
+
+    image: str
+    address: str
+    mtu: int
 
 
 def fabric_nad_config(network: FabricNetwork) -> dict[str, Any]:
-    """CNI configuration of the fabric NetworkAttachmentDefinition (sriov → tuning → rdma)."""
+    """CNI configuration of the fabric NetworkAttachmentDefinition: sriov → tuning → rdma; the VM
+    form is sriov alone (vfio-pci VF: VLAN, priority, spoof check, trust and rate cap on the PF)."""
+    if network.vm:
+        return {
+            "cniVersion": "0.4.0",
+            "name": FABRIC_VM_NAD_NAME,
+            "plugins": [
+                {
+                    "type": "sriov",
+                    "vlan": network.vlan,
+                    "vlanQoS": network.vlan_qos,
+                    "spoofchk": "on",
+                    "trust": "off",
+                    "max_tx_rate": network.max_tx_mbps,
+                    "link_state": "auto",
+                }
+            ],
+        }
     return {
         "cniVersion": "0.4.0",
         "name": FABRIC_NAD_NAME,
@@ -269,7 +308,7 @@ def fabric_nad_body(network: FabricNetwork) -> dict[str, Any]:
         "apiVersion": f"{NAD_GROUP}/{NAD_VERSION}",
         "kind": "NetworkAttachmentDefinition",
         "metadata": {
-            "name": FABRIC_NAD_NAME,
+            "name": network.nad_name,
             "namespace": network.namespace,
             "annotations": {NAD_RESOURCE_ANNOTATION: network.vf_resource},
         },
@@ -345,6 +384,8 @@ class InstancePodSpec:
     with_ssh: bool = True
     startup_failure_threshold: int = 90
     netgw: NetgwAttach | None = None
+    #: R9, Kata Pods: the guest-side setup of the cold-plugged fabric VF (init container).
+    fabric_setup: FabricSetup | None = None
 
 
 @dataclass(frozen=True)

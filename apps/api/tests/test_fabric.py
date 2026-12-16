@@ -1,19 +1,28 @@
 """R9 fabric: settings, the NetworkAttachmentDefinition, account / address allocation and the Pod
 spec of an instance on the fabric."""
 
+import dataclasses
 import json
+import re
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
 from app.core.k8s.base import (
     FABRIC_NAD_NAME,
+    FABRIC_SETUP_CONTAINER,
+    FABRIC_VM_NAD_NAME,
+    KATA_RUNTIME_CLASS,
     NAD_RESOURCE_ANNOTATION,
     POD_NETWORKS_ANNOTATION,
     FabricAttach,
     FabricNetwork,
+    FabricSetup,
     fabric_nad_body,
     fabric_nad_config,
 )
@@ -30,6 +39,18 @@ _NET = FabricNetwork(
     mtu=9000,
     vf_resource="nvidia.com/roce_vf",
 )
+
+
+_VM_NET = FabricNetwork(
+    namespace="tenant-7",
+    vlan=2003,
+    vlan_qos=3,
+    max_tx_mbps=50000,
+    mtu=9000,
+    vf_resource="superdl.io/net-pci",
+    vm=True,
+)
+_NETGW = "registry.example/superdl/superdl-netgw@sha256:" + "a" * 64
 
 
 def _settings(**overrides: object) -> Settings:
@@ -49,6 +70,17 @@ def fabric_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture
+def kata_fabric_on(monkeypatch: pytest.MonkeyPatch, fabric_on: None) -> Iterator[None]:
+    monkeypatch.setenv("SUPERDL_FABRIC_POOLS", "hami,kata")
+    monkeypatch.setenv("SUPERDL_NETGW_IMAGE", _NETGW)
+    get_settings.cache_clear()
+    yield
+    monkeypatch.delenv("SUPERDL_FABRIC_POOLS")
+    monkeypatch.delenv("SUPERDL_NETGW_IMAGE")
+    get_settings.cache_clear()
+
+
 class TestSettings:
     def test_defaults_are_off_and_valid(self):
         s = _settings()
@@ -56,6 +88,13 @@ class TestSettings:
         assert s.parsed_fabric_pools() == ("hami",)
         assert s.parsed_fabric_user_ids() == frozenset()
         assert s.parsed_fabric_node_label() == ("superdl.io/fabric", "roce")
+        assert s.parsed_fabric_vm_node_label() == ("superdl.io/fabric", "roce-vm")
+        assert s.fabric_vm_vf_resource == "superdl.io/net-pci"
+
+    def test_kata_on_the_fabric_needs_the_setup_image(self):
+        with pytest.raises(ValidationError, match="netgw_image"):
+            _settings(fabric_enabled=True, fabric_pools="hami,kata", netgw_image="")
+        assert _settings(fabric_enabled=True, fabric_pools="hami,kata", netgw_image=_NETGW)
 
     def test_vlan_range_must_fit_the_subnet_pool(self):
         with pytest.raises(ValidationError, match="fewer /24"):
@@ -97,6 +136,20 @@ class TestNetworkAttachmentDefinition:
         assert body["metadata"]["annotations"] == {NAD_RESOURCE_ANNOTATION: "nvidia.com/roce_vf"}
         assert json.loads(body["spec"]["config"]) == fabric_nad_config(_NET)
 
+    def test_vm_form_programs_the_pf_side_only(self):
+        """Fails when the Kata form tries IPAM / tuning / rdma on a vfio-pci VF (no netdev on the
+        host) or loses the VLAN, priority, spoof check, trust or rate cap."""
+        cfg = fabric_nad_config(_VM_NET)
+        assert cfg["name"] == FABRIC_VM_NAD_NAME
+        assert [p["type"] for p in cfg["plugins"]] == ["sriov"]
+        sriov = cfg["plugins"][0]
+        assert (sriov["vlan"], sriov["vlanQoS"], sriov["max_tx_rate"]) == (2003, 3, 50000)
+        assert sriov["spoofchk"] == "on" and sriov["trust"] == "off"
+        assert "ipam" not in sriov
+        body = fabric_nad_body(_VM_NET)
+        assert body["metadata"]["name"] == FABRIC_VM_NAD_NAME
+        assert body["metadata"]["annotations"] == {NAD_RESOURCE_ANNOTATION: "superdl.io/net-pci"}
+
 
 class TestEligibility:
     def test_off_by_default(self):
@@ -108,6 +161,10 @@ class TestEligibility:
         assert not fabric_service.eligible(make_instance(user_id=3))
         assert not fabric_service.eligible(make_instance(gpu_count=0))
         assert not fabric_service.eligible(make_instance(spec=gpu_spec("dedicated", "kata")))
+
+    @pytest.mark.usefixtures("kata_fabric_on")
+    def test_kata_pool_once_enabled(self):
+        assert fabric_service.eligible(make_instance(spec=gpu_spec("dedicated", "kata")))
 
     @pytest.mark.usefixtures("fabric_on")
     def test_account_subnet_follows_the_vlan(self):
@@ -161,8 +218,28 @@ class TestAllocation:
         assert attach.address == "172.24.0.1/24"
         assert attach.node_label == ("superdl.io/fabric", "roce")
         assert attach.env == {"NCCL_IB_HCA": "mlx5", "NCCL_IB_GID_INDEX": "3", "NCCL_IB_TC": "106"}
-        assert fake.fabric_networks["tenant-1"].vlan == 2001
-        assert fake.fabric_networks["tenant-1"].max_tx_mbps == 50000
+        assert fake.fabric_networks[("tenant-1", FABRIC_NAD_NAME)].vlan == 2001
+        assert fake.fabric_networks[("tenant-1", FABRIC_NAD_NAME)].max_tx_mbps == 50000
+        assert attach.setup_image is None and not attach.network.vm
+        assert "NCCL_NET_GDR_LEVEL" not in attach.env
+
+    @pytest.mark.usefixtures("kata_fabric_on")
+    async def test_kata_instance_gets_the_vm_network(self, sm, fake):
+        """Same account slot and address pool as the shared tier, the VM network form, the Kata
+        fabric nodes and the guest-side setup image."""
+        async with sm() as session:
+            inst = make_instance(uuid="inst-fab-6", spec=gpu_spec("dedicated", "kata"))
+            session.add(inst)
+            await session.flush()
+            attach = await fabric_service.instance_attach(session, inst)
+            await session.commit()
+        assert attach is not None and attach.network.vm
+        assert attach.network.vf_resource == "superdl.io/net-pci"
+        assert attach.node_label == ("superdl.io/fabric", "roce-vm")
+        assert attach.setup_image == _NETGW
+        assert attach.env["NCCL_NET_GDR_LEVEL"] == "SYS" and attach.env["NCCL_IB_TC"] == "106"
+        assert attach.address.endswith("/24")
+        assert fake.fabric_networks[("tenant-1", FABRIC_VM_NAD_NAME)].vlan == 2001
 
     async def test_ineligible_instance_gets_nothing(self, sm, fake):
         async with sm() as session:
@@ -204,8 +281,84 @@ class TestPodSpec:
         assert "superdl.io/fabric" not in pod.node_selector
         assert "NCCL_IB_TC" not in pod.env
 
+    _VM_ATTACH = FabricAttach(
+        network=_VM_NET,
+        address="172.24.2.6/24",
+        node_label=("superdl.io/fabric", "roce-vm"),
+        env={"NCCL_IB_HCA": "mlx5", "NCCL_IB_GID_INDEX": "3", "NCCL_IB_TC": "106"},
+        setup_image=_NETGW,
+    )
+
+    def test_kata_pod_gets_the_vf_the_vm_network_and_the_guest_setup(self):
+        pod = build_pod_spec(
+            make_instance(spec=gpu_spec("dedicated", "kata")), fabric=self._VM_ATTACH
+        )
+        assert pod.runtime_class == KATA_RUNTIME_CLASS
+        assert pod.gpu_resources["superdl.io/net-pci"] == "1"
+        assert pod.node_selector["superdl.io/fabric"] == "roce-vm"
+        assert json.loads(pod.annotations[POD_NETWORKS_ANNOTATION]) == [{"name": "fabric-vm"}]
+        assert pod.env["NCCL_IB_TC"] == "106"
+        assert pod.fabric_setup == FabricSetup(image=_NETGW, address="172.24.2.6/24", mtu=9000)
+
+    def test_shared_tier_pod_never_takes_the_vm_form(self):
+        pod = build_pod_spec(make_instance(), fabric=self._VM_ATTACH)
+        assert "superdl.io/net-pci" not in pod.gpu_resources
+        assert POD_NETWORKS_ANNOTATION not in pod.annotations and pod.fabric_setup is None
+
     def test_vm_isolated_pod_is_left_alone(self):
         """A Kata Pod (no user namespace) never gets the container-side attachment."""
         pod = build_pod_spec(make_instance(spec=gpu_spec("dedicated", "kata")), fabric=self._ATTACH)
         assert "nvidia.com/roce_vf" not in pod.gpu_resources
         assert POD_NETWORKS_ANNOTATION not in pod.annotations
+
+
+class TestGuestSetupContainer:
+    """The fabric-setup init container of a Kata Pod and the admission rule that admits it."""
+
+    _SETUP = FabricSetup(image=_NETGW, address="172.24.2.6/24", mtu=9000)
+
+    def _pod(self, setup: FabricSetup | None) -> Any:
+        from app.core.k8s.real import build_instance_pod
+
+        spec = build_pod_spec(make_instance(spec=gpu_spec("dedicated", "kata")))
+        return cast(Any, build_instance_pod(dataclasses.replace(spec, fabric_setup=setup))).spec
+
+    def test_runs_first_with_net_admin_only(self):
+        pod = self._pod(self._SETUP)
+        (init,) = pod.init_containers
+        assert init.name == FABRIC_SETUP_CONTAINER and init.image == _NETGW
+        sc = init.security_context
+        assert sc.capabilities.drop == ["ALL"] and sc.capabilities.add == ["NET_ADMIN"]
+        assert sc.read_only_root_filesystem is True and sc.allow_privilege_escalation is False
+        assert sc.privileged is None and not init.volume_mounts
+        assert {e.name: e.value for e in init.env} == {
+            "FABRIC_ADDRESS": "172.24.2.6/24",
+            "FABRIC_MTU": "9000",
+        }
+        assert "net1" in init.command[-1] and "mlx5_core" in init.command[-1]
+
+    def test_without_setup_no_init_container(self):
+        assert self._pod(None).init_containers is None
+
+    def test_admission_rule_matches_the_builder(self):
+        """Fails when the tenant Pod baseline and the builder disagree on the container's name,
+        environment or capability: every Kata fabric instance would be refused."""
+        path = (
+            Path(__file__).resolve().parents[3]
+            / "deploy/cluster/admission/tenant-restrictions.yaml"
+        )
+        policy = next(
+            d
+            for d in yaml.safe_load_all(path.read_text(encoding="utf-8"))
+            if d["kind"] == "ValidatingAdmissionPolicy"
+            and d["metadata"]["name"] == "superdl-tenant-pod-baseline"
+        )
+        rules = "\n".join(v["expression"] for v in policy["spec"]["validations"])
+        (envs,) = re.findall(r"e\.name in \[([^\]]+)\]", rules)
+        (init,) = self._pod(self._SETUP).init_containers
+        # plus the variable the HAMi webhook adds to every container of a GPU Pod
+        assert set(re.findall(r"'([A-Z_]+)'", envs)) == {e.name for e in init.env} | {
+            "GPU_CORE_UTILIZATION_POLICY"
+        }
+        assert f"c.name == '{FABRIC_SETUP_CONTAINER}'" in rules
+        assert re.match(r"^[^@]+/superdl-netgw@sha256:[0-9a-f]{64}$", _NETGW)

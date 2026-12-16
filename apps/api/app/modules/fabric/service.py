@@ -17,6 +17,9 @@ from app.modules.orchestrator.queries import unreleased_instance_ids_of_user
 
 logger = get_logger(__name__)
 
+#: The pool whose instances are Kata VMs: their VF is passed into the guest (FabricNetwork.vm).
+VM_POOL = "kata"
+
 
 def eligible(instance: Any) -> bool:
     """A GPU instance of an enabled pool whose account may use the fabric."""
@@ -95,6 +98,7 @@ async def instance_attach(session: AsyncSession, instance: Any) -> FabricAttach 
     if not eligible(instance):
         return None
     s = get_settings()
+    vm = (instance.spec or {}).get("pool_label") == VM_POOL
     account = await ensure_account(session, instance.user_id)
     address = await instance_address(session, instance, account)
     network = FabricNetwork(
@@ -103,16 +107,21 @@ async def instance_attach(session: AsyncSession, instance: Any) -> FabricAttach 
         vlan_qos=s.fabric_vlan_qos,
         max_tx_mbps=s.fabric_vf_max_tx_mbps,
         mtu=s.fabric_mtu,
-        vf_resource=s.fabric_vf_resource,
+        vf_resource=s.fabric_vm_vf_resource if vm else s.fabric_vf_resource,
+        vm=vm,
     )
     await get_orchestrator().ensure_fabric_network(network)
     return FabricAttach(
         network=network,
         address=address,
-        node_label=s.parsed_fabric_node_label(),
+        node_label=s.parsed_fabric_vm_node_label() if vm else s.parsed_fabric_node_label(),
         env={
             "NCCL_IB_HCA": "mlx5",
             "NCCL_IB_GID_INDEX": str(s.fabric_nccl_gid_index),
             "NCCL_IB_TC": str(s.fabric_nccl_ib_tc),
+            # the guest hides how far the GPU is from the VF: the NCCL default never uses
+            # GPUDirect RDMA there, while in the guest it beats the host-memory path (R9)
+            **({"NCCL_NET_GDR_LEVEL": "SYS"} if vm else {}),
         },
+        setup_image=s.netgw_image if vm else None,
     )

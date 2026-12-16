@@ -1,0 +1,68 @@
+# superdl R9, Kata (dedicated) fabric nodes (label superdl.io/fabric=roce-vm): the VFs are made and bound to vfio-pci
+# by the host at boot (runbook r9-fabric.md, "Kata fabric nodes"); this DaemonSet
+# advertises them as superdl.io/net-pci in CDI mode (Kata cold plug resolves `<resource name>=<device id>` as a CDI
+# id, so the resource name must equal the plugin's CDI kind `<prefix>/net-pci`) and installs sriov-cni (VLAN, VLAN
+# priority, spoof check, trust, rate cap set on the PF per Pod). The host rewrites the plugin's legacy VFIO nodes to
+# the iommufd cdev (superdl-fabric-cdi.path). The SR-IOV Network Operator does not touch these nodes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: superdl-kata-vf-config
+  namespace: nvidia-network-operator
+data:
+  config.json: |
+    {"resourceList":[{"resourcePrefix":"superdl.io","resourceName":"net-pci","selectors":{"vendors":["15b3"],"drivers":["vfio-pci"]}}]}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: superdl-kata-vf
+  namespace: nvidia-network-operator
+  labels: {app: superdl-kata-vf}
+spec:
+  selector:
+    matchLabels: {app: superdl-kata-vf}
+  updateStrategy: {type: RollingUpdate}
+  template:
+    metadata:
+      labels: {app: superdl-kata-vf}
+    spec:
+      hostNetwork: true
+      nodeSelector: {superdl.io/fabric: roce-vm}
+      tolerations: [{operator: Exists}]
+      priorityClassName: system-node-critical
+      serviceAccountName: sriov-device-plugin
+      initContainers:
+        - name: sriov-cni
+          image: nvcr.io/nvidia/mellanox/sriov-cni:network-operator-v26.10.1
+          imagePullPolicy: IfNotPresent
+          args: ["--no-sleep"]
+          securityContext: {privileged: true}
+          resources: {requests: {cpu: 10m, memory: 10Mi}}
+          volumeMounts:
+            - {name: cnibin, mountPath: /host/opt/cni/bin}
+            - {name: os-release, mountPath: /host/etc/os-release, readOnly: true}
+      containers:
+        - name: device-plugin
+          image: nvcr.io/nvidia/mellanox/sriov-network-device-plugin:network-operator-v26.10.1
+          imagePullPolicy: IfNotPresent
+          args: ["--log-level=2", "--resource-prefix=superdl.io", "--config-file=/etc/pcidp/config.json", "--use-cdi"]
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          securityContext: {privileged: true, readOnlyRootFilesystem: true}
+          resources: {requests: {cpu: 10m, memory: 50Mi}}
+          volumeMounts:
+            - {name: devicesock, mountPath: /var/lib/kubelet/device-plugins}
+            - {name: plugins-registry, mountPath: /var/lib/kubelet/plugins_registry}
+            - {name: config, mountPath: /etc/pcidp, readOnly: true}
+            - {name: device-info, mountPath: /var/run/k8s.cni.cncf.io/devinfo/dp}
+            - {name: cdi, mountPath: /var/run/cdi}
+      volumes:
+        - {name: cnibin, hostPath: {path: /opt/cni/bin}}
+        - {name: os-release, hostPath: {path: /etc/os-release, type: File}}
+        - {name: devicesock, hostPath: {path: /var/lib/kubelet/device-plugins}}
+        - {name: plugins-registry, hostPath: {path: /var/lib/kubelet/plugins_registry}}
+        - {name: config, configMap: {name: superdl-kata-vf-config}}
+        - {name: device-info, hostPath: {path: /var/run/k8s.cni.cncf.io/devinfo/dp, type: DirectoryOrCreate}}
+        - {name: cdi, hostPath: {path: /var/run/cdi, type: DirectoryOrCreate}}

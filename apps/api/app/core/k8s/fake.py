@@ -103,7 +103,8 @@ class FakeOrchestrator:
     )
     pods: dict[tuple[str, str], _FakePod] = field(default_factory=dict)
     namespaces: set[str] = field(default_factory=set)
-    fabric_networks: dict[str, FabricNetwork] = field(default_factory=dict)
+    #: (namespace, NetworkAttachmentDefinition name) → network
+    fabric_networks: dict[tuple[str, str], FabricNetwork] = field(default_factory=dict)
     ceph_volumes: dict[tuple[str, str], CephVolumeSpec] = field(default_factory=dict)
     terminating_volumes: dict[tuple[str, str], CephVolumeSpec] = field(default_factory=dict)
     deleted_ceph_volumes: list[tuple[str, str]] = field(default_factory=list)
@@ -161,7 +162,7 @@ class FakeOrchestrator:
         self.namespaces.add(namespace)
 
     async def ensure_fabric_network(self, network: FabricNetwork) -> None:
-        self.fabric_networks[network.namespace] = network
+        self.fabric_networks[(network.namespace, network.nad_name)] = network
 
     async def ensure_pull_secret(
         self,
