@@ -1,4 +1,9 @@
 scheduler:
+  # On the infra nodes only (one replica): on a GPU node, a reboot of that node (maintenance, NIC
+  # firmware) stops all shared-tier scheduling until the Deployment is rescheduled; seen 12-16 as a
+  # schedule_timeout of an instance created during a GPU node reboot.
+  nodeSelector:
+    node-restriction.kubernetes.io/superdl-infra: "true"
   defaultSchedulerPolicy:
     nodeSchedulerPolicy: binpack
     # Avoid placing several instances on the same card where possible
