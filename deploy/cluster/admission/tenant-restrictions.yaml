@@ -354,11 +354,14 @@ metadata:
 spec:
   failurePolicy: Fail
   matchConstraints:
+    # Exempt: cluster components installed by the operator (helm), never written by platform SAs.
+    # nvidia-network-operator (R9): Multus, CNI plugins, NVIDIA IPAM, SR-IOV config daemon and device
+    # plugin run privileged with host paths on the fabric nodes.
     namespaceSelector:
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: NotIn
-          values: ["kube-system", "gpu-operator", "monitoring", "envoy-gateway-system", "topolvm-system", "ceph-csi-cephfs"]
+          values: ["kube-system", "gpu-operator", "monitoring", "envoy-gateway-system", "topolvm-system", "ceph-csi-cephfs", "nvidia-network-operator"]
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["*"]
