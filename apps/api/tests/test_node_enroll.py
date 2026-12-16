@@ -365,6 +365,12 @@ class TestEnrollmentPool:
             ("shared", [{"name": "Mystery-9000"}], "hami"),
             ("dedicated", [{"name": "NVIDIA A100-SXM4-80GB", "memory_mib": 81920}], "kata"),
             ("dedicated", [{"name": "Tesla V100-SXM2-32GB"}, {"name": "Matrox G200"}], "kata"),
+            (
+                "dedicated",
+                [{"name": "NVIDIA Corporation GA100 [A100 SXM4 80GB] (rev a1)"}] * 4
+                + [{"name": "NVIDIA Corporation GA100 [A100 NVSwitch] (rev a1)"}] * 4,
+                "kata",
+            ),
             ("cpu", [], "cpu"),
         ],
     )

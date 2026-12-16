@@ -170,6 +170,9 @@ trap on_error ERR
 
 is_cpu_pool() { [[ "$(cfg_get pool)" == "cpu" ]]; }
 is_kata_pool() { [[ "$(cfg_get pool)" == "kata" ]]; }
+# NVIDIA GPUs as lspci lists them: display controllers only (VGA / 3D). An HGX board also lists its
+# NVSwitch bridges as NVIDIA devices ("GA100 [A100 NVSwitch]"), which would read as a second model.
+nvidia_gpu_lspci() { lspci 2>/dev/null | grep -i 'nvidia' | grep -E 'VGA compatible controller|3D controller'; }
 
 marker() { [[ -f "$STATE_DIR/done.d/$1" ]]; }
 mark_done() { touch "$STATE_DIR/done.d/$1"; }
@@ -222,7 +225,7 @@ for line in sys.stdin:
         entry["memory_mib"] = int(parts[1])
     out.append(entry)
 print(json.dumps(out))')"
-  gpu_details="$(python3 - "$gpu_details" "$({ lspci 2>/dev/null | grep -i 'nvidia' || true; } | sed 's/.*: //' | head -8)" <<'PYEOF'
+  gpu_details="$(python3 - "$gpu_details" "$({ nvidia_gpu_lspci || true; } | sed 's/.*: //' | head -8)" <<'PYEOF'
 import json, re, sys
 smi = json.loads(sys.argv[1])
 pci = [l.strip() for l in sys.argv[2].splitlines() if l.strip()]
@@ -308,7 +311,7 @@ step_precheck() {
   if is_cpu_pool; then
     echo "-- cpu pool: skipping NVIDIA GPU detection"
   else
-    lspci 2>/dev/null | grep -i nvidia >/dev/null || { echo "no NVIDIA GPU detected"; return 1; }
+    nvidia_gpu_lspci >/dev/null || { echo "no NVIDIA GPU detected"; return 1; }
   fi
   local avail_kb
   avail_kb="$(df --output=avail -k / | tail -1 | tr -d ' ')"

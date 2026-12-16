@@ -21,6 +21,9 @@ _PLAIN_FAMILIES = frozenset(
 
 _NOISE = frozenset({"NVIDIA", "CORPORATION", "GEFORCE", "TESLA", "QUADRO", "GRAPHICS", "DEVICE"})
 _FORM = frozenset({"SXM", "SXM2", "SXM4", "SXM5", "PCIE", "NVL", "HBM2", "HBM2E", "HBM3", "OEM"})
+# NVIDIA devices that are not GPUs but carry a GPU family in their lspci name (HGX NVSwitch bridges:
+# "GA100 [A100 NVSwitch]"): such a name is never a card model.
+_NOT_A_GPU_RE = re.compile(r"NVSWITCH", re.IGNORECASE)
 
 DEFAULT_VRAM_GB: dict[str, int] = {
     "RTX3090": 24,
@@ -57,8 +60,8 @@ _VRAM_RE = re.compile(r"\b(\d{2,3})\s*GB?\b")
 
 
 def canonical_gpu_model(raw: str | None) -> str | None:
-    """Normalise to canonical; None when unrecognised."""
-    if not raw:
+    """Normalise to canonical; None when unrecognised or not a GPU (NVSwitch)."""
+    if not raw or _NOT_A_GPU_RE.search(raw):
         return None
     text = raw.strip()
     m = re.search(r"\[([^\]]+)\]", text)

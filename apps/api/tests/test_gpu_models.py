@@ -38,6 +38,11 @@ class TestCanonical:
             canonical_gpu_model("NVIDIA Corporation GA100 [A100 SXM4 80GB] (rev a1)") == "A100-80G"
         )
 
+    def test_nvswitch_is_not_a_card(self):
+        """An HGX board lists its NVSwitch bridges as NVIDIA devices named after the GPU family."""
+        assert canonical_gpu_model("NVIDIA Corporation GA100 [A100 NVSwitch] (rev a1)") is None
+        assert canonical_gpu_model("A100 NVSwitch") is None
+
     def test_cmp_mining_series(self):
         """CMP series: the nvidia-smi generic name cannot be normalised, the model comes from the
         lspci bracket name or a manual SKU."""
