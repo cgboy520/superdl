@@ -212,6 +212,7 @@ class TestAllocation:
             inst = make_instance(uuid="inst-fab-4")
             session.add(inst)
             await session.flush()
+            await fake.ensure_namespace(inst.k8s_namespace)
             attach = await fabric_service.instance_attach(session, inst)
             await session.commit()
         assert attach is not None
@@ -231,6 +232,7 @@ class TestAllocation:
             inst = make_instance(uuid="inst-fab-6", spec=gpu_spec("dedicated", "kata"))
             session.add(inst)
             await session.flush()
+            await fake.ensure_namespace(inst.k8s_namespace)
             attach = await fabric_service.instance_attach(session, inst)
             await session.commit()
         assert attach is not None and attach.network.vm
@@ -318,7 +320,7 @@ class TestGuestSetupContainer:
     _SETUP = FabricSetup(image=_NETGW, address="172.24.2.6/24", mtu=9000)
 
     def _pod(self, setup: FabricSetup | None) -> Any:
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         spec = build_pod_spec(make_instance(spec=gpu_spec("dedicated", "kata")))
         return cast(Any, build_instance_pod(dataclasses.replace(spec, fabric_setup=setup))).spec

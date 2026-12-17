@@ -1,6 +1,6 @@
 # Instance images (build source of the platform image catalogue)
 
-`image_ref` in the `images` table points at images built here. The platform **does not override command/args** when creating Pods (see `app/core/k8s/real.py::_create_pod_sync`), so every platform image must satisfy the contract below on its own.
+`image_ref` in the `images` table points at images built here. The platform **does not override command/args** when creating Pods (see `app/core/k8s/orchestrator.py::build_instance_pod`), so every platform image must satisfy the contract below on its own.
 
 ## Service containers are outside this contract
 

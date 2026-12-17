@@ -20,7 +20,7 @@ from app.core.k8s.netgw import (
     build_netgw_services,
     build_netgw_tenant_netpol,
 )
-from app.core.k8s.real import PRIVATE_CIDRS
+from app.core.k8s.orchestrator import PRIVATE_CIDRS
 from app.modules.account.models import User
 from app.modules.netgw import service as netgw_service
 from app.modules.netgw.models import NetGateway, NetGatewayAttachment

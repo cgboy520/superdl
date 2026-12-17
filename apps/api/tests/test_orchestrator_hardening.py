@@ -429,29 +429,6 @@ class TestLeakReclaim:
         assert (ns, uuid) not in fake.pods
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
 
-    async def test_job_pod_not_counted_in_breaker_ratio(self, client, sm, fake):
-        """Pods with the job-name label do not count as unknown; ownerless Pods are still
-        reclaimed."""
-        from app.core.k8s.base import JOB_NAME_LABEL
-        from app.core.k8s.fake import MANAGED_LABEL
-
-        _headers, uuid, user_id = await provision_running(
-            client, sm, fake, "u13900000114@test.local"
-        )
-        ns = f"tenant-{user_id}"
-        spec = fake.pods[(ns, uuid)].spec
-        fake.job_pods[(ns, "some-job-pod")] = {
-            MANAGED_LABEL: "true",
-            JOB_NAME_LABEL: "some-job",
-        }
-        fake.inject_leaked_pod(ns, "leaked000000000000000000", spec)
-        counts = await reconcile_once(sm)
-        assert counts["leaked"] == 1
-        assert counts["job_pod_skipped"] == 1
-        assert len(fake.job_pods) == 1
-        counts = await reconcile_once(sm)
-        assert counts["leaked"] == 0 and len(fake.job_pods) == 1
-
 
 class TestCreateCriticalSection:
     async def test_concurrent_create_second_rejected(self, client, sm, fake):

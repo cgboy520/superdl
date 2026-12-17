@@ -197,7 +197,7 @@ class TestPrewarmFailure:
         ah = await admin_headers(sm, client, role="ops")
         nodes = (await client.get(f"/api/admin/v1/images/{image_id}/nodes", headers=ah)).json()
         codes = {n["node_name"]: (n["error_code"], n["last_error"]) for n in nodes}
-        assert codes["fake-kata-node-1"] == ("failed", "fake: ErrImagePull")
+        assert codes["fake-kata-node-1"] == ("failed", "ErrImagePull: fake")
         assert {v for name, v in codes.items() if name != "fake-kata-node-1"} == {(None, None)}
 
     async def test_absent_job_requeued(self, sm, fake: FakeOrchestrator) -> None:
@@ -207,7 +207,7 @@ class TestPrewarmFailure:
         await make_image(sm)
         await prewarm_patrol(sm)
         await drain(sm)
-        fake.prewarm_jobs.clear()
+        fake.clear_prewarm_jobs()
         counts = await prewarm_patrol(sm)
         assert counts["requeued"] == 3
         rows = await cache_rows(sm)

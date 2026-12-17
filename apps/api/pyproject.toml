@@ -20,7 +20,6 @@ dependencies = [
     "apscheduler>=3.11,<4",
     "httpx>=0.28",
     "cryptography>=45.0",
-    "kubernetes>=37.0.3",
     "wechatpayv3>=2.0.3",
     "alipay-sdk-python>=3.7.1160",
     "pyotp>=2.10.0",
@@ -90,7 +89,7 @@ markers = ["real_k8s: needs a real cluster (gated by SUPERDL_TEST_KUBECONFIG, us
 
 [tool.coverage.run]
 source = ["app"]
-omit = ["app/export_openapi.py", "app/core/k8s/real.py"]
+omit = ["app/export_openapi.py", "app/core/k8s/kube_real.py"]
 concurrency = ["greenlet", "thread"]
 
 [tool.coverage.report]

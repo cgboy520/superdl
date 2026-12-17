@@ -8,8 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_sessionmaker
-from app.core.k8s import get_orchestrator
-from app.core.k8s.base import K8sOrchestrator
+from app.core.k8s import Orchestrator, get_orchestrator
 from app.core.locks import LockKey
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
@@ -45,7 +44,7 @@ async def sync_addresses() -> None:
         await get_orchestrator().write_public_ip_addresses(table)
 
 
-async def _confirmed(orch: K8sOrchestrator, node: str, address: str) -> str:
+async def _confirmed(orch: Orchestrator, node: str, address: str) -> str:
     """Boot id of the node once its agent reports the address. Without a report from the node's
     current boot there is nothing to wait for."""
     for attempt in range(CONFIRM_ATTEMPTS):

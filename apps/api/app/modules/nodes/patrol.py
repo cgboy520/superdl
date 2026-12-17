@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.gpu_adapter import MIG_STATE_FAILED, POOL_MIG
 from app.core.gpu_models import canonical_gpu_model, default_vram_gb, mig_profile, qualify_gpu_model
-from app.core.k8s import K8sOrchestrator, get_orchestrator, health
+from app.core.k8s import Orchestrator, get_orchestrator, health
 from app.core.k8s.base import GPU_MODEL_NODE_LABEL, ClusterProbe, NodeInfo
 from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
@@ -135,7 +135,7 @@ async def node_spec_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, in
 
 
 async def _converge_bars(
-    sm: async_sessionmaker[AsyncSession], orch: K8sOrchestrator, counts: dict[str, int]
+    sm: async_sessionmaker[AsyncSession], orch: Orchestrator, counts: dict[str, int]
 ) -> None:
     """Level-triggered copy of node_removals into the cluster's refusal list: repairs a list that
     was lost or edited, and a bar written out of order by replayed tasks."""
@@ -373,7 +373,7 @@ def _upsert_node_spec(
 
 async def _sync_model_labels(
     sm: async_sessionmaker[AsyncSession],
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     labels: list[tuple[str, str]],
     counts: dict[str, int],
 ) -> None:
@@ -398,7 +398,7 @@ async def _sync_model_labels(
 
 async def _fix_pool_labels(
     sm: async_sessionmaker[AsyncSession],
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     steps: list[LabelStep],
     counts: dict[str, int],
 ) -> None:
@@ -441,7 +441,7 @@ async def _fix_pool_labels(
 
 async def _converge_cordon(
     sm: async_sessionmaker[AsyncSession],
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     nodes: list[NodeInfo],
     counts: dict[str, int],
 ) -> None:

@@ -43,7 +43,7 @@ jobs:
           {
             echo "api=$(hit '^(apps/api/|packages/api-client/openapi\.json$|deploy/cluster/values/(kps\.yaml|light/kps-light\.yaml)$|pyrightconfig\.json$|\.python-version$|\.github/workflows/ci\.yml$)')"
             echo "frontend=$(hit '^(apps/web/|apps/admin/|packages/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|turbo\.json$|eslint\.config\.mjs$|\.prettierrc$|\.prettierignore$|scripts/check-cjk\.sh$|scripts/check-copy-banned\.sh$|scripts/check-csp-hash\.sh$|scripts/check-page-skeleton\.py$|deploy/app/security-headers-web-csp\.conf$|\.github/workflows/ci\.yml$)')"
-            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_orchestrator_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/k8s/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|deploy/pubip/(agent\.yaml$|tests/(admission\.sh|egress-policy-crd\.yaml)$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
+            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_kube_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/k8s/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|deploy/pubip/(agent\.yaml$|tests/(admission\.sh|egress-policy-crd\.yaml)$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
             echo "manifest=$(hit '^(deploy/app/k8s/|deploy/pubip/agent\.yaml$|scripts/check-gateway-manifests\.py$|\.github/workflows/ci\.yml$)')"
             echo "cluster=$(hit '^(deploy/cluster/|\.github/workflows/ci\.yml$)')"
             echo "pylock=$(hit '^apps/api/uv\.lock$')"
@@ -173,13 +173,13 @@ jobs:
           for pair in "patch namespaces" "patch networkpolicies" "patch resourcequotas" \
                       "get limitranges" "create limitranges" "patch limitranges" \
                       "patch services" "get rolebindings" "create rolebindings" \
-                      "patch rolebindings" "delete rolebindings" "delete roles" \
+                      "patch rolebindings" "delete rolebindings" \
                       "bind clusterroles/superdl-tenant-secrets"; do
             # shellcheck disable=SC2086
             need superdl-tenant-mgr $pair
           done
           for pair in "delete namespaces" "patch nodes" "delete nodes" "list secrets" "get secrets" \
-                      "create roles" "patch roles" "escalate roles" "bind roles" \
+                      "create roles" "patch roles" "delete roles" "escalate roles" "bind roles" \
                       "escalate clusterroles" "bind clusterroles" \
                       "bind clusterroles/cluster-admin" "bind clusterroles/superdl-tenant-mgr" \
                       "create deployments.apps"; do
@@ -588,14 +588,14 @@ jobs:
           kubectl config set-credentials tenant-mgr --token="$TOKEN" --kubeconfig=/tmp/restricted.kubeconfig
           kubectl config set-context --current --user=tenant-mgr --kubeconfig=/tmp/restricted.kubeconfig
           echo "SUPERDL_TEST_KUBECONFIG=$admin_kubeconfig" >> "$GITHUB_ENV"
-      - name: RealOrchestrator smoke (kind)
+      - name: Orchestrator smoke (kind)
         working-directory: apps/api
         env:
           SUPERDL_TEST_KUBECONFIG_RESTRICTED: /tmp/restricted.kubeconfig
         run: |
           uv sync --frozen
           uv run pytest tests/test_k8s_real_smoke.py -v
-          uv run pytest -m real_k8s tests/test_orchestrator_conformance.py -v
+          uv run pytest -m real_k8s tests/test_kube_conformance.py -v
 
   monitoring-rbac:
     needs: repo

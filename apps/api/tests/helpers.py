@@ -10,13 +10,12 @@ import secrets
 import struct
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
 from uuid import uuid4
 
 import httpx
 import pyotp
 from httpx import AsyncClient, Response
-from kubernetes.config import kube_config
+from kubernetes_asyncio.config import kube_config
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -24,6 +23,7 @@ from app.core import outbox
 from app.core.crypto import hash_verification_code
 from app.core.handles import parse_handle
 from app.core.k8s.fake import FakeOrchestrator
+from app.core.k8s.kube import PERSISTENT_VOLUME_CLAIM, Kube
 from app.core.platform_config import set_platform_settings
 from app.core.timeutil import now_utc
 from app.modules.account.models import VerificationCode
@@ -46,14 +46,12 @@ def use_kubeconfig(path: str) -> None:
 PVC_BOUND_TIMEOUT = 30.0
 
 
-async def wait_pvc_bound(core: Any, namespace: str, name: str) -> None:
+async def wait_pvc_bound(kube: Kube, namespace: str, name: str) -> None:
     """Wait for the PVC to become Bound (the apiserver only grows bound PVCs)."""
     deadline = asyncio.get_running_loop().time() + PVC_BOUND_TIMEOUT
     while True:
-        pvc: Any = await asyncio.to_thread(
-            core.read_namespaced_persistent_volume_claim, name, namespace
-        )
-        if pvc.status is not None and pvc.status.phase == "Bound":
+        pvc = await kube.get(PERSISTENT_VOLUME_CLAIM, name, namespace)
+        if pvc is not None and pvc.status is not None and pvc.status.phase == "Bound":
             return
         if asyncio.get_running_loop().time() > deadline:
             raise TimeoutError(f"pvc {name} not bound within {PVC_BOUND_TIMEOUT}s")

@@ -10,7 +10,7 @@ container) is built here too and owned by the instance."""
 
 from typing import Any
 
-from kubernetes import client
+from kubernetes_asyncio import client
 
 from app.core.k8s.base import (
     CLUSTER_DOMAIN,

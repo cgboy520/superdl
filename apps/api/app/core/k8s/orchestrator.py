@@ -1,5 +1,5 @@
-"""K8s orchestration implementation; async entry points call the official sync client on a
-dedicated executor.
+"""Every Kubernetes operation of the platform: pure object builders and one Orchestrator over the
+generic Kube interface (app/core/k8s/kube.py).
 
 Instance Pod, SSH Service and HTTPRoute use the instance name; the Jupyter and service endpoint
 Services carry suffixes.
@@ -8,12 +8,11 @@ Services carry suffixes.
 import asyncio
 import hashlib
 import math
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, cast
+from typing import Any
 
-from kubernetes import client, config
+from kubernetes_asyncio import client
 
 from app.core.config import get_settings
 from app.core.k8s import health
@@ -21,9 +20,6 @@ from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     CEPH_CSI_NODEPLUGIN_SUFFIX,
     EGRESS_BLOCKED_TCP_PORTS,
-    EGRESS_POLICY_GROUP,
-    EGRESS_POLICY_PLURAL,
-    EGRESS_POLICY_VERSION,
     FABRIC_INTERFACE,
     FABRIC_SETUP_CONTAINER,
     GATEWAY_API_GROUP,
@@ -31,11 +27,9 @@ from app.core.k8s.base import (
     GATEWAY_APP_LISTENER,
     GATEWAY_NAME,
     GATEWAY_NAMESPACE,
-    GATEWAY_PLURAL,
     GATEWAY_SVC_LISTENER,
     GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
-    HTTPROUTE_PLURAL,
     INFRA_NODE_LABEL,
     INFRA_ROLE_LABELS,
     INSTANCE_LABEL,
@@ -44,9 +38,6 @@ from app.core.k8s.base import (
     MIG_CONFIG_LABEL,
     MIG_CONFIG_STATE_LABEL,
     MIG_RESOURCE_PREFIX,
-    NAD_GROUP,
-    NAD_PLURAL,
-    NAD_VERSION,
     NETGW_CONTAINER,
     NETGW_L3_LABEL,
     NETGW_LABEL,
@@ -101,6 +92,40 @@ from app.core.k8s.health import (
     RuntimeClassRow,
     WorkloadRow,
 )
+from app.core.k8s.kube import (
+    CERTIFICATE,
+    CONFIG_MAP,
+    CSI_DRIVER,
+    DAEMON_SET,
+    DEPLOYMENT,
+    EGRESS_GATEWAY_POLICY,
+    EVENT,
+    GATEWAY,
+    HTTP_ROUTE,
+    JOB,
+    LIMIT_RANGE,
+    NAMESPACE,
+    NETWORK_ATTACHMENT,
+    NETWORK_POLICY,
+    NODE,
+    PERSISTENT_VOLUME,
+    PERSISTENT_VOLUME_CLAIM,
+    POD,
+    RESOURCE_QUOTA,
+    ROLE_BINDING,
+    RUNTIME_CLASS,
+    SECRET,
+    SERVICE,
+    STATEFUL_SET,
+    Kind,
+    Kube,
+    KubeError,
+    annotations_of,
+    deleting,
+    labels_of,
+    name_of,
+    namespace_of,
+)
 from app.core.k8s.netgw import (
     attach_init_container,
     attach_volume,
@@ -127,8 +152,6 @@ from app.core.logging import get_logger
 from app.core.registry import PULL_SECRET_FINGERPRINT_ANNOTATION, PULL_SECRET_NAME
 
 PREWARM_LABEL = "superdl.io/prewarm"
-# JSON merge patch: lists are replaced whole, and custom resources accept it.
-MERGE_PATCH = "application/merge-patch+json"
 GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
 
@@ -214,31 +237,6 @@ def platform_job_security_context() -> "client.V1SecurityContext":
     )
 
 
-def _is_conflict(exc: client.ApiException) -> bool:
-    return exc.status == 409
-
-
-def _ignore(fn: Callable[[], Any], *statuses: int) -> Any:
-    """Run one K8s call, swallow ApiException with the given HTTP statuses and return None, re-raise
-    the rest."""
-    try:
-        return fn()
-    except client.ApiException as exc:
-        if exc.status not in statuses:
-            raise
-        return None
-
-
-def _create_or_patch(create: Callable[[], Any], patch: Callable[[], Any]) -> None:
-    """Idempotent apply: create hitting 409 patches the existing object into shape."""
-    try:
-        create()
-    except client.ApiException as exc:
-        if not _is_conflict(exc):
-            raise
-        patch()
-
-
 def _ready_condition(obj: Any) -> bool:
     """Whether Ready is True in the status.conditions of a Pod / Node."""
     return any(c.type == "Ready" and c.status == "True" for c in (obj.status.conditions or []))
@@ -269,14 +267,6 @@ def _label_int(value: str | None) -> int:
 def _node_is_infra(labels: dict[str, str]) -> bool:
     """infra node when the platform placement label or a control-plane role label is present."""
     return INFRA_NODE_LABEL in labels or any(k in labels for k in INFRA_ROLE_LABELS)
-
-
-def _is_node_port_taken(exc: client.ApiException) -> bool:
-    """Shape of the apiserver rejecting an explicit nodePort: 422 + "provided port is already
-    allocated";
-    an idempotent replay of the same-named Service hits it too, whether the holder is us needs a
-    read."""
-    return exc.status == 422 and "already allocated" in str(exc.body or "")
 
 
 TENANT_QUOTA = {
@@ -339,25 +329,6 @@ def _allowed_tcp_port_ranges() -> list["client.V1NetworkPolicyPort"]:
         lo = blocked + 1
     ports.append(client.V1NetworkPolicyPort(protocol="TCP", port=lo, end_port=65535))
     return ports
-
-
-class _TimeoutApi:
-    """Inject `_request_timeout` into every call of the official sync client."""
-
-    def __init__(self, api: Any, timeout: tuple[float, float]) -> None:
-        self._api = api
-        self._timeout = timeout
-
-    def __getattr__(self, name: str) -> Any:
-        attr = getattr(self._api, name)
-        if not callable(attr):
-            return attr
-
-        def call(*args: Any, **kwargs: Any) -> Any:
-            kwargs.setdefault("_request_timeout", self._timeout)
-            return attr(*args, **kwargs)
-
-        return call
 
 
 logger = get_logger(__name__)
@@ -467,10 +438,6 @@ def build_ceph_pvc(spec: CephVolumeSpec) -> "client.V1PersistentVolumeClaim":
             ),
         ),
     )
-
-
-def _terminating(obj: Any) -> bool:
-    return obj is not None and obj.metadata.deletion_timestamp is not None
 
 
 def _pool_affinity(pools: tuple[str, ...]) -> "client.V1Affinity":
@@ -853,86 +820,59 @@ def _assemble_probe(
     )
 
 
-class RealOrchestrator:
-    def __init__(self) -> None:
-        try:
-            config.load_incluster_config()
-        except config.ConfigException:
-            config.load_kube_config()
-        self.settings = get_settings()
-        timeout = (
-            self.settings.k8s_connect_timeout_seconds,
-            self.settings.k8s_read_timeout_seconds,
-        )
-        self._timeout = timeout
-        self.core = cast(client.CoreV1Api, _TimeoutApi(client.CoreV1Api(), timeout))
-        self.net = cast(client.NetworkingV1Api, _TimeoutApi(client.NetworkingV1Api(), timeout))
-        self.batch = cast(client.BatchV1Api, _TimeoutApi(client.BatchV1Api(), timeout))
-        self.rbac = cast(
-            client.RbacAuthorizationV1Api,
-            _TimeoutApi(client.RbacAuthorizationV1Api(), timeout),
-        )
-        self.custom = cast(client.CustomObjectsApi, _TimeoutApi(client.CustomObjectsApi(), timeout))
-        self.apps = cast(client.AppsV1Api, _TimeoutApi(client.AppsV1Api(), timeout))
-        probe_client = client.ApiClient()
-        self._version = cast(
-            client.VersionApi, _TimeoutApi(client.VersionApi(probe_client), timeout)
-        )
-        self._apps = cast(client.AppsV1Api, _TimeoutApi(client.AppsV1Api(probe_client), timeout))
-        self._node = cast(client.NodeV1Api, _TimeoutApi(client.NodeV1Api(probe_client), timeout))
-        self._storage = cast(
-            client.StorageV1Api, _TimeoutApi(client.StorageV1Api(probe_client), timeout)
-        )
-        self._executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="k8s")
+LOG_READ_TIMEOUT_SECONDS = 5.0
 
-    async def _run(self, fn: Any, *args: Any) -> Any:
-        """Run a sync call on the dedicated thread pool; contextvars are not propagated."""
-        return await asyncio.get_running_loop().run_in_executor(self._executor, fn, *args)
+
+def _node_port_taken(exc: KubeError) -> bool:
+    """The API server refusing an explicit nodePort that another Service holds."""
+    return exc.invalid and "already allocated" in exc.message
+
+
+class Orchestrator:
+    """Every Kubernetes operation of the platform, over one Kube."""
+
+    def __init__(self, kube: Kube) -> None:
+        self.kube = kube
+        self.settings = get_settings()
 
     async def ensure_namespace(self, namespace: str) -> None:
-        await self._run(self._ensure_namespace_sync, namespace)
-
-    async def ensure_fabric_network(self, network: FabricNetwork) -> None:
-        await self._run(self._ensure_fabric_network_sync, network)
-
-    def _ensure_fabric_network_sync(self, network: FabricNetwork) -> None:
-        body = fabric_nad_body(network)
-        _create_or_patch(
-            lambda: self.custom.create_namespaced_custom_object(
-                NAD_GROUP, NAD_VERSION, network.namespace, NAD_PLURAL, body
-            ),
-            lambda: self.custom.patch_namespaced_custom_object(
-                NAD_GROUP,
-                NAD_VERSION,
-                network.namespace,
-                NAD_PLURAL,
-                body["metadata"]["name"],
-                {
-                    "metadata": {"annotations": body["metadata"]["annotations"]},
-                    "spec": body["spec"],
-                },
-            ),
-        )
-
-    def _ensure_namespace_sync(self, namespace: str) -> None:
+        """Tenant namespace with its role binding, default policy, quota and limit range."""
         labels = {MANAGED_LABEL: "true", **TENANT_NS_PSA_LABELS}
-        ns = client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace, labels=labels))
-        _create_or_patch(
-            lambda: self.core.create_namespace(ns),
-            lambda: self.core.patch_namespace(namespace, {"metadata": {"labels": labels}}),
+        await self.kube.apply(
+            NAMESPACE,
+            client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace, labels=labels)),
         )
-        self._ensure_tenant_rbac_sync(namespace)
-        self._ensure_default_netpol_sync(namespace)
-        self._ensure_quota_sync(namespace)
-        self._ensure_limit_range_sync(namespace)
+        await self.kube.apply(ROLE_BINDING, self._tenant_role_binding(namespace))
+        await self.kube.apply(NETWORK_POLICY, self._tenant_netpol(namespace))
+        await self.kube.apply(
+            RESOURCE_QUOTA,
+            client.V1ResourceQuota(
+                metadata=client.V1ObjectMeta(name="tenant-quota", namespace=namespace),
+                spec=client.V1ResourceQuotaSpec(hard=dict(TENANT_QUOTA)),
+            ),
+        )
+        await self.kube.apply(
+            LIMIT_RANGE,
+            client.V1LimitRange(
+                metadata=client.V1ObjectMeta(
+                    name="tenant-defaults", namespace=namespace, labels={MANAGED_LABEL: "true"}
+                ),
+                spec=client.V1LimitRangeSpec(
+                    limits=[
+                        client.V1LimitRangeItem(
+                            type="Container",
+                            default=TENANT_LIMIT_DEFAULT,
+                            default_request=TENANT_LIMIT_DEFAULT_REQUEST,
+                        )
+                    ]
+                ),
+            ),
+        )
 
-    def _ensure_tenant_rbac_sync(self, namespace: str) -> None:
-        """Bind the pre-created ClusterRole superdl-tenant-secrets (01-rbac.yaml, no cluster-level
-        binding) to tenant-mgr via a RoleBinding in the tenant ns; no Role is written live.
-        A binding still pointing at the old namespaced Role (roleRef is immutable) is deleted and
-        recreated,
-        and the old Role removed (404 tolerated)."""
-        binding = client.V1RoleBinding(
+    def _tenant_role_binding(self, namespace: str) -> "client.V1RoleBinding":
+        """Binds the pre-created ClusterRole superdl-tenant-secrets (01-rbac.yaml, no cluster-level
+        binding) to tenant-mgr in the tenant namespace."""
+        return client.V1RoleBinding(
             metadata=client.V1ObjectMeta(
                 name=TENANT_MGR_ROLE_NAME, namespace=namespace, labels={MANAGED_LABEL: "true"}
             ),
@@ -950,51 +890,8 @@ class RealOrchestrator:
             ],
         )
 
-        def _patch_subjects() -> None:
-            self.rbac.patch_namespaced_role_binding(
-                TENANT_MGR_ROLE_NAME, namespace, {"subjects": binding.subjects}
-            )
-
-        def _converge_existing() -> None:
-            existing: Any = self.rbac.read_namespaced_role_binding(TENANT_MGR_ROLE_NAME, namespace)
-            ref = existing.role_ref
-            if ref.kind == "ClusterRole" and ref.name == TENANT_SECRETS_CLUSTER_ROLE:
-                _patch_subjects()
-                return
-            _ignore(
-                lambda: self.rbac.delete_namespaced_role_binding(TENANT_MGR_ROLE_NAME, namespace),
-                404,
-            )
-            _create_or_patch(
-                lambda: self.rbac.create_namespaced_role_binding(namespace, binding),
-                _patch_subjects,
-            )
-            _ignore(lambda: self.rbac.delete_namespaced_role(TENANT_MGR_ROLE_NAME, namespace), 404)
-
-        _create_or_patch(
-            lambda: self.rbac.create_namespaced_role_binding(namespace, binding),
-            _converge_existing,
-        )
-
-    def _ensure_limit_range_sync(self, namespace: str) -> None:
-        limits = client.V1LimitRange(
-            metadata=client.V1ObjectMeta(
-                name="tenant-defaults", namespace=namespace, labels={MANAGED_LABEL: "true"}
-            ),
-            spec=client.V1LimitRangeSpec(
-                limits=[
-                    client.V1LimitRangeItem(
-                        type="Container",
-                        default=TENANT_LIMIT_DEFAULT,
-                        default_request=TENANT_LIMIT_DEFAULT_REQUEST,
-                    )
-                ]
-            ),
-        )
-        _create_or_patch(
-            lambda: self.core.create_namespaced_limit_range(namespace, limits),
-            lambda: self.core.patch_namespaced_limit_range("tenant-defaults", namespace, limits),
-        )
+    async def ensure_fabric_network(self, network: FabricNetwork) -> None:
+        await self.kube.apply(NETWORK_ATTACHMENT, fabric_nad_body(network))
 
     def _tenant_netpol(self, namespace: str) -> "client.V1NetworkPolicy":
         """Tenant NetworkPolicy. Ingress: other namespaces denied by default, the gateway data
@@ -1084,139 +981,93 @@ class RealOrchestrator:
             )
         ]
 
-    def _ensure_default_netpol_sync(self, namespace: str) -> None:
-        policy = self._tenant_netpol(namespace)
-        _create_or_patch(
-            lambda: self.net.create_namespaced_network_policy(namespace, policy),
-            lambda: self.net.patch_namespaced_network_policy("tenant-default", namespace, policy),
-        )
-
-    def _ensure_quota_sync(self, namespace: str) -> None:
-        quota = client.V1ResourceQuota(
-            metadata=client.V1ObjectMeta(name="tenant-quota", namespace=namespace),
-            spec=client.V1ResourceQuotaSpec(hard=dict(TENANT_QUOTA)),
-        )
-        _create_or_patch(
-            lambda: self.core.create_namespaced_resource_quota(namespace, quota),
-            lambda: self.core.patch_namespaced_resource_quota("tenant-quota", namespace, quota),
-        )
-
-    async def create_instance(self, spec: InstancePodSpec) -> None:
-        await self._run(self._create_instance_sync, spec)
-
-    def _create_instance_sync(self, spec: InstancePodSpec) -> None:
-        self._ensure_instance_secret_sync(spec)
-        self._ensure_netgw_attach_secret_sync(spec)
-        self._create_pod_sync(spec)
-        self._create_service_sync(spec)
-        self._create_httproute_sync(spec)
-
     async def ensure_pull_secret(
         self, namespace: str, dockerconfigjson: str, fingerprint: str
     ) -> None:
-        await self._run(self._ensure_pull_secret_sync, namespace, dockerconfigjson, fingerprint)
-
-    def _ensure_pull_secret_sync(
-        self, namespace: str, dockerconfigjson: str, fingerprint: str
-    ) -> None:
-        """superdl-registry-pull: skipped when the annotation fingerprint matches, otherwise
-        create/patch overwrites."""
-        existing = _ignore(
-            lambda: self.core.read_namespaced_secret(PULL_SECRET_NAME, namespace), 404
-        )
-        if existing is not None:
-            annotations = existing.metadata.annotations or {}
-            if annotations.get(PULL_SECRET_FINGERPRINT_ANNOTATION) == fingerprint:
-                return
-        secret = client.V1Secret(
-            metadata=client.V1ObjectMeta(
-                name=PULL_SECRET_NAME,
-                namespace=namespace,
-                labels={MANAGED_LABEL: "true"},
-                annotations={PULL_SECRET_FINGERPRINT_ANNOTATION: fingerprint},
-            ),
-            type="kubernetes.io/dockerconfigjson",
-            string_data={".dockerconfigjson": dockerconfigjson},
-        )
-        _create_or_patch(
-            lambda: self.core.create_namespaced_secret(namespace, secret),
-            lambda: self.core.patch_namespaced_secret(
-                PULL_SECRET_NAME,
-                namespace,
-                {
-                    "metadata": {"annotations": {PULL_SECRET_FINGERPRINT_ANNOTATION: fingerprint}},
-                    "stringData": {".dockerconfigjson": dockerconfigjson},
-                },
-            ),
-        )
-
-    def _ensure_instance_secret_sync(self, spec: InstancePodSpec) -> None:
-        """Per-instance Secret for sensitive env (JUPYTER_TOKEN etc.); patched when present, deleted
-        with the instance."""
-        if not spec.secret_env:
+        """superdl-registry-pull: left alone when the annotation fingerprint matches."""
+        existing = await self.kube.get(SECRET, PULL_SECRET_NAME, namespace)
+        if (
+            existing is not None
+            and annotations_of(existing).get(PULL_SECRET_FINGERPRINT_ANNOTATION) == fingerprint
+        ):
             return
-        name = instance_env_secret_name(spec.name)
-        secret = client.V1Secret(
-            metadata=client.V1ObjectMeta(
-                name=name,
-                namespace=spec.namespace,
-                labels={INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"},
-            ),
-            string_data=spec.secret_env,
-        )
-        _create_or_patch(
-            lambda: self.core.create_namespaced_secret(spec.namespace, secret),
-            lambda: self.core.patch_namespaced_secret(
-                name, spec.namespace, {"stringData": spec.secret_env}
+        await self.kube.apply(
+            SECRET,
+            client.V1Secret(
+                metadata=client.V1ObjectMeta(
+                    name=PULL_SECRET_NAME,
+                    namespace=namespace,
+                    labels={MANAGED_LABEL: "true"},
+                    annotations={PULL_SECRET_FINGERPRINT_ANNOTATION: fingerprint},
+                ),
+                type="kubernetes.io/dockerconfigjson",
+                string_data={".dockerconfigjson": dockerconfigjson},
             ),
         )
 
-    def _ensure_netgw_attach_secret_sync(self, spec: InstancePodSpec) -> None:
-        if spec.netgw is None:
-            return
-        secret = build_attach_secret(spec, spec.netgw)
-        _create_or_patch(
-            lambda: self.core.create_namespaced_secret(spec.namespace, secret),
-            lambda: self.core.patch_namespaced_secret(
-                netgw_attach_secret_name(spec.name),
-                spec.namespace,
-                {"stringData": secret.string_data},
-            ),
-        )
-
-    def _create_pod_sync(self, spec: InstancePodSpec) -> None:
-        pod = build_instance_pod(spec)
+    async def create_instance(self, spec: InstancePodSpec) -> None:
+        """Secrets, Pod, Services and route of one instance. An existing Pod is kept; a
+        terminating one raises so the caller retries once it is gone."""
+        if spec.with_ssh and spec.ssh_node_port is None:
+            raise RuntimeError(f"instance {spec.name} wants ssh but has no allocated node port")
+        if spec.service_port is not None and not spec.service_host:
+            raise RuntimeError(f"instance {spec.name} has service_port but no service_host")
+        if spec.secret_env:
+            await self.kube.apply(
+                SECRET,
+                client.V1Secret(
+                    metadata=client.V1ObjectMeta(
+                        name=instance_env_secret_name(spec.name),
+                        namespace=spec.namespace,
+                        labels={INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"},
+                    ),
+                    string_data=spec.secret_env,
+                ),
+            )
+        if spec.netgw is not None:
+            await self.kube.apply(SECRET, build_attach_secret(spec, spec.netgw))
         try:
-            self.core.create_namespaced_pod(spec.namespace, pod)
-        except client.ApiException as exc:
-            if not _is_conflict(exc):
+            await self.kube.create(POD, build_instance_pod(spec))
+        except KubeError as exc:
+            if not exc.conflict:
                 raise
-            existing: Any = self.core.read_namespaced_pod(spec.name, spec.namespace)
-            if existing.metadata.deletion_timestamp is not None:
+            existing = await self.kube.get(POD, spec.name, spec.namespace)
+            if existing is not None and deleting(existing):
                 raise RuntimeError(
                     f"pod {spec.name} is terminating; create must wait for it to disappear"
                 ) from exc
+        await self._apply_services(spec)
+        await self.kube.apply(HTTP_ROUTE, self._httproute_body(spec))
 
-    def _create_service_sync(self, spec: InstancePodSpec) -> None:
-        """SSH uses a NodePort (explicit port), Jupyter / service endpoints use ClusterIP, split
-        into
-        several Services.
-        dev creates SSH + Jupyter; service creates (optional SSH) + <name>-svc."""
+    async def _apply_services(self, spec: InstancePodSpec) -> None:
+        """SSH is a NodePort Service on the allocated port, Jupyter and the service endpoint are
+        ClusterIP Services: dev = SSH + Jupyter, service = (optional SSH) + <name>-svc.
+        Raises NodePortTaken when another object holds the port."""
+        labels = {INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"}
+        selector = {INSTANCE_LABEL: spec.name}
+
+        def cluster_ip(name: str, port_name: str, port: int) -> "client.V1Service":
+            return client.V1Service(
+                metadata=client.V1ObjectMeta(name=name, namespace=spec.namespace, labels=labels),
+                spec=client.V1ServiceSpec(
+                    type="ClusterIP",
+                    selector=selector,
+                    ports=[client.V1ServicePort(name=port_name, port=port, target_port=port)],
+                ),
+            )
+
         if spec.service_port is not None:
-            self._create_endpoint_service_sync(spec)
-        if not spec.with_ssh:
+            await self.kube.apply(
+                SERVICE,
+                cluster_ip(service_endpoint_service_name(spec.name), "svc", spec.service_port),
+            )
+        if not spec.with_ssh or spec.ssh_node_port is None:
             return
-        if spec.ssh_node_port is None:
-            raise RuntimeError(f"instance {spec.name} wants ssh but has no allocated node port")
-        svc = client.V1Service(
-            metadata=client.V1ObjectMeta(
-                name=spec.name,
-                namespace=spec.namespace,
-                labels={INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"},
-            ),
+        ssh = client.V1Service(
+            metadata=client.V1ObjectMeta(name=spec.name, namespace=spec.namespace, labels=labels),
             spec=client.V1ServiceSpec(
                 type="NodePort",
-                selector={INSTANCE_LABEL: spec.name},
+                selector=selector,
                 ports=[
                     client.V1ServicePort(
                         name="ssh", port=22, target_port=22, node_port=spec.ssh_node_port
@@ -1224,96 +1075,16 @@ class RealOrchestrator:
                 ],
             ),
         )
-        jupyter_svc = client.V1Service(
-            metadata=client.V1ObjectMeta(
-                name=jupyter_service_name(spec.name),
-                namespace=spec.namespace,
-                labels={INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"},
-            ),
-            spec=client.V1ServiceSpec(
-                type="ClusterIP",
-                selector={INSTANCE_LABEL: spec.name},
-                ports=[client.V1ServicePort(name="jupyter", port=8888, target_port=8888)],
-            ),
-        )
         try:
-            self.core.create_namespaced_service(spec.namespace, svc)
-        except client.ApiException as exc:
-            if not (_is_conflict(exc) or _is_node_port_taken(exc)):
-                raise
-            self._reconcile_ssh_service_conflict_sync(spec, exc)
-        if spec.service_port is None:
-            _ignore(lambda: self.core.create_namespaced_service(spec.namespace, jupyter_svc), 409)
-
-    def _create_endpoint_service_sync(self, spec: InstancePodSpec) -> None:
-        """ClusterIP Service of the service endpoint; the port is the user-declared container
-        port."""
-        if spec.service_port is None:
-            raise ValueError("an endpoint service needs the declared service port")
-        svc = client.V1Service(
-            metadata=client.V1ObjectMeta(
-                name=service_endpoint_service_name(spec.name),
-                namespace=spec.namespace,
-                labels={INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"},
-            ),
-            spec=client.V1ServiceSpec(
-                type="ClusterIP",
-                selector={INSTANCE_LABEL: spec.name},
-                ports=[
-                    client.V1ServicePort(
-                        name="svc", port=spec.service_port, target_port=spec.service_port
-                    )
-                ],
-            ),
-        )
-        _ignore(lambda: self.core.create_namespaced_service(spec.namespace, svc), 409)
-
-    def _reconcile_ssh_service_conflict_sync(
-        self, spec: InstancePodSpec, create_exc: "client.ApiException"
-    ) -> None:
-        """Check the conflicting SSH Service; same port = skip, drift = patch, deleting = raise.
-
-        Raises NodePortTaken on an allocation conflict without a same-named object, or when the
-        patch hits an allocation conflict.
-        """
-        port = spec.ssh_node_port
-        if port is None:
-            raise RuntimeError(f"instance {spec.name} ssh service conflict without a node port")
-        try:
-            existing: Any = self.core.read_namespaced_service(spec.name, spec.namespace)
-        except client.ApiException as read_exc:
-            if read_exc.status == 404 and _is_node_port_taken(create_exc):
-                raise NodePortTaken(port) from create_exc
+            await self.kube.apply(SERVICE, ssh)
+        except KubeError as exc:
+            if _node_port_taken(exc):
+                raise NodePortTaken(spec.ssh_node_port) from exc
             raise
-        if existing.metadata.deletion_timestamp is not None:
-            raise RuntimeError(
-                f"service {spec.name} is terminating; create must wait for it to disappear"
-            ) from create_exc
-        ports = (existing.spec and existing.spec.ports) or []
-        current = ports[0].node_port if ports else None
-        if current == spec.ssh_node_port:
-            return
-        try:
-            self.core.patch_namespaced_service(
-                spec.name,
-                spec.namespace,
-                {
-                    "spec": {
-                        "ports": [
-                            {
-                                "name": "ssh",
-                                "port": 22,
-                                "targetPort": 22,
-                                "nodePort": spec.ssh_node_port,
-                            }
-                        ]
-                    }
-                },
+        if spec.service_port is None:
+            await self.kube.apply(
+                SERVICE, cluster_ip(jupyter_service_name(spec.name), "jupyter", 8888)
             )
-        except client.ApiException as patch_exc:
-            if _is_node_port_taken(patch_exc):
-                raise NodePortTaken(port) from patch_exc
-            raise
 
     def _httproute_body(self, spec: InstancePodSpec) -> dict[str, Any]:
         """Tenant instance HTTPRoute: dev points at Jupyter, service at the user container port.
@@ -1364,46 +1135,17 @@ class RealOrchestrator:
             },
         }
 
-    def _create_httproute_sync(self, spec: InstancePodSpec) -> None:
-        _ignore(
-            lambda: self.custom.create_namespaced_custom_object(
-                GATEWAY_API_GROUP,
-                GATEWAY_API_VERSION,
-                spec.namespace,
-                HTTPROUTE_PLURAL,
-                self._httproute_body(spec),
-            ),
-            409,
-        )
-
     async def delete_instance(self, namespace: str, name: str, *, force: bool = False) -> None:
-        await self._run(self._delete_instance_sync, namespace, name, force)
-
-    def _delete_instance_sync(self, namespace: str, name: str, force: bool = False) -> None:
-        grace = 0 if force else None
-        for deleter in (
-            lambda: self.core.delete_namespaced_pod(name, namespace, grace_period_seconds=grace),
-            lambda: self.core.delete_namespaced_service(name, namespace),
-            lambda: self.core.delete_namespaced_service(jupyter_service_name(name), namespace),
-            lambda: self.core.delete_namespaced_service(
-                service_endpoint_service_name(name), namespace
-            ),
-            lambda: self.core.delete_namespaced_secret(instance_env_secret_name(name), namespace),
-            lambda: self.core.delete_namespaced_secret(netgw_attach_secret_name(name), namespace),
-            lambda: self.custom.delete_namespaced_custom_object(
-                GATEWAY_API_GROUP, GATEWAY_API_VERSION, namespace, HTTPROUTE_PLURAL, name
-            ),
-        ):
-            _ignore(deleter, 404)
+        await self.kube.delete(POD, name, namespace, grace_seconds=0 if force else None)
+        for service in (name, jupyter_service_name(name), service_endpoint_service_name(name)):
+            await self.kube.delete(SERVICE, service, namespace)
+        for secret in (instance_env_secret_name(name), netgw_attach_secret_name(name)):
+            await self.kube.delete(SECRET, secret, namespace)
+        await self.kube.delete(HTTP_ROUTE, name, namespace)
 
     async def get_status(self, namespace: str, name: str) -> PodStatus:
-        return await self._run(self._get_status_sync, namespace, name)
-
-    def _get_status_sync(self, namespace: str, name: str) -> PodStatus:
-        pod: Any = _ignore(lambda: self.core.read_namespaced_pod(name, namespace), 404)
-        if pod is None:
-            return PodStatus(exists=False)
-        return self._pod_status(pod)
+        pod = await self.kube.get(POD, name, namespace)
+        return PodStatus(exists=False) if pod is None else self._pod_status(pod)
 
     @staticmethod
     def _pod_status(pod: Any) -> PodStatus:
@@ -1421,38 +1163,26 @@ class RealOrchestrator:
         )
 
     async def read_instance_logs(self, namespace: str, name: str, *, tail_lines: int) -> str:
-        return await self._run(self._read_instance_logs_sync, namespace, name, tail_lines)
-
-    def _read_instance_logs_sync(self, namespace: str, name: str, tail_lines: int) -> str:
-        return cast(
-            str,
-            self.core.read_namespaced_pod_log(
-                name,
+        async with asyncio.timeout(LOG_READ_TIMEOUT_SECONDS):
+            return await self.kube.pod_log(
                 namespace,
+                name,
                 container=WORKSPACE_CONTAINER,
                 tail_lines=tail_lines,
                 timestamps=True,
-                _request_timeout=(5.0, 5.0),
-            ),
-        )
+            )
 
     async def list_instance_pods(self) -> list[PodStatus]:
-        return await self._run(self._list_instance_pods_sync)
-
-    def _list_instance_pods_sync(self) -> list[PodStatus]:
-        pods = self._list_all(self.core.list_pod_for_all_namespaces, label_selector=MANAGED_LABEL)
         prefix = self.settings.k8s_namespace_prefix
+        pods = await self.kube.list(POD, labels=MANAGED_LABEL)
         return [self._pod_status(p) for p in pods if p.metadata.namespace.startswith(prefix)]
 
     async def list_instance_endpoints(self) -> list[tuple[str, str]]:
-        return await self._run(self._list_instance_endpoints_sync)
-
-    def _list_instance_endpoints_sync(self) -> list[tuple[str, str]]:
+        """(namespace, instance name) of every managed Service and HTTPRoute in tenant
+        namespaces."""
         prefix = self.settings.k8s_namespace_prefix
         out: set[tuple[str, str]] = set()
-        for svc in self._list_all(
-            self.core.list_service_for_all_namespaces, label_selector=MANAGED_LABEL
-        ):
+        for svc in await self.kube.list(SERVICE, labels=MANAGED_LABEL):
             ns = svc.metadata.namespace
             if not ns.startswith(prefix):
                 continue
@@ -1462,25 +1192,15 @@ class RealOrchestrator:
                     name = name[: -len(suffix)]
                     break
             out.add((ns, name))
-        for route in self._list_all_custom(
-            self.custom.list_cluster_custom_object,
-            GATEWAY_API_GROUP,
-            GATEWAY_API_VERSION,
-            HTTPROUTE_PLURAL,
-            label_selector=MANAGED_LABEL,
-        ):
-            meta = route.get("metadata") or {}
-            ns = meta.get("namespace") or ""
+        for route in await self.kube.list(HTTP_ROUTE, labels=MANAGED_LABEL):
+            ns = namespace_of(route) or ""
             if ns.startswith(prefix):
-                out.add((ns, meta.get("name") or ""))
+                out.add((ns, name_of(route)))
         return sorted(out)
 
     async def used_node_ports(self) -> set[int]:
-        return await self._run(self._used_node_ports_sync)
-
-    def _used_node_ports_sync(self) -> set[int]:
         ports: set[int] = set()
-        for svc in self._list_all(self.core.list_service_for_all_namespaces):
+        for svc in await self.kube.list(SERVICE):
             for p in svc.spec.ports or []:
                 if p.node_port:
                     ports.add(p.node_port)
@@ -1505,64 +1225,39 @@ class RealOrchestrator:
         )
 
     async def ensure_ceph_volume(self, spec: CephVolumeSpec) -> None:
-        await self._run(self._ensure_ceph_volume_sync, spec)
-
-    def _ensure_ceph_volume_sync(self, spec: CephVolumeSpec) -> None:
-        """Secret is created or overwritten; PV and PVC are created when missing. A PV or PVC of
-        the same name that is still terminating raises, the outbox retries."""
-        secret = build_ceph_secret(spec)
-        _create_or_patch(
-            lambda: self.core.create_namespaced_secret(spec.namespace, secret),
-            lambda: self.core.patch_namespaced_secret(
-                spec.secret_name, spec.namespace, {"stringData": secret.string_data}
-            ),
-        )
-        pv: Any = _ignore(lambda: self.core.read_persistent_volume(spec.pv_name), 404)
-        if _terminating(pv):
+        """Secret is applied; PV and PVC are created when missing. A PV or PVC of the same name
+        that is still terminating raises, the outbox retries."""
+        await self.kube.apply(SECRET, build_ceph_secret(spec))
+        pv = await self.kube.get(PERSISTENT_VOLUME, spec.pv_name)
+        if pv is not None and deleting(pv):
             raise RuntimeError(f"pv {spec.pv_name} is terminating; volume ensure resumes on retry")
         if pv is None:
-            _ignore(lambda: self.core.create_persistent_volume(build_ceph_pv(spec)), 409)
-        pvc: Any = _ignore(
-            lambda: self.core.read_namespaced_persistent_volume_claim(
-                spec.pvc_name, spec.namespace
-            ),
-            404,
-        )
-        if _terminating(pvc):
+            await self._create_missing(PERSISTENT_VOLUME, build_ceph_pv(spec))
+        pvc = await self.kube.get(PERSISTENT_VOLUME_CLAIM, spec.pvc_name, spec.namespace)
+        if pvc is not None and deleting(pvc):
             raise RuntimeError(
                 f"pvc {spec.namespace}/{spec.pvc_name} is terminating;"
                 " volume ensure resumes on retry"
             )
         if pvc is None:
-            _ignore(
-                lambda: self.core.create_namespaced_persistent_volume_claim(
-                    spec.namespace, build_ceph_pvc(spec)
-                ),
-                409,
-            )
+            await self._create_missing(PERSISTENT_VOLUME_CLAIM, build_ceph_pvc(spec))
+
+    async def _create_missing(self, kind: Kind, obj: Any) -> None:
+        try:
+            await self.kube.create(kind, obj)
+        except KubeError as exc:
+            if not exc.conflict:
+                raise
 
     async def delete_ceph_volume(
         self, namespace: str, *, pvc_name: str, pv_name: str, secret_name: str
     ) -> None:
-        await self._run(self._delete_ceph_volume_sync, namespace, pvc_name, pv_name, secret_name)
-
-    def _delete_ceph_volume_sync(
-        self, namespace: str, pvc_name: str, pv_name: str, secret_name: str
-    ) -> None:
-        _ignore(
-            lambda: self.core.delete_namespaced_persistent_volume_claim(pvc_name, namespace), 404
-        )
-        _ignore(lambda: self.core.delete_persistent_volume(pv_name), 404)
-        _ignore(lambda: self.core.delete_namespaced_secret(secret_name, namespace), 404)
+        await self.kube.delete(PERSISTENT_VOLUME_CLAIM, pvc_name, namespace)
+        await self.kube.delete(PERSISTENT_VOLUME, pv_name)
+        await self.kube.delete(SECRET, secret_name, namespace)
 
     async def pvc_exists(self, namespace: str, name: str) -> bool:
-        return await self._run(self._pvc_exists_sync, namespace, name)
-
-    def _pvc_exists_sync(self, namespace: str, name: str) -> bool:
-        pvc = _ignore(
-            lambda: self.core.read_namespaced_persistent_volume_claim(name, namespace), 404
-        )
-        return pvc is not None
+        return await self.kube.get(PERSISTENT_VOLUME_CLAIM, name, namespace) is not None
 
     async def delete_org_mount_volumes(
         self,
@@ -1571,40 +1266,22 @@ class RealOrchestrator:
         mount_uuid: str | None = None,
         keep_revision: int | None = None,
     ) -> int:
-        return await self._run(
-            self._delete_org_mount_volumes_sync, namespace, mount_uuid, keep_revision
-        )
-
-    def _delete_org_mount_volumes_sync(
-        self, namespace: str | None, mount_uuid: str | None, keep_revision: int | None
-    ) -> int:
+        """Delete the claims, their Secrets and volumes of organization mounts; returns the number
+        of claims."""
         selector = f"{ORG_MOUNT_LABEL}={mount_uuid}" if mount_uuid else ORG_MOUNT_LABEL
         if keep_revision is not None:
             selector += f",{ORG_MOUNT_REV_LABEL}!={keep_revision}"
-        if namespace is None:
-            claims = self._list_all(
-                self.core.list_persistent_volume_claim_for_all_namespaces, label_selector=selector
-            )
-        else:
-            claims = self._list_all(
-                self.core.list_namespaced_persistent_volume_claim,
-                namespace=namespace,
-                label_selector=selector,
-            )
+        claims = await self.kube.list(PERSISTENT_VOLUME_CLAIM, namespace=namespace, labels=selector)
         for pvc in claims:
-            self._delete_claim_and_secret_sync(pvc.metadata.namespace, pvc.metadata.name)
-        for pv in self._list_all(self.core.list_persistent_volume, label_selector=selector):
+            await self.kube.delete(
+                PERSISTENT_VOLUME_CLAIM, pvc.metadata.name, pvc.metadata.namespace
+            )
+            await self.kube.delete(SECRET, pvc.metadata.name, pvc.metadata.namespace)
+        for pv in await self.kube.list(PERSISTENT_VOLUME, labels=selector):
             claim_ns = getattr(getattr(pv.spec, "claim_ref", None), "namespace", None)
             if namespace is None or claim_ns == namespace:
-                self._delete_pv_sync(str(pv.metadata.name))
+                await self.kube.delete(PERSISTENT_VOLUME, str(pv.metadata.name))
         return len(claims)
-
-    def _delete_claim_and_secret_sync(self, namespace: str, name: str) -> None:
-        _ignore(lambda: self.core.delete_namespaced_persistent_volume_claim(name, namespace), 404)
-        _ignore(lambda: self.core.delete_namespaced_secret(name, namespace), 404)
-
-    def _delete_pv_sync(self, name: str) -> None:
-        _ignore(lambda: self.core.delete_persistent_volume(name), 404)
 
     @staticmethod
     def _gpu_amount(resources: dict[str, Any] | None) -> int:
@@ -1641,7 +1318,7 @@ class RealOrchestrator:
         """
         labels = node.metadata.labels or {}
         gfd = labels.get("nvidia.com/gpu.count")
-        allocatable = RealOrchestrator._gpu_amount(node.status.allocatable)
+        allocatable = Orchestrator._gpu_amount(node.status.allocatable)
         if gfd and str(gfd).isdigit():
             physical = int(gfd)
             if 0 < physical < allocatable:
@@ -1669,50 +1346,16 @@ class RealOrchestrator:
     def _pod_gpu_occupancy(limits: dict[str, Any]) -> float:
         """Physical card equivalent held by a Pod: HAMi converts by gpucores (N virtual cards × X% =
         N·X/100); whole cards count 1 each; MIG slices are not cards."""
-        whole = RealOrchestrator._gpu_amount(limits)
+        whole = Orchestrator._gpu_amount(limits)
         cores = limits.get("nvidia.com/gpucores")
         if cores is not None and str(cores).isdigit() and whole > 0:
             return whole * int(cores) / 100.0
         return float(whole)
 
-    @staticmethod
-    def _list_all(list_fn: Any, **kwargs: Any) -> list[Any]:
-        """Fetch everything through pagination."""
-        items: list[Any] = []
-        kwargs["limit"] = 500
-        cont: str | None = None
-        while True:
-            if cont:
-                kwargs["_continue"] = cont
-            page: Any = list_fn(**kwargs)
-            items.extend(page.items)
-            cont = getattr(page.metadata, "_continue", None)
-            if not cont:
-                return items
-
-    @staticmethod
-    def _list_all_custom(list_fn: Any, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-        """CustomObjectsApi variant of _list_all (raw dicts, cursor in `metadata.continue`)."""
-        items: list[dict[str, Any]] = []
-        kwargs["limit"] = 500
-        cont: str | None = None
-        while True:
-            if cont:
-                kwargs["_continue"] = cont
-            page: Any = list_fn(*args, **kwargs)
-            items.extend(page.get("items") or [])
-            cont = (page.get("metadata") or {}).get("continue")
-            if not cont:
-                return items
-
-    def _used_gpus_by_node(self) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    async def _used_gpus_by_node(self) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
         """Per node, over non-Failed managed Pods (unscheduled ones skipped): the GPU card
         equivalents rounded up, and the MIG slices requested per profile."""
-        pods = self._list_all(
-            self.core.list_pod_for_all_namespaces,
-            label_selector=MANAGED_LABEL,
-            field_selector="status.phase!=Failed",
-        )
+        pods = await self.kube.list(POD, labels=MANAGED_LABEL, fields="status.phase!=Failed")
         used: dict[str, float] = {}
         mig: dict[str, dict[str, int]] = {}
         for pod in pods:
@@ -1727,13 +1370,8 @@ class RealOrchestrator:
                     by_profile[profile] = by_profile.get(profile, 0) + count
         return {node: math.ceil(v) for node, v in used.items()}, mig
 
-    async def list_nodes(
-        self, include_unlabeled: bool = False, *, gpu_usage: bool = True
-    ) -> list[NodeInfo]:
-        return await self._run(self._list_nodes_sync, include_unlabeled, gpu_usage)
-
     async def set_node_labels(self, node_name: str, labels: dict[str, str | None]) -> None:
-        await self._run(self.core.patch_node, node_name, {"metadata": {"labels": labels}})
+        await self.kube.patch(NODE, node_name, {"metadata": {"labels": labels}})
 
     @staticmethod
     def _qty_to_bytes(q: str | None) -> int:
@@ -1782,12 +1420,11 @@ class RealOrchestrator:
         ]
         return ".".join(p for p in parts if p)
 
-    def _list_nodes_sync(
-        self, include_unlabeled: bool = False, gpu_usage: bool = True
+    async def list_nodes(
+        self, include_unlabeled: bool = False, *, gpu_usage: bool = True
     ) -> list[NodeInfo]:
-        selector = None if include_unlabeled else POOL_NODE_LABEL
-        nodes = self._list_all(self.core.list_node, label_selector=selector)
-        used_by_node, mig_used_by_node = self._used_gpus_by_node() if gpu_usage else ({}, {})
+        nodes = await self.kube.list(NODE, labels=None if include_unlabeled else POOL_NODE_LABEL)
+        used_by_node, mig_used_by_node = await self._used_gpus_by_node() if gpu_usage else ({}, {})
         out: list[NodeInfo] = []
         for node in nodes:
             labels = node.metadata.labels or {}
@@ -1821,23 +1458,21 @@ class RealOrchestrator:
         return out
 
     async def probe_component_detail(self, key: str) -> ComponentDetail:
-        return await self._run(self._probe_component_detail_sync, key)
-
-    def _probe_component_detail_sync(self, key: str) -> ComponentDetail:
         if key == "nodes":
-            return self._detail_nodes_sync()
+            return await self._detail_nodes()
         if key == "cert_manager":
             return health.merge_details(
-                self._detail_pods_sync(_DETAIL_POD_PATTERNS[key]), self._detail_certificates_sync()
+                await self._detail_pods(_DETAIL_POD_PATTERNS[key]),
+                await self._detail_certificates(),
             )
         patterns = _DETAIL_POD_PATTERNS.get(key)
-        return self._detail_pods_sync(patterns) if patterns else ComponentDetail()
+        return await self._detail_pods(patterns) if patterns else ComponentDetail()
 
-    def _detail_pods_sync(self, patterns: tuple[str, ...]) -> ComponentDetail:
+    async def _detail_pods(self, patterns: tuple[str, ...]) -> ComponentDetail:
         """Live state of the matching Pods + their recent Warning events. Unready first."""
         pods = [
             p
-            for p in self._list_all(self.core.list_pod_for_all_namespaces)
+            for p in await self.kube.list(POD)
             if any(pat in (p.metadata.name or "") for pat in patterns)
         ]
         not_ready = [p for p in pods if not _pod_ready(p)]
@@ -1869,17 +1504,15 @@ class RealOrchestrator:
                 )
                 for p in shown
             ),
-            events=self._detail_events_sync({str(p.metadata.name or "") for p in not_ready}),
+            events=await self._detail_events({str(p.metadata.name or "") for p in not_ready}),
         )
 
-    def _detail_events_sync(self, object_names: set[str]) -> tuple[ComponentObject, ...]:
+    async def _detail_events(self, object_names: set[str]) -> tuple[ComponentObject, ...]:
         """Warning events of unready objects. Needs the ClusterRole events read
         (deploy/app/k8s/01-rbac.yaml)."""
         if not object_names:
             return ()
-        events = self._list_all(
-            self.core.list_event_for_all_namespaces, field_selector="type=Warning"
-        )
+        events = await self.kube.list(EVENT, fields="type=Warning")
         rows = [e for e in events if str(e.involved_object.name or "") in object_names]
         rows.sort(key=lambda e: str(e.last_timestamp or ""), reverse=True)
         return tuple(
@@ -1895,10 +1528,10 @@ class RealOrchestrator:
             for e in rows[:_DETAIL_MAX_ROWS]
         )
 
-    def _detail_nodes_sync(self) -> ComponentDetail:
+    async def _detail_nodes(self) -> ComponentDetail:
         """List nodes with a true non-Ready condition or taints, details truncated at the cap."""
         rows: list[ComponentObject] = []
-        for node in self._list_all(self.core.list_node):
+        for node in await self.kube.list(NODE):
             pressure = [
                 str(c.type)
                 for c in (node.status.conditions or [])
@@ -1921,19 +1554,13 @@ class RealOrchestrator:
             pods=tuple(rows[:_DETAIL_MAX_ROWS]),
         )
 
-    def _detail_certificates_sync(self) -> ComponentDetail:
+    async def _detail_certificates(self) -> ComponentDetail:
         """cert-manager certificate expiry dates. Needs the ClusterRole cert-manager.io/certificates
-        read;
-        CRD not installed (404) is treated as no certificates."""
+        read; CRD not installed (404) is treated as no certificates."""
         try:
-            items = self._list_all_custom(
-                self.custom.list_cluster_custom_object,
-                _CERT_MANAGER_GROUP,
-                _CERT_MANAGER_VERSION,
-                _CERTIFICATES_PLURAL,
-            )
-        except client.ApiException as exc:
-            if exc.status != 404:
+            items = await self.kube.list(CERTIFICATE)
+        except KubeError as exc:
+            if not exc.not_found:
                 raise
             return ComponentDetail()
         rows: list[ComponentObject] = []
@@ -1946,9 +1573,9 @@ class RealOrchestrator:
             )
             rows.append(
                 ComponentObject(
-                    name=str((cert.get("metadata") or {}).get("name") or ""),
+                    name=name_of(cert),
                     fields={
-                        "namespace": str((cert.get("metadata") or {}).get("namespace") or ""),
+                        "namespace": namespace_of(cert) or "",
                         "ready": str(ready.get("status") or ""),
                         "notAfter": not_after,
                         "reason": str(ready.get("reason") or ""),
@@ -1966,33 +1593,29 @@ class RealOrchestrator:
         )
 
     async def probe_cluster(self) -> ClusterProbe:
-        return await self._run(self._probe_cluster_sync)
-
-    def _probe_cluster_sync(self) -> ClusterProbe:
         try:
-            version: Any = self._version.get_code()
-            git_version = getattr(version, "git_version", None)
+            git_version = await self.kube.version()
         except Exception as exc:
             return ClusterProbe(api_reachable=False, error=str(exc))
         errors: list[str] = []
 
-        def step[T](
-            label: str, fn: Callable[[], T], default: T, *, ignore: tuple[int, ...] = ()
+        async def step[T](
+            label: str, call: Awaitable[T], default: T, *, ignore: tuple[int, ...] = ()
         ) -> T:
             try:
-                return fn()
-            except client.ApiException as exc:
+                return await call
+            except KubeError as exc:
                 if exc.status not in ignore:
                     errors.append(f"{label}: {exc.status}")
                 return default
 
-        workloads = step("apps", self._probe_workloads_sync, _Workloads())
-        gateway = step("gateway", self._probe_gateway_sync, _GatewayProbe(), ignore=(404,))
-        runtime_classes = step("runtimeclasses", self._runtime_class_rows_sync, [])
-        csi_drivers = step("csidrivers", self._csi_driver_rows_sync, [])
-        nodes = step("nodes", self._probe_nodes_sync, _NodeProbe())
+        workloads = await step("apps", self._probe_workloads(), _Workloads())
+        gateway = await step("gateway", self._probe_gateway(), _GatewayProbe(), ignore=(404,))
+        runtime_classes = await step("runtimeclasses", self._runtime_class_rows(), [])
+        csi_drivers = await step("csidrivers", self._csi_driver_rows(), [])
+        nodes = await step("nodes", self._probe_nodes(), _NodeProbe())
         return _assemble_probe(
-            git_version,
+            git_version or None,
             workloads,
             gateway,
             runtime_classes,
@@ -2001,50 +1624,41 @@ class RealOrchestrator:
             error="; ".join(errors) or None,
         )
 
-    def _probe_workloads_sync(self) -> "_Workloads":
+    async def _probe_workloads(self) -> "_Workloads":
         """List Deployments, DaemonSets and StatefulSets separately, grouped by health-check
         item."""
         out = _Workloads()
-        deployments: Any = self._apps.list_deployment_for_all_namespaces()
-        for d in deployments.items:
+        for d in await self.kube.list(DEPLOYMENT):
             _index_deployment(out, d)
-        daemonsets: Any = self._apps.list_daemon_set_for_all_namespaces()
-        for ds in daemonsets.items:
+        for ds in await self.kube.list(DAEMON_SET):
             _index_daemonset(out, ds)
-        statefulsets: Any = self._apps.list_stateful_set_for_all_namespaces()
-        for st in statefulsets.items:
+        for st in await self.kube.list(STATEFUL_SET):
             _index_statefulset(out, st)
         return out
 
-    def _runtime_class_rows_sync(self) -> list[RuntimeClassRow]:
-        rcs: Any = self._node.list_runtime_class()
+    async def _runtime_class_rows(self) -> list[RuntimeClassRow]:
         return [
             RuntimeClassRow(
                 name=str(rc.metadata.name or ""),
                 handler=str(getattr(rc, "handler", "") or ""),
                 node_selector=_selector_text(rc),
             )
-            for rc in rcs.items
+            for rc in await self.kube.list(RUNTIME_CLASS)
         ]
 
-    def _csi_driver_rows_sync(self) -> list[CsiDriverRow]:
-        drivers: Any = self._storage.list_csi_driver()
+    async def _csi_driver_rows(self) -> list[CsiDriverRow]:
         return [
             CsiDriverRow(
                 name=str(d.metadata.name or ""),
                 attach_required=bool(getattr(d.spec, "attach_required", False)),
             )
-            for d in drivers.items
+            for d in await self.kube.list(CSI_DRIVER)
         ]
 
-    def _probe_gateway_sync(self) -> "_GatewayProbe":
-        gw: Any = self.custom.get_namespaced_custom_object(
-            GATEWAY_API_GROUP,
-            GATEWAY_API_VERSION,
-            GATEWAY_NAMESPACE,
-            GATEWAY_PLURAL,
-            GATEWAY_NAME,
-        )
+    async def _probe_gateway(self) -> "_GatewayProbe":
+        gw = await self.kube.get(GATEWAY, GATEWAY_NAME, GATEWAY_NAMESPACE)
+        if gw is None:
+            return _GatewayProbe()
         status: dict[str, Any] = gw.get("status") or {}
         conditions = status.get("conditions") or []
         programmed = any(
@@ -2065,11 +1679,11 @@ class RealOrchestrator:
             ),
         )
 
-    def _probe_nodes_sync(self) -> "_NodeProbe":
+    async def _probe_nodes(self) -> "_NodeProbe":
         """Node rows + allocatable cards + driver version. Coarse grouping by pool label only, not
-        through _list_nodes_sync."""
+        through list_nodes."""
         out = _NodeProbe()
-        for node in self._list_all(self.core.list_node):
+        for node in await self.kube.list(NODE):
             labels: dict[str, str] = node.metadata.labels or {}
             node_info = getattr(node.status, "node_info", None)
             out.rows.append(
@@ -2086,111 +1700,78 @@ class RealOrchestrator:
             out.driver_version = out.driver_version or labels.get(_DRIVER_LABEL, "")
         return out
 
-    async def set_node_unschedulable(self, node_name: str, unschedulable: bool) -> None:
-        await self._run(self._set_node_unschedulable_sync, node_name, unschedulable)
+    async def _patch_node(self, node_name: str, body: dict[str, Any]) -> None:
+        """Patch a Node; a node that is gone is left alone."""
+        try:
+            await self.kube.patch(NODE, node_name, body)
+        except KubeError as exc:
+            if not exc.not_found:
+                raise
 
-    def _set_node_unschedulable_sync(self, node_name: str, unschedulable: bool) -> None:
-        _ignore(
-            lambda: self.core.patch_node(node_name, {"spec": {"unschedulable": unschedulable}}),
-            404,
-        )
+    async def set_node_unschedulable(self, node_name: str, unschedulable: bool) -> None:
+        await self._patch_node(node_name, {"spec": {"unschedulable": unschedulable}})
 
     async def delete_node(self, node_name: str) -> None:
-        await self._run(self._delete_node_sync, node_name)
-
-    def _delete_node_sync(self, node_name: str) -> None:
-        """cordon → delete the Node, both swallowing 404; needs the ClusterRole nodes patch + delete
-        (01-rbac.yaml)."""
-        _ignore(
-            lambda: self.core.patch_node(node_name, {"spec": {"unschedulable": True}}),
-            404,
-        )
-        _ignore(lambda: self.core.delete_node(node_name), 404)
+        """cordon → delete the Node, both tolerating a missing node; needs the ClusterRole nodes
+        patch + delete (01-rbac.yaml)."""
+        await self._patch_node(node_name, {"spec": {"unschedulable": True}})
+        await self.kube.delete(NODE, node_name)
 
     async def set_node_barred(self, node_name: str, barred: bool) -> None:
         """merge-patch one key of the ConfigMap (null deletes it); needs get + patch on that
         ConfigMap only (01-rbac.yaml)."""
-        await self._run(
-            self.core.patch_namespaced_config_map,
+        await self.kube.patch(
+            CONFIG_MAP,
             REMOVED_NODES_CONFIGMAP,
-            self.settings.k8s_platform_namespace,
             {"data": {node_name: "removed" if barred else None}},
+            self.settings.k8s_platform_namespace,
         )
 
+    async def _config_map(self, name: str, namespace: str) -> Any:
+        cm = await self.kube.get(CONFIG_MAP, name, namespace)
+        if cm is None:
+            raise KubeError(404, "NotFound", f'configmaps "{name}" not found')
+        return cm
+
     async def barred_nodes(self) -> set[str]:
-        cm: Any = await self._run(
-            self.core.read_namespaced_config_map,
-            REMOVED_NODES_CONFIGMAP,
-            self.settings.k8s_platform_namespace,
-        )
+        cm = await self._config_map(REMOVED_NODES_CONFIGMAP, self.settings.k8s_platform_namespace)
         return set(cm.data or {})
 
     async def cluster_dns_ip(self) -> str:
-        return await self._run(self._cluster_dns_ip_sync)
-
-    def _cluster_dns_ip_sync(self) -> str:
-        svc: Any = self.core.read_namespaced_service("kube-dns", "kube-system")
+        svc = await self.kube.get(SERVICE, "kube-dns", "kube-system")
+        if svc is None:
+            raise KubeError(404, "NotFound", 'services "kube-dns" not found')
         return str(svc.spec.cluster_ip)
 
     async def apply_netgw(self, spec: NetgwSpec) -> None:
-        await self._run(self._apply_netgw_sync, spec)
-
-    def _apply_netgw_sync(self, spec: NetgwSpec) -> None:
         """Secret and policy first, Deployment last: a new Pod never starts on a stale spec or
         without its egress rules."""
         name = netgw_object_name(spec.uuid)
-        secret = build_netgw_secret(spec)
-        _create_or_patch(
-            lambda: self.core.create_namespaced_secret(NETGW_NAMESPACE, secret),
-            lambda: self.core.patch_namespaced_secret(
-                name, NETGW_NAMESPACE, {"stringData": secret.string_data}
-            ),
-        )
-        policy = build_netgw_netpol(spec, except_cidrs=PRIVATE_CIDRS)
-        _create_or_patch(
-            lambda: self.net.create_namespaced_network_policy(NETGW_NAMESPACE, policy),
-            lambda: self.net.patch_namespaced_network_policy(name, NETGW_NAMESPACE, policy),
-        )
-        self._sync_netgw_services_sync(NETGW_NAMESPACE, spec.uuid, build_netgw_services(spec))
+        await self.kube.apply(SECRET, build_netgw_secret(spec))
+        await self.kube.apply(NETWORK_POLICY, build_netgw_netpol(spec, except_cidrs=PRIVATE_CIDRS))
+        await self._sync_netgw_services(NETGW_NAMESPACE, spec.uuid, build_netgw_services(spec))
         if spec.tenant_namespace is not None:
             wanted = {spec.tenant_namespace}
-            self._sync_netgw_services_sync(
+            await self._sync_netgw_services(
                 spec.tenant_namespace, spec.uuid, build_tenant_services(spec)
             )
         else:
             wanted = set(spec.l3_namespaces)
             for ns in spec.l3_namespaces:
-                self._sync_netgw_services_sync(ns, spec.uuid, [build_l3_service(spec, ns)])
-                tenant_policy = build_netgw_tenant_netpol(spec, ns)
-                _create_or_patch(
-                    lambda ns=ns, p=tenant_policy: self.net.create_namespaced_network_policy(ns, p),
-                    lambda ns=ns, p=tenant_policy: self.net.patch_namespaced_network_policy(
-                        name, ns, p
-                    ),
-                )
-        self._sweep_netgw_tenant_sync(spec.uuid, keep=wanted)
-        deployment = build_netgw_deployment(spec)
-        existing: Any = _ignore(
-            lambda: self.apps.read_namespaced_deployment(name, NETGW_NAMESPACE), 404
-        )
-        if existing is None:
-            self.apps.create_namespaced_deployment(NETGW_NAMESPACE, deployment)
-            return
-        meta = cast(client.V1ObjectMeta, deployment.metadata)
-        meta.resource_version = existing.metadata.resource_version
-        self.apps.replace_namespaced_deployment(name, NETGW_NAMESPACE, deployment)
+                await self._sync_netgw_services(ns, spec.uuid, [build_l3_service(spec, ns)])
+                await self.kube.apply(NETWORK_POLICY, build_netgw_tenant_netpol(spec, ns))
+        await self._sweep_netgw_tenant(spec.uuid, name, keep=wanted)
+        await self.kube.apply(DEPLOYMENT, build_netgw_deployment(spec))
 
-    def _sync_netgw_services_sync(
+    async def _sync_netgw_services(
         self, namespace: str, gateway_uuid: str, desired: list[Any]
     ) -> None:
         """Converge the gateway's Services in one namespace: same shape kept, different shape
-        recreated, no longer wanted deleted."""
+        recreated (cluster IP and type are immutable), no longer wanted deleted."""
         current = {
             s.metadata.name: s
-            for s in self._list_all(
-                self.core.list_namespaced_service,
-                namespace=namespace,
-                label_selector=f"{NETGW_LABEL}={gateway_uuid}",
+            for s in await self.kube.list(
+                SERVICE, namespace=namespace, labels=f"{NETGW_LABEL}={gateway_uuid}"
             )
         }
         wanted = {s.metadata.name: s for s in desired}
@@ -2199,133 +1780,75 @@ class RealOrchestrator:
             if cur is not None and service_shape(cur) == service_shape(svc):
                 continue
             if cur is not None:
-                _ignore(lambda n=svc_name: self.core.delete_namespaced_service(n, namespace), 404)
-            self.core.create_namespaced_service(namespace, svc)
+                await self.kube.delete(SERVICE, svc_name, namespace)
+            await self.kube.create(SERVICE, svc)
         for svc_name in current.keys() - wanted.keys():
-            _ignore(lambda n=svc_name: self.core.delete_namespaced_service(n, namespace), 404)
+            await self.kube.delete(SERVICE, svc_name, namespace)
 
-    def _sweep_netgw_tenant_sync(self, gateway_uuid: str, *, keep: set[str]) -> None:
+    async def _sweep_netgw_tenant(self, gateway_uuid: str, name: str, *, keep: set[str]) -> None:
         """Remove the gateway's objects from tenant namespaces outside `keep`, found through its
         labelled Services (every such namespace holds one). The NetworkPolicy goes first, so a
         namespace never keeps an admission rule without the Service that marks it."""
         current = {
             s.metadata.namespace
-            for s in self._list_all(
-                self.core.list_service_for_all_namespaces,
-                label_selector=f"{NETGW_LABEL}={gateway_uuid}",
-            )
+            for s in await self.kube.list(SERVICE, labels=f"{NETGW_LABEL}={gateway_uuid}")
         }
-        name = netgw_object_name(gateway_uuid)
         for ns in sorted(current - keep - {NETGW_NAMESPACE}):
-            _ignore(lambda ns=ns: self.net.delete_namespaced_network_policy(name, ns), 404)
-            self._sync_netgw_services_sync(ns, gateway_uuid, [])
+            await self.kube.delete(NETWORK_POLICY, name, ns)
+            await self._sync_netgw_services(ns, gateway_uuid, [])
 
     async def delete_netgw(self, gateway_uuid: str) -> None:
-        await self._run(self._delete_netgw_sync, gateway_uuid)
-
-    def _delete_netgw_sync(self, gateway_uuid: str) -> None:
         name = netgw_object_name(gateway_uuid)
-        for deleter in (
-            lambda: self.apps.delete_namespaced_deployment(
-                name, NETGW_NAMESPACE, propagation_policy="Background"
-            ),
-            lambda: self.net.delete_namespaced_network_policy(name, NETGW_NAMESPACE),
-            lambda: self.core.delete_namespaced_secret(name, NETGW_NAMESPACE),
-        ):
-            _ignore(deleter, 404)
-        self._sync_netgw_services_sync(NETGW_NAMESPACE, gateway_uuid, [])
-        self._sweep_netgw_tenant_sync(gateway_uuid, keep=set())
+        await self.kube.delete(DEPLOYMENT, name, NETGW_NAMESPACE, propagation="Background")
+        await self.kube.delete(NETWORK_POLICY, name, NETGW_NAMESPACE)
+        await self.kube.delete(SECRET, name, NETGW_NAMESPACE)
+        await self._sync_netgw_services(NETGW_NAMESPACE, gateway_uuid, [])
+        await self._sweep_netgw_tenant(gateway_uuid, name, keep=set())
 
     async def apply_public_ip(self, spec: PublicIpSpec) -> None:
-        await self._run(self._apply_public_ip_sync, spec)
-
-    def _apply_public_ip_sync(self, spec: PublicIpSpec) -> None:
-        """The Service is patched, not recreated: opening a port keeps the connections on the
-        others."""
-        name = pubip_object_name(spec.instance)
-        service = build_public_ip_service(spec)
-        body = cast(dict[str, Any], self.core.api_client.sanitize_for_serialization(service))
-        _create_or_patch(
-            lambda: self.core.create_namespaced_service(spec.namespace, service),
-            lambda: self.core.patch_namespaced_service(
-                name, spec.namespace, body, _content_type=MERGE_PATCH
-            ),
+        """The Service is applied, not recreated: opening a port keeps the connections on the
+        others. The bind address goes into its status."""
+        await self.kube.apply(SERVICE, build_public_ip_service(spec))
+        await self.kube.patch(
+            SERVICE,
+            pubip_object_name(spec.instance),
+            public_ip_status(spec),
+            spec.namespace,
+            subresource="status",
         )
-        self.core.patch_namespaced_service_status(
-            name, spec.namespace, public_ip_status(spec), _content_type=MERGE_PATCH
-        )
-        policy = build_public_ip_netpol(spec)
-        _create_or_patch(
-            lambda: self.net.create_namespaced_network_policy(spec.namespace, policy),
-            lambda: self.net.patch_namespaced_network_policy(name, spec.namespace, policy),
-        )
+        await self.kube.apply(NETWORK_POLICY, build_public_ip_netpol(spec))
 
     async def apply_public_ip_egress(self, spec: PublicIpSpec, *, node: str, boot_id: str) -> None:
-        await self._run(self._apply_public_ip_egress_sync, spec, node, boot_id)
-
-    def _apply_public_ip_egress_sync(self, spec: PublicIpSpec, node: str, boot_id: str) -> None:
-        body = build_egress_policy(spec, node=node, boot_id=boot_id)
-        _create_or_patch(
-            lambda: self.custom.create_cluster_custom_object(
-                EGRESS_POLICY_GROUP, EGRESS_POLICY_VERSION, EGRESS_POLICY_PLURAL, body
-            ),
-            lambda: self.custom.patch_cluster_custom_object(
-                EGRESS_POLICY_GROUP,
-                EGRESS_POLICY_VERSION,
-                EGRESS_POLICY_PLURAL,
-                pubip_egress_policy_name(spec.instance),
-                body,
-                _content_type=MERGE_PATCH,
-            ),
+        await self.kube.apply(
+            EGRESS_GATEWAY_POLICY, build_egress_policy(spec, node=node, boot_id=boot_id)
         )
 
     async def delete_public_ip_egress(self, instance: str) -> None:
-        await self._run(
-            _ignore,
-            lambda: self.custom.delete_cluster_custom_object(
-                EGRESS_POLICY_GROUP,
-                EGRESS_POLICY_VERSION,
-                EGRESS_POLICY_PLURAL,
-                pubip_egress_policy_name(instance),
-            ),
-            404,
-        )
+        await self.kube.delete(EGRESS_GATEWAY_POLICY, pubip_egress_policy_name(instance))
 
     async def delete_public_ip(self, namespace: str, instance: str) -> None:
-        await self._run(self._delete_public_ip_sync, namespace, instance)
-
-    def _delete_public_ip_sync(self, namespace: str, instance: str) -> None:
         name = pubip_object_name(instance)
-        _ignore(lambda: self.core.delete_namespaced_service(name, namespace), 404)
-        _ignore(lambda: self.net.delete_namespaced_network_policy(name, namespace), 404)
+        await self.kube.delete(SERVICE, name, namespace)
+        await self.kube.delete(NETWORK_POLICY, name, namespace)
 
     async def write_public_ip_addresses(self, table: Mapping[str, Sequence[str]]) -> None:
-        await self._run(self._write_public_ip_addresses_sync, table)
-
-    def _write_public_ip_addresses_sync(self, table: Mapping[str, Sequence[str]]) -> None:
         """Needs get + patch on that ConfigMap only (deploy/pubip/agent.yaml); callers serialise
         their writes."""
-        cm: Any = self.core.read_namespaced_config_map(PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
+        cm = await self._config_map(PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
         current: dict[str, str] = dict(cm.data or {})
         wanted = {node: render_addresses(held) for node, held in table.items() if held}
         patch: dict[str, str | None] = {k: v for k, v in wanted.items() if current.get(k) != v}
         patch.update(dict.fromkeys(current.keys() - wanted.keys()))
         if patch:
-            self.core.patch_namespaced_config_map(
-                PUBIP_DESIRED_CONFIGMAP,
-                PUBIP_NAMESPACE,
-                {"data": patch},
-                _content_type=MERGE_PATCH,
+            await self.kube.patch(
+                CONFIG_MAP, PUBIP_DESIRED_CONFIGMAP, {"data": patch}, PUBIP_NAMESPACE
             )
 
     async def public_ip_nodes(self) -> dict[str, PublicIpNode]:
-        return await self._run(self._public_ip_nodes_sync)
-
-    def _public_ip_nodes_sync(self) -> dict[str, PublicIpNode]:
-        cm: Any = self.core.read_namespaced_config_map(PUBIP_APPLIED_CONFIGMAP, PUBIP_NAMESPACE)
+        cm = await self._config_map(PUBIP_APPLIED_CONFIGMAP, PUBIP_NAMESPACE)
         reports = {node: parse_report(value) for node, value in (cm.data or {}).items()}
         out: dict[str, PublicIpNode] = {}
-        for node in self._list_all(self.core.list_node, label_selector=POOL_NODE_LABEL):
+        for node in await self.kube.list(NODE, labels=POOL_NODE_LABEL):
             report = reports.get(node.metadata.name)
             info = node.status.node_info if node.status else None
             if report is not None and info is not None and report[0] == info.boot_id:
@@ -2333,52 +1856,32 @@ class RealOrchestrator:
         return out
 
     async def list_public_ips(self) -> list[PublicIpObserved]:
-        return await self._run(self._list_public_ips_sync)
-
-    def _list_public_ips_sync(self) -> list[PublicIpObserved]:
         found: dict[str, PublicIpObserved] = {}
-        for svc in self._list_all(
-            self.core.list_service_for_all_namespaces, label_selector=PUBIP_LABEL
-        ):
+        for svc in await self.kube.list(SERVICE, labels=PUBIP_LABEL):
             instance = svc.metadata.labels[PUBIP_LABEL]
             found[instance] = PublicIpObserved(instance=instance, namespace=svc.metadata.namespace)
-        for policy in self._list_all_custom(
-            self.custom.list_cluster_custom_object,
-            EGRESS_POLICY_GROUP,
-            EGRESS_POLICY_VERSION,
-            EGRESS_POLICY_PLURAL,
-            label_selector=PUBIP_LABEL,
-        ):
-            meta = policy.get("metadata") or {}
-            instance = (meta.get("labels") or {}).get(PUBIP_LABEL, "")
+        for policy in await self.kube.list(EGRESS_GATEWAY_POLICY, labels=PUBIP_LABEL):
+            instance = labels_of(policy).get(PUBIP_LABEL, "")
             gateway = (policy.get("spec") or {}).get("egressGateway") or {}
             selector = (gateway.get("nodeSelector") or {}).get("matchLabels") or {}
             found[instance] = replace(
                 found.get(instance) or PublicIpObserved(instance=instance),
                 egress_node=selector.get(HOSTNAME_LABEL, ""),
-                egress_boot=(meta.get("annotations") or {}).get(PUBIP_BOOT_ANNOTATION, ""),
+                egress_boot=annotations_of(policy).get(PUBIP_BOOT_ANNOTATION, ""),
             )
         return list(found.values())
 
     async def list_netgw(self) -> list[NetgwStatus]:
-        return await self._run(self._list_netgw_sync)
-
-    def _list_netgw_sync(self) -> list[NetgwStatus]:
-        deployments = self._list_all(
-            self.apps.list_namespaced_deployment,
-            namespace=NETGW_NAMESPACE,
-            label_selector=NETGW_LABEL,
+        deployments = await self.kube.list(
+            DEPLOYMENT, namespace=NETGW_NAMESPACE, labels=NETGW_LABEL
         )
         pods: dict[str, Any] = {}
-        for pod in self._list_all(
-            self.core.list_namespaced_pod, namespace=NETGW_NAMESPACE, label_selector=NETGW_LABEL
-        ):
-            if pod.metadata.deletion_timestamp is None:
+        for pod in await self.kube.list(POD, namespace=NETGW_NAMESPACE, labels=NETGW_LABEL):
+            if not deleting(pod):
                 pods[(pod.metadata.labels or {}).get(NETGW_LABEL, "")] = pod
         out: list[NetgwStatus] = []
         for d in deployments:
-            labels = d.metadata.labels or {}
-            gateway_uuid = labels.get(NETGW_LABEL, "")
+            gateway_uuid = (d.metadata.labels or {}).get(NETGW_LABEL, "")
             containers = d.spec.template.spec.containers or []
             pod = pods.get(gateway_uuid)
             out.append(
@@ -2392,28 +1895,21 @@ class RealOrchestrator:
         return out
 
     async def read_netgw_logs(self, gateway_uuid: str, *, tail_lines: int) -> str:
-        return await self._run(self._read_netgw_logs_sync, gateway_uuid, tail_lines)
-
-    def _read_netgw_logs_sync(self, gateway_uuid: str, tail_lines: int) -> str:
-        pods: Any = self.core.list_namespaced_pod(
-            NETGW_NAMESPACE,
-            label_selector=f"{NETGW_LABEL}={gateway_uuid}",
-            _request_timeout=(5.0, 5.0),
-        )
-        items = sorted(pods.items or [], key=lambda p: p.metadata.creation_timestamp)
-        if not items:
-            return ""
-        return cast(
-            str,
-            self.core.read_namespaced_pod_log(
-                items[-1].metadata.name,
+        """Log of the gateway's newest Pod; empty without one."""
+        async with asyncio.timeout(LOG_READ_TIMEOUT_SECONDS):
+            pods = await self.kube.list(
+                POD, namespace=NETGW_NAMESPACE, labels=f"{NETGW_LABEL}={gateway_uuid}"
+            )
+            if not pods:
+                return ""
+            newest = max(pods, key=lambda p: p.metadata.creation_timestamp)
+            return await self.kube.pod_log(
                 NETGW_NAMESPACE,
+                newest.metadata.name,
                 container=NETGW_CONTAINER,
                 tail_lines=tail_lines,
                 timestamps=True,
-                _request_timeout=(5.0, 5.0),
-            ),
-        )
+            )
 
     @staticmethod
     def _prewarm_job_name(node_name: str, image_ref: str) -> str:
@@ -2426,73 +1922,54 @@ class RealOrchestrator:
     async def prewarm_image(
         self, node_name: str, image_ref: str, *, image_pull_secret: str | None = None
     ) -> None:
-        await self._run(self._prewarm_image_sync, node_name, image_ref, image_pull_secret)
-
-    def _prewarm_image_sync(
-        self, node_name: str, image_ref: str, image_pull_secret: str | None
-    ) -> None:
         """Start a pull Job pinned by nodeName and return at once (completion is converged by
-        prewarm_patrol via get_prewarm_status);
-        skipped when the name exists."""
+        prewarm_patrol via get_prewarm_status); skipped when the name exists."""
+        namespace = self.settings.k8s_platform_namespace
         job_name = self._prewarm_job_name(node_name, image_ref)
-        if _ignore(
-            lambda: self.batch.read_namespaced_job(job_name, self.settings.k8s_platform_namespace),
-            404,
-        ):
+        if await self.kube.get(JOB, job_name, namespace) is not None:
             return
-        job = build_prewarm_job(
-            self.settings.k8s_platform_namespace, job_name, node_name, image_ref, image_pull_secret
-        )
-        _ignore(
-            lambda: self.batch.create_namespaced_job(self.settings.k8s_platform_namespace, job), 409
+        await self._create_missing(
+            JOB, build_prewarm_job(namespace, job_name, node_name, image_ref, image_pull_secret)
         )
 
     async def get_prewarm_status(self, node_name: str, image_ref: str) -> PrewarmJobStatus:
-        return await self._run(self._get_prewarm_status_sync, node_name, image_ref)
-
-    def _get_prewarm_status_sync(self, node_name: str, image_ref: str) -> PrewarmJobStatus:
         job_name = self._prewarm_job_name(node_name, image_ref)
-        job: Any = _ignore(
-            lambda: self.batch.read_namespaced_job(job_name, self.settings.k8s_platform_namespace),
-            404,
-        )
+        job = await self.kube.get(JOB, job_name, self.settings.k8s_platform_namespace)
         if job is None:
             return PrewarmJobStatus(state="absent")
-        if (job.status.succeeded or 0) >= 1:
+        status = job.status
+        if status is not None and (status.succeeded or 0) >= 1:
             return PrewarmJobStatus(state="succeeded")
-        if (job.status.failed or 0) >= 1:
-            return PrewarmJobStatus(state="failed", message=self._prewarm_failure_sync(job_name))
+        if status is not None and (status.failed or 0) >= 1:
+            return PrewarmJobStatus(state="failed", message=await self._prewarm_failure(job_name))
         return PrewarmJobStatus(state="running")
 
-    def _prewarm_failure_sync(self, job_name: str) -> str:
+    async def _prewarm_failure(self, job_name: str) -> str:
         """First waiting/terminated failure reason of the first Pod's containers; a fixed failure
         summary when unavailable."""
         try:
-            pods: Any = self.core.list_namespaced_pod(
-                self.settings.k8s_platform_namespace, label_selector=f"job-name={job_name}"
+            pods = await self.kube.list(
+                POD, namespace=self.settings.k8s_platform_namespace, labels=f"job-name={job_name}"
             )
-            for pod in pods.items:
-                for cs in pod.status.container_statuses or []:
-                    waiting = cs.state and cs.state.waiting
-                    if waiting and waiting.reason:
-                        return f"{waiting.reason}: {waiting.message or ''}"[:500]
-                    terminated = cs.state and cs.state.terminated
-                    if terminated and terminated.reason and terminated.reason != "Completed":
-                        return f"{terminated.reason}: {terminated.message or ''}"[:500]
-        except client.ApiException as exc:
+        except KubeError as exc:
             logger.warning("prewarm_failure_reason_unavailable", job=job_name, status=exc.status)
+            pods = []
+        for pod in pods:
+            for cs in (pod.status.container_statuses if pod.status else None) or []:
+                waiting = cs.state and cs.state.waiting
+                if waiting and waiting.reason:
+                    return f"{waiting.reason}: {waiting.message or ''}"[:500]
+                terminated = cs.state and cs.state.terminated
+                if terminated and terminated.reason and terminated.reason != "Completed":
+                    return f"{terminated.reason}: {terminated.message or ''}"[:500]
         return "job failed (BackoffLimitExceeded/DeadlineExceeded)"
 
     async def delete_prewarm_job(self, node_name: str, image_ref: str) -> None:
-        await self._run(self._delete_prewarm_job_sync, node_name, image_ref)
-
-    def _delete_prewarm_job_sync(self, node_name: str, image_ref: str) -> None:
-        job_name = self._prewarm_job_name(node_name, image_ref)
-        _ignore(
-            lambda: self.batch.delete_namespaced_job(
-                job_name, self.settings.k8s_platform_namespace, propagation_policy="Background"
-            ),
-            404,
+        await self.kube.delete(
+            JOB,
+            self._prewarm_job_name(node_name, image_ref),
+            self.settings.k8s_platform_namespace,
+            propagation="Background",
         )
 
 
@@ -2506,9 +1983,7 @@ def build_prewarm_job(
     """Prewarm Job object (pure construction): pinned by nodeName, pull-only trigger (command true),
     restricted non-root context;
     an image without sh is recorded failed by the patrol."""
-    container = RealOrchestrator.batch_container(
-        "prewarm", image_ref, ["/bin/sh", "-c", "true"], []
-    )
+    container = Orchestrator.batch_container("prewarm", image_ref, ["/bin/sh", "-c", "true"], [])
     container.image_pull_policy = "IfNotPresent"
     return client.V1Job(
         metadata=client.V1ObjectMeta(

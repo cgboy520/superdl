@@ -3,7 +3,7 @@
 import asyncio
 import copy
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal, cast
 
 import aiohttp
@@ -43,7 +43,11 @@ class _Payload:
 
 
 class RealKube:
-    def __init__(self, *, connect_timeout: float, read_timeout: float) -> None:
+    def __init__(
+        self, *, connect_timeout: float, read_timeout: float, kubeconfig: str | None = None
+    ) -> None:
+        """In-cluster credentials first, then kubeconfig (None = the default location)."""
+        self._kubeconfig = kubeconfig
         self._connect_timeout = connect_timeout
         self._read_timeout = read_timeout
         self._api: client.ApiClient | None = None
@@ -58,11 +62,14 @@ class RealKube:
         if self._api is None:
             async with self._loading:
                 if self._api is None:
+                    configuration = client.Configuration()
                     try:
-                        config.load_incluster_config()
+                        config.load_incluster_config(client_configuration=configuration)
                     except config.ConfigException:
-                        await config.load_kube_config()
-                    self._api = client.ApiClient()
+                        await config.load_kube_config(
+                            config_file=self._kubeconfig, client_configuration=configuration
+                        )
+                    self._api = client.ApiClient(configuration)
         return self._api
 
     async def close(self) -> None:
@@ -140,7 +147,7 @@ class RealKube:
             response_type=kind.model or "object",
         )
 
-    async def get(self, kind: Kind, name: str, namespace: str | None = None) -> Any | None:
+    async def get(self, kind: Kind, name: str, namespace: str | None = None) -> Any:
         try:
             return await self._call(
                 "GET", kind.path(namespace, name), response_type=kind.model or "object"
@@ -230,7 +237,7 @@ class RealKube:
         *,
         namespace: str | None = None,
         labels: str | None = None,
-    ) -> AsyncIterator[WatchEvent]:
+    ) -> AsyncGenerator[WatchEvent]:
         api = await self._client()
         query = [("watch", "true"), ("timeoutSeconds", str(WATCH_SECONDS))]
         if labels:
@@ -264,11 +271,19 @@ class RealKube:
                 raise KubeError(0, type(exc).__name__, str(exc)) from exc
 
     async def pod_log(
-        self, namespace: str, name: str, *, container: str | None = None, tail_lines: int
+        self,
+        namespace: str,
+        name: str,
+        *,
+        container: str | None = None,
+        tail_lines: int,
+        timestamps: bool = False,
     ) -> str:
         query = [("tailLines", str(tail_lines))]
         if container:
             query.append(("container", container))
+        if timestamps:
+            query.append(("timestamps", "true"))
         return str(
             await self._call(
                 "GET", f"{POD.path(namespace, name)}/log", query=query, response_type="str"

@@ -104,14 +104,11 @@ rules:
   - apiGroups: [""]
     resources: ["services", "resourcequotas", "limitranges"]
     verbs: ["get", "list", "create", "delete", "patch"]
-  # Secrets access in tenant namespaces is no longer a Role written by tenant-mgr on the fly; the preset ClusterRole superdl-tenant-secrets is bound into the ns with a RoleBinding,
-  # bind restricted to that ClusterRole name. roles keeps only delete (cleanup of the legacy superdl-tenant-mgr-secrets Role), no create/patch/escalate/bind.
+  # Secrets access in tenant namespaces: the preset ClusterRole superdl-tenant-secrets is bound into the ns with a RoleBinding,
+  # bind restricted to that ClusterRole name; no verb on roles.
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["get", "create", "patch", "delete"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["roles"]
-    verbs: ["delete"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     resourceNames: ["superdl-tenant-secrets"]
@@ -150,7 +147,7 @@ subjects:
     name: superdl-tenant-mgr
     namespace: superdl
 ---
-# No ClusterRoleBinding: effective only through the RoleBinding tenant-mgr creates in every tenant-* ns (core/k8s/real.py::_ensure_tenant_rbac_sync)
+# No ClusterRoleBinding: effective only through the RoleBinding tenant-mgr creates in every tenant-* ns (core/k8s/orchestrator.py::ensure_namespace)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

@@ -7,7 +7,7 @@ import builtins
 import copy
 import json
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Any, Literal
 
 from kubernetes_asyncio import client
@@ -291,7 +291,7 @@ class MemoryKube:
             raise KubeError(409, "AlreadyExists", f'{kind.plural} "{key[2]}" already exists')
         return self._write(kind, obj, None)
 
-    async def get(self, kind: Kind, name: str, namespace: str | None = None) -> Any | None:
+    async def get(self, kind: Kind, name: str, namespace: str | None = None) -> Any:
         return copy.deepcopy(
             self._objects.get((kind, namespace if kind.namespaced else None, name))
         )
@@ -371,7 +371,7 @@ class MemoryKube:
         *,
         namespace: str | None = None,
         labels: str | None = None,
-    ) -> AsyncIterator[WatchEvent]:
+    ) -> AsyncGenerator[WatchEvent]:
         def accepts(obj: Any) -> bool:
             meta = _meta(obj)
             return (namespace is None or _get(meta, "namespace") == namespace) and _matches_labels(
@@ -388,9 +388,15 @@ class MemoryKube:
             self._subscribers.remove(entry)
 
     async def pod_log(
-        self, namespace: str, name: str, *, container: str | None = None, tail_lines: int
+        self,
+        namespace: str,
+        name: str,
+        *,
+        container: str | None = None,
+        tail_lines: int,
+        timestamps: bool = False,
     ) -> str:
-        del container
+        del container, timestamps
         if (POD, namespace, name) not in self._objects:
             raise KubeError(404, "NotFound", f'pods "{name}" not found')
         lines = self.pod_logs.get((namespace, name), "").splitlines()
@@ -401,8 +407,9 @@ class MemoryKube:
 
     # --- direct access for simulated controllers and tests ----------------------------------
 
-    def peek(self, kind: Kind, name: str, namespace: str | None = None) -> Any | None:
-        """The stored object itself (not a copy); call touch after changing it."""
+    def peek(self, kind: Kind, name: str, namespace: str | None = None) -> Any:
+        """The stored object itself (not a copy), None when absent; call touch after changing
+        it."""
         return self._objects.get((kind, namespace if kind.namespaced else None, name))
 
     def objects(self, kind: Kind, namespace: str | None = None) -> builtins.list[Any]:

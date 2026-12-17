@@ -24,8 +24,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
-from app.core.k8s import K8sOrchestrator, PodStatus, get_orchestrator
-from app.core.k8s.base import JOB_NAME_LABEL
+from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
 from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import (
@@ -66,7 +65,7 @@ PostCommit = Callable[[], Awaitable[None]] | None
 class _Round:
     """Shared context of one instance reconciliation round."""
 
-    orch: K8sOrchestrator
+    orch: Orchestrator
     settings: Settings
     entered_at: dict[int, datetime]
     not_ready_by_node: dict[str, bool] | None
@@ -82,7 +81,6 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         "to_stopped": 0,
         "to_released": 0,
         "leaked": 0,
-        "job_pod_skipped": 0,
         "delete_requeued": 0,
         "force_deleted": 0,
         "gc_warned": 0,
@@ -563,19 +561,14 @@ async def _reclaim_leaked_pods(
     sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
 ) -> None:
     """Pods present in K8s while the DB is terminal / unknown → force-deleted after the grace
-    period.
-    Pods with the batch.kubernetes.io/job-name label (children of managed Jobs) are exempt; the
-    round trips when the unknown-Pod share exceeds the threshold.
-    """
+    period; the round trips when the unknown-Pod share exceeds the threshold."""
     settings = get_settings()
     orch = get_orchestrator()
-    entries = await orch.list_instance_pods()
-    pods = [e for e in entries if JOB_NAME_LABEL not in e.labels]
+    pods = await orch.list_instance_pods()
     by_uuid, entered_at = await _instances_by_object_name(sm, [e.name for e in pods])
     unknown = sum(1 for e in pods if e.name not in by_uuid)
     if pods and _breaker_tripped(unknown, len(pods), label="leak_reclaim_aborted"):
         return
-    counts["job_pod_skipped"] += len(entries) - len(pods)
 
     stop_grace = timedelta(seconds=settings.stopping_timeout_seconds) * 2
     release_grace = timedelta(seconds=settings.releasing_timeout_seconds) * 2
@@ -646,7 +639,7 @@ def _breaker_tripped(unknown: int, total: int, *, label: str) -> bool:
 
 
 async def _reclaim(
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     ns: str,
     name: str,
     label: str,

@@ -488,13 +488,16 @@ class TestPatrol:
     async def test_orphan_deployment_reclaimed(self, sm, fake):
         """Fails when a gateway Deployment without a row (and its tenant VPN secret) survives."""
         orphan = uuid4().hex
-        fake.netgw[orphan] = NetgwSpec(
-            uuid=orphan,
-            tenant_namespace="tenant-99",
-            socks_name="x",
-            image=IMAGE,
-            spec_json="{}",
-            egress_ports=(),
+        await fake.ensure_namespace("tenant-99")
+        await fake.apply_netgw(
+            NetgwSpec(
+                uuid=orphan,
+                tenant_namespace="tenant-99",
+                socks_name="x",
+                image=IMAGE,
+                spec_json="{}",
+                egress_ports=(),
+            )
         )
         await netgw_patrol(sm)
         assert orphan not in fake.netgw

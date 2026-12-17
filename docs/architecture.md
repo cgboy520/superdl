@@ -25,7 +25,7 @@ flowchart LR
 
 ## 2. Stack
 
-**Backend:** Python 3.13 (uv) + FastAPI + SQLAlchemy 2.0 (async) + asyncpg + Alembic + PostgreSQL 18; APScheduler + transactional outbox; the official `kubernetes` client; `stripe`, `wechatpayv3` and `alipay-sdk-python` payment SDKs; structlog + prometheus-client.
+**Backend:** Python 3.13 (uv) + FastAPI + SQLAlchemy 2.0 (async) + asyncpg + Alembic + PostgreSQL 18; APScheduler + transactional outbox; `kubernetes_asyncio` (official models, server-side apply); `stripe`, `wechatpayv3` and `alipay-sdk-python` payment SDKs; structlog + prometheus-client.
 
 **Frontend:** React 19 + Vite + Ant Design 6 + TanStack Router / Query + Zustand + ECharts; i18next + react-i18next (en-US / zh-CN); pnpm + Turborepo. antd 6 primitives wrapped locally, no `@ant-design/pro-components`; admin monitoring charts are drawn in-house (ECharts), Grafana is only linked.
 
@@ -48,7 +48,7 @@ Dependency versions are defined in `apps/api/pyproject.toml`, `package.json` and
 | Envoy Gateway            | The only north-south entry (Gateway API, `GatewayClass superdl`): three platform domains + tenant Jupyter wildcard + service-endpoint wildcard                                                                                                                                         |
 | cert-manager + acme-dns  | Certificates for the three platform domains and the wildcards (DNS01 via acme-dns); Gateway `certificateRefs` point at Certificates declared in `deploy/app/k8s/05-cert-manager.yaml`                                                                                                  |
 
-GPU resource request syntax is centralised in `app/core/gpu_adapter`; moving to DRA additionally means changing the PodSpec `resourceClaims` in `core/k8s/real.py`.
+GPU resource request syntax is centralised in `app/core/gpu_adapter`; moving to DRA additionally means changing the PodSpec `resourceClaims` in `core/k8s/orchestrator.py`.
 
 ## 3. Modular monolith
 
@@ -57,7 +57,7 @@ apps/api/app/
 ├─ core/            # config, DB, JWT, audit, error body, money, time, outbox, rate limits, policies and platform config,
 │  │                # process heartbeats and job run records (workerstate), Loki client (loki), operator copy catalogue (opscopy)
 │  ├─ gpu_adapter/  # GPU resource request abstraction
-│  └─ k8s/          # base (interface) / real (kubernetes client) / fake (dev and tests)
+│  └─ k8s/          # kube (generic access: real / in-memory) / orchestrator (builders and operations) / fake (dev and tests)
 ├─ modules/
 │  ├─ account/      # registration and login, JWT, SSH keys, identity verification
 │  ├─ orgs/         # tenants: membership and roles, invitations, read-only member finance, created accounts, balance moves, storage mounts

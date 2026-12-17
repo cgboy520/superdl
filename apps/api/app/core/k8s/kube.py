@@ -2,7 +2,7 @@
 watch) over typed models, with custom resources as plain dicts. RealKube talks to the API server,
 MemoryKube keeps the objects in process (dev and tests)."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -120,7 +120,7 @@ class Kube(Protocol):
         """Create; KubeError.conflict when the object exists."""
         ...
 
-    async def get(self, kind: Kind, name: str, namespace: str | None = None) -> Any | None:
+    async def get(self, kind: Kind, name: str, namespace: str | None = None) -> Any:
         """The object, None when it does not exist."""
         ...
 
@@ -165,13 +165,19 @@ class Kube(Protocol):
         *,
         namespace: str | None = None,
         labels: str | None = None,
-    ) -> AsyncIterator[WatchEvent]:
+    ) -> AsyncGenerator[WatchEvent]:
         """Changes from now on, until the server closes the stream; the caller lists first and
         watches again when the stream ends."""
         ...
 
     async def pod_log(
-        self, namespace: str, name: str, *, container: str | None = None, tail_lines: int
+        self,
+        namespace: str,
+        name: str,
+        *,
+        container: str | None = None,
+        tail_lines: int,
+        timestamps: bool = False,
     ) -> str: ...
 
     async def version(self) -> str:

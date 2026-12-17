@@ -1,15 +1,16 @@
-"""RealOrchestrator object specs, resource conversion and conflict handling."""
+"""Orchestrator object specs, resource conversion and conflict handling."""
 
 # pyright: reportPrivateUsage=false
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 import yaml
-from kubernetes import client as k8s_client
+from kubernetes_asyncio import client as k8s_client
 
 from app.core.k8s.base import (
     GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
@@ -30,21 +31,45 @@ from app.core.k8s.health import (
     kata_runtime_bound,
     kata_runtimeclass_facts,
 )
-from app.core.k8s.real import (
+from app.core.k8s.kube import (
+    CONFIG_MAP,
+    NAMESPACE,
+    NODE,
+    PERSISTENT_VOLUME,
+    PERSISTENT_VOLUME_CLAIM,
+    POD,
+    RESOURCE_QUOTA,
+    ROLE,
+    ROLE_BINDING,
+    SECRET,
+    SERVICE,
+    KubeError,
+)
+from app.core.k8s.kube_memory import MemoryKube
+from app.core.k8s.kube_real import RealKube
+from app.core.k8s.orchestrator import (
     EGRESS_BLOCKED_TCP_PORTS,
     GATEWAY_DATAPLANE_NAMESPACE,
     PRIVATE_CIDRS,
-    RealOrchestrator,
+    Orchestrator,
     _node_is_infra,
     build_ceph_pv,
     build_ceph_pvc,
     build_ceph_secret,
+    build_instance_pod,
 )
 
 
-def _bare() -> RealOrchestrator:
-    """A RealOrchestrator without running __init__."""
-    return RealOrchestrator.__new__(RealOrchestrator)
+def _bare() -> Orchestrator:
+    """An Orchestrator over an empty object store."""
+    return Orchestrator(MemoryKube())
+
+
+async def _tenant_orch(namespace: str = "tenant-1") -> tuple[Orchestrator, MemoryKube]:
+    """An Orchestrator whose store holds the tenant namespace."""
+    kube = MemoryKube()
+    kube.put(NAMESPACE, k8s_client.V1Namespace(metadata=k8s_client.V1ObjectMeta(name=namespace)))
+    return Orchestrator(kube), kube
 
 
 class TestQtyToBytes:
@@ -61,14 +86,14 @@ class TestQtyToBytes:
         ],
     )
     def test_parse(self, q: str | None, expected: int):
-        assert RealOrchestrator._qty_to_bytes(q) == expected
+        assert Orchestrator._qty_to_bytes(q) == expected
 
 
 class TestEgressPortRanges:
     """The TCP allowed range covers exactly 1-65535 minus the blocklist."""
 
     def test_ranges(self):
-        from app.core.k8s.real import _allowed_tcp_port_ranges
+        from app.core.k8s.orchestrator import _allowed_tcp_port_ranges
 
         covered: set[int] = set()
         for p in _allowed_tcp_port_ranges():
@@ -83,7 +108,7 @@ class TestTenantNetpol:
     """Ingress and egress rules of the tenant NetworkPolicy."""
 
     @staticmethod
-    def _orch(pod_cidr: str = "10.42.0.0/16") -> RealOrchestrator:
+    def _orch(pod_cidr: str = "10.42.0.0/16") -> Orchestrator:
         orch = _bare()
         orch.settings = cast(Any, SimpleNamespace(tenant_pod_cidr=pod_cidr))
         return orch
@@ -173,50 +198,37 @@ class TestInstanceSecretHandling:
             secret_env={"JUPYTER_TOKEN": "plain-token-1"},
         )
 
-    def test_secret_created_and_pod_references_it(self):
-        orch = _bare()
-        created: dict[str, Any] = {}
+    async def test_secret_created_and_pod_references_it(self):
+        orch, kube = await _tenant_orch()
+        await orch.create_instance(self._spec())
+        secret = await kube.get(SECRET, "jupyter-inst-1", "tenant-1")
+        assert secret.string_data == {"JUPYTER_TOKEN": "plain-token-1"}
+        assert secret.metadata.labels["superdl.io/managed"] == "true"
 
-        class Core:
-            def create_namespaced_secret(self, ns: str, secret: Any) -> None:
-                created["secret"] = secret
-
-            def create_namespaced_pod(self, ns: str, pod: Any) -> None:
-                created["pod"] = pod
-
-        orch.core = cast(Any, Core())
-        spec = self._spec()
-        orch._ensure_instance_secret_sync(spec)
-        assert created["secret"].metadata.name == "jupyter-inst-1"
-        assert created["secret"].string_data == {"JUPYTER_TOKEN": "plain-token-1"}
-        assert created["secret"].metadata.labels["superdl.io/managed"] == "true"
-
-        orch._create_pod_sync(spec)
-        env = created["pod"].spec.containers[0].env
-        token_env = next(e for e in env if e.name == "JUPYTER_TOKEN")
+        pod = await kube.get(POD, "inst-1", "tenant-1")
+        token_env = next(e for e in pod.spec.containers[0].env if e.name == "JUPYTER_TOKEN")
         assert token_env.value is None
         assert token_env.value_from.secret_key_ref.name == "jupyter-inst-1"
         assert token_env.value_from.secret_key_ref.key == "JUPYTER_TOKEN"
 
-    def test_existing_secret_is_patched_not_duplicated(self):
-        """Idempotent replay: an existing object is patched into shape."""
-        orch = _bare()
-        calls: list[str] = []
-        body_holder: dict[str, Any] = {}
+    async def test_replay_overwrites_the_secret_and_keeps_the_pod(self):
+        """Idempotent replay: the Secret takes the new value, the running Pod is left alone."""
+        orch, kube = await _tenant_orch()
+        await orch.create_instance(self._spec())
+        pod = await kube.get(POD, "inst-1", "tenant-1")
+        await orch.create_instance(replace(self._spec(), secret_env={"JUPYTER_TOKEN": "rotated"}))
+        secret = await kube.get(SECRET, "jupyter-inst-1", "tenant-1")
+        assert secret.string_data == {"JUPYTER_TOKEN": "rotated"}
+        assert (await kube.get(POD, "inst-1", "tenant-1")).metadata.uid == pod.metadata.uid
 
-        class Core:
-            def create_namespaced_secret(self, ns: str, secret: Any) -> None:
-                calls.append("create")
-                raise k8s_client.ApiException(status=409)
-
-            def patch_namespaced_secret(self, name: str, ns: str, body: Any) -> None:
-                calls.append("patch")
-                body_holder.update(body)
-
-        orch.core = cast(Any, Core())
-        orch._ensure_instance_secret_sync(self._spec())
-        assert calls == ["create", "patch"]
-        assert body_holder["stringData"] == {"JUPYTER_TOKEN": "plain-token-1"}
+    async def test_a_terminating_pod_makes_create_wait(self):
+        """Creating over a Pod that is still going away must fail for the retry, not adopt it."""
+        orch, kube = await _tenant_orch()
+        kube.pod_termination = "manual"
+        await orch.create_instance(self._spec())
+        await orch.delete_instance("tenant-1", "inst-1")
+        with pytest.raises(RuntimeError, match="terminating"):
+            await orch.create_instance(self._spec())
 
 
 def _ceph_spec(**over: Any) -> CephVolumeSpec:
@@ -278,66 +290,70 @@ class TestCephVolumeObjects:
         secret = cast(Any, build_ceph_secret(_ceph_spec()))
         assert secret.string_data == {"userID": "cloud.u1-disk-abc", "userKey": "AQBkey=="}
 
-    def _orch(self, *, pv: Any = None, pvc: Any = None) -> tuple[Any, list[str]]:
-        orch = _bare()
-        calls: list[str] = []
+    async def test_creates_every_object_when_absent(self):
+        orch, kube = await _tenant_orch()
+        spec = _ceph_spec()
+        await orch.ensure_ceph_volume(spec)
+        assert await kube.get(SECRET, spec.secret_name, spec.namespace) is not None
+        assert await kube.get(PERSISTENT_VOLUME, spec.pv_name) is not None
+        assert await kube.get(PERSISTENT_VOLUME_CLAIM, spec.pvc_name, spec.namespace) is not None
 
-        def read_or_404(obj: Any) -> Any:
-            if obj is None:
-                raise k8s_client.ApiException(status=404)
-            return obj
+    async def test_existing_objects_are_kept(self):
+        """A replay must not recreate the volume or its claim."""
+        orch, kube = await _tenant_orch()
+        spec = _ceph_spec()
+        await orch.ensure_ceph_volume(spec)
+        pv = await kube.get(PERSISTENT_VOLUME, spec.pv_name)
+        pvc = await kube.get(PERSISTENT_VOLUME_CLAIM, spec.pvc_name, spec.namespace)
+        await orch.ensure_ceph_volume(spec)
+        assert (await kube.get(PERSISTENT_VOLUME, spec.pv_name)).metadata.uid == pv.metadata.uid
+        again = await kube.get(PERSISTENT_VOLUME_CLAIM, spec.pvc_name, spec.namespace)
+        assert again.metadata.uid == pvc.metadata.uid
 
-        orch.core = cast(
-            Any,
-            SimpleNamespace(
-                create_namespaced_secret=lambda ns, body: calls.append("create-secret"),
-                patch_namespaced_secret=lambda name, ns, body: calls.append("patch-secret"),
-                read_persistent_volume=lambda name: read_or_404(pv),
-                create_persistent_volume=lambda body: calls.append("create-pv"),
-                read_namespaced_persistent_volume_claim=lambda name, ns: read_or_404(pvc),
-                create_namespaced_persistent_volume_claim=lambda ns, body: calls.append(
-                    "create-pvc"
+    async def test_terminating_volume_raises_for_retry(self):
+        """A volume still held by a Pod after its deletion must not be reused."""
+        orch, kube = await _tenant_orch()
+        spec = _ceph_spec()
+        await orch.ensure_ceph_volume(spec)
+        claim = k8s_client.V1PersistentVolumeClaimVolumeSource(claim_name=spec.pvc_name)
+        kube.put(
+            POD,
+            k8s_client.V1Pod(
+                metadata=k8s_client.V1ObjectMeta(name="user", namespace=spec.namespace),
+                spec=k8s_client.V1PodSpec(
+                    containers=[],
+                    volumes=[k8s_client.V1Volume(name="v", persistent_volume_claim=claim)],
                 ),
             ),
         )
-        return orch, calls
-
-    def test_creates_every_object_when_absent(self):
-        orch, calls = self._orch()
-        orch._ensure_ceph_volume_sync(_ceph_spec())
-        assert calls == ["create-secret", "create-pv", "create-pvc"]
-
-    def test_existing_objects_are_kept(self):
-        alive = SimpleNamespace(metadata=SimpleNamespace(deletion_timestamp=None))
-        orch, calls = self._orch(pv=alive, pvc=alive)
-        orch._ensure_ceph_volume_sync(_ceph_spec())
-        assert calls == ["create-secret"]
-
-    def test_terminating_pv_raises_for_retry(self):
-        dying = SimpleNamespace(metadata=SimpleNamespace(deletion_timestamp="2026-11-09T00:00:00Z"))
-        orch, _calls = self._orch(pv=dying)
+        await orch.delete_ceph_volume(
+            spec.namespace,
+            pvc_name=spec.pvc_name,
+            pv_name=spec.pv_name,
+            secret_name=spec.secret_name,
+        )
+        assert await orch.pvc_exists(spec.namespace, spec.pvc_name)
         with pytest.raises(RuntimeError, match="terminating"):
-            orch._ensure_ceph_volume_sync(_ceph_spec())
+            await orch.ensure_ceph_volume(spec)
 
 
-def _page(items: list[Any], cont: str | None = None) -> Any:
-    return SimpleNamespace(items=items, metadata=SimpleNamespace(_continue=cont))
+async def test_list_follows_continue_tokens(monkeypatch):
+    """A list longer than one page must return every item, not the first page."""
+    kube = RealKube(connect_timeout=1, read_timeout=1)
+    queries: list[list[tuple[str, str]]] = []
 
+    async def call(method: str, path: str, *, query: Any = None, **_kwargs: Any) -> Any:
+        queries.append(list(query))
+        first = not any(key == "continue" for key, _value in query)
+        return SimpleNamespace(
+            items=["a", "b"] if first else ["c"],
+            metadata=SimpleNamespace(_continue="tok-1" if first else None),
+        )
 
-class TestListAll:
-    def test_pagination_collects_all_pages(self):
-        calls: list[dict] = []
-
-        def list_fn(**kwargs: Any) -> Any:
-            calls.append(kwargs)
-            if "_continue" not in kwargs:
-                return _page(["a", "b"], cont="tok-1")
-            return _page(["c"])
-
-        out = RealOrchestrator._list_all(list_fn, label_selector="x=y")
-        assert out == ["a", "b", "c"]
-        assert calls[0]["limit"] == 500 and calls[0]["label_selector"] == "x=y"
-        assert calls[1]["_continue"] == "tok-1"
+    monkeypatch.setattr(kube, "_call", call)
+    assert await kube.list(POD, labels="x=y") == ["a", "b", "c"]
+    assert ("limit", "500") in queries[0] and ("labelSelector", "x=y") in queries[0]
+    assert ("continue", "tok-1") in queries[1]
 
 
 def _pod(
@@ -347,81 +363,76 @@ def _pod(
     gpu: int,
     cores: int | None = None,
     extra: dict[str, str] | None = None,
+    name: str = "",
 ) -> Any:
     limits = {"nvidia.com/gpu": str(gpu), **(extra or {})}
     if cores is not None:
         limits["nvidia.com/gpucores"] = str(cores)
-    return SimpleNamespace(
-        spec=SimpleNamespace(
+    return k8s_client.V1Pod(
+        metadata=k8s_client.V1ObjectMeta(
+            name=name, namespace="tenant-1", labels={"superdl.io/managed": "true"}
+        ),
+        spec=k8s_client.V1PodSpec(
             node_selector=({POOL_NODE_LABEL: pool} if pool else None),
             node_name=node_name,
-            containers=[SimpleNamespace(resources=SimpleNamespace(limits=limits))],
-        )
+            containers=[
+                k8s_client.V1Container(
+                    name="workspace",
+                    resources=k8s_client.V1ResourceRequirements(limits=limits),
+                )
+            ],
+        ),
+        status=k8s_client.V1PodStatus(phase="Running"),
     )
 
 
-def test_cordon_of_a_node_absent_from_the_cluster_succeeds() -> None:
+async def test_cordon_of_a_node_absent_from_the_cluster_succeeds() -> None:
     """A lost node the operator stops selling leaves a task that can never succeed when the 404 is
     raised; other errors still surface."""
-    orch = _bare()
+    await _bare().set_node_unschedulable("gone", True)
 
-    def patch_node(name: str, body: Any) -> None:
-        raise k8s_client.ApiException(status=404 if name == "gone" else 500)
+    class Broken(MemoryKube):
+        async def patch(self, *args: Any, **kwargs: Any) -> Any:
+            raise KubeError(500, "InternalError")
 
-    orch.core = cast(Any, SimpleNamespace(patch_node=patch_node))
-    orch._set_node_unschedulable_sync("gone", True)
-    with pytest.raises(k8s_client.ApiException):
-        orch._set_node_unschedulable_sync("broken", True)
+    with pytest.raises(KubeError):
+        await Orchestrator(Broken()).set_node_unschedulable("broken", True)
 
 
 async def test_node_bar_is_one_key_of_the_refusal_list() -> None:
     """Fails when barring or admitting one node rewrites other entries of the refusal list, or
     writes outside the platform namespace: the admission policy would read the wrong names."""
-    orch = RealOrchestrator.__new__(RealOrchestrator)
-    orch.settings = cast(Any, SimpleNamespace(k8s_platform_namespace="superdl"))
-    patches: list[tuple[str, str, Any]] = []
-    stored = SimpleNamespace(data={"gone-node": "removed"})
-    orch.core = cast(
-        Any,
-        SimpleNamespace(
-            patch_namespaced_config_map=lambda name, ns, body: patches.append((name, ns, body)),
-            read_namespaced_config_map=lambda name, ns: stored,
+    orch, kube = await _tenant_orch("superdl")
+    kube.put(
+        CONFIG_MAP,
+        k8s_client.V1ConfigMap(
+            metadata=k8s_client.V1ObjectMeta(name="superdl-removed-nodes", namespace="superdl"),
+            data={"kept-node": "removed", "back-node": "removed"},
         ),
     )
-
-    async def run(fn: Any, *args: Any) -> Any:
-        return fn(*args)
-
-    orch._run = cast(Any, run)
     await orch.set_node_barred("gone-node", True)
     await orch.set_node_barred("back-node", False)
-    assert patches == [
-        ("superdl-removed-nodes", "superdl", {"data": {"gone-node": "removed"}}),
-        ("superdl-removed-nodes", "superdl", {"data": {"back-node": None}}),
-    ]
-    assert await orch.barred_nodes() == {"gone-node"}
-    stored.data = None
+    assert await orch.barred_nodes() == {"kept-node", "gone-node"}
+    await orch.set_node_barred("kept-node", False)
+    await orch.set_node_barred("gone-node", False)
     assert await orch.barred_nodes() == set()
 
 
-def _orch_with(pods: list[Any]) -> RealOrchestrator:
-    """A bare RealOrchestrator with a CoreStub attached."""
+def _orch_with(pods: list[Any]) -> Orchestrator:
+    """An Orchestrator whose store holds the Pods."""
     orch = _bare()
-
-    class CoreStub:
-        def list_pod_for_all_namespaces(self, **kwargs: Any) -> Any:
-            return _page(pods)
-
-    orch.core = cast(Any, CoreStub())
+    for index, pod in enumerate(pods):
+        pod.metadata.name = pod.metadata.name or f"pod-{index}"
+        cast(MemoryKube, orch.kube).put(POD, pod)
     return orch
 
 
 def _k8s_node(name: str, labels: dict[str, str]) -> Any:
-    return SimpleNamespace(
-        metadata=SimpleNamespace(name=name, labels=labels),
-        spec=SimpleNamespace(unschedulable=False),
-        status=SimpleNamespace(
-            conditions=[SimpleNamespace(type="Ready", status="True")],
+    return k8s_client.V1Node(
+        metadata=k8s_client.V1ObjectMeta(name=name, labels=labels),
+        spec=k8s_client.V1NodeSpec(unschedulable=False),
+        status=k8s_client.V1NodeStatus(
+            conditions=[k8s_client.V1NodeCondition(type="Ready", status="True")],
             allocatable={"nvidia.com/gpu": "0"},
             capacity={"cpu": "8", "memory": "16Gi", "ephemeral-storage": "100Gi"},
         ),
@@ -445,47 +456,34 @@ class TestListNodesInfra:
     def test_node_is_infra(self, labels, expected):
         assert _node_is_infra(labels) is expected
 
-    def test_list_nodes_marks_infra_and_selects_by_pool_label(self):
-        """Only the new pool label key selects nodes by default; the infra flag follows the
+    async def test_list_nodes_marks_infra_and_selects_by_pool_label(self):
+        """Only the pool label key selects nodes by default; the infra flag follows the
         control-plane role / placement labels."""
-        calls: list[dict[str, Any]] = []
-        nodes = [
+        orch = _bare()
+        for node in (
             _k8s_node("cp-1", {"node-role.kubernetes.io/control-plane": "true"}),
             _k8s_node("gpu-1", {POOL_NODE_LABEL: "hami"}),
             _k8s_node("rogue-1", {"superdl.io/pool": "hami"}),
-        ]
-        orch = _bare()
-
-        class CoreStub:
-            def list_node(self, **kwargs: Any) -> Any:
-                calls.append(kwargs)
-                return _page(nodes)
-
-            def list_pod_for_all_namespaces(self, **kwargs: Any) -> Any:
-                return _page([])
-
-        orch.core = cast(Any, CoreStub())
-        out = {n.name: n for n in orch._list_nodes_sync(include_unlabeled=True)}
-        assert calls[-1]["label_selector"] is None
+        ):
+            cast(MemoryKube, orch.kube).put(NODE, node)
+        out = {n.name: n for n in await orch.list_nodes(include_unlabeled=True)}
         assert out["cp-1"].infra is True and out["cp-1"].pool_label == "unknown"
         assert out["gpu-1"].infra is False and out["gpu-1"].pool_label == "hami"
         assert out["rogue-1"].infra is False and out["rogue-1"].pool_label == "unknown"
-        orch._list_nodes_sync(include_unlabeled=False)
-        assert calls[-1]["label_selector"] == POOL_NODE_LABEL
+        assert [n.name for n in await orch.list_nodes()] == ["gpu-1"]
 
-    def test_list_nodes_without_gpu_usage_reads_no_pods(self):
-        """gpu_usage=False never lists Pods: the prewarm SA has no pods RBAC (403 every round)."""
-        orch = _bare()
+    async def test_list_nodes_without_gpu_usage_reads_no_pods(self):
+        """gpu_usage=False never lists Pods: the prewarm SA has no cluster-wide pods RBAC (403
+        every round)."""
 
-        class CoreStub:
-            def list_node(self, **kwargs: Any) -> Any:
-                return _page([_k8s_node("gpu-1", {POOL_NODE_LABEL: "hami"})])
+        class NoPods(MemoryKube):
+            async def list(self, kind: Any, **kwargs: Any) -> Any:
+                assert kind != POD, "pods listed with gpu_usage=False"
+                return await super().list(kind, **kwargs)
 
-            def list_pod_for_all_namespaces(self, **kwargs: Any) -> Any:
-                raise AssertionError("pods listed with gpu_usage=False")
-
-        orch.core = cast(Any, CoreStub())
-        out = orch._list_nodes_sync(gpu_usage=False)
+        kube = NoPods()
+        kube.put(NODE, _k8s_node("gpu-1", {POOL_NODE_LABEL: "hami"}))
+        out = await Orchestrator(kube).list_nodes(gpu_usage=False)
         assert [(n.name, n.gpu_used) for n in out] == [("gpu-1", 0)]
 
 
@@ -503,7 +501,7 @@ class TestHamiCapacityAccounting:
 
     def test_physical_count_prefers_gfd_label(self):
         node = self._node(allocatable_gpu=20, gfd_count="2")
-        assert RealOrchestrator._physical_gpu_amount(node) == 2
+        assert Orchestrator._physical_gpu_amount(node) == 2
 
     def test_no_gfd_label_falls_back_to_allocatable(self):
         """A non-partitioned pool (kata) without the GFD label: allocatable is the physical
@@ -513,23 +511,23 @@ class TestHamiCapacityAccounting:
             metadata=SimpleNamespace(name="kata-n1", labels={POOL_NODE_LABEL: "kata"}),
             status=SimpleNamespace(allocatable={"nvidia.com/pgpu": "8"}),
         )
-        assert RealOrchestrator._physical_gpu_amount(node) == 8
+        assert Orchestrator._physical_gpu_amount(node) == 8
 
     def test_kata_passthrough_card_counts_as_one(self):
         """A kata Pod holding nvidia.com/pgpu occupies whole cards."""
-        assert RealOrchestrator._pod_gpu_occupancy({"nvidia.com/pgpu": "2"}) == 2.0
+        assert Orchestrator._pod_gpu_occupancy({"nvidia.com/pgpu": "2"}) == 2.0
 
     def test_hami_pool_missing_gfd_label_refused(self):
         """A hami node without the GFD label: refused, counted as 0."""
         node = self._node(allocatable_gpu=80, gfd_count=None)
-        assert RealOrchestrator._physical_gpu_amount(node) == 0
+        assert Orchestrator._physical_gpu_amount(node) == 0
 
     def test_one_share_per_card_counts_cards(self):
         """deviceSplitCount 1: HAMi advertises one share per card, so allocatable equals the GFD
         count; with the NVIDIA device plugin switched off the node counts its cards."""
         node = self._node(allocatable_gpu=8, gfd_count="8")
         node.metadata.labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] = "false"
-        assert RealOrchestrator._physical_gpu_amount(node) == 8
+        assert Orchestrator._physical_gpu_amount(node) == 8
 
     def test_one_share_per_card_with_device_plugin_refused(self):
         """allocatable == cards while the NVIDIA device plugin may run (label true or missing):
@@ -538,15 +536,15 @@ class TestHamiCapacityAccounting:
             node = self._node(allocatable_gpu=8, gfd_count="8")
             if value is not None:
                 node.metadata.labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] = value
-            assert RealOrchestrator._physical_gpu_amount(node) == 0
+            assert Orchestrator._physical_gpu_amount(node) == 0
 
     def test_gfd_version_full_label(self):
         labels = {
             "nvidia.com/cuda.driver-version.full": "610.57.04",
             "nvidia.com/cuda.runtime-version.full": "13.3",
         }
-        assert RealOrchestrator._gfd_version(labels, "driver") == "610.57.04"
-        assert RealOrchestrator._gfd_version(labels, "runtime") == "13.3"
+        assert Orchestrator._gfd_version(labels, "driver") == "610.57.04"
+        assert Orchestrator._gfd_version(labels, "runtime") == "13.3"
 
     def test_gfd_version_composed_from_parts(self):
         """When GFD only publishes major/minor(/revision) the full version is reassembled without
@@ -557,33 +555,29 @@ class TestHamiCapacityAccounting:
             "nvidia.com/cuda.runtime-version.major": "13",
             "nvidia.com/cuda.runtime-version.minor": "3",
         }
-        assert RealOrchestrator._gfd_version(labels, "driver") == "610.57"
-        assert RealOrchestrator._gfd_version(labels, "runtime") == "13.3"
-        assert RealOrchestrator._gfd_version({}, "driver") == ""
+        assert Orchestrator._gfd_version(labels, "driver") == "610.57"
+        assert Orchestrator._gfd_version(labels, "runtime") == "13.3"
+        assert Orchestrator._gfd_version({}, "driver") == ""
 
     def test_occupancy_by_gpucores(self):
         assert (
-            RealOrchestrator._pod_gpu_occupancy(
-                {"nvidia.com/gpu": "1", "nvidia.com/gpucores": "50"}
-            )
+            Orchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "1", "nvidia.com/gpucores": "50"})
             == 0.5
         )
         assert (
-            RealOrchestrator._pod_gpu_occupancy(
-                {"nvidia.com/gpu": "2", "nvidia.com/gpucores": "30"}
-            )
+            Orchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "2", "nvidia.com/gpucores": "30"})
             == 0.6
         )
-        assert RealOrchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "1"}) == 1.0
+        assert Orchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "1"}) == 1.0
 
     def test_mig_slices_are_counted_apart_from_whole_cards(self):
         """A MIG request occupies slices of its profile, not whole cards."""
         limits = {"nvidia.com/mig-1g.10gb": "2", "nvidia.com/mig-3g.40gb": "0", "cpu": "8"}
-        assert RealOrchestrator._pod_gpu_occupancy(limits) == 0.0
-        assert RealOrchestrator._mig_amounts(limits) == {"1g.10gb": 2}
-        assert RealOrchestrator._mig_amounts(None) == {}
+        assert Orchestrator._pod_gpu_occupancy(limits) == 0.0
+        assert Orchestrator._mig_amounts(limits) == {"1g.10gb": 2}
+        assert Orchestrator._mig_amounts(None) == {}
 
-    def test_used_by_node_ceils_after_share_sum(self):
+    async def test_used_by_node_ceils_after_share_sum(self):
         """Shares are summed before rounding up (0.5 + 0.3 → 1); unscheduled Pods belong to no
         node."""
         pods = [
@@ -591,23 +585,17 @@ class TestHamiCapacityAccounting:
             _pod(pool="hami", node_name="n1", gpu=1, cores=30),
             _pod(pool=None, node_name=None, gpu=9),
         ]
-        assert _orch_with(pods)._used_gpus_by_node() == ({"n1": 1}, {})
+        assert await _orch_with(pods)._used_gpus_by_node() == ({"n1": 1}, {})
 
-    def test_mig_slices_used_summed_per_node_and_profile(self):
+    async def test_mig_slices_used_summed_per_node_and_profile(self):
         pods = [
             _pod(pool="mig", node_name="m1", gpu=0, extra={"nvidia.com/mig-1g.10gb": "2"}),
             _pod(pool="mig", node_name="m1", gpu=0, extra={"nvidia.com/mig-1g.10gb": "1"}),
             _pod(pool="mig", node_name=None, gpu=0, extra={"nvidia.com/mig-1g.10gb": "4"}),
         ]
-        cards, slices = _orch_with(pods)._used_gpus_by_node()
+        cards, slices = await _orch_with(pods)._used_gpus_by_node()
         assert cards == {"m1": 0}
         assert slices == {"m1": {"1g.10gb": 3}}
-
-
-def _api_exc(status: int, body: str = "") -> k8s_client.ApiException:
-    exc = k8s_client.ApiException(status=status)
-    exc.body = body
-    return exc
 
 
 def _spec(node_port: int = 31001) -> InstancePodSpec:
@@ -626,103 +614,71 @@ def _spec(node_port: int = 31001) -> InstancePodSpec:
     )
 
 
-class TestServiceConflict:
-    """After a 409/422 on the SSH Service the nodePort is read back and checked, drift is
-    patched."""
+class TestSshServicePort:
+    """The SSH Service carries the allocated nodePort; a port another object holds is reported
+    so the caller picks a new one."""
 
-    def _orch(self, existing: Any, create_exc: k8s_client.ApiException | None = None) -> Any:
-        """existing as an ApiException means the read-back raises it."""
-        orch = _bare()
-        calls: dict[str, list] = {"patch": []}
+    async def _port(self, kube: MemoryKube) -> int:
+        return (await kube.get(SERVICE, "inst-1", "tenant-1")).spec.ports[0].node_port
 
-        class CoreStub:
-            def create_namespaced_service(self, ns: str, svc: Any) -> None:
-                if svc.spec.type != "NodePort":
-                    raise _api_exc(409)
-                raise create_exc or _api_exc(409)
+    async def test_replay_keeps_the_port(self):
+        orch, kube = await _tenant_orch()
+        await orch.create_instance(_spec(31001))
+        await orch.create_instance(_spec(31001))
+        assert await self._port(kube) == 31001
 
-            def read_namespaced_service(self, name: str, ns: str) -> Any:
-                if isinstance(existing, k8s_client.ApiException):
-                    raise existing
-                return existing
+    async def test_drifted_node_port_is_corrected(self):
+        orch, kube = await _tenant_orch()
+        await orch.create_instance(_spec(31999))
+        await orch.create_instance(_spec(31001))
+        assert await self._port(kube) == 31001
 
-            def patch_namespaced_service(self, name: str, ns: str, body: Any) -> None:
-                calls["patch"].append(body)
-
-        orch.core = cast(Any, CoreStub())
-        return orch, calls
-
-    def _existing_svc(self, node_port: int | None, deleting: bool = False) -> Any:
-        ports = [] if node_port is None else [SimpleNamespace(node_port=node_port)]
-        return SimpleNamespace(
-            metadata=SimpleNamespace(deletion_timestamp="ts" if deleting else None),
-            spec=SimpleNamespace(ports=ports),
+    async def test_port_taken_by_another_object_raises_nodeporttaken(self):
+        orch, kube = await _tenant_orch()
+        kube.put(
+            SERVICE,
+            k8s_client.V1Service(
+                metadata=k8s_client.V1ObjectMeta(name="other", namespace="tenant-1"),
+                spec=k8s_client.V1ServiceSpec(
+                    type="NodePort", ports=[k8s_client.V1ServicePort(port=80, node_port=31001)]
+                ),
+            ),
         )
-
-    def test_same_node_port_is_idempotent_noop(self):
-        orch, calls = self._orch(self._existing_svc(31001))
-        orch._create_service_sync(_spec(31001))
-        assert calls["patch"] == []
-
-    def test_drifted_node_port_is_patched(self):
-        orch, calls = self._orch(self._existing_svc(31999))
-        orch._create_service_sync(_spec(31001))
-        assert len(calls["patch"]) == 1
-        assert calls["patch"][0]["spec"]["ports"][0]["nodePort"] == 31001
-
-    def test_terminating_service_raises(self):
-        orch, _calls = self._orch(self._existing_svc(31001, deleting=True))
-        with pytest.raises(RuntimeError, match="terminating"):
-            orch._create_service_sync(_spec(31001))
-
-    def test_replayed_create_keeps_own_port(self):
-        """A same-named Service already holding the expected port makes 422 an idempotent success,
-        no
-        new port."""
-        orch, calls = self._orch(
-            self._existing_svc(31001), _api_exc(422, "provided port is already allocated")
-        )
-        orch._create_service_sync(_spec(31001))
-        assert calls["patch"] == []
-
-    def test_port_taken_by_other_object_raises_nodeporttaken(self):
-        """422 with the same-named Service reading back 404 = port taken, pick another."""
-        orch, _calls = self._orch(
-            _api_exc(404), _api_exc(422, "provided port is already allocated")
-        )
-        with pytest.raises(NodePortTaken):
-            orch._create_service_sync(_spec(31001))
-
-    def test_port_taken_on_patch_raises_nodeporttaken(self):
-        orch, _calls = self._orch(self._existing_svc(31999))
-
-        def _patch(name: str, ns: str, body: Any) -> None:
-            raise _api_exc(422, "provided port is already allocated")
-
-        orch.core.patch_namespaced_service = _patch
-        with pytest.raises(NodePortTaken):
-            orch._create_service_sync(_spec(31001))
+        with pytest.raises(NodePortTaken) as exc:
+            await orch.create_instance(_spec(31001))
+        assert exc.value.port == 31001
 
 
-class TestTenantQuota:
-    """ResourceQuota carries cpu/memory/ephemeral; existing namespaces are patched into shape."""
+class TestTenantNamespace:
+    """A tenant namespace is applied whole: quota, default limits, role binding, policy."""
 
-    def test_conflict_patches_existing(self):
-        orch = _bare()
-        calls: list[Any] = []
-
-        class CoreStub:
-            def create_namespaced_resource_quota(self, ns: str, quota: Any) -> None:
-                raise _api_exc(409)
-
-            def patch_namespaced_resource_quota(self, name: str, ns: str, quota: Any) -> None:
-                calls.append(quota)
-
-        orch.core = cast(Any, CoreStub())
-        orch._ensure_quota_sync("tenant-1")
-        assert len(calls) == 1
-        hard = calls[0].spec.hard
+    async def test_quota_is_restored_into_shape(self):
+        orch, kube = await _tenant_orch()
+        await orch.ensure_namespace("tenant-1")
+        quota = kube.peek(RESOURCE_QUOTA, "tenant-quota", "tenant-1")
+        quota.spec.hard = {"pods": "1"}
+        await orch.ensure_namespace("tenant-1")
+        hard = (await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-1")).spec.hard
         assert "requests.cpu" in hard and "limits.ephemeral-storage" in hard
+        assert hard["pods"] != "1"
+
+    async def test_role_binding_points_at_the_cluster_role_only(self):
+        """Secret permissions in tenant namespaces go only through RoleBinding → ClusterRole
+        superdl-tenant-secrets; no Role is written."""
+        from app.core.k8s.orchestrator import TENANT_MGR_ROLE_NAME, TENANT_SECRETS_CLUSTER_ROLE
+
+        orch, kube = await _tenant_orch("tenant-a")
+        await orch.ensure_namespace("tenant-a")
+        binding = await kube.get(ROLE_BINDING, TENANT_MGR_ROLE_NAME, "tenant-a")
+        assert (binding.role_ref.kind, binding.role_ref.name) == (
+            "ClusterRole",
+            TENANT_SECRETS_CLUSTER_ROLE,
+        )
+        assert (binding.subjects[0].name, binding.subjects[0].namespace) == (
+            "superdl-tenant-mgr",
+            orch.settings.k8s_platform_namespace,
+        )
+        assert kube.objects(ROLE) == []
 
 
 class TestServiceWorkloadObjects:
@@ -777,49 +733,35 @@ class TestServiceWorkloadObjects:
         with pytest.raises(RuntimeError, match="service_host"):
             _bare()._httproute_body(self._svc(service_host=None))
 
-    def _services(self, spec: InstancePodSpec) -> dict[str, Any]:
-        created: dict[str, Any] = {}
+    async def _services(self, spec: InstancePodSpec) -> dict[str, Any]:
+        orch, kube = await _tenant_orch()
+        await orch.create_instance(spec)
+        return {s.metadata.name: s for s in await kube.list(SERVICE, namespace="tenant-1")}
 
-        class Core:
-            def create_namespaced_service(self, ns: str, svc: Any) -> None:
-                created[svc.metadata.name] = svc
-
-        orch = _bare()
-        orch.core = cast(Any, Core())
-        orch._create_service_sync(spec)
-        return created
-
-    def test_dev_builds_ssh_and_jupyter_services(self):
-        created = self._services(self._dev())
+    async def test_dev_builds_ssh_and_jupyter_services(self):
+        created = await self._services(self._dev())
         assert set(created) == {"inst-1", "inst-1-jupyter"}
         assert created["inst-1"].spec.ports[0].node_port == 31234
 
-    def test_service_without_ssh_builds_only_endpoint_service(self):
+    async def test_service_without_ssh_builds_only_endpoint_service(self):
         """No NodePort Service without SSH."""
-        created = self._services(self._svc())
+        created = await self._services(self._svc())
         assert set(created) == {"inst-1-svc"}
         assert created["inst-1-svc"].spec.type == "ClusterIP"
         assert created["inst-1-svc"].spec.ports[0].port == 8000
 
-    def test_service_with_ssh_builds_both_but_no_jupyter(self):
-        created = self._services(self._svc(with_ssh=True, ssh_node_port=31500))
+    async def test_service_with_ssh_builds_both_but_no_jupyter(self):
+        created = await self._services(self._svc(with_ssh=True, ssh_node_port=31500))
         assert set(created) == {"inst-1", "inst-1-svc"}
 
-    def test_service_wanting_ssh_without_port_refuses(self):
+    async def test_service_wanting_ssh_without_port_creates_nothing(self):
+        orch, kube = await _tenant_orch()
         with pytest.raises(RuntimeError, match="node port"):
-            self._services(self._svc(with_ssh=True))
+            await orch.create_instance(self._svc(with_ssh=True))
+        assert await kube.list(POD) == []
 
     def _pod(self, spec: InstancePodSpec) -> Any:
-        created: dict[str, Any] = {}
-
-        class Core:
-            def create_namespaced_pod(self, ns: str, pod: Any) -> None:
-                created["pod"] = pod
-
-        orch = _bare()
-        orch.core = cast(Any, Core())
-        orch._create_pod_sync(spec)
-        return created["pod"]
+        return build_instance_pod(spec)
 
     def test_dev_pod_restart_never_no_probes(self):
         pod = self._pod(self._dev())
@@ -859,7 +801,7 @@ class TestDataDiskMount:
     and keeps hostUsers=false."""
 
     def _pod_with_disk(self) -> Any:
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         spec = InstancePodSpec(
             **{
@@ -885,13 +827,13 @@ class TestDataDiskMount:
         assert pod_spec.automount_service_account_token is False
 
     def test_no_data_disk_means_no_volume(self):
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         pod_spec = cast(Any, build_instance_pod(_spec())).spec
         assert [v.name for v in pod_spec.volumes] == ["system-disk", "shm"]
 
     def test_system_disk_is_root_and_extra_mounts_keep_their_access(self):
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         spec = InstancePodSpec(
             **{
@@ -917,7 +859,7 @@ class TestInstancePodPrivileges:
 
     @staticmethod
     def _workspace(**over: Any) -> Any:
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         pod = build_instance_pod(InstancePodSpec(**{**_spec().__dict__, **over}))
         return cast(Any, pod).spec.containers[0]
@@ -961,7 +903,7 @@ class TestInstancePodPrivileges:
     def test_shared_memory_is_sized_to_the_instance_memory(self):
         """Fails when /dev/shm falls back to the runtime's 64 MiB (DataLoader workers and NCCL
         die) or is no longer bounded by the instance memory."""
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         pod_spec = cast(
             Any, build_instance_pod(InstancePodSpec(**{**_spec().__dict__, "mem_gb": 48}))
@@ -1028,7 +970,7 @@ class TestInstancePodPlacement:
     """A Pod with several placement pools carries node affinity instead of a pool selector."""
 
     def test_two_pools_become_required_in_and_a_preference_for_the_first(self):
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         spec = InstancePodSpec(
             **{**_spec().__dict__, "node_selector": {}, "node_pools": ("cpu", "hami")}
@@ -1043,7 +985,7 @@ class TestInstancePodPlacement:
         assert preferred.preference.match_expressions[0].values == ["cpu"]
 
     def test_single_pool_keeps_the_plain_selector(self):
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         assert cast(Any, build_instance_pod(_spec())).spec.affinity is None
 
@@ -1052,7 +994,7 @@ class TestInstancePodBandwidth:
     """Bandwidth annotations follow spec.annotations into the Pod."""
 
     def test_annotations_reach_pod_metadata(self):
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         spec = _spec()
         spec = InstancePodSpec(
@@ -1061,103 +1003,3 @@ class TestInstancePodBandwidth:
         pod = cast(Any, build_instance_pod(spec))
         assert pod.metadata.annotations["kubernetes.io/egress-bandwidth"] == "200M"
         assert pod.spec.host_users is None
-
-
-class TestTenantRbacSync:
-    """Secret permissions in tenant namespaces go only through RoleBinding → ClusterRole
-    superdl-tenant-secrets; no Role is written live,
-    an old binding pointing at a namespaced Role is deleted, recreated and the old Role removed."""
-
-    class _Rbac:
-        def __init__(self, existing_ref: tuple[str, str] | None = None):
-            self.existing_ref = existing_ref
-            self.calls: list[tuple[str, Any]] = []
-            self.role_deleted_status = 404
-
-        def create_namespaced_role(self, ns: str, body: Any) -> None:
-            raise AssertionError("must not write a Role live")
-
-        def create_namespaced_role_binding(self, ns: str, body: Any) -> None:
-            self.calls.append(("create_binding", body))
-            if self.existing_ref is not None:
-                self.existing_ref = None
-                raise k8s_client.ApiException(status=409)
-
-        def read_namespaced_role_binding(self, name: str, ns: str) -> Any:
-            self.calls.append(("read_binding", name))
-            assert self.existing_ref is not None or self.calls[-2][0] == "create_binding"
-            kind, ref_name = self._last_ref
-            return SimpleNamespace(role_ref=SimpleNamespace(kind=kind, name=ref_name))
-
-        def patch_namespaced_role_binding(self, name: str, ns: str, body: Any) -> None:
-            self.calls.append(("patch_binding", body))
-
-        def delete_namespaced_role_binding(self, name: str, ns: str) -> None:
-            self.calls.append(("delete_binding", name))
-
-        def delete_namespaced_role(self, name: str, ns: str) -> None:
-            self.calls.append(("delete_role", name))
-            raise k8s_client.ApiException(status=self.role_deleted_status)
-
-        @property
-        def _last_ref(self) -> tuple[str, str]:
-            return self._ref_at_conflict
-
-        def with_conflict_ref(self, kind: str, name: str) -> "TestTenantRbacSync._Rbac":
-            self._ref_at_conflict = (kind, name)
-            self.existing_ref = (kind, name)
-            return self
-
-    @staticmethod
-    def _orch(rbac: Any) -> RealOrchestrator:
-        orch = _bare()
-        orch.settings = cast(Any, SimpleNamespace(k8s_platform_namespace="superdl"))
-        orch.rbac = cast(Any, rbac)
-        return orch
-
-    def test_fresh_namespace_creates_binding_to_cluster_role_only(self):
-        from app.core.k8s.real import TENANT_SECRETS_CLUSTER_ROLE
-
-        rbac = self._Rbac()
-        self._orch(rbac)._ensure_tenant_rbac_sync("tenant-a")
-        assert [c[0] for c in rbac.calls] == ["create_binding"]
-        body = rbac.calls[0][1]
-        assert (body.role_ref.kind, body.role_ref.name) == (
-            "ClusterRole",
-            TENANT_SECRETS_CLUSTER_ROLE,
-        )
-        assert body.metadata.namespace == "tenant-a"
-        assert (body.subjects[0].name, body.subjects[0].namespace) == (
-            "superdl-tenant-mgr",
-            "superdl",
-        )
-
-    def test_existing_binding_with_cluster_role_ref_only_gets_subjects_patched(self):
-        from app.core.k8s.real import TENANT_SECRETS_CLUSTER_ROLE
-
-        rbac = self._Rbac().with_conflict_ref("ClusterRole", TENANT_SECRETS_CLUSTER_ROLE)
-        self._orch(rbac)._ensure_tenant_rbac_sync("tenant-a")
-        assert [c[0] for c in rbac.calls] == ["create_binding", "read_binding", "patch_binding"]
-        assert rbac.calls[-1][1]["subjects"][0].name == "superdl-tenant-mgr"
-
-    def test_legacy_role_ref_binding_is_recreated_and_role_removed(self):
-        from app.core.k8s.real import TENANT_MGR_ROLE_NAME
-
-        rbac = self._Rbac().with_conflict_ref("Role", TENANT_MGR_ROLE_NAME)
-        self._orch(rbac)._ensure_tenant_rbac_sync("tenant-a")
-        assert [c[0] for c in rbac.calls] == [
-            "create_binding",
-            "read_binding",
-            "delete_binding",
-            "create_binding",
-            "delete_role",
-        ]
-        assert rbac.calls[-1][1] == TENANT_MGR_ROLE_NAME
-
-    def test_legacy_role_delete_non_404_propagates(self):
-        from app.core.k8s.real import TENANT_MGR_ROLE_NAME
-
-        rbac = self._Rbac().with_conflict_ref("Role", TENANT_MGR_ROLE_NAME)
-        rbac.role_deleted_status = 403
-        with pytest.raises(k8s_client.ApiException):
-            self._orch(rbac)._ensure_tenant_rbac_sync("tenant-a")
