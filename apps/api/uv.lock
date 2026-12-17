@@ -1154,6 +1154,23 @@ wheels = [
 ]
 
 [[package]]
+name = "kubernetes-asyncio"
+version = "37.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "certifi" },
+    { name = "python-dateutil" },
+    { name = "pyyaml" },
+    { name = "six" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/56/94/d18c6b379fb7c3f994c26cea12ce32a5f6e8fba48c181797b391b232f0a5/kubernetes_asyncio-37.3.0.tar.gz", hash = "sha256:d6c8f206a36a7d3facdf3739fddc91141c3afcdf369c7afb0ce52a3c4c59148b", size = 1619993, upload-time = "2026-12-06T17:01:40.061Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1b/b1/fc0dd540bb1f2db993693423b507797d8d97e6b805673ed118cb8e052813/kubernetes_asyncio-37.3.0-py3-none-any.whl", hash = "sha256:e6f6b0b88df799e8b9aadbe16720256323c89d3fc6fee8e4e9c567eb9f72d459", size = 3349655, upload-time = "2026-12-06T17:01:38.206Z" },
+]
+
+[[package]]
 name = "mako"
 version = "1.4.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1964,6 +1981,15 @@ wheels = [
 ]
 
 [[package]]
+name = "six"
+version = "1.17.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
+]
+
+[[package]]
 name = "sqlalchemy"
 version = "2.1.8"
 source = { registry = "https://pypi.org/simple" }
@@ -2079,6 +2105,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "kubernetes" },
+    { name = "kubernetes-asyncio" },
     { name = "prometheus-client" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -2117,6 +2144,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.162.2,<0.163" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "kubernetes", specifier = ">=37.0.3" },
+    { name = "kubernetes-asyncio", specifier = ">=37.3.0" },
     { name = "prometheus-client", specifier = ">=0.26" },
     { name = "pydantic", specifier = ">=2.14.3" },
     { name = "pydantic-settings", specifier = ">=2.16.2" },
