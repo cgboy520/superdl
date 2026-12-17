@@ -288,6 +288,7 @@ JOBS: dict[str, str] = {
     "outbox_reaper": "Recover interrupted tasks",
     "outbox_metrics": "Report queue levels",
     "reconciler": "Reconcile instances",
+    "instance_tick": "Check instances in transition",
     "netgw_patrol": "Check private network gateways",
     "public_ip_patrol": "Check public IPs",
     "storage_patrol": "Check storage",

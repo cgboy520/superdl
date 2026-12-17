@@ -231,11 +231,14 @@ class RealKube:
         *,
         namespace: str | None = None,
         labels: str | None = None,
+        resource_version: str | None = None,
     ) -> AsyncGenerator[WatchEvent]:
         api = await self._client()
         query = [("watch", "true"), ("timeoutSeconds", str(WATCH_SECONDS))]
         if labels:
             query.append(("labelSelector", labels))
+        if resource_version:
+            query.append(("resourceVersion", resource_version))
         try:
             response = await api.call_api(
                 kind.path(namespace),
@@ -255,6 +258,13 @@ class RealKube:
             try:
                 async for line in response.content:
                     event = json.loads(line)
+                    if event.get("type") == "ERROR":
+                        status = event.get("object") or {}
+                        raise KubeError(
+                            int(status.get("code") or 0),
+                            str(status.get("reason") or ""),
+                            str(status.get("message") or ""),
+                        )
                     if event.get("type") not in ("ADDED", "MODIFIED", "DELETED"):
                         continue
                     obj = event["object"]
@@ -263,6 +273,10 @@ class RealKube:
                     yield WatchEvent(event["type"], obj)
             except (aiohttp.ClientError, TimeoutError) as exc:
                 raise KubeError(0, type(exc).__name__, str(exc)) from exc
+
+    async def resource_version(self, kind: Kind) -> str:
+        page = await self._call("GET", kind.path(), query=[("limit", "1")])
+        return str((page.get("metadata") or {}).get("resourceVersion") or "")
 
     async def pod_log(
         self,

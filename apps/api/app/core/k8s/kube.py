@@ -168,9 +168,16 @@ class Kube(Protocol):
         *,
         namespace: str | None = None,
         labels: str | None = None,
+        resource_version: str | None = None,
     ) -> AsyncGenerator[WatchEvent]:
-        """Changes from now on, until the server closes the stream; the caller lists first and
-        watches again when the stream ends."""
+        """Changes after resource_version (from now on when None), until the server closes the
+        stream; the caller watches again from version_of of the last event. KubeError 410 = the
+        version is too old: read resource_version again and reconcile from a list."""
+        ...
+
+    async def resource_version(self, kind: Kind) -> str:
+        """The collection's current version: a list read after it sees at least that state, and
+        a watch from it misses nothing since."""
         ...
 
     async def pod_log(
@@ -215,6 +222,11 @@ def _meta(obj: Any, key: str) -> Any:
         return (obj.get("metadata") or {}).get(key)
     meta = getattr(obj, "metadata", None)
     return getattr(meta, key, None) if meta is not None else None
+
+
+def version_of(obj: Any) -> str | None:
+    key = "resourceVersion" if isinstance(obj, dict) else "resource_version"
+    return _meta(obj, key)
 
 
 def selector(labels: Mapping[str, str | None]) -> str:

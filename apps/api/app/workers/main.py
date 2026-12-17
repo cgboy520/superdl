@@ -27,8 +27,14 @@ from app.core.timeutil import now_utc
 from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
 from app.wiring import wire_modules
-from app.workers.components import current_component, outbox_types_for, served_components
+from app.workers.components import (
+    WorkerComponent,
+    current_component,
+    outbox_types_for,
+    served_components,
+)
 from app.workers.jobs import scheduled_jobs_for
+from app.workers.watch import watch_instance_pods
 
 logger = get_logger(__name__)
 
@@ -259,14 +265,18 @@ async def main() -> None:
     scheduler.start()
     components = served_components(component)
     _touch_heartbeat(components)
-    heartbeat = asyncio.create_task(heartbeat_loop(worker_id, components))
+    background = [asyncio.create_task(heartbeat_loop(worker_id, components))]
+    if WorkerComponent.TENANT_MGR.value in components:
+        background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker())))
     try:
         await outbox_loop(worker_id, outbox_types_for(component))
     finally:
         _stop.set()
-        heartbeat.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await heartbeat
+        for task in background:
+            task.cancel()
+        for task in background:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         scheduler.shutdown(wait=False)
         logger.info("worker_shutdown_complete", worker_id=worker_id)
 

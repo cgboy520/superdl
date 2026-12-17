@@ -6,6 +6,7 @@ import asyncio
 import builtins
 import copy
 import re
+from collections import deque
 from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Any, Literal
 
@@ -28,6 +29,7 @@ from app.core.timeutil import now_utc
 
 NODE_PORT_FIRST = 30000
 NODE_PORT_LAST = 32767
+HISTORY_EVENTS = 1000
 
 Key = tuple[Kind, str | None, str]
 
@@ -113,6 +115,8 @@ class MemoryKube:
         self._objects: dict[Key, Any] = {}
         self._serial = 0
         self._subscribers: list[tuple[Kind, Callable[[Any], bool], asyncio.Queue[WatchEvent]]] = []
+        #: Recent events as (serial, kind, event), replayed to a watch that names a version.
+        self._history: deque[tuple[int, Kind, WatchEvent]] = deque(maxlen=HISTORY_EVENTS)
         #: instant = a deleted Pod disappears at once; manual = it stays terminating until
         #: finish_pod_delete (a forced delete always removes it).
         self.pod_termination: Literal["instant", "manual"] = "instant"
@@ -131,6 +135,7 @@ class MemoryKube:
         return kind, (_get(meta, "namespace") if kind.namespaced else None), _get(meta, "name")
 
     def _emit(self, type_: WatchType, kind: Kind, obj: Any) -> None:
+        self._history.append((self._serial, kind, WatchEvent(type_, copy.deepcopy(obj))))
         for watched, accepts, queue in self._subscribers:
             if watched == kind and accepts(obj):
                 queue.put_nowait(WatchEvent(type_, copy.deepcopy(obj)))
@@ -146,6 +151,7 @@ class MemoryKube:
         if obj is None:
             return
         kind = key[0]
+        self._next()
         self._emit("DELETED", kind, obj)
         self._removed(kind, obj)
         uid = _get(_meta(obj), "uid")
@@ -355,6 +361,7 @@ class MemoryKube:
         *,
         namespace: str | None = None,
         labels: str | None = None,
+        resource_version: str | None = None,
     ) -> AsyncGenerator[WatchEvent]:
         def accepts(obj: Any) -> bool:
             meta = _meta(obj)
@@ -363,6 +370,14 @@ class MemoryKube:
             )
 
         queue: asyncio.Queue[WatchEvent] = asyncio.Queue()
+        if resource_version is not None:
+            since = int(resource_version)
+            dropped = len(self._history) == self._history.maxlen
+            if dropped and since < self._history[0][0] - 1:
+                raise KubeError(410, "Expired", f"too old resource version: {resource_version}")
+            for serial, past_kind, event in self._history:
+                if serial > since and past_kind == kind and accepts(event.obj):
+                    queue.put_nowait(event)
         entry = (kind, accepts, queue)
         self._subscribers.append(entry)
         try:
@@ -370,6 +385,10 @@ class MemoryKube:
                 yield await queue.get()
         finally:
             self._subscribers.remove(entry)
+
+    async def resource_version(self, kind: Kind) -> str:
+        del kind
+        return str(self._serial)
 
     async def pod_log(
         self,

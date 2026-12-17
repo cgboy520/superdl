@@ -1,4 +1,6 @@
 # pyright: reportPrivateUsage=false
+import asyncio
+import contextlib
 from datetime import timedelta
 from typing import Any, cast
 
@@ -12,7 +14,8 @@ from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
-from app.modules.orchestrator.reconciler import reconcile_once
+from app.modules.orchestrator.reconciler import observe_pod, reconcile_once, tick
+from app.workers.watch import watch_instance_pods
 from tests.helpers import (
     IMAGE_PYTORCH,
     admin_headers,
@@ -25,6 +28,7 @@ from tests.helpers import (
     funded_user,
     get_instance,
     make_instance,
+    new_user,
     provision_running,
     register,
     seed_node_spec,
@@ -471,6 +475,58 @@ class TestUnreadyTimer:
             "items"
         ]
         assert events[0]["event_metadata"]["unready_since"] == ensure_utc(restarted).isoformat()
+
+
+class TestEventDriven:
+    """State moves on a Pod event or the timer pass, without waiting for the full pass."""
+
+    async def _creating(self, client, sm) -> tuple[dict, str, str]:
+        """An instance whose Pod exists and is not ready yet: (headers, uuid, namespace)."""
+        headers, user_id, key_id, sku_id = await new_user(client, sm, "u13900000160@test.local")
+        data = await create_instance_api(client, headers, sku_id, key_id)
+        await drain(sm)
+        return headers, data["uuid"], f"tenant-{user_id}"
+
+    async def test_a_pod_event_moves_the_instance(self, client, sm, fake):
+        """A ready Pod must make the instance running when its event is observed; waiting for
+        the next full pass would delay the start by minutes."""
+        headers, uuid, ns = await self._creating(client, sm)
+        fake.mark_ready(ns, uuid)
+        await observe_pod(sm, ns, uuid)
+        assert (await get_instance(client, headers, uuid))["status"] == "running"
+        await observe_pod(sm, ns, "no-such-instance")
+
+    async def test_the_timer_pass_reads_only_instances_in_transition(
+        self, client, sm, fake, monkeypatch
+    ):
+        """The 30 s pass must not list every Pod: it reads the Pod of each waiting instance."""
+        headers, uuid, ns = await self._creating(client, sm)
+        fake.mark_ready(ns, uuid)
+
+        async def no_listing() -> list:
+            raise AssertionError("the timer pass listed all Pods")
+
+        monkeypatch.setattr(fake, "list_instance_pods", no_listing)
+        assert (await tick(sm))["to_running"] == 1
+        assert (await get_instance(client, headers, uuid))["status"] == "running"
+        assert (await tick(sm))["to_running"] == 0
+
+    async def test_the_watch_follows_pod_changes(self, client, sm, fake):
+        """With the watch running, a Pod turning ready moves its instance without any pass."""
+        task = asyncio.create_task(watch_instance_pods(sm))
+        try:
+            await asyncio.sleep(0.2)
+            headers, uuid, ns = await self._creating(client, sm)
+            fake.mark_ready(ns, uuid)
+            for _ in range(50):
+                if (await get_instance(client, headers, uuid))["status"] == "running":
+                    break
+                await asyncio.sleep(0.1)
+            assert (await get_instance(client, headers, uuid))["status"] == "running"
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 class TestRelease:

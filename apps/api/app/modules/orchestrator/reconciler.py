@@ -14,13 +14,14 @@ One list_instance_pods per round is the status source, no per-instance get_statu
 Two stuck levels for stopping/releasing: first re-send the delete via outbox, then force delete.
 """
 
+import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
@@ -81,21 +82,7 @@ class _Round:
 
 async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
     """One reconciliation round (single instance via advisory lock), returns action counts."""
-    counts = {
-        "to_running": 0,
-        "to_failed": 0,
-        "to_stopped": 0,
-        "to_released": 0,
-        "leaked": 0,
-        "delete_repaired": 0,
-        "force_deleted": 0,
-        "gc_warned": 0,
-        "gc_released": 0,
-        "ports_unblocked": 0,
-        "deprovision_redriven": 0,
-        "provision_redriven": 0,
-        "disk_cleanup_redriven": 0,
-    }
+    counts = _new_counts()
     async with advisory_lock(sm, LockKey.RECONCILER) as got:
         if not got:
             return counts
@@ -235,9 +222,7 @@ async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool
 _MISSING_POD = PodStatus(exists=False)
 
 
-def _statuses_from_listing(
-    rows: Sequence[tuple[int, str, str, str, Any]], listing: list[PodStatus]
-) -> list[PodStatus]:
+def _statuses_from_listing(rows: Sequence[Any], listing: list[PodStatus]) -> list[PodStatus]:
     """The full LIST is the status source, the same definition as get_status
     (ready/phase/node_name/deleting)."""
     by_key = {(e.namespace, e.name): e for e in listing}
@@ -254,49 +239,53 @@ async def _node_readiness() -> dict[str, bool] | None:
     return {n.name: n.status != "Ready" for n in nodes}
 
 
-async def _reconcile_instances(
-    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
-) -> None:
-    """Converge active instances one by one: one transaction each, a failure does not take the round
-    down; K8s cleanup runs after commit."""
-    orch = get_orchestrator()
+#: Statuses a Pod event or the clock can move: everything that waits for the cluster.
+TRANSITIONAL_STATUSES = (sm_def.CREATING, sm_def.STARTING, sm_def.STOPPING, sm_def.RELEASING)
+NODE_VIEW_SECONDS = 20.0
+_node_view: tuple[float, dict[str, bool] | None] | None = None
+
+#: (id, status, namespace, uuid, created_at) of an instance.
+_Row = Any
+
+
+def _active_rows() -> Any:
+    return select(
+        Instance.id, Instance.status, Instance.k8s_namespace, Instance.uuid, Instance.created_at
+    )
+
+
+async def _cached_node_readiness() -> dict[str, bool] | None:
+    """Node readiness for observations outside the full pass, read at most every
+    NODE_VIEW_SECONDS."""
+    global _node_view
+    now = time.monotonic()
+    if _node_view is None or now - _node_view[0] > NODE_VIEW_SECONDS:
+        _node_view = (now, await _node_readiness())
+    return _node_view[1]
+
+
+async def _observe_rows(
+    sm: async_sessionmaker[AsyncSession],
+    rows: Sequence[_Row],
+    statuses: Sequence[PodStatus],
+    counts: dict[str, int],
+    not_ready_by_node: dict[str, bool] | None,
+) -> dict[str, int]:
+    """Converge the given instances from the Pod status seen for each: one transaction each, a
+    failure does not take the rest down; K8s cleanup runs after commit. Returns the stuck counts
+    per status."""
     async with sm() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(
-                        Instance.id,
-                        Instance.status,
-                        Instance.k8s_namespace,
-                        Instance.uuid,
-                        Instance.created_at,
-                    ).where(Instance.status.in_(ACTIVE_STATUSES))
-                )
-            ).all()
-        )
         entered_at = await _entered_status_map(
             session, [(iid, status, created) for iid, status, _ns, _uuid, created in rows]
         )
-    if not rows:
-        RECONCILE_STUCK_INSTANCES.labels(status=sm_def.STOPPING).set(0)
-        RECONCILE_STUCK_INSTANCES.labels(status=sm_def.RELEASING).set(0)
-        return
-    try:
-        listing = await orch.list_instance_pods()
-    except Exception:
-        logger.exception("reconcile_list_pods_failed")
-        return
-    statuses = _statuses_from_listing(rows, listing)
-    not_ready_by_node = await _node_readiness()
     ctx = _Round(
-        orch=orch,
+        orch=get_orchestrator(),
         settings=get_settings(),
         entered_at=entered_at,
         not_ready_by_node=not_ready_by_node,
         counts=counts,
         stuck={sm_def.STOPPING: 0, sm_def.RELEASING: 0},
     )
-
     for (instance_id, row_status, _ns, _uuid, _created), st in zip(rows, statuses, strict=True):
         try:
             post_commit: PostCommit = None
@@ -313,9 +302,108 @@ async def _reconcile_instances(
                     logger.exception("reconcile_k8s_cleanup_failed", instance_id=instance_id)
         except Exception:
             logger.exception("reconcile_instance_failed", instance_id=instance_id)
+    return ctx.stuck
 
-    RECONCILE_STUCK_INSTANCES.labels(status=sm_def.STOPPING).set(ctx.stuck[sm_def.STOPPING])
-    RECONCILE_STUCK_INSTANCES.labels(status=sm_def.RELEASING).set(ctx.stuck[sm_def.RELEASING])
+
+def _report_stuck(stuck: dict[str, int]) -> None:
+    for status in (sm_def.STOPPING, sm_def.RELEASING):
+        RECONCILE_STUCK_INSTANCES.labels(status=status).set(stuck.get(status, 0))
+
+
+async def _reconcile_instances(
+    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
+) -> None:
+    """Full pass: every active instance against one listing of the instance Pods."""
+    async with sm() as session:
+        rows = list(
+            (
+                await session.execute(_active_rows().where(Instance.status.in_(ACTIVE_STATUSES)))
+            ).all()
+        )
+    if not rows:
+        return
+    try:
+        listing = await get_orchestrator().list_instance_pods()
+    except Exception:
+        logger.exception("reconcile_list_pods_failed")
+        return
+    await _observe_rows(
+        sm, rows, _statuses_from_listing(rows, listing), counts, await _node_readiness()
+    )
+
+
+def _new_counts() -> dict[str, int]:
+    return dict.fromkeys(
+        (
+            "to_running",
+            "to_failed",
+            "to_stopped",
+            "to_released",
+            "leaked",
+            "delete_repaired",
+            "force_deleted",
+            "gc_warned",
+            "gc_released",
+            "ports_unblocked",
+            "deprovision_redriven",
+            "provision_redriven",
+            "disk_cleanup_redriven",
+        ),
+        0,
+    )
+
+
+async def tick(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
+    """Timer pass between full passes: the instances the clock can move (waiting for the cluster,
+    or running with a Pod that is not ready), each against its own Pod. Covers the timeouts and a
+    Pod event the watch missed."""
+    counts = _new_counts()
+    async with advisory_lock(sm, LockKey.INSTANCE_TICK) as got:
+        if not got:
+            return counts
+        async with sm() as session:
+            rows: list[Any] = list(
+                (
+                    await session.execute(
+                        _active_rows().where(
+                            or_(
+                                Instance.status.in_(TRANSITIONAL_STATUSES),
+                                and_(
+                                    Instance.status == sm_def.RUNNING,
+                                    Instance.unready_since.is_not(None),
+                                ),
+                            )
+                        )
+                    )
+                ).all()
+            )
+        if not rows:
+            _report_stuck({})
+            return counts
+        orch = get_orchestrator()
+        statuses = [await orch.get_status(row[2], row[3]) for row in rows]
+        _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness()))
+    return counts
+
+
+async def observe_pod(sm: async_sessionmaker[AsyncSession], namespace: str, name: str) -> None:
+    """A Pod changed: converge its instance from the Pod's current status."""
+    async with sm() as session:
+        rows = list(
+            (
+                await session.execute(
+                    _active_rows().where(
+                        Instance.uuid == name,
+                        Instance.k8s_namespace == namespace,
+                        Instance.status.in_(ACTIVE_STATUSES),
+                    )
+                )
+            ).all()
+        )
+    if not rows:
+        return
+    status = await get_orchestrator().get_status(namespace, name)
+    await _observe_rows(sm, rows, [status], _new_counts(), await _cached_node_readiness())
 
 
 async def _reconcile_one(

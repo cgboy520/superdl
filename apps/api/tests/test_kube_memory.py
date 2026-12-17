@@ -220,3 +220,32 @@ async def test_watch_reports_changes(kube: MemoryKube):
     await kube.delete(POD, "mine", NS)
     assert await take() == ("DELETED", "mine")
     await events.aclose()
+
+
+async def test_watch_from_a_version_replays_what_happened_since(kube: MemoryKube):
+    """A watch that names a version must deliver the changes made between that read and the
+    stream, including a deletion; otherwise a reconnect loses events."""
+    await kube.create(POD, _pod("before"))
+    version = await kube.resource_version(POD)
+    await kube.create(POD, _pod("after"))
+    await kube.delete(POD, "before", NS)
+    events = kube.watch(POD, resource_version=version)
+    seen = [await asyncio.wait_for(anext(events), timeout=2) for _ in range(2)]
+    assert [(e.type, e.obj.metadata.name) for e in seen] == [
+        ("ADDED", "after"),
+        ("DELETED", "before"),
+    ]
+    await events.aclose()
+
+
+async def test_watch_from_a_forgotten_version_expires(kube: MemoryKube, monkeypatch):
+    """A version older than the kept history must fail with 410 so the caller lists again."""
+    from collections import deque
+
+    monkeypatch.setattr(kube, "_history", deque(maxlen=2))
+    version = await kube.resource_version(POD)
+    for name in ("a", "b", "c"):
+        await kube.create(POD, _pod(name))
+    with pytest.raises(KubeError) as exc:
+        await anext(kube.watch(POD, resource_version=version))
+    assert exc.value.status == 410

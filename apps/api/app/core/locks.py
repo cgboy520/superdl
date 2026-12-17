@@ -37,6 +37,8 @@ class LockKey(IntEnum):
     PUBLIC_IP_ADDRESS_TABLE = 1023
     PUBLIC_IP_POOL = 1024
     PUBLIC_IP_BINDING = 1025
+    INSTANCE_TICK = 1026
+    POD_WATCH = 1027
 
 
 @asynccontextmanager
@@ -59,7 +61,8 @@ async def try_advisory_lock(session: AsyncSession, key: LockKey) -> AsyncIterato
 #: Gauges each locked job refreshes: labelled ones (every series is dropped) and plain ones (set
 #: to NaN: no comparison matches it, and max / min pass over it while another replica reports).
 _LABELLED_GAUGES: dict[LockKey, tuple[Gauge, ...]] = {
-    LockKey.RECONCILER: (metrics.SSH_PORT_POOL, metrics.RECONCILE_STUCK_INSTANCES),
+    LockKey.RECONCILER: (metrics.SSH_PORT_POOL,),
+    LockKey.INSTANCE_TICK: (metrics.RECONCILE_STUCK_INSTANCES,),
     LockKey.HEALTH_SWEEP: (metrics.CAPACITY_SLOTS, metrics.INSTANCES),
     LockKey.STORAGE_PATROL: (metrics.CEPH_GROUP_BYTES,),
     LockKey.NODE_SPEC_PATROL: (metrics.NODE_MIG_CONFIG_FAILED,),

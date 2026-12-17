@@ -650,6 +650,7 @@
     "health_sweep": "Check platform status",
     "hourly_settlement": "Hourly settlement",
     "image_size_patrol": "Measure image sizes",
+    "instance_tick": "Check instances in transition",
     "netgw_patrol": "Check private network gateways",
     "node_enroll_reconciler": "Follow node joins",
     "node_spec_patrol": "Refresh node inventory",

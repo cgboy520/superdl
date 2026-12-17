@@ -2812,6 +2812,7 @@ export default interface Resources {
       "health_sweep": "检查平台状态",
       "hourly_settlement": "每小时结算",
       "image_size_patrol": "统计镜像大小",
+      "instance_tick": "检查变更中的实例",
       "netgw_patrol": "检查私网网关",
       "node_enroll_reconciler": "跟进节点加入",
       "node_spec_patrol": "刷新节点信息",
