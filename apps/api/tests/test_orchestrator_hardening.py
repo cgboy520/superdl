@@ -28,7 +28,7 @@ from app.modules.billing.patrol import balance_patrol
 from app.modules.billing.settlement import settle_daily_disks
 from app.modules.nodes.schemas import BootstrapRequest
 from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, PortAllocation
-from app.modules.orchestrator.reconciler import reconcile_once
+from app.modules.orchestrator.reconciler import reconcile_once, retention_pass
 from app.modules.orchestrator.schemas import InstanceCreate
 from app.modules.services.schemas import ServiceSpecIn
 from tests.helpers import (
@@ -513,7 +513,7 @@ class TestRetentionGC:
 
         await _backdate_status(sm, uuid, "failed", timedelta(days=8))
         await _backdate_created(sm, uuid, timedelta(days=8))
-        counts = await reconcile_once(sm)
+        counts = await retention_pass(sm)
         assert counts["gc_released"] == 1
         assert (await get_instance(client, headers, uuid))["status"] == "releasing"
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
@@ -536,14 +536,14 @@ class TestRetentionGC:
 
         await _backdate_status(sm, uuid, "stopped", timedelta(days=24))
         await _backdate_created(sm, uuid, timedelta(days=24))
-        counts = await reconcile_once(sm)
+        counts = await retention_pass(sm)
         assert counts["gc_warned"] == 1 and counts["gc_released"] == 0
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
         assert any("released soon" in n["title"] for n in notes)
 
         await _backdate_status(sm, uuid, "stopped", timedelta(days=31))
-        counts = await reconcile_once(sm)
+        counts = await retention_pass(sm)
         assert counts["gc_released"] == 1
         assert (await get_instance(client, headers, uuid))["status"] == "releasing"
 
@@ -563,11 +563,11 @@ class TestRetentionGC:
             return sum(1 for n in notes if "released soon" in n["title"])
 
         await _backdate_status(sm, uuid, "stopped", timedelta(days=24))
-        await reconcile_once(sm)
-        await reconcile_once(sm)
+        await retention_pass(sm)
+        await retention_pass(sm)
         assert await warnings() == 1
         await _backdate_status(sm, uuid, "stopped", timedelta(days=25))
-        await reconcile_once(sm)
+        await retention_pass(sm)
         assert await warnings() == 2
 
 

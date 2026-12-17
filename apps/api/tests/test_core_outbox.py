@@ -161,18 +161,76 @@ async def test_reaper_dead_letter_after_budget_exhausted(sm: async_sessionmaker[
 
 class TestRetryPolicy:
     async def test_per_type_budget_overrides_default(self, sm):
-        """disk.deprovision has a longer retry budget."""
         from app.core.outbox import DEFAULT_RETRY_POLICY, retry_policy_for
-        from app.modules.orchestrator import handlers as _handlers  # noqa: F401
 
         assert retry_policy_for("no.such.task") is DEFAULT_RETRY_POLICY
-        wipe = retry_policy_for("disk.deprovision")
-        assert wipe.max_retries > DEFAULT_RETRY_POLICY.max_retries
-        total = sum(
-            min(wipe.backoff_base_seconds * 2**i, wipe.backoff_max_seconds)
-            for i in range(wipe.max_retries)
-        )
-        assert total > 1800
+        assert retry_policy_for("instance.converge").max_retries == 8
+
+    async def test_storage_tasks_must_complete(self, sm):
+        """A data disk that never gets its subvolume, a deleted disk or a released instance whose
+        data stays in Ceph: these tasks have no state in which giving up is right."""
+        from app.core.outbox import retry_policy_for
+
+        for task_type in ("disk.provision", "disk.deprovision", "instance.disk_cleanup"):
+            assert retry_policy_for(task_type).max_retries is None, task_type
+
+    async def test_a_task_that_must_complete_never_goes_dead(self, sm, monkeypatch):
+        """It keeps retrying at the capped backoff and is reported once it has failed
+        STALLED_ATTEMPTS times; when the cause is gone the same task completes."""
+        from prometheus_client import REGISTRY
+
+        from app.core.outbox import STALLED_ATTEMPTS, RetryPolicy
+
+        def stalled() -> float:
+            labels = {"task_type": "t_must"}
+            return REGISTRY.get_sample_value("superdl_outbox_stalled_total", labels) or 0.0
+
+        broken = True
+
+        async def handler(session, task) -> None:
+            if broken:
+                raise RuntimeError("storage down")
+
+        policy = RetryPolicy(max_retries=None, backoff_base_seconds=30, backoff_max_seconds=120)
+        monkeypatch.setitem(outbox._registry, "t_must", handler)
+        monkeypatch.setitem(outbox._retry_policies, "t_must", policy)
+        async with sm() as session:
+            enqueue(session, "t_must", {})
+            await session.commit()
+        before = stalled()
+        for attempt in range(1, STALLED_ATTEMPTS + 3):
+            assert await outbox._process_one(sm) == "retry"
+            async with sm() as session:
+                task = (await session.execute(select(OutboxTask))).scalar_one()
+                assert (task.status, task.retries) == ("pending", attempt)
+                assert task.next_retry_at <= now_utc() + timedelta(seconds=121)
+                task.next_retry_at = now_utc() - timedelta(seconds=1)
+                await session.commit()
+        assert stalled() - before == 3
+        broken = False
+        assert await outbox._process_one(sm) == "done"
+
+    async def test_the_reaper_returns_a_task_that_must_complete(self, sm, monkeypatch):
+        """A worker lost mid-run past any budget: the task still goes back to pending."""
+        from app.core.outbox import RetryPolicy
+
+        monkeypatch.setitem(outbox._retry_policies, "t_must", RetryPolicy(max_retries=None))
+        async with sm() as session:
+            session.add(
+                OutboxTask(
+                    type="t_must",
+                    payload={},
+                    status="running",
+                    retries=50,
+                    locked_by="dead-worker",
+                    locked_at=now_utc() - timedelta(minutes=30),
+                )
+            )
+            await session.commit()
+        assert await reap_stuck_running(sm) == 1
+        async with sm() as session:
+            task = (await session.execute(select(OutboxTask))).scalar_one()
+            assert (task.status, task.retries) == ("pending", 51)
 
 
 class TestTaskTimeout:

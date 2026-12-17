@@ -23,7 +23,11 @@ from app.modules.metering.service import aggregate_previous_hour
 from app.modules.netgw.patrol import netgw_patrol
 from app.modules.nodes.patrol import node_spec_patrol
 from app.modules.nodes.reconciler import reconcile_enrollments_once
-from app.modules.orchestrator.reconciler import reconcile_once, tick as instance_tick
+from app.modules.orchestrator.reconciler import (
+    reconcile_once,
+    retention_pass,
+    tick as instance_tick,
+)
 from app.modules.orchestrator.storage_patrol import storage_patrol
 from app.modules.publicip.patrol import public_ip_patrol, public_ip_renewal_patrol
 from app.modules.tickets.patrol import stale_ticket_patrol
@@ -76,6 +80,14 @@ JOBS: tuple[ScheduledJob, ...] = (
     ),
     ScheduledJob(
         "instance_tick", instance_tick, TENANT_MGR, 30, _interval(seconds=30), max_instances=1
+    ),
+    ScheduledJob(
+        "instance_retention",
+        retention_pass,
+        TENANT_MGR,
+        3600,
+        _interval(hours=1),
+        max_instances=1,
     ),
     ScheduledJob(
         "netgw_patrol", netgw_patrol, TENANT_MGR, 30, _interval(seconds=30), max_instances=1

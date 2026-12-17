@@ -596,9 +596,9 @@ class TestRelease:
         await drain(sm)
         assert names(SERVICE) == set()
 
-    async def test_dead_disk_cleanup_is_redriven(self, client, sm, fake, ceph):
-        """A released instance whose disk cleanup dead-lettered keeps tenant data and its key in
-        Ceph unless the reconciler sends the task again."""
+    async def test_disk_cleanup_keeps_retrying_past_any_budget(self, client, sm, fake, ceph):
+        """A released instance whose disk cleanup gave up would keep tenant data and its key in
+        Ceph for good."""
         headers, uuid, user_id = await provision_running(client, sm, fake)
         await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
         await drain(sm)
@@ -606,22 +606,18 @@ class TestRelease:
         await client.delete(f"/api/v1/instances/{uuid}", headers=headers)
         await drain(sm, task_types=frozenset({"instance.converge"}))
         assert (await reconcile_once(sm))["to_released"] == 1
+        subvolume = f"u{user_id}-sys-{uuid}"
+        assert subvolume in ceph.subvolumes
         async with sm() as session:
             await session.execute(
                 update(OutboxTask)
                 .where(OutboxTask.type == "instance.disk_cleanup")
-                .values(status="dead", retries=12)
+                .values(retries=40)
             )
             await session.commit()
-        subvolume = f"u{user_id}-sys-{uuid}"
-        assert subvolume in ceph.subvolumes
-
-        assert (await reconcile_once(sm))["disk_cleanup_redriven"] == 1
-        assert (await reconcile_once(sm))["disk_cleanup_redriven"] == 0
         await drain(sm)
         assert subvolume in ceph.removed
         assert (f"tenant-{user_id}", f"{uuid}-root") not in fake.ceph_volumes
-        assert (await reconcile_once(sm))["disk_cleanup_redriven"] == 0
 
     async def test_release_requires_stopped(self, client, sm, fake):
         headers, uuid, _user_id = await provision_running(client, sm, fake)

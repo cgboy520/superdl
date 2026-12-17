@@ -562,10 +562,10 @@ additionalPrometheusRulesMap:
             expr: increase(superdl_payment_channel_reversed_total[15m]) > 0
             labels: {severity: warning}
             annotations: {summary: "A credited order received a channel close / refund notice: the platform does not reverse automatically, write off manually in the finance anomaly list"}
-          - alert: DiskProvisionFailed
-            expr: increase(superdl_disk_provision_failed_total[15m]) > 0
+          - alert: OutboxTaskStalled
+            expr: increase(superdl_outbox_stalled_total[30m]) > 0
             labels: {severity: warning}
-            annotations: {summary: "Data disk subvolume create/resize dead-lettered (re-dispatched by the reconciler periodically): unready disks cannot be mounted, check the tenant-mgr worker logs and the Ceph cluster", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/ceph-storage.md#unreachable"}
+            annotations: {summary: "A storage task that must complete keeps failing ({{ $labels.task_type }}; retried without end): unready disks cannot be mounted and released data stays in Ceph, check the tenant-mgr worker logs and the Ceph cluster", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/ceph-storage.md#unreachable"}
           - alert: ReconcileStuckInstances
             expr: max(superdl_reconcile_stuck_instances) > 0
             for: 15m

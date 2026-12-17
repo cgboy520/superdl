@@ -1,5 +1,6 @@
 """Transactional outbox: business writes commit together with enqueue(); the worker claims and runs
-tasks, failures back off exponentially, exhausted retries go dead.
+tasks, failures back off exponentially, exhausted retries go dead; a task type declared as one
+that must complete never goes dead and keeps retrying.
 
 Claiming has three stages: claim (FOR UPDATE SKIP LOCKED → running, commit) → run the handler
 (own transaction, must be idempotent) → done / back to pending with backoff / dead. The reaper
@@ -37,6 +38,7 @@ from app.core.logging import get_logger
 from app.core.metrics import (
     OUTBOX_DEAD_TOTAL,
     OUTBOX_PENDING_OLDEST_AGE,
+    OUTBOX_STALLED_TOTAL,
     OUTBOX_TASK_TIMEOUT_TOTAL,
     OUTBOX_TASKS,
 )
@@ -45,6 +47,8 @@ from app.core.timeutil import ensure_utc, now_utc
 logger = get_logger(__name__)
 
 MAX_RETRIES = 5
+#: Failed attempts after which a task that must complete is reported as stalled.
+STALLED_ATTEMPTS = 8
 BACKOFF_BASE_SECONDS = 10
 BACKOFF_MAX_SECONDS = 600
 TASK_TIMEOUT_SECONDS = 600.0
@@ -54,9 +58,10 @@ RUNNING_TIMEOUT = timedelta(seconds=2 * TASK_TIMEOUT_SECONDS)
 @dataclass(frozen=True)
 class RetryPolicy:
     """Retry budget, backoff and timeout of a task type; timeout_seconds None or 0 uses the global
-    timeout."""
+    timeout. max_retries None marks a task that must complete: it never goes dead and keeps
+    retrying at the capped backoff."""
 
-    max_retries: int = MAX_RETRIES
+    max_retries: int | None = MAX_RETRIES
     backoff_base_seconds: int = BACKOFF_BASE_SECONDS
     backoff_max_seconds: int = BACKOFF_MAX_SECONDS
     timeout_seconds: float | None = None
@@ -74,8 +79,28 @@ def backoff_delay(policy: RetryPolicy, attempt: int) -> timedelta:
     """Exponential backoff (capped) after the attempt-th failure. Retries and running-reclamation
     share the formula."""
     return timedelta(
-        seconds=min(policy.backoff_base_seconds * 2 ** (attempt - 1), policy.backoff_max_seconds)
+        seconds=min(
+            policy.backoff_base_seconds * 2 ** min(attempt - 1, 32), policy.backoff_max_seconds
+        )
     )
+
+
+def _retries(policy: RetryPolicy, attempt: int) -> bool:
+    """Whether the task goes back to pending after its attempt-th failure."""
+    return policy.max_retries is None or attempt <= policy.max_retries
+
+
+def _note_stalled(policy: RetryPolicy, task: "OutboxTask", attempt: int, error: str | None) -> None:
+    """A task that must complete and keeps failing is reported from STALLED_ATTEMPTS on."""
+    if policy.max_retries is None and attempt >= STALLED_ATTEMPTS:
+        logger.error(
+            "outbox_task_stalled",
+            task_id=task.id,
+            task_type=task.type,
+            attempts=attempt,
+            error=error,
+        )
+        OUTBOX_STALLED_TOTAL.labels(task_type=task.type).inc()
 
 
 class OutboxTask(Base):
@@ -232,7 +257,7 @@ async def _process_one(
         return None
     policy = retry_policy_for(task.type)
     attempt = task.retries + 1
-    will_retry = attempt <= policy.max_retries
+    will_retry = _retries(policy, attempt)
     error = await _run_handler(sm, task, policy, attempt=attempt, will_retry=will_retry)
     outcome: Outcome = "done" if error is None else ("retry" if will_retry else "dead")
     if outcome == "done":
@@ -268,6 +293,8 @@ async def _process_one(
     elif outcome == "dead":
         logger.error("outbox_task_dead", task_id=task.id, task_type=task.type, error=error)
         OUTBOX_DEAD_TOTAL.labels(task_type=task.type).inc()
+    elif outcome == "retry":
+        _note_stalled(policy, task, attempt, error)
     return outcome
 
 
@@ -371,11 +398,12 @@ async def reap_stuck_running(sm: async_sessionmaker[AsyncSession]) -> int:
         for task in rows:
             policy = retry_policy_for(task.type)
             attempt = task.retries + 1
-            if attempt <= policy.max_retries:
+            if _retries(policy, attempt):
                 task.status = "pending"
                 task.retries = attempt
                 task.next_retry_at = now_utc() + backoff_delay(policy, attempt)
                 task.last_error = "reaped: running timeout (worker lost)"
+                _note_stalled(policy, task, attempt, task.last_error)
             else:
                 task.status = "dead"
                 task.retries = attempt

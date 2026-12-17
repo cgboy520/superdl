@@ -2225,10 +2225,6 @@ export default interface Resources {
         "action": "查看签发事件和域名解析记录。",
         "title": "证书没有签发成功"
       },
-      "DiskProvisionFailed": {
-        "action": "检查存储，平台会继续重试。",
-        "title": "数据盘没有就绪"
-      },
       "EndpointAuthDenialSustained": {
         "action": "在日志里找到对应服务并更换密钥。",
         "title": "有人在猜服务密钥"
@@ -2348,6 +2344,10 @@ export default interface Resources {
       "OutboxTaskDead": {
         "action": "到平台状态的失败任务里重试。",
         "title": "后台任务失败"
+      },
+      "OutboxTaskStalled": {
+        "action": "检查存储，平台会继续重试。",
+        "title": "存储任务一直失败"
       },
       "OutboxTaskTimeout": {
         "action": "查看这个任务的运行日志。",
@@ -2811,6 +2811,7 @@ export default interface Resources {
       "health_sweep": "检查平台状态",
       "hourly_settlement": "每小时结算",
       "image_size_patrol": "统计镜像大小",
+      "instance_retention": "回收超过保留期的实例",
       "instance_tick": "检查变更中的实例",
       "netgw_patrol": "检查私网网关",
       "node_enroll_reconciler": "跟进节点加入",

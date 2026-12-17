@@ -70,60 +70,27 @@ class TestProvisionFailureAndReconcile:
         assert data_disk_gb(ceph, user_id, disk["uuid"]) == 100
         assert (f"tenant-{user_id}", f"disk-{disk['uuid']}") in fake.ceph_volumes
 
-    async def test_discarded_dead_letter_not_revived(self, client: AsyncClient, sm, fake, ceph):
-        """A manually discarded disk.provision is not revived by the reconcile loop: the reconciler
-        re-dispatches dead only."""
-        from app.modules.orchestrator.reconciler import reconcile_once
-
-        headers, user_id, _key = await create_user_with_key(client)
-        await fund_wallet(sm, user_id)
-        await create_disk(client, headers, size_gb=100)
-        async with sm() as session:
-            await session.execute(
-                update(OutboxTask)
-                .where(OutboxTask.type == "disk.provision")
-                .values(status="discarded", updated_at=now_utc() - timedelta(hours=2))
-            )
-            await session.commit()
-        counts = await reconcile_once(sm)
-        assert counts["provision_redriven"] == 0
-        async with sm() as session:
-            statuses = (
-                (
-                    await session.execute(
-                        select(OutboxTask.status).where(OutboxTask.type == "disk.provision")
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        assert statuses == ["discarded"]
-        assert fake.ceph_volumes == {}
-        assert ceph.subvolumes == {}
-
-    async def test_reconciler_redrives_dead_provision(self, client: AsyncClient, sm, fake, ceph):
-        """Provisioning dead letters older than 1 hour are re-dispatched (one task when none is in
-        flight for the disk)."""
-        from app.modules.orchestrator.models import DataDisk
-        from app.modules.orchestrator.reconciler import reconcile_once
-
+    async def test_provisioning_keeps_retrying_past_any_budget(
+        self, client: AsyncClient, sm, fake, ceph
+    ):
+        """An unprovisioned disk cannot be mounted: storage that stays down for hours must not
+        leave the task dead with nobody to send it again."""
         headers, user_id, _key = await create_user_with_key(client)
         await fund_wallet(sm, user_id)
         disk = await create_disk(client, headers, size_gb=100)
         async with sm() as session:
-            row = (
-                await session.execute(select(DataDisk).where(DataDisk.uuid == disk["uuid"]))
-            ).scalar_one()
             await session.execute(
-                update(OutboxTask)
-                .where(OutboxTask.type == "disk.provision")
-                .values(status="dead", retries=8, updated_at=now_utc() - timedelta(hours=2))
-            )
-            await session.execute(
-                update(DataDisk).where(DataDisk.id == row.id).values(provisioned=False)
+                update(OutboxTask).where(OutboxTask.type == "disk.provision").values(retries=40)
             )
             await session.commit()
-        counts = await reconcile_once(sm)
-        assert counts["provision_redriven"] == 1
+        fake.fail_next_volume = True
+        await drain(sm)
+        async with sm() as session:
+            task = (
+                await session.execute(select(OutboxTask).where(OutboxTask.type == "disk.provision"))
+            ).scalar_one()
+            assert (task.status, task.retries) == ("pending", 41)
+            task.next_retry_at = now_utc() - timedelta(seconds=1)
+            await session.commit()
         await drain(sm)
         assert data_disk_gb(ceph, user_id, disk["uuid"]) == 100

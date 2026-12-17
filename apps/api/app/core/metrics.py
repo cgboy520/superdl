@@ -5,6 +5,11 @@ from prometheus_client import Counter, Gauge, Histogram
 OUTBOX_DEAD_TOTAL = Counter(
     "superdl_outbox_dead_total", "outbox tasks that exhausted retries and went dead", ["task_type"]
 )
+OUTBOX_STALLED_TOTAL = Counter(
+    "superdl_outbox_stalled_total",
+    "failed attempts of tasks that must complete, counted once a task has failed repeatedly",
+    ["task_type"],
+)
 SETTLEMENT_FAILED_TOTAL = Counter(
     "superdl_settlement_failed_total", "settlement failures (hourly / daily by kind)", ["kind"]
 )
@@ -42,11 +47,6 @@ PAYMENT_RECOVER_FAILED_TOTAL = Counter(
 )
 RECONCILE_LEAKED_TOTAL = Counter(
     "superdl_reconcile_leaked_total", "leaked Pods reclaimed by the reconciler"
-)
-DISK_PROVISION_FAILED_TOTAL = Counter(
-    "superdl_disk_provision_failed_total",
-    "data-disk subvolume create / resize dead letters (counted before each re-dispatch; an"
-    " unprovisioned disk cannot be mounted)",
 )
 CEPH_REACHABLE = Gauge(
     "superdl_ceph_reachable",

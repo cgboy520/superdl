@@ -29,7 +29,6 @@ from app.core.errors import AppError, ErrorCode
 from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
 from app.core.logging import get_logger
 from app.core.metrics import (
-    DISK_PROVISION_FAILED_TOTAL,
     INSTANCE_NODE_LOST_TOTAL,
     RECONCILE_LEAK_ABORTED_TOTAL,
     RECONCILE_LEAKED_TOTAL,
@@ -38,14 +37,14 @@ from app.core.metrics import (
     SSH_PORT_POOL,
 )
 from app.core.money import hourly_cost, money_label
-from app.core.outbox import OutboxTask, enqueue
+from app.core.outbox import enqueue
 from app.core.pricing import MARKET_SUBSCRIPTION
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.billing import service as billing_service
 from app.modules.notify import service as notify_service
 from app.modules.orchestrator import statemachine as sm_def
-from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, PortAllocation
+from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
 from app.modules.orchestrator.ports import free_port, port_pool_stats
 from app.modules.orchestrator.transitions import (
     enqueue_converge,
@@ -86,10 +85,6 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         _reconcile_instances,
         _reclaim_leaked_pods,
         _recheck_blocked_ports,
-        _redrive_dead_deprovisions,
-        _redrive_dead_provisions,
-        _redrive_dead_disk_cleanups,
-        _gc_retention,
     ):
         try:
             await stage(sm, counts)
@@ -338,12 +333,7 @@ def _new_counts() -> dict[str, int]:
             "leaked",
             "delete_repaired",
             "force_deleted",
-            "gc_warned",
-            "gc_released",
             "ports_unblocked",
-            "deprovision_redriven",
-            "provision_redriven",
-            "disk_cleanup_redriven",
         ),
         0,
     )
@@ -773,118 +763,12 @@ async def _recheck_blocked_ports(
     counts["ports_unblocked"] = len(recovered)
 
 
-async def _redrive_dead_tasks[T: (DataDisk, Instance)](
-    sm: async_sessionmaker[AsyncSession],
-    *,
-    task_type: str,
-    payload_key: str,
-    model: type[T],
-    cooldown: timedelta,
-    should_redrive: Callable[[T], bool],
-    log_event: str,
-) -> int:
-    """Re-dispatch outbox dead letters of one task type: the dead row stays, a new task is sent
-    when the row named by payload_key still needs the action and no task for it is in flight.
-    cooldown = how long a dead letter rests before re-dispatch (0 = at once). Returns the
-    re-dispatched count."""
-    async with sm() as session:
-        in_flight_ids = {
-            int(r[0])
-            for r in (
-                await session.execute(
-                    select(OutboxTask.payload[payload_key].as_string()).where(
-                        OutboxTask.type == task_type,
-                        OutboxTask.status.in_(("pending", "running")),
-                    )
-                )
-            ).all()
-            if r[0] and r[0].isdigit()
-        }
-        dead = list(
-            (
-                await session.execute(
-                    select(OutboxTask).where(
-                        OutboxTask.type == task_type,
-                        OutboxTask.status == "dead",
-                        OutboxTask.updated_at < now_utc() - cooldown,
-                    )
-                )
-            ).scalars()
-        )
-        redriven = 0
-        for task in dead:
-            row_id = int(task.payload[payload_key])
-            row = await session.get(model, row_id)
-            if row is None or row_id in in_flight_ids or not should_redrive(row):
-                continue
-            enqueue(session, task_type, {payload_key: row_id})
-            in_flight_ids.add(row_id)
-            redriven += 1
-        if redriven:
-            await session.commit()
-            logger.warning(log_event, count=redriven)
-    return redriven
-
-
-async def _redrive_dead_deprovisions(
-    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
-) -> None:
-    """disk.deprovision dead letters are re-dispatched at once (disk still deleting)."""
-    counts["deprovision_redriven"] = await _redrive_dead_tasks(
-        sm,
-        task_type="disk.deprovision",
-        payload_key="disk_id",
-        model=DataDisk,
-        cooldown=timedelta(0),
-        should_redrive=lambda disk: disk.status == "deleting",
-        log_event="disk_deprovision_redriven",
-    )
-
-
-async def _redrive_dead_provisions(
-    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
-) -> None:
-    """disk.provision dead letters older than 1 hour are re-dispatched and counted; only dead
-    letters, never by provisioned=false."""
-    redriven = await _redrive_dead_tasks(
-        sm,
-        task_type="disk.provision",
-        payload_key="disk_id",
-        model=DataDisk,
-        cooldown=timedelta(hours=1),
-        should_redrive=lambda disk: (
-            disk.status not in ("deleting", "deleted") and not disk.provisioned
-        ),
-        log_event="disk_provision_redriven",
-    )
-    DISK_PROVISION_FAILED_TOTAL.inc(redriven)
-    counts["provision_redriven"] = redriven
-
-
-async def _redrive_dead_disk_cleanups(
-    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
-) -> None:
-    """instance.disk_cleanup dead letters are re-dispatched at once while the released instance
-    still holds its instance disk."""
-    counts["disk_cleanup_redriven"] = await _redrive_dead_tasks(
-        sm,
-        task_type="instance.disk_cleanup",
-        payload_key="instance_id",
-        model=Instance,
-        cooldown=timedelta(0),
-        should_redrive=lambda instance: (
-            instance.status == sm_def.RELEASED and instance.system_disk_path is not None
-        ),
-        log_event="instance_disk_cleanup_redriven",
-    )
-
-
-async def _gc_retention(sm: async_sessionmaker[AsyncSession], counts: dict[str, int]) -> None:
-    """Retention GC of long stopped / failed instance disks: stopped is warned first (retention −
-    warn_days) then moved to releasing,
-    failed moves to releasing on expiry; both go through the outbox release chain, data disks are
-    unaffected.
+async def retention_pass(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
+    """Retention of long stopped / failed instances (scheduled job): stopped is warned first
+    (retention − warn_days) then moved to releasing, failed moves to releasing on expiry; both go
+    through the release chain, data disks are unaffected. Returns the warned and released counts.
     """
+    counts = {"gc_warned": 0, "gc_released": 0}
     settings = get_settings()
     now = now_utc()
     stop_after = timedelta(days=settings.stopped_retention_days)
@@ -957,6 +841,7 @@ async def _gc_retention(sm: async_sessionmaker[AsyncSession], counts: dict[str, 
                     counts["gc_warned"] += 1
         except Exception:
             logger.exception("gc_retention_failed", instance_id=instance.id)
+    return counts
 
 
 async def _gc_release(

@@ -102,13 +102,12 @@ async def handle_converge(session: AsyncSession, task: OutboxTask) -> None:
 @outbox_handler(
     "instance.disk_cleanup",
     component=WorkerComponent.TENANT_MGR,
-    retry=RetryPolicy(max_retries=12, backoff_base_seconds=30),
+    retry=RetryPolicy(max_retries=None, backoff_base_seconds=30),
 )
 async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) -> None:
     """Deferred wrap-up of a released instance (its remaining Services, Secrets and route, then
     the instance disk) and of a failed first boot (the instance disk only; started again later it
-    gets a fresh one). Raises for retry while the Pod still exists; dead letters of released
-    instances are re-dispatched by the reconciler."""
+    gets a fresh one). Raises for retry while the Pod still exists; the task must complete."""
     instance = await _load(session, task)
     if instance is None or instance.status not in (sm_def.FAILED, sm_def.RELEASED):
         return
@@ -124,12 +123,12 @@ async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) 
 @outbox_handler(
     "disk.provision",
     component=WorkerComponent.TENANT_MGR,
-    retry=RetryPolicy(max_retries=8, backoff_base_seconds=30),
+    retry=RetryPolicy(max_retries=None, backoff_base_seconds=30, backoff_max_seconds=1800),
 )
 async def handle_disk_provision(session: AsyncSession, task: OutboxTask) -> None:
     """Create the data disk's subvolume (quota = size, the hard limit) and bind it into the
-    owner's namespace, or apply a grown size; mark provisioned on success. Dead letters are
-    re-dispatched by the reconciler."""
+    owner's namespace, or apply a grown size; mark provisioned on success. The task must
+    complete."""
     disk = await session.get(DataDisk, task.payload["disk_id"])
     if disk is None or disk.status in ("deleting", "deleted"):
         return
@@ -142,10 +141,11 @@ async def handle_disk_provision(session: AsyncSession, task: OutboxTask) -> None
 @outbox_handler(
     "disk.deprovision",
     component=WorkerComponent.TENANT_MGR,
-    retry=RetryPolicy(max_retries=12, backoff_base_seconds=30, timeout_seconds=180),
+    retry=RetryPolicy(max_retries=None, backoff_base_seconds=30, timeout_seconds=180),
 )
 async def handle_disk_deprovision(session: AsyncSession, task: OutboxTask) -> None:
-    """Unbind the data disk and remove its subvolume with the data, then mark deleted."""
+    """Unbind the data disk and remove its subvolume with the data, then mark deleted. The task
+    must complete."""
     disk = await session.get(DataDisk, task.payload["disk_id"])
     if disk is None or disk.status != "deleting":
         return
