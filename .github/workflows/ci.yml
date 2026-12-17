@@ -192,6 +192,7 @@ jobs:
             need superdl-tenant-mgr $pair -n superdl-netgw
           done
           need superdl-tenant-mgr list services --all-namespaces
+          need superdl-tenant-mgr watch pods --all-namespaces
           need superdl-tenant-mgr patch httproutes.gateway.networking.k8s.io -n tenant-probe
           need superdl-tenant-mgr delete networkpolicies -n tenant-probe
 

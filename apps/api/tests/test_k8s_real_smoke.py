@@ -179,6 +179,19 @@ async def test_namespace_security_baseline(orch: Orchestrator, namespace: str) -
     await _wait_pvc_gone(orch, namespace, disk.pvc_name)
 
 
+async def test_pod_watch_under_tenant_mgr_sa(orch_restricted: Orchestrator) -> None:
+    """Fails when the API server refuses the worker's Pod watch: instances would move only on
+    the 30 s tick."""
+    version = await orch_restricted.kube.resource_version(POD)
+    stream = orch_restricted.kube.watch(POD, labels=MANAGED_LABEL, resource_version=version)
+    try:
+        await asyncio.wait_for(anext(stream), timeout=2)
+    except TimeoutError:
+        pass
+    finally:
+        await stream.aclose()
+
+
 async def test_ensure_namespace_under_tenant_mgr_sa(orch_restricted: Orchestrator) -> None:
     """The superdl-tenant-mgr identity applies tenant namespace resources idempotently."""
     ns = f"tenant-rbac-{uuid.uuid4().hex[:8]}"
