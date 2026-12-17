@@ -27,11 +27,11 @@ paths = ['''apps/api/tests/test_[a-z_]+\.py''']
 regexes = ['''"jwt_secret": "[0-9a-f]{64}"''']
 
 [[allowlists]]
-description = "test_k8s_real_units: the assertion is on the Secret object name, not key material"
+description = "test_k8s_real_units: the Secret object name in an assertion or a lookup, not key material"
 condition = "AND"
 regexTarget = "line"
 paths = ['''apps/api/tests/test_k8s_real_units\.py''']
-regexes = ['''secret_key_ref\.name == "jupyter-inst-1"''']
+regexes = ['''secret_key_ref\.name == "jupyter-inst-1"''', '''kube\.get\(SECRET, "jupyter-inst-1"''']
 
 [[allowlists]]
 description = "Stripe test cases: fake sk_test / whsec literals for the fake SDK client and the webhook signer"
