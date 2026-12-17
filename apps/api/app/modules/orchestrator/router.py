@@ -261,8 +261,8 @@ async def get_instance_logs(
     session: DbSession,
     tail_lines: int = Query(default=200, ge=1),
 ) -> InstanceLogsOut:
-    """Container log (read-only, not audited): non-owner 404; rate limit 20/h/user; running/stopping
-    only, otherwise 409;
+    """Container log (read-only, not audited): non-owner 404; rate limit 20/min/user;
+    running/stopping only, otherwise 409;
     tail_lines default 200, truncated above 2000."""
     return await service.read_instance_logs(session, user.id, uuid, tail_lines=tail_lines)
 

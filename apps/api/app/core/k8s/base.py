@@ -879,8 +879,6 @@ GPU_MODEL_NODE_LABEL = "superdl.io/gpu-model"
 # The pool label lives under the node-restriction.kubernetes.io/ prefix: the kubelet cannot set it,
 # only the platform SA can, through the allow-list of admission policy 3.
 POOL_NODE_LABEL = "node-restriction.kubernetes.io/superdl-pool"
-# Legacy key: deleted when pool_node_labels converges.
-LEGACY_POOL_NODE_LABEL = "superdl.io/pool"
 # ConfigMap in the platform namespace whose keys are the node names refused at registration
 # (admission policy superdl-node-registration); shipped empty by deploy/app/k8s/01-rbac.yaml.
 REMOVED_NODES_CONFIGMAP = "superdl-removed-nodes"

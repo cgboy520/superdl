@@ -22,7 +22,6 @@ from app.core.k8s.base import (
     GPU_MODEL_NODE_LABEL,
     GPU_WORKLOAD_CONFIG_LABEL,
     KATA_GPU_RESOURCE,
-    LEGACY_POOL_NODE_LABEL,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
     POOL_NODE_LABEL,
@@ -186,13 +185,12 @@ def build_gpu_request(
 
 
 def pool_node_labels(pool_label: str) -> dict[str, str | None]:
-    """The complete desired set of pool labels (None = delete, legacy keys included); unknown pools
-    raise ValueError. Pool labels are written by the platform only."""
+    """The complete desired set of pool labels (None = delete); unknown pools raise ValueError.
+    Pool labels are written by the platform only."""
     if pool_label not in (POOL_KATA, POOL_HAMI, POOL_MIG, POOL_CPU):
         raise ValueError(f"unknown pool: {pool_label}")
     return {
         POOL_NODE_LABEL: pool_label,
-        LEGACY_POOL_NODE_LABEL: None,
         GPU_WORKLOAD_CONFIG_LABEL: "vm-passthrough" if pool_label == POOL_KATA else None,
         GPU_DEPLOY_DEVICE_PLUGIN_LABEL: "false" if pool_label == POOL_HAMI else None,
     }

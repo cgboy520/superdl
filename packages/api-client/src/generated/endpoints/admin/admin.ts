@@ -708,7 +708,7 @@ export const getAdminAuditLogApiAdminV1AuditGetUrl = (params?: AdminAuditLogApiA
 /**
  * Operation records, newest first: filter by actor, category, operation, result, request id,
  * action or target substring and time range; cursor pages backwards (a full page means older
- * rows exist). A row stored without action_key gets the one its method and path match today.
+ * rows exist).
  * @summary Admin Audit Log
  */
 export const adminAuditLogApiAdminV1AuditGet = async (params?: AdminAuditLogApiAdminV1AuditGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AuditLogOut[]> => {

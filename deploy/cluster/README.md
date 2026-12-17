@@ -81,7 +81,7 @@ The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 6 
    The admission policies need no manual apply: the eight VAPs in `admission/tenant-restrictions.yaml` are applied and read back by `apply.sh` before helmfile, all eight `Deny` with no Audit observation period; `preflight.sh` and `scripts/release.sh` each assert once more that the eight Bindings exist and `validationActions` contains Deny.
 4. **Image registry (Harbor)**: the authoritative source of platform images and tenant instance images; image references are always Harbor fully qualified names.
    Harbor side: create the platform project (default `superdl`), a robot account with Pull + List Repository only, and optionally proxy cache projects for Docker Hub etc. (set public). Enter address / project / robot / self-signed CA / proxy mappings under admin "Platform configuration · Image registry" and "Test connection". Pull credentials never land on nodes: at first install create `superdl-registry-pull` by hand per `../README.md` "Production release flow"; once the robot is entered in the configuration centre the worker overwrites the Secret of that name by fingerprint and manages it in every tenant ns; the server nodes' `registries.yaml` comes from ansible. Image release and credential rotation SOP: `runbooks/image-prewarm.md`.
-5. **GPU nodes**: admin "Nodes · Add" generates a one-shot command; running it on the node completes labelling and joining (pool label + GPU Operator placement labels / driver / registries, all automatic).
+5. **GPU nodes**: admin "Nodes · Add" generates a one-shot command; running it on the node installs the driver and registries and joins the cluster; the platform then applies the pool label and the GPU Operator placement labels.
    **Install gpu-operator before adding nodes**; if the order is reversed, apply the labels once more.
    No label is applied by hand: MIG partitioning is set by the platform too, see [MIG layout](#mig-layout).
 6. Validate: `runbooks/cluster-validation.md`.
@@ -156,17 +156,8 @@ kubectl label nodes -l node-role.kubernetes.io/control-plane \
    - Cilium installs alike and takes over kube-proxy; `values/light/cilium-light.yaml` overrides only `k8sServiceHost` (the server's real IP) and turns `l2announcements` off; the north-south LoadBalancer still belongs to k3s ServiceLB, pinned to the server by the node label `svccontroller.k3s.cattle.io/enablelb=true` (applied by `../ansible/site.yml`; without it every agent that joins also runs a svclb Pod for 80/443). An existing server gets it by hand: `kubectl label nodes -l node-role.kubernetes.io/control-plane svccontroller.k3s.cattle.io/enablelb=true --overwrite`.
    - acme-dns is not installed; the tenant Jupyter wildcard certificate is loaded from an existing wildcard certificate as `superdl/superdl-jupyter-wildcard-tls`.
    - **TopoLVM must be on** for the platform components (the server carries the VG `superdl-infra` and the label `superdl.io/infra-storage=true`); **ceph-csi must be on** (tenant disks on the external Ceph cluster, `values/ceph-csi-cephfs.yaml`).
-### Switching an existing cluster's CNI (flannel → Cilium)
 
-An older cluster installed without `flannel-backend: none` that needs Cilium faces a **cluster-wide network outage**, not a rolling upgrade: the k3s flannel switch is a server-side flag (agents need no per-node change), but every node's CNI configuration and every Pod's network start over.
-
-1. Stop the tenant-facing entry (or pick a window with no running instances): cross-node Pod traffic and NodePorts are all down during the switch.
-2. Add `flannel-backend: none`, `disable-network-policy: true`, `disable-kube-proxy: true` to the server's `/etc/rancher/k3s/config.yaml`, then `systemctl restart k3s`. From this moment nothing serves ClusterIPs and in-cluster service discovery is down until Cilium comes up in step 3.
-3. `./apply.sh light -l name=cilium` installs Cilium; wait until the `cilium` DaemonSet is Ready on **every** node.
-4. `systemctl restart k3s-agent` on each agent so the kubelet re-reads the CNI configuration; Cilium's `cni-exclusive` moves the old `10-flannel.conflist` away.
-5. Recreate every non-hostNetwork Pod (`kubectl delete pod -A --field-selector spec.nodeName=<node>` node by node, or reboot the machines).
-6. Leftover `cni0` / `flannel.1` interfaces and the iptables rules of flannel / kube-proxy (`KUBE-*` chains) **are only fully cleared by a node reboot**; without a reboot run `ip link delete cni0`, `ip link delete flannel.1` by hand and clear the `KUBE-*` chains.
-7. Read back: `kubectl -n kube-system exec ds/cilium -- cilium-dbg status`, every node Ready, the tenant SSH NodePort connects, the Envoy LoadBalancer external IP unchanged.
+### Cilium notes
 
 Public IPs use Cilium's egress gateway (`egressGateway.enabled` in `values/cilium.yaml`, both tiers): an instance with a bound address leaves through its own node with that address. Turning it on restarts the Cilium agents node by node; the policies are written per binding by the platform, none ships here (`docs/reference/publicip.md`).
 
@@ -178,9 +169,9 @@ Public IPs use Cilium's egress gateway (`egressGateway.enabled` in `values/ciliu
 - **A NetworkPolicy cannot name ICMP.** `superdl-tenant-icmp-egress` lets instances ping public addresses; its excluded ranges are the `PRIVATE_CIDRS` of the tenant NetworkPolicy.
 - **A node on a public address matches the tenant's public egress ranges** (the other effect of `policyCIDRMatchMode: [nodes]`). `superdl-tenant-node-egress-deny` refuses every connection an instance opens to `host` / `remote-node` / `kube-apiserver`; replies to connections a node opened (SSH NodePort, probes) pass, and a NodePort addressed through a node is translated to its Pod before the policy applies.
 
-After the switch test for real: the three platform domains, tenant Jupyter, and the tenant SSH NodePort **from at least two different nodes**.
+After installing or changing Cilium, test for real: the three platform domains, tenant Jupyter, and the tenant SSH NodePort **from at least two different nodes**.
 
-4. **GPU nodes**: as full step 5. On a single machine the server host runs the node-join command generated by the admin console directly: the script detects the running local `k3s.service` and takes the server path (no agent install, no server config change, the pool label is applied through `k3s kubectl`; one k3s restart after the first toolkit install). The server's `superdl-infra` VG and `superdl.io/infra-storage=true` label come before `./apply.sh light` (runbooks/ceph-storage.md section 1); node-join creates no volume group.
+4. **GPU nodes**: as full step 5. On a single machine the server host runs the node-join command generated by the admin console directly: the script detects the running local `k3s.service` and takes the server path (no agent install, no server config change; one k3s restart after the first toolkit install; the platform applies the pool label once the node is Ready). The server's `superdl-infra` VG and `superdl.io/infra-storage=true` label come before `./apply.sh light` (runbooks/ceph-storage.md section 1); node-join creates no volume group.
 5. Capability boundary: the component surface is not cut down (the kata / mig pools work alike); tier availability depends on **whether the pool has Ready nodes**; a single machine carries a single pool label, so choosing hami leaves no kata/mig pool and listing dedicated whole-card and shared·standard SKUs is blocked by hard validation. Pure CPU specs on the hami pool can be sold on that machine. The admin "Cluster" page keeps the "lightweight cluster" yellow bar and the component health checks.
 
 ## Cluster state backup and restore (light / k3s)

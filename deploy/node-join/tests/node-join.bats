@@ -278,7 +278,6 @@ run_script() { run bash "$SCRIPT" --token-file "$TMP/token" --api-base http://fa
   grep -q "superdl-agent-fixture-token-0123456789" "$TMP/etc/rancher/rke2/config.yaml"
   ! grep -q "node-label" "$TMP/etc/rancher/rke2/config.yaml"
   ! grep -q "superdl-pool" "$TMP/etc/rancher/rke2/config.yaml"
-  ! grep -q "superdl.io/pool" "$TMP/etc/rancher/rke2/config.yaml"
   [ "$(stat -c %a "$TMP/etc/rancher/rke2/config.yaml")" = "600" ]
   grep -q 'mirrors:' "$TMP/etc/rancher/rke2/registries.yaml"
   [ "$(stat -c %a "$TMP/etc/rancher/rke2/registries.yaml")" = "600" ]

@@ -139,7 +139,7 @@ async def gateway_logs(
     session: DbSession,
     tail_lines: int = Query(default=200, ge=1, le=service.LOGS_MAX_TAIL_LINES),
 ) -> InstanceLogsOut:
-    """Gateway container log: owner only, 20/h per user, not audited."""
+    """Gateway container log: owner only, 20/min per user, not audited."""
     return await service.read_gateway_logs(session, user.id, uuid, tail_lines=tail_lines)
 
 
@@ -245,7 +245,7 @@ async def org_gateway_logs(
     session: DbSession,
     tail_lines: int = Query(default=200, ge=1, le=service.LOGS_MAX_TAIL_LINES),
 ) -> InstanceLogsOut:
-    """Gateway container log: owners and admins, 20/h per user, not audited."""
+    """Gateway container log: owners and admins, 20/min per user, not audited."""
     return await service.read_org_gateway_logs(session, user.id, uuid, tail_lines=tail_lines)
 
 

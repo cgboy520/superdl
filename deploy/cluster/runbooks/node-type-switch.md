@@ -5,7 +5,7 @@ shared → `mig` when the card model has a MIG profile table (`core/gpu_models.M
 Scenarios: real-hardware validation of whole-card passthrough, rebalancing types to stock needs, switching back after a failed validation.
 GPU-less nodes do not take part.
 
-**No login to the node, no reboot.** A pool is a pure label: every node-side software difference between pools is delivered by DaemonSets keyed on labels
+**Between the shared pools a switch needs no login and no reboot; a switch to or from dedicated also removes or reinstalls the host NVIDIA driver, with one reboot (next sections).** Everything else is a label: every other node-side software difference between pools is delivered by DaemonSets keyed on labels
 (`kata-deploy` follows `node-restriction.kubernetes.io/superdl-pool=kata`, the HAMi device plugin follows
 `node-restriction.kubernetes.io/superdl-pool=hami`, gpu-operator's vfio-manager and sandbox plugin follow
 `nvidia.com/gpu.deploy.*`); binding and unbinding for whole-card passthrough is done at runtime by vfio-manager. IOMMU is part of the install baseline and does not change with the pool.
@@ -89,16 +89,6 @@ kubectl get node <node> -o jsonpath='{.status.allocatable}' | tr ',' '\n' | grep
 ```
 
 Start one real instance of the target type end to end, then resume sale.
-
-## Pool label key migration (`superdl.io/pool` → `node-restriction.kubernetes.io/superdl-pool`, one-off)
-
-Nodes of existing clusters carry the old key `superdl.io/pool`; the `hami` / `kata-deploy` nodeSelectors accept only the new key. The order is fixed, finish each step before the next:
-
-1. Ship the new admission policy (the old policy ③ does not allow the new key, the platform's label write would be denied): `kubectl apply -f deploy/cluster/admission/tenant-restrictions.yaml`.
-2. Release the api / worker with the new key (`scripts/release.sh`): the node patrol applies the new key to every node from `node_specs.desired_pool` and removes the old key `superdl.io/pool`; no manual label. Check: `kubectl get nodes -L node-restriction.kubernetes.io/superdl-pool -L superdl.io/pool`, the new column complete, the old column empty.
-3. `./apply.sh <full|light> -l name=hami` and `./apply.sh <full|light> -l name=kata-deploy`: the DaemonSets re-place by the new key. `./preflight.sh` fails while any node still carries the old key.
-
-Between removing the old key in step 2 and the re-placement in step 3, the hami-device-plugin / kata-deploy Pods leave the nodes: running instances are unaffected (the device plugin only takes part in new allocations); do not start new shared-tier / whole-card instances inside that window.
 
 ## Pitfalls
 

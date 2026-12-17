@@ -198,14 +198,6 @@ load_distro() {
 
 is_server_node() { systemctl is-active --quiet "$SERVER_UNIT" 2>/dev/null; }
 
-server_kubectl() {
-  if [[ "$DISTRO" == "k3s" ]]; then
-    k3s kubectl "$@"
-  else
-    KUBECONFIG="$RANCHER_DIR/rke2.yaml" "${RKE2_BIN_DIR:-/var/lib/rancher/rke2/bin}/kubectl" "$@"
-  fi
-}
-
 step_bootstrap() {
   local hostname kernel arch os_release gpu_details payload
   hostname="$(hostname)"

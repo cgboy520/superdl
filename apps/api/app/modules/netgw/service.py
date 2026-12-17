@@ -88,7 +88,7 @@ logger = get_logger(__name__)
 APPLY_TASK = "netgw.apply"
 DELETE_TASK = "netgw.delete"
 LOGS_MAX_TAIL_LINES = 2000
-LOGS_HOURLY_MAX = 120
+LOGS_PER_MINUTE_MAX = 20
 _SECRET_FIELDS = ("preshared_key", "psk", "config", "password")
 
 
@@ -1273,7 +1273,7 @@ async def org_gateway_view(session: AsyncSession, gw: NetGateway) -> OrgGatewayO
 
 async def _read_logs(gw: NetGateway, user_id: int, tail_lines: int) -> InstanceLogsOut:
     await check_rate_limit(
-        f"netgw-logs:{user_id}", max_attempts=LOGS_HOURLY_MAX, window_seconds=3600.0
+        f"netgw-logs:{user_id}", max_attempts=LOGS_PER_MINUTE_MAX, window_seconds=60.0
     )
     tail = min(tail_lines, LOGS_MAX_TAIL_LINES)
     try:
@@ -1293,7 +1293,7 @@ async def _read_logs(gw: NetGateway, user_id: int, tail_lines: int) -> InstanceL
 async def read_gateway_logs(
     session: AsyncSession, user_id: int, uuid: str, *, tail_lines: int
 ) -> InstanceLogsOut:
-    """Gateway container log (read-only, not audited): owner only, 20/h per user."""
+    """Gateway container log (read-only, not audited): owner only, 20/min per user."""
     gw = await get_gateway(session, user_id, uuid)
     return await _read_logs(gw, user_id, tail_lines)
 

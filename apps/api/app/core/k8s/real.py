@@ -296,7 +296,6 @@ TENANT_MGR_ROLE_NAME = "superdl-tenant-mgr-secrets"
 TENANT_SECRETS_CLUSTER_ROLE = "superdl-tenant-secrets"
 TENANT_MGR_SA_NAME = "superdl-tenant-mgr"
 
-WIPE_IMAGE = "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 TENANT_EPHEMERAL_REQUEST = "10Gi"
 TENANT_EPHEMERAL_LIMIT = "64Gi"
 
@@ -2480,8 +2479,8 @@ class RealOrchestrator:
                     terminated = cs.state and cs.state.terminated
                     if terminated and terminated.reason and terminated.reason != "Completed":
                         return f"{terminated.reason}: {terminated.message or ''}"[:500]
-        except client.ApiException:
-            pass
+        except client.ApiException as exc:
+            logger.warning("prewarm_failure_reason_unavailable", job=job_name, status=exc.status)
         return "job failed (BackoffLimitExceeded/DeadlineExceeded)"
 
     async def delete_prewarm_job(self, node_name: str, image_ref: str) -> None:

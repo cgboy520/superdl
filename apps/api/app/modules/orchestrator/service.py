@@ -1482,7 +1482,8 @@ async def reset_jupyter_token(session: AsyncSession, user_id: int, uuid: str) ->
 
 
 LOGS_MAX_TAIL_LINES = 2000
-LOGS_HOURLY_MAX = 120
+#: Three open log views at the console's 10 s refresh, with room for manual refreshes.
+LOGS_PER_MINUTE_MAX = 20
 
 
 async def read_instance_logs(
@@ -1495,7 +1496,7 @@ async def read_instance_logs(
     if instance.status not in (sm_def.RUNNING, sm_def.STOPPING):
         raise conflict(key="orchestrator.logsNeedsRunning")
     await check_rate_limit(
-        f"instance-logs:{user_id}", max_attempts=LOGS_HOURLY_MAX, window_seconds=3600.0
+        f"instance-logs:{user_id}", max_attempts=LOGS_PER_MINUTE_MAX, window_seconds=60.0
     )
     tail = min(tail_lines, LOGS_MAX_TAIL_LINES)
     try:

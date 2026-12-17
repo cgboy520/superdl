@@ -6,7 +6,7 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 
 - [ ] `nvidia-smi` works, the driver version matches the GPU Operator compatibility matrix
 - [ ] `kubectl get node -o wide`: all Ready, K8s **v1.36.x**
-- [ ] `kubectl get node -L node-restriction.kubernetes.io/superdl-pool`: pool labels complete, **kata and hami disjoint**; the `-L superdl.io/pool` column all empty (the old key has been removed by the platform, migration in [node-type-switch.md](./node-type-switch.md) "Pool label key migration")
+- [ ] `kubectl get node -L node-restriction.kubernetes.io/superdl-pool`: pool labels complete, **kata and hami disjoint**
 - [ ] `kubectl explain pod.spec.hostUsers` exists; run a `hostUsers: false` test Pod, `readlink /proc/self/ns/user` inside the container differs from the host
 - [ ] Kernel ≥6.3: `uname -r` (`preflight.sh` and the node-join precheck enforce it)
 - [ ] `kubectl -n kube-system exec ds/cilium -- cilium-dbg status` on every node: `BandwidthManager: EDT with BPF [BBR]`, `Routing: … Host: BPF`, `Masquerading: BPF`

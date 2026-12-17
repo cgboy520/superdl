@@ -8,8 +8,9 @@ page records what differs per platform so nobody re-discovers it on a live node.
 
 - **No whole-GPU passthrough.** The integrated GPU is firmware-bound to a 1:1 IOMMU mapping and the
   kernel refuses to bind it to `vfio-pci`. `core/gpu_models.PASSTHROUGH_CAPABLE_FAMILIES` therefore
-  excludes GB10 / GB200, the admin console greys out the `kata` pool for these nodes
-  (`NodeOut.supports_passthrough=false`) and the API answers 409 to a forced switch.
+  excludes GB10 / GB200, the admin console greys out the dedicated type for these nodes
+  (`NodeOut.type_options[].blocked = passthrough_unsupported`) and the API answers 409 to a
+  forced switch.
 - **GB10 (DGX Spark): unified memory that NVML does not report.** `nvidia-smi` shows the memory
   as N/A and the HAMi device plugin (pinned 2.11.1) skips such a device unless
   `devices.nvidia.preConfiguredDeviceMemory` is set; `values/hami.yaml` carries it as a commented
