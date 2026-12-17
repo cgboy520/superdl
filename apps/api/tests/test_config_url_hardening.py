@@ -167,3 +167,30 @@ class TestKataRuntimeClasses:
     def test_malformed_refused(self, value):
         with pytest.raises(ValidationError, match="kata_runtime_classes"):
             _settings(kata_runtime_classes=value)
+
+
+class TestTenantEgressAllow:
+    """tenant_egress_allow = address[/prefix]:port destinations, written into every tenant
+    policy; a malformed entry must stop the process, not open or close something else."""
+
+    def test_destinations_parsed(self):
+        s = _settings(tenant_egress_allow=" 10.0.0.5:80, 10.9.0.0/24:3128 ,10.0.0.5/32:80,")
+        assert s.parsed_tenant_egress_allow() == (("10.0.0.5/32", 80), ("10.9.0.0/24", 3128))
+        assert _settings().parsed_tenant_egress_allow() == ()
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "10.0.0.5",
+            "10.0.0.5:0",
+            "10.0.0.5:65536",
+            "10.0.0.5:http",
+            "10.0.0.5/24:80",
+            "mirror.example.com:80",
+            "fd00::5:80",
+            ",".join(f"10.0.0.5:{port}" for port in range(8000, 8017)),
+        ],
+    )
+    def test_malformed_refused(self, value):
+        with pytest.raises(ValidationError, match="tenant_egress_allow"):
+            _settings(tenant_egress_allow=value)

@@ -171,6 +171,53 @@ class TestTenantPolicy:
             {"ports": [{"port": str(p), "protocol": "TCP"} for p in EGRESS_BLOCKED_TCP_PORTS]}
         ]
 
+    def test_an_allowed_destination_is_opened_and_spared_by_the_node_deny(self):
+        """The deny on nodes wins over every allow: when it keeps a listed port, a mirror on a
+        node address is unreachable; when it drops more than the listed ports, an instance
+        reaches the kubelet or the API server."""
+        allow = (("10.0.0.5/32", 80), ("10.0.0.5/32", 443), ("10.9.0.0/24", 3128))
+        spec = build_tenant_policy("tenant-x", allow)["spec"]
+        assert spec["egress"][4:] == [
+            {
+                "toCIDR": ["10.0.0.5/32"],
+                "toPorts": [
+                    {
+                        "ports": [
+                            {"port": "80", "protocol": "TCP"},
+                            {"port": "443", "protocol": "TCP"},
+                        ]
+                    }
+                ],
+            },
+            {
+                "toCIDR": ["10.9.0.0/24"],
+                "toPorts": [{"ports": [{"port": "3128", "protocol": "TCP"}]}],
+            },
+        ]
+        nodes = spec["egressDeny"][0]
+        assert nodes["toEntities"] == ["host", "remote-node", "kube-apiserver"]
+        assert nodes["toPorts"] == [
+            {
+                "ports": [
+                    {"port": "1", "endPort": 79, "protocol": "TCP"},
+                    {"port": "81", "endPort": 442, "protocol": "TCP"},
+                    {"port": "444", "endPort": 3127, "protocol": "TCP"},
+                    {"port": "3129", "endPort": 65535, "protocol": "TCP"},
+                    {"port": "1", "endPort": 65535, "protocol": "UDP"},
+                ]
+            }
+        ]
+
+    def test_the_node_deny_closes_the_ports_around_adjacent_and_edge_ports(self):
+        """Ports 1 and 65535 leave no range before or after them, and a single closed port
+        between two open ones carries no end port."""
+        allow = tuple(("10.0.0.5/32", port) for port in (1, 3, 4, 65535))
+        closed = build_tenant_policy("tenant-x", allow)["spec"]["egressDeny"][0]["toPorts"]
+        assert closed[0]["ports"][:-1] == [
+            {"port": "2", "protocol": "TCP"},
+            {"port": "5", "endPort": 65534, "protocol": "TCP"},
+        ]
+
     def test_the_port_policy_opens_the_mapped_ports_of_one_instance(self):
         policy = build_port_policy("tenant-x", "inst-1", [22, 8080])
         assert policy["metadata"]["name"] == "inst-1"
@@ -787,6 +834,21 @@ class TestTenantNamespace:
         await orch.ensure_namespace("tenant-1")
         assert "ResourceQuota" in applied
         assert (await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-1")).spec.hard["pods"] == "7"
+
+    async def test_the_allowed_destinations_of_the_deployment_reach_the_policy(self, monkeypatch):
+        """Without the setting in the written policy, instances lose the deployment's package
+        mirror; a namespace written before the setting changed takes it on its next use."""
+        orch, kube = await _tenant_orch()
+        await orch.ensure_namespace("tenant-1")
+        before = await kube.get(CILIUM_NETWORK_POLICY, "tenant-default", "tenant-1")
+        assert all("toCIDR" not in rule for rule in before["spec"]["egress"])
+        monkeypatch.setattr(orch.settings, "tenant_egress_allow", "10.0.0.5:80")
+        await orch.ensure_namespace("tenant-1")
+        after = await kube.get(CILIUM_NETWORK_POLICY, "tenant-default", "tenant-1")
+        assert after["spec"]["egress"][-1] == {
+            "toCIDR": ["10.0.0.5/32"],
+            "toPorts": [{"ports": [{"port": "80", "protocol": "TCP"}]}],
+        }
 
     async def test_role_binding_points_at_the_cluster_role_only(self):
         """The worker's access to a tenant namespace is one RoleBinding → ClusterRole
