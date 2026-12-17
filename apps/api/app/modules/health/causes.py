@@ -11,7 +11,8 @@ CAUSES: dict[str, str] = {
     "config.captcha_off": "CAPTCHA is off: verification codes rely on rate limits only",
     "config.real_name_credentials": "Identity verification is on but its credentials are"
     " incomplete",
-    "config.sms_credentials": "SMS credentials are incomplete: text messages cannot be sent",
+    "config.sms_credentials": "SMS settings are incomplete: verification codes cannot be sent"
+    " by SMS",
     "config.email_settings": "Email settings are incomplete: emails cannot be sent",
     "config.registry_secret": "The image registry account has no secret: private images cannot"
     " be pulled",
@@ -56,7 +57,6 @@ CAUSES: dict[str, str] = {
     "obs.alert_never_seen": "No alert heartbeat has arrived yet",
     "obs.alert_delivery_silent": "No alert heartbeat for {minutes} minutes: alerts may not arrive",
     "obs.alertmanager_token_missing": "The alert webhook token is not set: alerts are refused",
-    "obs.oncall_phone_empty": "No on-call phone is set: critical alerts send no text message",
     "obs.loki_not_configured": "Log search is not connected",
     "obs.loki_down": "The log service is not running",
     "certs.expiring": "The site certificate expires in {days} days",

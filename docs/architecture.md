@@ -194,7 +194,7 @@ Expiry is driven by `subscription_patrol` (every 30 minutes): warn before expiry
 
 `market='spot'` instances pay a discounted price (on-demand × `spot_discount_pct`, default 40 %) and can be reclaimed by the platform under capacity pressure. The discount lands only in `instances.price_hourly`; everything else matches on-demand instances: hourly settlement, tail bills, the same arrears chain.
 
-When an on-demand or subscription creation fails soft admission for lack of capacity, `orchestrator/preempt.py` selects spot instances to reclaim (candidate rules in §8.7); if it cannot free enough, the request still gets 409. The state machine moves to `stopping` immediately (the user is notified by SMS and in-app) and the Pod-deletion outbox task is delayed by `spot_grace_seconds`. The terminal state is `stopped` with the instance disk kept; the user may start it again.
+When an on-demand or subscription creation fails soft admission for lack of capacity, `orchestrator/preempt.py` selects spot instances to reclaim (candidate rules in §8.7); if it cannot free enough, the request still gets 409. The state machine moves to `stopping` immediately (the user is notified in-app) and the Pod-deletion outbox task is delayed by `spot_grace_seconds`. The terminal state is `stopped` with the instance disk kept; the user may start it again.
 
 Users may call `POST /api/v1/instances/{uuid}/to-on-demand` while the instance is `running` or `stopped` (409 otherwise) to convert to on-demand without touching the Pod, zero downtime; **the current clock hour is re-billed entirely at the on-demand price**. Details in [`reference/orchestrator.md`](./reference/orchestrator.md) and [`reference/billing.md`](./reference/billing.md).
 

@@ -9,15 +9,9 @@ from dataclasses import dataclass
 
 from app.core.locale import DEFAULT_LOCALE, Locale
 
-_SMS: dict[str, dict[str, str]] = {
-    "en-US": {
-        "verify": "[SuperDL] Your verification code is {code}. Do not share it with anyone.",
-        "notice": "[SuperDL] {title}",
-    },
-    "zh-CN": {
-        "verify": "【SuperDL】您的验证码是 {code},请勿泄露给他人。",  # cjk-ok
-        "notice": "【SuperDL】{title}",  # cjk-ok
-    },
+_SMS: dict[str, str] = {
+    "en-US": "[SuperDL] Your verification code is {code}. Do not share it with anyone.",
+    "zh-CN": "【SuperDL】您的验证码是 {code},请勿泄露给他人。",  # cjk-ok
 }
 
 _EMAIL_SUBJECT: dict[str, dict[str, str]] = {
@@ -60,9 +54,9 @@ def _pick(table: dict[str, dict[str, str]], locale: str) -> dict[str, str]:
     return table.get(locale, table[DEFAULT_LOCALE])
 
 
-def sms_text(kind: str, params: dict[str, str], locale: Locale = DEFAULT_LOCALE) -> str:
-    """Body for a `verify` (params: code) or `notice` (params: title) SMS."""
-    return _pick(_SMS, locale)[kind].format_map(params)
+def sms_code_text(code: str, locale: Locale = DEFAULT_LOCALE) -> str:
+    """Body of a verification-code SMS (Twilio; Aliyun renders its own approved template)."""
+    return _SMS.get(locale, _SMS[DEFAULT_LOCALE]).format(code=code)
 
 
 def code_email(purpose: str, code: str, locale: Locale = DEFAULT_LOCALE) -> EmailContent:

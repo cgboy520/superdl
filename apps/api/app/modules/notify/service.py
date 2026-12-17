@@ -1,5 +1,5 @@
-"""In-app notifications, asynchronous outbox SMS and the admin alert surface (alerts.py); dedup_key
-deduplicates."""
+"""In-app notifications and the admin alert surface (alerts.py); dedup_key deduplicates. SMS
+carries verification codes only, never notifications."""
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -13,15 +13,12 @@ from app.core.constants import ADMIN_LIST_CAP
 from app.core.errors import AppError, conflict, not_found
 from app.core.idempotency import find_replay, insert_idempotent
 from app.core.logging import get_logger
-from app.core.outbox import OutboxTask, RetryPolicy, enqueue, outbox_handler
 from app.core.pagination import Page, paginate_by_id
-from app.core.platform_config import get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.servercopy import copy as server_copy
-from app.core.sms import ensure_sms_platform_quota, get_sms_channel
 from app.core.timeutil import now_utc
 from app.modules.account import service as account_service
-from app.modules.account.service import get_user, list_active_user_ids
+from app.modules.account.service import list_active_user_ids
 from app.modules.notify import alerts
 from app.modules.notify.models import Announcement, Notification
 from app.modules.notify.schemas import NotificationOut
@@ -48,10 +45,8 @@ async def notify(
     dedup_key: str | None = None,
     target_id: str | None = None,
     target_kind: str | None = None,
-    sms: bool = False,
 ) -> bool:
-    """Write a user's in-app notification (optionally SMS, enqueuing notify.sms in the same
-    transaction). Returns False on a dedup_key conflict. No commit.
+    """Write a user's in-app notification. Returns False on a dedup_key conflict. No commit.
     target_id: navigation target (instance types = instance uuid, ticket types = ticket id), empty
     without a target.
     """
@@ -72,47 +67,13 @@ async def notify(
             .returning(Notification.id)
         )
     ).scalar_one_or_none()
-    if result is None:
-        return False
-    if sms:
-        enqueue(session, SMS_TASK_TYPE, {"user_id": user_id, "title": title})
-    return True
-
-
-SMS_TASK_TYPE = "notify.sms"
-
-
-@outbox_handler(SMS_TASK_TYPE, retry=RetryPolicy(timeout_seconds=60))
-async def handle_notify_sms(session: AsyncSession, task: OutboxTask) -> None:
-    """Send the notification SMS to payload.phone or the user; a missing recipient or a failed
-    budget
-    check returns without retry."""
-    phone: str | None = task.payload.get("phone")
-    user_id = task.payload.get("user_id")
-    if phone is None and user_id is not None:
-        try:
-            user = await get_user(session, user_id)
-        except AppError:
-            logger.warning("sms_user_missing", user_id=user_id, task_id=task.id)
-            return
-        phone = user.phone
-    if not phone:
-        logger.warning("sms_no_recipient", task_id=task.id)
-        return
-    channel = await get_sms_channel(session)
-    try:
-        await ensure_sms_platform_quota("notify")
-    except AppError:
-        logger.warning("sms_platform_quota_exhausted", task_id=task.id)
-        return
-    await channel.send(phone, "notice", {"title": task.payload["title"]})
+    return result is not None
 
 
 async def send_low_balance_warning(
     session: AsyncSession, user_id: int, *, est_hours: float, balance: str
 ) -> None:
-    """Write the balance notification and SMS task deduplicated per user and UTC calendar day, then
-    commit."""
+    """Write the balance notification deduplicated per user and UTC calendar day, then commit."""
     await notify(
         session,
         user_id,
@@ -123,7 +84,6 @@ async def send_low_balance_warning(
         ),
         severity="warning",
         dedup_key=f"balance_warn:{user_id}:{_day_bucket(now_utc())}",
-        sms=True,
     )
     await session.commit()
 
@@ -131,8 +91,7 @@ async def send_low_balance_warning(
 async def send_arrears_notice(
     session: AsyncSession, user_id: int, *, action: str, detail: str
 ) -> None:
-    """Write the arrears notification and SMS task per action, user and UTC day bucket; the caller
-    commits."""
+    """Write the arrears notification per action, user and UTC day bucket; the caller commits."""
     key = action if action in ("auto_stop", "freeze", "reclaim") else "default"
     await notify(
         session,
@@ -142,7 +101,6 @@ async def send_arrears_notice(
         content=detail,
         severity="warning",
         dedup_key=f"arrears:{action}:{user_id}:{_day_bucket(now_utc())}",
-        sms=True,
     )
 
 
@@ -155,8 +113,8 @@ async def send_subscription_notice(
     dedup_suffix: str,
     target_id: str | None = None,
 ) -> None:
-    """Write the subscription notification and SMS task per action, dedup_suffix and UTC day
-    bucket; the caller commits."""
+    """Write the subscription notification per action, dedup_suffix and UTC day bucket; the caller
+    commits."""
     key = action if action in ("expiring", "expired", "renewed", "renew_failed") else "default"
     await notify(
         session,
@@ -167,7 +125,6 @@ async def send_subscription_notice(
         severity="info" if action == "renewed" else "warning",
         dedup_key=f"subscription:{action}:{dedup_suffix}:{_day_bucket(now_utc())}",
         target_id=target_id,
-        sms=True,
     )
 
 
@@ -180,8 +137,8 @@ async def send_preemption_notice(
     instance_id: int,
     instance_uuid: str,
 ) -> None:
-    """Notification of a preempted spot instance (in-app + SMS); dedup_key = instance id + minute,
-    not bucketed by day."""
+    """In-app notification of a preempted spot instance; dedup_key = instance id + minute, not
+    bucketed by day."""
     await notify(
         session,
         user_id,
@@ -191,7 +148,6 @@ async def send_preemption_notice(
         severity="warning",
         dedup_key=f"preempt:{instance_id}:{now_utc():%Y%m%d%H%M}",
         target_id=instance_uuid,
-        sms=True,
     )
 
 
@@ -385,7 +341,6 @@ async def _notify_tenant_gpu_fault(session: AsyncSession, alert: dict[str, Any])
         dedup_key=f"am:{alert.get('fingerprint', '')}:{alert.get('startsAt', '')}:tenant:{user_id}",
         target_id=str(user_id),
         target_kind="tenant",
-        sms=True,
     )
 
 
@@ -393,24 +348,10 @@ async def ingest_alertmanager(session: AsyncSession, payload: dict[str, Any]) ->
     """Apply an Alertmanager webhook payload and commit; returns how many alerts opened or
     reopened a row.
 
-    A critical alert texts the on-call phone when its row opens, not on repeats; a GPU alert in a
-    tenant namespace also notifies that tenant.
+    A GPU alert in a tenant namespace also notifies that tenant when its row opens.
     """
-    cfg = await get_runtime_config(session)
     opened = await alerts.apply_alertmanager(session, payload, now_utc())
     for alert in opened:
-        labels = alert.get("labels") or {}
-        if labels.get("severity") == "critical" and cfg.oncall_phone:
-            enqueue(
-                session,
-                SMS_TASK_TYPE,
-                {
-                    "phone": cfg.oncall_phone,
-                    "title": server_copy(
-                        "notify.oncall_sms.title", alertname=labels.get("alertname", "unknown")
-                    ),
-                },
-            )
         await _notify_tenant_gpu_fault(session, alert)
     await session.commit()
     return len(opened)

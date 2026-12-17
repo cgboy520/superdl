@@ -1468,7 +1468,7 @@
     "realNameNote": "Used for identity verification only",
     "realNamePlaceholder": "Full name",
     "removePhone": "Remove phone",
-    "removePhoneBody": "The phone can no longer sign in and SMS notices stop; email sign-in keeps working.",
+    "removePhoneBody": "The phone can no longer sign in; email sign-in keeps working.",
     "removePhoneConfirm": "Remove phone number?",
     "resetWithCode": "Reset with a verification code",
     "saveHandle": "Save",

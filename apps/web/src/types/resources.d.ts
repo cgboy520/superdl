@@ -2256,7 +2256,7 @@ export default interface Resources {
       "realNameNote": "信息仅用于实名核验",
       "realNamePlaceholder": "真实姓名",
       "removePhone": "解绑手机号",
-      "removePhoneBody": "解绑后该手机号不再能登录,短信通知也不再发送;邮箱仍可登录。",
+      "removePhoneBody": "解绑后该手机号不再能登录;邮箱仍可登录。",
       "removePhoneConfirm": "解绑手机号?",
       "resetWithCode": "用验证码重置",
       "saveHandle": "保存",

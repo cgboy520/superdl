@@ -207,7 +207,7 @@ class TestWhatIsRecorded:
         assert published.status_code in (200, 201), published.text
         ann_id = (await client.get("/api/admin/v1/announcements", headers=ops)).json()[0]["id"]
         async with sm() as session:
-            task = OutboxTask(type="notify.sms", payload={}, status="dead", retries=5)
+            task = OutboxTask(type="orgs.invite_notify", payload={}, status="dead", retries=5)
             session.add(task)
             await session.commit()
             task_id = task.id

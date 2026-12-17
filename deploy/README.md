@@ -62,7 +62,7 @@ Hard go-live checks (must pass at every first release and after any change to th
 - [ ] `curl -s https://<api-domain>/api/admin/v1/auth/login -X POST` returns 404
 - [ ] `curl -s https://<api-domain>/metrics` returns 404 or 401
 - [ ] `SUPERDL_LOKI_URL` in `00-namespace-config.yaml` points at the log service (default `http://loki.monitoring.svc:3100`; empty when the cluster runs without the log stack, which switches the admin runtime-log page off)
-- [ ] One end-to-end test of an Alertmanager critical alert (admin alert stream and the on-call mailbox reaching a person; also verify any enabled Slack / PagerDuty / DingTalk receiver or `oncall_phone`)
+- [ ] One end-to-end test of an Alertmanager critical alert (admin alert stream and the on-call mailbox reaching a person; also verify any enabled Slack / PagerDuty / DingTalk receiver)
 
 ## Production database requirements (read first)
 

@@ -127,7 +127,6 @@ async def gather_facts(session: AsyncSession) -> checks.Facts:
         ),
         prometheus_url=settings.prometheus_url,
         signals=await metering_service.platform_signals(),
-        oncall_phone=cfg.oncall_phone,
         loki_url=settings.loki_url,
         api_warnings=api_warnings,
     )

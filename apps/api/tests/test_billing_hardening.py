@@ -13,7 +13,6 @@ from sqlalchemy import func, select, update
 from app.core.errors import AppError, ErrorCode
 from app.core.money import money_label
 from app.core.timeutil import billing_day_floor, hour_floor, now_utc
-from app.modules.account.models import User
 from app.modules.billing import patrol, settlement, wallet
 from app.modules.billing.models import (
     BalanceLedger,
@@ -34,11 +33,9 @@ from tests.helpers import (
     H_END,
     H,
     apply_refund,
-    drain,
     finance_pair,
     fund_wallet,
     paid_order,
-    register,
     seed_disk,
     seed_instance,
     user_headers,
@@ -339,7 +336,7 @@ class TestPatrolUnsettledBurn:
             from app.core.outbox import OutboxTask
 
             tasks = (await session.execute(select(OutboxTask))).scalars().all()
-        assert any(t.type == "notify.sms" for t in tasks)
+        assert all(t.type != "notify.sms" for t in tasks)
         assert any(t.type == "instance.stop" for t in tasks)
 
     async def test_tail_billed_segment_not_double_counted(self, sm, _freeze_now):
@@ -965,64 +962,3 @@ class TestPatrolRecheckUnit:
         assert estimate.await_args.args[3] == H - timedelta(hours=1)
         assert counts["stopped"] == 0
         stop.assert_not_awaited()
-
-
-class TestSmsOutbox:
-    """SMS goes out asynchronously through the outbox."""
-
-    async def test_notify_enqueues_sms_and_handler_sends(self, client, sm):
-        from app.core.outbox import OutboxTask
-        from app.core.sms import set_sms_channel
-        from app.modules.notify import service as notify_service
-
-        sent: list[dict] = []
-
-        class SpySms:
-            async def send(self, phone, kind, params, *, locale="en-US"):
-                sent.append({"phone": phone, "params": params})
-
-        data = await register(client, "u13900000077@test.local")
-        async with sm() as session:
-            await session.execute(
-                update(User).where(User.id == data["user"]["id"]).values(phone="+8613900000077")
-            )
-            await session.commit()
-        set_sms_channel(SpySms())
-        try:
-            async with sm() as session:
-                ok = await notify_service.notify(
-                    session,
-                    data["user"]["id"],
-                    type_="balance_warn",
-                    title="Low balance warning",
-                    content="t",
-                    dedup_key="test:sms:outbox",
-                    sms=True,
-                )
-                await session.commit()
-            assert ok
-            assert sent == []
-            async with sm() as session:
-                tasks = (await session.execute(select(OutboxTask))).scalars().all()
-            sms_tasks = [t for t in tasks if t.type == "notify.sms"]
-            assert len(sms_tasks) == 1
-            assert sms_tasks[0].payload["title"] == "Low balance warning"
-            await drain(sm)
-            assert len(sent) == 1
-            assert sent[0]["params"] == {"title": "Low balance warning"}
-        finally:
-            set_sms_channel(None)
-
-    async def test_notify_without_sms_enqueues_nothing(self, client, sm):
-        from app.core.outbox import OutboxTask
-        from app.modules.notify import service as notify_service
-
-        data = await register(client, "u13900000078@test.local")
-        async with sm() as session:
-            await notify_service.notify(
-                session, data["user"]["id"], type_="announcement", title="t", content="c"
-            )
-            await session.commit()
-        async with sm() as session:
-            tasks = (await session.execute(select(OutboxTask))).scalars().all()
-        assert [t for t in tasks if t.type == "notify.sms"] == []

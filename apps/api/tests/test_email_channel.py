@@ -7,7 +7,7 @@ from httpx import AsyncClient
 from app.core import email as email_module
 from app.core.email import EmailError, MockEmailChannel, SmtpEmailChannel, build_email_channel
 from app.core.platform_config import runtime_config_from_strings as rc
-from app.core.verification import code_email, sms_text
+from app.core.verification import code_email, sms_code_text
 from tests.helpers import admin_headers
 
 
@@ -98,8 +98,10 @@ class TestTemplates:
         assert code_email("unknown", "1", "en-US").subject == code_email("login", "1").subject
 
     def test_sms_text_locale_fallback(self):
-        assert sms_text("verify", {"code": "42"}) == sms_text("verify", {"code": "42"}, "fr-FR")  # type: ignore[arg-type]
-        assert sms_text("notice", {"title": "hi"}, "zh-CN") == "【SuperDL】hi"  # cjk-ok
+        assert sms_code_text("42") == sms_code_text("42", "fr-FR")  # type: ignore[arg-type]
+        assert "42" in sms_code_text("42", "zh-CN") and sms_code_text(
+            "42", "zh-CN"
+        ) != sms_code_text("42")
 
 
 class TestQuotaAndEndpoint:
@@ -111,7 +113,7 @@ class TestQuotaAndEndpoint:
         await email_module.ensure_email_platform_quota("verify")
         with pytest.raises(AppError):
             await email_module.ensure_email_platform_quota("verify")
-        await sms_module.ensure_sms_platform_quota("verify")
+        await sms_module.ensure_sms_platform_quota()
 
     async def test_admin_test_email_uses_effective_provider(self, client: AsyncClient, sm):
         sent: list[tuple[str, str]] = []

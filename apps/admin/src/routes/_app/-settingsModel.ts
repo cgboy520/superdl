@@ -137,11 +137,7 @@ const SMS_TWILIO = ["sms_twilio_account_sid", "sms_twilio_auth_token", "sms_twil
 const PROVIDER_FIELDS: readonly (readonly [string, string, readonly string[]])[] = [
   ["captcha_provider", "aliyun", CAPTCHA_ALIYUN],
   ["captcha_provider", "turnstile", CAPTCHA_TURNSTILE],
-  [
-    "sms_provider",
-    "aliyun",
-    ["sms_access_key_id", "sms_access_key_secret", "sms_sign_name", "sms_template_verify", "sms_template_notice"],
-  ],
+  ["sms_provider", "aliyun", ["sms_access_key_id", "sms_access_key_secret", "sms_sign_name", "sms_template_verify"]],
   ["sms_provider", "twilio", SMS_TWILIO],
   [
     "email_provider",
@@ -306,7 +302,6 @@ export const FIELD_EXAMPLES: Record<string, string> = {
   email_from: "SuperDL <no-reply@example.com>",
   email_reply_to: "support@example.com",
   sms_template_verify: "SMS_123456789",
-  sms_template_notice: "SMS_123456789",
   sms_twilio_account_sid: "AC…",
   sms_twilio_from: "+14155550123",
   wechat_appid: "wx…",
@@ -326,7 +321,6 @@ export const FIELD_EXAMPLES: Record<string, string> = {
   registry_proxy_projects: "docker.io=dockerhub",
   image_allowed_registries: "docker.io/",
   grafana_url: "https://grafana.example.com",
-  oncall_phone: "+14155550123",
 };
 
 export type PolicyGroup = "quota" | "pricing" | "arrears" | "prewarm" | "other";

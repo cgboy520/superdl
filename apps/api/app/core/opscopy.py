@@ -238,7 +238,6 @@ CHECKS: dict[str, str] = {
     "alerts.certs_backups": "Firing alerts",
     "obs.prometheus": "Metrics service",
     "obs.alert_delivery": "Alert delivery",
-    "obs.oncall": "On-call phone",
     "certs.platform": "Site certificate",
     "backup.pg_base": "Database backup",
     "backup.pg_wal": "Database log archive",
@@ -247,7 +246,6 @@ CHECKS: dict[str, str] = {
 }
 
 TASKS: dict[str, str] = {
-    "notify.sms": "Send text message",
     "orgs.invite_notify": "Send organization invitation",
     "instance.create": "Create instance",
     "instance.start": "Start instance",
