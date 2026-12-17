@@ -91,7 +91,10 @@ rules:
     resources: ["namespaces"]
     verbs: ["get", "create", "patch"]
   - apiGroups: [""]
-    resources: ["pods", "persistentvolumeclaims"]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "create", "delete"]
   # Static CephFS PVs of system / data disks and organization storage (shape pinned by admission
   # policy 1).
