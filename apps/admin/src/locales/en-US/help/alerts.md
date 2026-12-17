@@ -14,7 +14,7 @@ An alert marked "Source text" comes from a rule the platform has no translation 
 
 ## Critical versus warning {#level}
 
-Critical: users are affected already or will be soon; handle it at once. The on-call person is also notified by SMS.
+Critical: users are affected already or will be soon; handle it at once.
 
 Warning: handle it within working hours; left alone it may escalate.
 
@@ -29,12 +29,6 @@ Impact: instances on these nodes are unavailable and the sellable count of that 
 3. The alert moves to recovered by itself afterwards; "Remove" a node that will not be used again.
 
 While a node is offline, alerts from other components on that node are folded in and do not show up separately.
-
-## On-call SMS {#oncall}
-
-Critical alerts are sent by SMS to the on-call phone number, which is set under [Settings]({{console}}/settings) › Monitoring & logs; leave it empty to send nothing.
-
-One problem sends a message only when it first appears and when it appears again after recovery.
 
 ## No alerts arrive {#delivery}
 

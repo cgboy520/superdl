@@ -127,7 +127,6 @@ class Facts:
     alertmanager_token_set: bool = True
     prometheus_url: str = ""
     signals: dict[str, float | None] | None = None
-    oncall_phone: str = ""
     loki_url: str = ""
     api_warnings: tuple[dict[str, Any], ...] = ()
 
@@ -522,8 +521,6 @@ def observability_checks(f: Facts) -> list[CheckResult]:
         "localhost" in f.prometheus_url or "127.0.0.1" in f.prometheus_url
     ):
         prom.append(Cause("obs.prometheus_url_localhost", "degraded"))
-    oncall = [] if f.oncall_phone else [Cause("obs.oncall_phone_empty", "info")]
-    target = {"kind": "platform_config", "id": "observability"}
     return [
         _result(
             "obs.prometheus", (OBSERVABILITY,), prom, source=SOURCE_PROMETHEUS, observed_at=f.now
@@ -534,14 +531,6 @@ def observability_checks(f: Facts) -> list[CheckResult]:
             _alert_delivery_causes(f),
             source=SOURCE_ALERTS,
             observed_at=f.alert_last_seen or f.now,
-        ),
-        _result(
-            "obs.oncall",
-            (OBSERVABILITY,),
-            oncall,
-            source=SOURCE_CONFIG,
-            observed_at=f.now,
-            target=target,
         ),
     ]
 

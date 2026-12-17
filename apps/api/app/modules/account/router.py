@@ -11,14 +11,20 @@ from app.core.handles import mask_handle, parse_handle
 from app.core.http import client_ip
 from app.core.locale import negotiate_locale
 from app.core.platform_config import get_runtime_config
-from app.modules.account import deletion, service, sshkeys
+from app.modules.account import deletion, kycflow, service, sshkeys
 from app.modules.account.deps import CurrentUser
 from app.modules.account.schemas import (
     DeletionRequestCreate,
     DeletionRequestOut,
     HandleCodeRequest,
     HandleConfirmRequest,
-    KycSubmitRequest,
+    KycScanFinishOut,
+    KycScanFinishRequest,
+    KycScanStartOut,
+    KycScanStartRequest,
+    KycStartOut,
+    KycStartRequest,
+    KycStatusOut,
     LoginRequest,
     PasswordChange,
     PasswordResetRequest,
@@ -270,14 +276,61 @@ async def remove_phone(user: CurrentUser, session: DbSession, request: Request) 
 
 
 @router.post("/me/kyc")
-async def submit_kyc(
-    body: KycSubmitRequest, user: CurrentUser, session: DbSession, request: Request
-) -> UserOut:
-    """Identity verification through the configured provider; the identity number is stored
-    masked."""
-    updated = await service.submit_kyc(session, user, body.full_name, body.identity_number)
-    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_verified"})
+async def start_kyc(
+    body: KycStartRequest, user: CurrentUser, session: DbSession, request: Request
+) -> KycStartOut:
+    """Start identity verification: returns the URL for the QR code the user scans with a phone
+    (valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /
+    switched off / not offered / identity cap."""
+    url, expires_at = await kycflow.start_kyc(
+        session, user, full_name=body.full_name, identity_number=body.identity_number
+    )
+    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_qr_issued"})
+    return KycStartOut(scan_url=url, expires_at=expires_at)
+
+
+@router.get("/me/kyc")
+async def get_kyc_status(user: CurrentUser) -> KycStatusOut:
+    """Where the verification stands, polled by the console while the QR code is shown."""
+    st = kycflow.kyc_status(user)
+    return KycStatusOut(state=st.state, expires_at=st.expires_at)
+
+
+@router.post("/me/kyc/complete")
+async def complete_kyc(user: CurrentUser, session: DbSession, request: Request) -> UserOut:
+    """The console confirms with the provider after the user finished on the phone. 400 failed,
+    409 not finished yet / nothing in progress, 502 provider unavailable; an already verified
+    account is returned unchanged."""
+    updated = await kycflow.finish_kyc(session, user)
+    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_completed"})
     return UserOut.model_validate(updated)
+
+
+@router.post("/kyc/scan/start")
+async def kyc_scan_start(
+    body: KycScanStartRequest, session: DbSession, request: Request
+) -> KycScanStartOut:
+    """Public, called by the phone that scanned the QR code (the token authenticates): starts the
+    provider's face verification with the phone's MetaInfo. 409 kycScanExpired for a voided or
+    expired code, 502 provider unavailable."""
+    user, url = await kycflow.scan_start(
+        session, token=body.token, meta_info=body.meta_info, ip=client_ip(request)
+    )
+    set_audit_actor(request, "user", user.id)
+    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_started"})
+    return KycScanStartOut(verify_url=url)
+
+
+@router.post("/kyc/scan/finish")
+async def kyc_scan_finish(
+    body: KycScanFinishRequest, session: DbSession, request: Request
+) -> KycScanFinishOut:
+    """Public, called by the phone back from the provider page: settles the attempt. passed /
+    failed / pending (not finished at the provider); 409 kycScanExpired for a voided code."""
+    user, outcome = await kycflow.scan_finish(session, token=body.token, ip=client_ip(request))
+    set_audit_actor(request, "user", user.id)
+    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_scan_finished"})
+    return KycScanFinishOut(state=outcome.state)
 
 
 @router.post("/me/deletion-request", status_code=status.HTTP_201_CREATED)

@@ -2,6 +2,7 @@
 channel switch gates, role isolation."""
 
 from types import SimpleNamespace
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -16,9 +17,10 @@ from app.core.platform_config import (
     validate_setting_value,
 )
 from app.modules.account.kyc import (
-    AliyunMobile3Provider,
+    AliyunFaceProvider,
     KycError,
     KycSubject,
+    KycSubjectInvalid,
     get_kyc_provider,
 )
 from tests.helpers import admin_headers, create_order, pay_mock, user_headers
@@ -478,64 +480,122 @@ class TestChannelGate:
 
 
 _SUBJECT = KycSubject(
-    user_id=1,
+    user_id=7,
     full_name="张三",  # cjk-ok
     identity_number="110101199001011237",
-    phone="+8613800000000",
-    email=None,
-    country="CN",
+    ip="203.0.113.9",
 )
 
 
-class TestAliyunMobile3Provider:
-    def _provider(self, handler) -> AliyunMobile3Provider:
-        return AliyunMobile3Provider("ak", "sk", transport=httpx.MockTransport(handler))
+def _form(request: httpx.Request) -> dict[str, str]:
+    return dict(parse_qsl(request.content.decode()))
 
-    async def test_bizcode_mapping(self):
-        responses = iter(
-            [
-                {"Code": "200", "ResultObject": {"BizCode": "1"}},
-                {"Code": "200", "ResultObject": {"BizCode": "2"}},
-                {"Code": "200", "ResultObject": {"BizCode": "3"}},
-                {"Code": "403", "Message": "Forbidden.RAM"},
-            ]
+
+class TestAliyunFaceProvider:
+    def _provider(self, handler) -> AliyunFaceProvider:
+        return AliyunFaceProvider("ak", "sk", "1000000006", transport=httpx.MockTransport(handler))
+
+    async def test_start_sends_id_pro_web_params_and_returns_page(self):
+        """InitFaceVerify must carry the scene, ID_PRO, the identity, MetaInfo, the return URL and
+        the PC / mobile page type; the CertifyId becomes the ref."""
+        seen: list[dict[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(_form(request))
+            return httpx.Response(
+                200,
+                json={
+                    "Code": "200",
+                    "ResultObject": {"CertifyId": "sha-1", "CertifyUrl": "https://t.aliyun.com/x"},
+                },
+            )
+
+        provider = self._provider(handler)
+        started = await provider.start(
+            _SUBJECT, meta_info='{"a":1}', device="pc", return_url="https://c.test/settings/kyc"
         )
+        assert (started.ref, started.url) == ("sha-1", "https://t.aliyun.com/x")
+        p = seen[0]
+        assert (p["Action"], p["Version"], p["ProductCode"]) == (
+            "InitFaceVerify",
+            "2019-03-07",
+            "ID_PRO",
+        )
+        assert (p["SceneId"], p["CertType"], p["CertNo"]) == (
+            "1000000006",
+            "IDENTITY_CARD",
+            "110101199001011237",
+        )
+        assert p["MetaInfo"] == '{"a":1}' and p["ReturnUrl"] == "https://c.test/settings/kyc"
+        assert (p["CertifyUrlType"], p["UserId"], p["Ip"]) == ("WEB", "7", "203.0.113.9")
+        assert len(p["OuterOrderNo"]) == 32 and p["OuterOrderNo"].isalnum()
+        await provider.start(_SUBJECT, meta_info="{}", device="mobile", return_url="https://c")
+        assert seen[1]["CertifyUrlType"] == "H5"
+
+    async def test_start_error_mapping(self):
+        """401 (malformed name / number) is the subject's fault; any other code is a channel
+        error."""
+        responses = iter([{"Code": "401", "Message": "bad"}, {"Code": "411", "Message": "RAM"}])
 
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json=next(responses))
 
         provider = self._provider(handler)
-        first = await provider.verify(_SUBJECT)
-        assert first.verified and first.provider == "aliyun_mobile3"
-        assert first.identity_key == "110101199001011237"
-        assert (await provider.verify(_SUBJECT)).verified is False
-        assert (await provider.verify(_SUBJECT)).verified is False
-        with pytest.raises(KycError, match="403"):
-            await provider.verify(_SUBJECT)
+        with pytest.raises(KycSubjectInvalid):
+            await provider.start(_SUBJECT, meta_info="{}", device="pc", return_url="https://c")
+        with pytest.raises(KycError, match="411"):
+            await provider.start(_SUBJECT, meta_info="{}", device="pc", return_url="https://c")
 
-    async def test_national_phone_sent_and_region_check(self):
-        seen: list[dict[str, str]] = []
+    async def test_falls_back_to_beijing_on_500(self):
+        """Shanghai answering Code 500 (or failing) must not fail the call while Beijing works."""
+        hosts: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            seen.append(dict(pair.split("=", 1) for pair in request.content.decode().split("&")))
-            return httpx.Response(200, json={"Code": "200", "ResultObject": {"BizCode": "1"}})
+            hosts.append(request.url.host)
+            if "shanghai" in request.url.host:
+                return httpx.Response(200, json={"Code": "500", "Message": "sys"})
+            return httpx.Response(
+                200, json={"Code": "200", "ResultObject": {"Passed": "T", "SubCode": "200"}}
+            )
 
-        await self._provider(handler).verify(_SUBJECT)
-        assert seen[0]["Mobile"] == "13800000000"
-        from dataclasses import replace
+        outcome = await self._provider(handler).check("sha-1")
+        assert outcome.state == "passed"
+        assert hosts == ["cloudauth.cn-shanghai.aliyuncs.com", "cloudauth.cn-beijing.aliyuncs.com"]
 
-        from app.modules.account.kyc import KycRegionUnsupported
+    async def test_check_outcome_mapping(self):
+        """Passed T / F decide; 424 / 403 mean not finished; 406 drops the attempt; other codes
+        are channel errors."""
+        responses = iter(
+            [
+                {"Code": "200", "ResultObject": {"Passed": "T", "SubCode": "200"}},
+                {"Code": "200", "ResultObject": {"Passed": "F", "SubCode": "204"}},
+                {"Code": "424", "Message": "not finished"},
+                {"Code": "403", "Message": "not finished"},
+                {"Code": "406", "Message": "bad id"},
+                {"Code": "412", "Message": "arrears"},
+            ]
+        )
 
-        with pytest.raises(KycRegionUnsupported):
-            await self._provider(handler).verify(replace(_SUBJECT, phone="+14155550123"))
-        with pytest.raises(KycRegionUnsupported):
-            await self._provider(handler).verify(replace(_SUBJECT, phone=None))
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert _form(request)["Action"] == "DescribeFaceVerify"
+            assert _form(request)["CertifyId"] == "sha-1"
+            return httpx.Response(200, json=next(responses))
+
+        provider = self._provider(handler)
+        assert (await provider.check("sha-1")).state == "passed"
+        failed = await provider.check("sha-1")
+        assert (failed.state, failed.detail) == ("failed", "204")
+        assert (await provider.check("sha-1")).state == "pending"
+        assert (await provider.check("sha-1")).state == "pending"
+        assert (await provider.check("sha-1")).state == "failed"
+        with pytest.raises(KycError, match="412"):
+            await provider.check("sha-1")
 
     async def test_factory_builds_aliyun_from_config(self, client: AsyncClient, sm):
-        """Credentials entered through the admin API: the factory builds the Aliyun channel from the
-        effective configuration."""
+        """Credentials and scene entered through the admin API: the factory builds the Aliyun
+        channel from the effective configuration; without the scene it refuses."""
         ah = await admin_headers(sm, client, role="admin")
-        await client.put(
+        resp = await client.put(
             "/api/admin/v1/platform-config",
             json={
                 "updates": {
@@ -546,9 +606,19 @@ class TestAliyunMobile3Provider:
             },
             headers=ah,
         )
+        assert resp.status_code == 200, resp.text
+        async with sm() as session:
+            with pytest.raises(KycError):
+                await get_kyc_provider(session)
+        resp = await client.put(
+            "/api/admin/v1/platform-config",
+            json={"updates": {"real_name_scene_id": "1000000006"}, "reason": "scene"},
+            headers=ah,
+        )
+        assert resp.status_code == 200, resp.text
         async with sm() as session:
             provider = await get_kyc_provider(session)
-        assert isinstance(provider, AliyunMobile3Provider)
+        assert isinstance(provider, AliyunFaceProvider)
 
 
 class TestRegistrySpecsAndProbeEndpoint:
@@ -669,6 +739,7 @@ class TestConfigWarnings:
             captcha_access_key_secret="k",
             real_name_access_key_id="LTAI5tTESTTESTTEST",
             real_name_access_key_secret="k",
+            real_name_scene_id="1000000006",
         )
         assert [(w.key, w.level) for w in compute_config_warnings(rc(no_registry), "prod")] == [
             ("image_allowed_registries", "error")
@@ -698,6 +769,7 @@ class TestConfigWarnings:
             captcha_access_key_secret="sk",
             real_name_access_key_id="LTAI5tTESTTESTTEST",
             real_name_access_key_secret="sk",
+            real_name_scene_id="1000000006",
         )
         assert [w.key for w in compute_config_warnings(rc(full), "prod")] == ["admin_mfa_enabled"]
         assert compute_config_warnings(rc(dict(full, admin_mfa_enabled="true")), "prod") == []

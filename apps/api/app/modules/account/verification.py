@@ -114,7 +114,7 @@ async def _deliver(
         await channel.send(handle.value, content.subject, content.text, content.html)
     else:
         sms = await get_sms_channel(session)
-        await sms.send(handle.value, "verify", {"code": code}, locale=locale)
+        await sms.send_code(handle.value, code, locale=locale)
 
 
 async def send_code(
@@ -153,7 +153,7 @@ async def send_code(
         await ensure_email_platform_quota("verify")
         mocked = cfg.email_provider == "mock"
     else:
-        await ensure_sms_platform_quota("verify")
+        await ensure_sms_platform_quota()
         mocked = cfg.sms_provider == "mock"
     code = MOCK_CODE if mocked else f"{secrets.randbelow(10**6):06d}"
     row = VerificationCode(

@@ -22,7 +22,7 @@ A subscription is paid in full when you order and costs less than pay-as-you-go:
 A spot instance costs {{spotPct}}% of the pay-as-you-go price. In exchange, the platform may reclaim it when capacity runs short.
 
 - **When.** If a pay-as-you-go or subscription user needs capacity and there is not enough free, spot instances of the same GPU model are reclaimed, newest first.
-- **You are warned first.** An in-app notice goes out {{spotGraceSeconds}} seconds ahead, plus a text message if a phone number is bound. The instance keeps running during that window, so save your work.
+- **You are warned first.** An in-app notice goes out {{spotGraceSeconds}} seconds ahead. The instance keeps running during that window, so save your work.
 - **A reclaim is a stop.** The instance disk is kept and the time already run is billed per second as usual. You can start it again once capacity is free.
 - **You can switch to pay-as-you-go.** After that the instance is no longer reclaimed and the job is not interrupted; the hour in which you switch is billed entirely at the pay-as-you-go price.
 - Not suited to public services or long jobs that cannot be interrupted.
@@ -48,7 +48,7 @@ Choose an amount and a payment method in [Billing]({{console}}/billing), then sc
 
 ## Low balance {#arrears}
 
-- An in-app notice tells you when the balance is estimated to last less than your alert threshold, plus a text message if a phone number is bound. The default is 24 hours; change it in [Account settings]({{console}}/settings).
+- An in-app notice tells you when the balance is estimated to last less than your alert threshold. The default is 24 hours; change it in [Account settings]({{console}}/settings).
 - At zero balance, pay-as-you-go and spot instances are stopped. Subscription instances are not affected until they expire.
 - If you still do not top up, stopped instances are frozen. After {{freezeHours}} hours frozen, an instance is released and its instance disk is erased.
 - Data disks follow their own schedule: {{diskGraceDays}} days read-only, then {{diskFrozenDays}} days frozen, then erased for good. The deadline runs from the first freeze and does not restart if you pay briefly and fall behind again.

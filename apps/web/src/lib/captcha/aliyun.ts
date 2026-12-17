@@ -1,6 +1,10 @@
-/** Aliyun Captcha 2.0: loads the SDK on demand and resolves the popup's verify parameter. */
+/** Aliyun Captcha 2.0 (web, popup mode): loads the SDK on demand and resolves the `success`
+ *  callback's verify parameter; initialisation errors and a dismissed popup reject at once. A
+ *  passed challenge re-initialises the widget for the next one. Hosts the SDK reaches are in the web
+ *  CSP (deploy/app/security-headers-web-csp.conf). */
 import type { CaptchaConfigOut } from "@superdl/api-client";
 
+import { CaptchaDismissedError } from "./dismissed";
 import { CAPTCHA_TIMEOUT_MS } from "./index";
 
 const SDK_URL = "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js";
@@ -13,14 +17,20 @@ declare global {
   }
 }
 
+interface Pending {
+  resolve: (token: string) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 let sdkReady: Promise<void> | null = null;
-/** `scene_id/prefix` the widget was initialised with; a change re-initialises it. */
+/** `scene_id/prefix` the widget was initialised with; a change or a passed challenge re-initialises it. */
 let initializedFor: string | null = null;
-let pendingResolve: ((token: string) => void) | null = null;
-let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+let pending: Pending | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
 function loadSdk(): Promise<void> {
+  if (typeof window.initAliyunCaptcha === "function") return Promise.resolve();
   sdkReady ??= new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = SDK_URL;
@@ -51,6 +61,15 @@ function ensureContainers(): void {
   }
 }
 
+function settle(outcome: { token: string } | { error: Error }): void {
+  const p = pending;
+  if (!p) return;
+  pending = null;
+  clearTimeout(p.timer);
+  if ("token" in outcome) p.resolve(outcome.token);
+  else p.reject(outcome.error);
+}
+
 async function init(cfg: CaptchaConfigOut): Promise<void> {
   const key = `${cfg.scene_id ?? ""}/${cfg.prefix ?? ""}`;
   if (initializedFor === key) return;
@@ -65,15 +84,18 @@ async function init(cfg: CaptchaConfigOut): Promise<void> {
     mode: "popup",
     element: `#${BOX_ID}`,
     button: `#${TRIGGER_ID}`,
-    captchaVerifyParam: (param: string) => {
-      if (pendingTimer) {
-        clearTimeout(pendingTimer);
-        pendingTimer = null;
-      }
-      pendingResolve?.(param);
-      pendingResolve = null;
+    success: (param: string) => {
+      initializedFor = null;
+      settle({ token: param });
     },
-    onBizResultCallback: () => undefined,
+    fail: () => undefined,
+    onError: () => {
+      initializedFor = null;
+      settle({ error: new Error("captcha init failed") });
+    },
+    onClose: (reason: string) => {
+      if (reason === "userDismiss") settle({ error: new CaptchaDismissedError() });
+    },
     getInstance: () => undefined,
     slideStyle: { width: 360, height: 40 },
     language: document.documentElement.lang.startsWith("en") ? "en" : "cn",
@@ -85,12 +107,11 @@ async function init(cfg: CaptchaConfigOut): Promise<void> {
 async function acquire(cfg: CaptchaConfigOut): Promise<string> {
   await init(cfg);
   return new Promise<string>((resolve, reject) => {
-    pendingResolve = resolve;
-    pendingTimer = setTimeout(() => {
-      pendingResolve = null;
-      pendingTimer = null;
-      reject(new Error("captcha verify timeout"));
-    }, CAPTCHA_TIMEOUT_MS);
+    pending = {
+      resolve,
+      reject,
+      timer: setTimeout(() => settle({ error: new Error("captcha verify timeout") }), CAPTCHA_TIMEOUT_MS),
+    };
     document.getElementById(TRIGGER_ID)?.click();
   });
 }

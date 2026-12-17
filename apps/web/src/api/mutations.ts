@@ -83,7 +83,10 @@ import {
   sendVerificationCodeApiV1AuthVerificationCodePost,
   setAutoRenewApiV1InstancesUuidAutoRenewPost,
   setWarnThresholdApiV1MeWarnThresholdPatch,
-  submitKycApiV1MeKycPost,
+  startKycApiV1MeKycPost,
+  completeKycApiV1MeKycCompletePost,
+  kycScanStartApiV1KycScanStartPost,
+  kycScanFinishApiV1KycScanFinishPost,
   startInstanceApiV1InstancesUuidStartPost,
   startServiceApiV1ServicesSlugStartPost,
   stopInstanceApiV1InstancesUuidStopPost,
@@ -130,7 +133,12 @@ import type {
   InstanceRenew,
   InvoiceCreate,
   LoginRequest,
-  KycSubmitRequest,
+  KycScanFinishOut,
+  KycScanFinishRequest,
+  KycScanStartOut,
+  KycScanStartRequest,
+  KycStartOut,
+  KycStartRequest,
   RechargeCreate,
   RefundCreate,
   PasswordResetRequest,
@@ -387,8 +395,16 @@ export const useCreateInvoice = (o?: { onSuccess?: () => void }) =>
       createInvoiceApiV1BillingInvoicesPost(body, { "Idempotency-Key": idempotencyKey }),
     { ...o, invalidates: [keys.invoices.all, keys.invoiceEligible] },
   );
-export const useSubmitKyc = (o?: { onSuccess?: () => void }) =>
-  useApiMutation((body: KycSubmitRequest) => submitKycApiV1MeKycPost(body), { ...o, invalidates: [keys.me] });
+/** Identity verification by QR: start returns the QR URL; complete confirms with the provider ("done on the phone"). */
+export const useStartKyc = (o?: CallerOpts<KycStartOut>) =>
+  useApiMutation((body: KycStartRequest) => startKycApiV1MeKycPost(body), { ...o, invalidates: [keys.kyc] });
+export const useCompleteKyc = (o?: CallerOpts<UserOut>) =>
+  useApiMutation(() => completeKycApiV1MeKycCompletePost(), { ...o, invalidates: [keys.me] });
+/** Phone side (no sign-in, the QR token authenticates): start the face scan, then settle on return. */
+export const useKycScanStart = (o?: CallerOpts<KycScanStartOut>) =>
+  useApiMutation((body: KycScanStartRequest) => kycScanStartApiV1KycScanStartPost(body), { ...o, invalidates: [] });
+export const useKycScanFinish = (o?: CallerOpts<KycScanFinishOut> & { silentError?: boolean }) =>
+  useApiMutation((body: KycScanFinishRequest) => kycScanFinishApiV1KycScanFinishPost(body), { ...o, invalidates: [] });
 export const useSetWarnThreshold = (o?: { onSuccess?: () => void }) =>
   useApiMutation((hours: number) => setWarnThresholdApiV1MeWarnThresholdPatch({ low_balance_warn_hours: hours }), {
     ...o,

@@ -141,7 +141,10 @@ AUDIT_ACTIONS: dict[str, str] = {
     "close_ticket": "Close ticket",
     "add_ssh_key": "Add SSH key",
     "delete_ssh_key": "Delete SSH key",
-    "submit_kyc": "Submit identity verification",
+    "start_kyc": "Start identity verification",
+    "complete_kyc": "Confirm identity verification",
+    "kyc_scan_start": "Start face verification on the phone",
+    "kyc_scan_finish": "Finish face verification on the phone",
     "request_handle_code": "Request code for phone or email",
     "confirm_handle": "Bind phone or email",
     "remove_phone": "Unbind phone",
@@ -235,7 +238,6 @@ CHECKS: dict[str, str] = {
     "alerts.certs_backups": "Firing alerts",
     "obs.prometheus": "Metrics service",
     "obs.alert_delivery": "Alert delivery",
-    "obs.oncall": "On-call phone",
     "certs.platform": "Site certificate",
     "backup.pg_base": "Database backup",
     "backup.pg_wal": "Database log archive",
@@ -244,7 +246,6 @@ CHECKS: dict[str, str] = {
 }
 
 TASKS: dict[str, str] = {
-    "notify.sms": "Send text message",
     "orgs.invite_notify": "Send organization invitation",
     "instance.converge": "Apply instance state",
     "instance.disk_cleanup": "Clean instance disk",

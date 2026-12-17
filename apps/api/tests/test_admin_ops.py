@@ -22,6 +22,7 @@ from app.modules.billing.models import BalanceLedger
 from app.modules.notify.models import AdminAlert, Notification
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
+    FakeKyc,
     admin_headers,
     create_disk,
     create_user_with_key,
@@ -34,6 +35,7 @@ from tests.helpers import (
     seed_node_spec,
     set_platform_setting,
     user_headers_with_id,
+    verify_kyc,
 )
 
 pytestmark = pytest.mark.usefixtures("fake")
@@ -978,24 +980,17 @@ class TestTenantRealnameExposure:
 
     async def _realname_user(self, client, sm) -> int:
         """Enable real_name_enabled, inject an always-passing fake provider and populate the KYC
-        fields
-        through the real submit path."""
+        fields through the real start + confirm path."""
         from app.core.config import get_settings
         from app.modules.account import service as account_service
-        from app.modules.account.kyc import KycResult, KycSubject, set_kyc_provider
-
-        class _Pass:
-            name = "fake"
-
-            async def verify(self, subject: KycSubject) -> KycResult:
-                return KycResult(True, "fake", identity_key=subject.identity_number)
+        from app.modules.account.kyc import set_kyc_provider
 
         data = await register(client, "u13655550001@test.local")
         uid = data["user"]["id"]
         async with sm() as session:
             await session.execute(update(User).where(User.id == uid).values(phone="+8613655550001"))
             await session.commit()
-        set_kyc_provider(_Pass())
+        set_kyc_provider(FakeKyc())
         settings = get_settings()
         previous_profile = settings.compliance_profile
         settings.compliance_profile = "cn"
@@ -1003,12 +998,7 @@ class TestTenantRealnameExposure:
             await set_platform_setting(sm, "real_name_enabled", "true")
             async with sm() as session:
                 user = await account_service.get_user(session, uid)
-                await account_service.submit_kyc(
-                    session,
-                    user,
-                    "张三",  # cjk-ok
-                    "110101199001011237",  # cjk-ok
-                )  # cjk-ok
+                await verify_kyc(session, user, "张三", "110101199001011237")  # cjk-ok
         finally:
             set_kyc_provider(None)
             settings.compliance_profile = previous_profile
@@ -1259,13 +1249,7 @@ class TestRealNameIdentityCap:
     async def test_same_id_number_bound_accounts_capped(self, client, sm, monkeypatch):
         from app.core.config import get_settings
         from app.modules.account import service as account_service
-        from app.modules.account.kyc import KycResult, KycSubject, set_kyc_provider
-
-        class _Pass:
-            name = "fake"
-
-            async def verify(self, subject: KycSubject) -> KycResult:
-                return KycResult(True, "fake", identity_key=subject.identity_number)
+        from app.modules.account.kyc import set_kyc_provider
 
         monkeypatch.setattr(get_settings(), "real_name_max_accounts_per_identity", 1)
         a = (await register(client, "u13655550101@test.local"))["user"]["id"]
@@ -1275,27 +1259,17 @@ class TestRealNameIdentityCap:
             await session.execute(update(User).where(User.id == a).values(phone="+8613655550101"))
             await session.execute(update(User).where(User.id == b).values(phone="+8613655550102"))
             await session.commit()
-        set_kyc_provider(_Pass())
+        set_kyc_provider(FakeKyc())
         try:
             await set_platform_setting(sm, "real_name_enabled", "true")
             async with sm() as session:
                 ua = await account_service.get_user(session, a)
-                await account_service.submit_kyc(
-                    session,
-                    ua,
-                    "张三",  # cjk-ok
-                    "110101199001011237",  # cjk-ok
-                )  # cjk-ok
+                await verify_kyc(session, ua, "张三", "110101199001011237")  # cjk-ok
                 assert ua.kyc_identity_hmac and ua.kyc_identity_masked == "1101************37"
             async with sm() as session:
                 ub = await account_service.get_user(session, b)
                 with pytest.raises(AppError) as exc:
-                    await account_service.submit_kyc(
-                        session,
-                        ub,
-                        "李四",  # cjk-ok
-                        "110101199001011237",  # cjk-ok
-                    )  # cjk-ok
+                    await verify_kyc(session, ub, "李四", "110101199001011237")  # cjk-ok
                 assert exc.value.message_key == "account.realNameIdentityLimit"
             async with sm() as session:
                 assert (await account_service.get_user(session, b)).kyc_status != "verified"

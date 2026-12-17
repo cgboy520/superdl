@@ -123,7 +123,7 @@ async def test_identity_migration_backfills_legacy_rows(scratch_url: str) -> Non
         oncall = (
             await conn.execute(text("SELECT value FROM platform_settings WHERE key='oncall_phone'"))
         ).scalar()
-        assert oncall == "+8613900001111"
+        assert oncall is None  # dropped with the on-call SMS (3e7a5c90b1d4)
 
         await conn.execute(
             text(

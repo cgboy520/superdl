@@ -25,6 +25,8 @@ import { Route as ConsoleSettingsRouteImport } from './routes/_console.settings'
 import { Route as ConsoleStorageRouteImport } from './routes/_console.storage'
 import { Route as ConsoleSupportRouteImport } from './routes/_console.support'
 import { Route as HelpTopicRouteImport } from './routes/help_.$topic'
+import { Route as KycDoneRouteImport } from './routes/kyc.done'
+import { Route as KycScanRouteImport } from './routes/kyc.scan'
 import { Route as LegalDeletionNoticeRouteImport } from './routes/legal.deletion-notice'
 import { Route as LegalPrivacyRouteImport } from './routes/legal.privacy'
 import { Route as LegalTermsRouteImport } from './routes/legal.terms'
@@ -113,6 +115,16 @@ const HelpTopicRoute = HelpTopicRouteImport.update({
   path: '/help/$topic',
   getParentRoute: () => rootRouteImport,
 } as any)
+const KycDoneRoute = KycDoneRouteImport.update({
+  id: '/kyc/done',
+  path: '/kyc/done',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KycScanRoute = KycScanRouteImport.update({
+  id: '/kyc/scan',
+  path: '/kyc/scan',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LegalDeletionNoticeRoute = LegalDeletionNoticeRouteImport.update({
   id: '/legal/deletion-notice',
   path: '/legal/deletion-notice',
@@ -171,6 +183,8 @@ export interface FileRoutesByFullPath {
   '/storage': typeof ConsoleStorageRoute
   '/support': typeof ConsoleSupportRoute
   '/help/$topic': typeof HelpTopicRoute
+  '/kyc/done': typeof KycDoneRoute
+  '/kyc/scan': typeof KycScanRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
@@ -196,6 +210,8 @@ export interface FileRoutesByTo {
   '/storage': typeof ConsoleStorageRoute
   '/support': typeof ConsoleSupportRoute
   '/help/$topic': typeof HelpTopicRoute
+  '/kyc/done': typeof KycDoneRoute
+  '/kyc/scan': typeof KycScanRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
@@ -223,6 +239,8 @@ export interface FileRoutesById {
   '/_console/storage': typeof ConsoleStorageRoute
   '/_console/support': typeof ConsoleSupportRoute
   '/help_/$topic': typeof HelpTopicRoute
+  '/kyc/done': typeof KycDoneRoute
+  '/kyc/scan': typeof KycScanRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
@@ -250,6 +268,8 @@ export interface FileRouteTypes {
     | '/storage'
     | '/support'
     | '/help/$topic'
+    | '/kyc/done'
+    | '/kyc/scan'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
@@ -275,6 +295,8 @@ export interface FileRouteTypes {
     | '/storage'
     | '/support'
     | '/help/$topic'
+    | '/kyc/done'
+    | '/kyc/scan'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
@@ -301,6 +323,8 @@ export interface FileRouteTypes {
     | '/_console/storage'
     | '/_console/support'
     | '/help_/$topic'
+    | '/kyc/done'
+    | '/kyc/scan'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
@@ -317,6 +341,8 @@ export interface RootRouteChildren {
   HelpRoute: typeof HelpRoute
   LoginRoute: typeof LoginRoute
   HelpTopicRoute: typeof HelpTopicRoute
+  KycDoneRoute: typeof KycDoneRoute
+  KycScanRoute: typeof KycScanRoute
   LegalDeletionNoticeRoute: typeof LegalDeletionNoticeRoute
   LegalPrivacyRoute: typeof LegalPrivacyRoute
   LegalTermsRoute: typeof LegalTermsRoute
@@ -436,6 +462,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HelpTopicRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/kyc/done': {
+      id: '/kyc/done'
+      path: '/kyc/done'
+      fullPath: '/kyc/done'
+      preLoaderRoute: typeof KycDoneRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/kyc/scan': {
+      id: '/kyc/scan'
+      path: '/kyc/scan'
+      fullPath: '/kyc/scan'
+      preLoaderRoute: typeof KycScanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/legal/deletion-notice': {
       id: '/legal/deletion-notice'
       path: '/legal/deletion-notice'
@@ -542,6 +582,8 @@ const rootRouteChildren: RootRouteChildren = {
   HelpRoute: HelpRoute,
   LoginRoute: LoginRoute,
   HelpTopicRoute: HelpTopicRoute,
+  KycDoneRoute: KycDoneRoute,
+  KycScanRoute: KycScanRoute,
   LegalDeletionNoticeRoute: LegalDeletionNoticeRoute,
   LegalPrivacyRoute: LegalPrivacyRoute,
   LegalTermsRoute: LegalTermsRoute,

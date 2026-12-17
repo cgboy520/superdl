@@ -99,7 +99,8 @@ spec:
         - matchName: api.twilio.com
         - matchName: challenges.cloudflare.com
         - matchName: captcha.cn-shanghai.aliyuncs.com
-        - matchName: cloudauth.aliyuncs.com
+        - matchName: cloudauth.cn-shanghai.aliyuncs.com
+        - matchName: cloudauth.cn-beijing.aliyuncs.com
         - matchName: openapi.alipay.com
         - matchName: api.mch.weixin.qq.com
         - matchName: api.stripe.com

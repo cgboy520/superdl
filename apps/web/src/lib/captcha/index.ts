@@ -5,6 +5,7 @@ import { captchaConfigApiV1AuthCaptchaConfigGet } from "@superdl/api-client";
 import type { CaptchaConfigOut } from "@superdl/api-client";
 
 import { requestAliyunToken } from "./aliyun";
+export { CaptchaDismissedError } from "./dismissed";
 import { requestTurnstileToken } from "./turnstile";
 
 /** Popup verification waits at most this long before rejecting. */
@@ -35,7 +36,7 @@ export function resetCaptchaConfigCache(): void {
 }
 
 /** One-time CAPTCHA token; undefined when the switch is off. Rejects when the SDK fails to load,
- *  is unavailable, or the challenge times out. */
+ *  is unavailable, or the challenge times out; CaptchaDismissedError when the user closes it. */
 export async function requestCaptchaToken(): Promise<string | undefined> {
   const cfg = await getConfig();
   if (!cfg.enabled) return undefined;

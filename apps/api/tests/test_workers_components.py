@@ -55,7 +55,8 @@ class TestComponentEnv:
 
 class TestClaimFilter:
     async def test_component_only_claims_own_types(self, sm: async_sessionmaker[AsyncSession]):
-        """node-mgr claims nothing; tenant-mgr takes instance.create, notify.sms is left to core."""
+        """node-mgr claims nothing; tenant-mgr takes instance.create, orgs.invite_notify is left to
+        core."""
         from sqlalchemy import select
 
         from app.core.outbox import OutboxTask, enqueue, process_one
@@ -64,7 +65,7 @@ class TestClaimFilter:
         wire_modules()
         async with sm() as session:
             enqueue(session, "instance.converge", {"instance_id": 99999999})
-            enqueue(session, "notify.sms", {"phone": "13800000096", "title": "x"})
+            enqueue(session, "orgs.invite_notify", {"invitation_id": 99999999})
             await session.commit()
 
         assert await process_one(sm, "w-node", task_types_for(WorkerComponent.NODE_MGR)) is False
@@ -75,7 +76,7 @@ class TestClaimFilter:
         assert await process_one(sm, "w-core", task_types_for(WorkerComponent.CORE)) is True
         async with sm() as session:
             rows = (await session.execute(select(OutboxTask))).scalars().all()
-            assert {r.type for r in rows} == {"instance.converge", "notify.sms"}
+            assert {r.type for r in rows} == {"instance.converge", "orgs.invite_notify"}
             assert all(r.status == "done" for r in rows)
 
 

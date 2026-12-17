@@ -24,7 +24,7 @@ Usually only the journeys need watching. When a journey has a problem, its cause
 - **Top-up and payment**: whether the payment settings are complete and the payment jobs run on time.
 - **Creating instances**: whether Dedicated, Shared and CPU each have listed specs and free resources, the registry and cluster settings are complete, and enough SSH ports are left.
 - **Billing**: whether settlement finishes on time and whether there are missed periods.
-- **Alerts and monitoring**: whether the metrics service is online, alerts can be delivered and the on-call phone is set.
+- **Alerts and monitoring**: whether the metrics service is online and alerts can be delivered.
 - **Certificates and backups**: how long until the site certificate expires, and whether the database and cluster state backups finish on time.
 
 Each journey also lists the firing alerts that concern it.

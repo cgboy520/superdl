@@ -5,7 +5,6 @@ import type { TokenPairOut, UserOut } from "@superdl/api-client";
 import { deletionStatusMap, fontSize, formatDateTime, maskHandle, metaOf, space, useFormat } from "@superdl/ui";
 import {
   DangerZone,
-  DataErrorAlert,
   PageContainer,
   HandleField,
   TableErrorEmpty,
@@ -26,13 +25,13 @@ import {
   useLogout,
   useRemovePhone,
   useResetPassword,
-  useSubmitKyc,
 } from "../api/mutations";
 import { useMe, useMyDeletionRequest, usePolicies, useSiteConfig, useSshKeys } from "../api/queries";
 import { ResponsiveTable } from "../components/ResponsiveTable";
 import { WarnThresholdField } from "../components/WarnThresholdField";
 import { ChangePasswordModal } from "../components/account/ChangePasswordModal";
 import { HelpLink } from "../features/help/HelpLink";
+import { KycTab } from "../features/kyc/KycTab";
 import { requireAuth } from "../lib/guard";
 import { CodeField } from "../components/CodeField";
 import { isEmail as isEmailHandle, isPhone as isPhoneHandle } from "../features/auth/handles";
@@ -584,86 +583,5 @@ function DeletionZone({ handle }: { handle: string }) {
         onCancel={close}
       />
     </>
-  );
-}
-
-/** Identity verification (shown only when the compliance profile offers a KYC form): skeleton /
- *  error with retry / verified tag / form; with real_name_enabled=false one line says it is not offered. */
-function KycTab({
-  me,
-  enabled,
-  loading,
-  error,
-  onRetry,
-}: {
-  me: UserOut | undefined;
-  enabled: boolean;
-  loading: boolean;
-  error: boolean;
-  onRetry: () => void;
-}) {
-  const { t } = useTranslation();
-  const { message } = App.useApp();
-  const [form] = Form.useForm<{ full_name: string; identity_number: string }>();
-  const submit = useSubmitKyc({
-    onSuccess: () => {
-      message.success(t("settings.realNameDone"));
-    },
-  });
-  const verified = me?.kyc_status === "verified";
-  return (
-    <Card>
-      {loading ? (
-        <Skeleton active paragraph={{ rows: 1 }} title={false} />
-      ) : error ? (
-        <DataErrorAlert onRetry={onRetry} />
-      ) : verified ? (
-        <Tag color="green">{t("settings.verified")}</Tag>
-      ) : !enabled ? (
-        <Typography.Text type="secondary">{t("settings.realNameDisabled")}</Typography.Text>
-      ) : (
-        <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-          <Typography.Text type="secondary">
-            {t("settings.realNameNote")}
-            {" · "}
-            <HelpLink topic="account" anchor="real-name" />
-          </Typography.Text>
-          <Form
-            form={form}
-            layout="inline"
-            onFinish={(v) => submit.mutate({ full_name: v.full_name, identity_number: v.identity_number })}
-          >
-            <Form.Item name="full_name" rules={[{ required: true, min: 2, message: t("settings.realNameNameRule") }]}>
-              <Input
-                placeholder={t("settings.realNamePlaceholder")}
-                aria-label={t("settings.realNamePlaceholder")}
-                autoComplete="name"
-                style={{ width: 160 }}
-              />
-            </Form.Item>
-            <Form.Item
-              name="identity_number"
-              rules={[
-                {
-                  required: true,
-                  pattern: /^\d{17}[\dXx]$/,
-                  message: t("settings.idNumberRule"),
-                },
-              ]}
-            >
-              <Input
-                placeholder={t("settings.idNumberPlaceholder")}
-                aria-label={t("settings.idNumberPlaceholder")}
-                style={{ width: 220 }}
-                maxLength={18}
-              />
-            </Form.Item>
-            <Button type="primary" htmlType="submit" loading={submit.isPending}>
-              {t("settings.submitVerify")}
-            </Button>
-          </Form>
-        </Space>
-      )}
-    </Card>
   );
 }

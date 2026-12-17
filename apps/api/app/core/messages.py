@@ -38,8 +38,8 @@ MESSAGES: dict[str, str] = {
     "account.kycIdentityInvalid": "The identity number is malformed or fails its checksum",
     "account.kycNotAvailable": "Identity verification is not available on this site",
     "account.kycNotVerified": "This account has no verified identity",
-    "account.kycRegionUnsupported": (
-        "The identity-verification provider needs a +86 phone number on the account"
+    "account.kycScanExpired": (
+        "This QR code is no longer valid — generate a new one on the computer"
     ),
     "account.loginDisabled": "Sign-in to this account is turned off by your tenant's admins",
     "account.loginFailed": "Incorrect account or credentials",
@@ -61,7 +61,13 @@ MESSAGES: dict[str, str] = {
     "account.realNameIdentityLimit": (
         "This ID is already linked to {max} accounts and cannot be linked to another"
     ),
-    "account.realNameMismatch": "Identity details do not match carrier records — check and retry",
+    "account.realNameFailed": (
+        "Face verification failed — check your name and ID number, then start again"
+    ),
+    "account.realNameIncomplete": (
+        "Face verification is not finished yet — wait a moment, or start again"
+    ),
+    "account.realNameNotStarted": "No face verification in progress, or it expired — start again",
     "account.sshKeyDuplicate": "This public key was already added",
     "account.sshKeyLimitReached": (
         "You have reached the limit of {max} SSH keys — delete unused keys before adding more"

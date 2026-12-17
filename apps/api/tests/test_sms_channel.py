@@ -1,5 +1,5 @@
-"""SMS channel seam: Aliyun signing, MockTransport round trip, code-send failure degradation,
-platform quota."""
+"""SMS channel seam (verification codes only): Aliyun signing with the verification template ID,
+MockTransport round trip, code-send failure degradation, platform quota."""
 
 import httpx
 import pytest
@@ -17,18 +17,16 @@ def _reset_channel():
 
 
 class _FailingChannel:
-    async def send(
-        self, phone: str, kind: str, params: dict[str, str], *, locale: str = "en-US"
-    ) -> None:
+    async def send_code(self, phone: str, code: str, *, locale: str = "en-US") -> None:
         raise SmsError("provider down")
 
 
 class TestAliyunSignature:
     def test_signature_snapshot(self):
         """RPC V1 signature anchors (sorting / RFC3986 encoding / HMAC-SHA1)."""
-        ch = AliyunSmsChannel("testid", "testsecret", "SuperDL")
+        ch = AliyunSmsChannel("testid", "testsecret", "SuperDL", "SMS_123")
         p = rpc_signed_params(
-            ch.request_params("13800000000", "SMS_123", {"code": "654321"}),
+            ch.request_params("13800000000", "654321"),
             access_key_id="testid",
             access_key_secret="testsecret",
             nonce="fixed-nonce",
@@ -51,35 +49,25 @@ class TestAliyunSignature:
             )
 
         ch = AliyunSmsChannel(
-            "ak",
-            "sk",
-            "SuperDL",
-            templates={"verify": "SMS_123", "notice": ""},
-            transport=httpx.MockTransport(handler),
+            "ak", "sk", "SuperDL", "SMS_123", transport=httpx.MockTransport(handler)
         )
-        await ch.send("13800000000", "verify", {"code": "1234"})
+        await ch.send_code("13800000000", "1234")
         assert "Signature" in seen[0] and seen[0]["Action"] == "SendSms"
         assert seen[0]["TemplateCode"] == "SMS_123"
         with pytest.raises(SmsError, match="BUSINESS_LIMIT_CONTROL"):
-            await ch.send("13800000000", "verify", {"code": "1234"})
-
-    async def test_missing_template_code_for_kind_is_a_channel_error(self):
-        """kind → template mapping lives in the channel; an unconfigured kind never hits the API."""
-        ch = AliyunSmsChannel("ak", "sk", "SuperDL", templates={"verify": "SMS_123"})
-        with pytest.raises(SmsError, match="notice"):
-            await ch.send("13800000000", "notice", {"title": "x"})
+            await ch.send_code("13800000000", "1234")
 
 
 class TestTwilio:
     def test_request_form_uses_from_or_messaging_service(self):
         number = TwilioSmsChannel("AC" + "0" * 32, "tok", "+14155550123")
-        form = number.request_form("+8613800001111", "verify", {"code": "654321"}, "en-US")
+        form = number.request_form("+8613800001111", "654321", "en-US")
         assert form["To"] == "+8613800001111" and form["From"] == "+14155550123"
         assert "654321" in form["Body"] and "MessagingServiceSid" not in form
         service = TwilioSmsChannel("AC" + "0" * 32, "tok", "MG" + "a" * 32)
-        form = service.request_form("+8613800001111", "notice", {"title": "Balance low"}, "zh-CN")
+        form = service.request_form("+8613800001111", "654321", "zh-CN")
         assert form["MessagingServiceSid"] == "MG" + "a" * 32 and "From" not in form
-        assert form["Body"] == "【SuperDL】Balance low"  # zh-CN template brackets  # cjk-ok
+        assert form["Body"].startswith("【SuperDL】") and "654321" in form["Body"]  # cjk-ok
 
     async def test_send_ok_and_rejected(self):
         seen: list[httpx.Request] = []
@@ -93,12 +81,12 @@ class TestTwilio:
         ch = TwilioSmsChannel(
             "AC" + "1" * 32, "secret-token", "+14155550123", transport=httpx.MockTransport(handler)
         )
-        await ch.send("+8613800001111", "verify", {"code": "1234"})
+        await ch.send_code("+8613800001111", "1234")
         assert seen[0].url.path == "/2010-04-01/Accounts/AC" + "1" * 32 + "/Messages.json"
         assert seen[0].headers["authorization"].startswith("Basic ")
         assert b"To=%2B8613800001111" in seen[0].content
         with pytest.raises(SmsError, match="21211"):
-            await ch.send("+8613800001111", "verify", {"code": "1234"})
+            await ch.send_code("+8613800001111", "1234")
 
 
 class TestFactory:
@@ -122,6 +110,18 @@ class TestFactory:
         assert isinstance(twilio, TwilioSmsChannel)
         with pytest.raises(SmsError, match="Aliyun"):
             build_sms_channel(rc({"sms_provider": "aliyun"}))
+        aliyun = {
+            "sms_provider": "aliyun",
+            "sms_access_key_id": "LTAI5tTESTTESTTEST",
+            "sms_access_key_secret": "s",
+            "sms_sign_name": "SuperDL",
+        }
+        with pytest.raises(SmsError, match="sms_template_verify"):
+            build_sms_channel(rc(aliyun))
+        assert isinstance(
+            build_sms_channel(rc({**aliyun, "sms_template_verify": "SMS_123456789"})),
+            AliyunSmsChannel,
+        )
 
 
 class TestVerifyCodeSendFailure:
@@ -154,8 +154,8 @@ class TestPlatformQuota:
         from app.core import sms as sms_module
         from app.modules.account.models import VerificationCode
 
-        monkeypatch.setitem(sms_module.SMS_PLATFORM_LIMITS, "verify", (1, 5000))
-        await sms_module.ensure_sms_platform_quota("verify")
+        monkeypatch.setattr(sms_module, "SMS_PLATFORM_LIMITS", (1, 5000))
+        await sms_module.ensure_sms_platform_quota()
         resp = await client.post(
             "/api/v1/auth/verification-code",
             json={"handle": "+8613800000093", "purpose": "register"},
@@ -169,29 +169,3 @@ class TestPlatformQuota:
                 )
             ).scalar_one_or_none()
             assert row is None
-
-    async def test_notify_sms_digested_when_quota_exhausted(self, sm, monkeypatch):
-        """A notification SMS hitting the exhausted quota: consumed without retry, the channel is
-        not
-        reached."""
-        from app.core import sms as sms_module
-        from app.core.outbox import OutboxTask
-        from app.modules.notify.service import handle_notify_sms
-
-        sent: list[str] = []
-
-        class _CountingChannel:
-            async def send(
-                self, phone: str, kind: str, params: dict[str, str], *, locale: str = "en-US"
-            ) -> None:
-                sent.append(phone)
-
-        set_sms_channel(_CountingChannel())
-        monkeypatch.setitem(sms_module.SMS_PLATFORM_LIMITS, "notify", (1, 2000))
-        await sms_module.ensure_sms_platform_quota("notify")
-        task = OutboxTask(
-            type="notify.sms", payload={"phone": "13800000094", "title": "balance warning"}
-        )
-        async with sm() as session:
-            await handle_notify_sms(session, task)
-        assert sent == []

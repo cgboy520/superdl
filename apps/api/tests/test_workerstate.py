@@ -298,7 +298,7 @@ class TestRoutes:
         async with sm() as session:
             waiting = enqueue(session, "instance.converge", {"instance_id": 1})
             enqueue(session, "instance.converge", {"instance_id": 2})
-            session.add(OutboxTask(type="notify.sms", payload={}, status="dead", retries=5))
+            session.add(OutboxTask(type="orgs.invite_notify", payload={}, status="dead", retries=5))
             await session.flush()
             await session.execute(
                 update(OutboxTask)
@@ -317,6 +317,9 @@ class TestRoutes:
             "stuck",
         )
         assert create["oldest_pending_age_seconds"] >= 1200
-        assert (by_type["notify.sms"]["dead"], by_type["notify.sms"]["state"]) == (1, "dead")
-        idle = [t for t in body["types"] if t["type"] not in ("instance.converge", "notify.sms")]
+        invite = by_type["orgs.invite_notify"]
+        assert (invite["dead"], invite["state"]) == (1, "dead")
+        idle = [
+            t for t in body["types"] if t["type"] not in ("instance.converge", "orgs.invite_notify")
+        ]
         assert idle and all(t["state"] == "ok" and t["pending"] == 0 for t in idle)

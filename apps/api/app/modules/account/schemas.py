@@ -118,11 +118,50 @@ class WarnThresholdUpdate(BaseModel):
     low_balance_warn_hours: int = Field(ge=1, le=168)
 
 
-class KycSubmitRequest(BaseModel):
-    """Identity verification; the compliance profile decides which identity number is expected."""
+class KycStartRequest(BaseModel):
+    """Identity verification with the PRC ID card; the face scan happens on a phone through the
+    returned QR code."""
 
     full_name: str = Field(min_length=2, max_length=128)
-    identity_number: str | None = Field(default=None, min_length=1, max_length=64)
+    identity_number: str = Field(min_length=18, max_length=18)
+
+
+class KycStartOut(BaseModel):
+    """`scan_url` is what the QR code carries; it stops working at `expires_at` or when a new
+    one is issued."""
+
+    scan_url: str
+    expires_at: datetime
+
+
+class KycStatusOut(BaseModel):
+    """scan = QR code waiting for a phone, face = the phone started, failed = the face check did
+    not pass, expired = the attempt timed out."""
+
+    state: Literal["none", "scan", "face", "failed", "expired", "verified"]
+    expires_at: datetime | None = None
+
+
+class KycScanStartRequest(BaseModel):
+    """Sent by the phone that scanned the QR code: the token from the URL fragment and what the
+    provider's browser script `getMetaInfo()` returned on that phone."""
+
+    token: str = Field(min_length=16, max_length=512)
+    meta_info: str = Field(min_length=2, max_length=8192)
+
+
+class KycScanStartOut(BaseModel):
+    """The provider's face verification page; it returns to `/kyc/done`."""
+
+    verify_url: str
+
+
+class KycScanFinishRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=512)
+
+
+class KycScanFinishOut(BaseModel):
+    state: Literal["passed", "failed", "pending"]
 
 
 class DeletionRequestCreate(BaseModel):
