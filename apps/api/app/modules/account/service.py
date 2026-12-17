@@ -35,9 +35,10 @@ from app.core.sqlutil import like_escape
 from app.core.timeutil import ensure_utc, local_day_range, now_utc
 from app.modules.account import verification
 from app.modules.account.kyc import (
+    KycDevice,
     KycError,
-    KycRegionUnsupported,
     KycSubject,
+    KycSubjectInvalid,
     get_kyc_provider,
     mask_id_name,
     mask_identity,
@@ -433,6 +434,7 @@ def scrub_deleted_account(user: User) -> None:
     user.kyc_ref = None
     user.kyc_verified_at = None
     user.kyc_status = "unverified"
+    clear_kyc_pending(user)
     user.token_version += 1
     user.status = "deleted"
 
@@ -603,12 +605,20 @@ async def get_user(session: AsyncSession, user_id: int) -> User:
     return user
 
 
-async def submit_kyc(
-    session: AsyncSession, user: User, full_name: str, identity_number: str | None
-) -> User:
-    """Identity verification through the configured provider. The compliance profile selects the
-    form (`cn_id_card` validates the PRC ID checksum); a pass stores the masked identity, its keyed
-    digest, the provider and the reference — never the plaintext."""
+#: How long a started face verification can be confirmed (the provider page lives 30 minutes).
+KYC_PENDING_TTL = timedelta(minutes=35)
+
+
+def clear_kyc_pending(user: User) -> None:
+    user.kyc_pending_ref = None
+    user.kyc_pending_name = None
+    user.kyc_pending_identity_masked = None
+    user.kyc_pending_identity_hmac = None
+    user.kyc_pending_at = None
+
+
+async def _ensure_kyc_open(session: AsyncSession, user: User) -> None:
+    """409 when the account is verified, verification is off or the site has no identity form."""
     if user.kyc_status == "verified":
         raise conflict(key="account.realNameDone")
     cfg = await get_runtime_config(session)
@@ -618,48 +628,103 @@ async def submit_kyc(
             key="account.realNameDisabled",
             http_status=status.HTTP_409_CONFLICT,
         )
-    profile = current_profile()
-    if profile.kyc_form is None:
+    if current_profile().kyc_form is None:
         raise conflict(key="account.kycNotAvailable")
-    if profile.kyc_form == "cn_id_card":
-        if not identity_number or not cn.validate_id_number(identity_number):
-            raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
-        identity_number = identity_number.strip().upper()
-    await check_rate_limit(f"real-name:{user.id}", max_attempts=5, window_seconds=3600.0)
-    subject = KycSubject(
-        user_id=user.id,
-        full_name=full_name,
-        identity_number=identity_number,
-        phone=user.phone,
-        email=user.email,
-        country="CN" if profile.kyc_form == "cn_id_card" else "",
+
+
+def _kyc_channel_error(user: User, exc: KycError) -> AppError:
+    logger.error("kyc_channel_error", user_id=user.id, error=str(exc))
+    return AppError(
+        ErrorCode.REAL_NAME_CHANNEL_ERROR,
+        key="account.realNameChannelError",
+        http_status=status.HTTP_502_BAD_GATEWAY,
     )
+
+
+async def start_kyc(
+    session: AsyncSession,
+    user: User,
+    *,
+    full_name: str,
+    identity_number: str,
+    meta_info: str,
+    device: KycDevice,
+    ip: str | None,
+) -> str:
+    """Start face verification: validates the PRC ID number and the per-identity cap, asks the
+    provider for its page and keeps the attempt on the account (masked identity and digest only).
+    Returns the page URL the browser opens; the browser comes back to `/settings/kyc`."""
+    await _ensure_kyc_open(session, user)
+    if not cn.validate_id_number(identity_number):
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
+    identity_number = identity_number.strip().upper()
+    full_name = full_name.strip()
+    await check_rate_limit(f"real-name:{user.id}", max_attempts=5, window_seconds=3600.0)
+    digest_candidates = hash_kyc_identity_candidates(identity_number)
+    await _ensure_identity_capacity(session, user, digest_candidates)
+    return_url = f"{get_settings().web_base_url.rstrip('/')}/settings/kyc"
     try:
         provider = await get_kyc_provider(session)
-        result = await provider.verify(subject)
-    except KycRegionUnsupported as exc:
-        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycRegionUnsupported") from exc
+        started = await provider.start(
+            KycSubject(
+                user_id=user.id, full_name=full_name, identity_number=identity_number, ip=ip
+            ),
+            meta_info=meta_info,
+            device=device,
+            return_url=return_url,
+        )
+    except KycSubjectInvalid as exc:
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid") from exc
     except KycError as exc:
-        logger.error("kyc_channel_error", user_id=user.id, error=str(exc))
-        raise AppError(
-            ErrorCode.REAL_NAME_CHANNEL_ERROR,
-            key="account.realNameChannelError",
-            http_status=status.HTTP_502_BAD_GATEWAY,
-        ) from exc
-    if not result.verified:
-        raise AppError(ErrorCode.REAL_NAME_MISMATCH, key="account.realNameMismatch")
-    identity_key = result.identity_key or identity_number or f"user:{user.id}"
-    digest_candidates = hash_kyc_identity_candidates(identity_key)
-    await _ensure_identity_capacity(session, user, digest_candidates)
-    user.kyc_name = full_name
-    user.kyc_identity_masked = mask_identity(identity_number) if identity_number else None
-    user.kyc_identity_hmac = digest_candidates[0]
-    user.kyc_provider = result.provider
-    user.kyc_ref = result.ref
+        raise _kyc_channel_error(user, exc) from exc
+    user.kyc_pending_ref = started.ref
+    user.kyc_pending_name = full_name
+    user.kyc_pending_identity_masked = mask_identity(identity_number)
+    user.kyc_pending_identity_hmac = digest_candidates[0]
+    user.kyc_pending_at = now_utc()
+    await session.commit()
+    logger.info("kyc_started", user_id=user.id, provider=provider.name)
+    return started.url
+
+
+async def finish_kyc(session: AsyncSession, user: User) -> User:
+    """Confirm the started face verification with the provider. Passed → the account is verified;
+    failed → the attempt is dropped (400); not finished → 409 and the attempt is kept. An already
+    verified account is returned unchanged."""
+    if user.kyc_status == "verified":
+        return user
+    await _ensure_kyc_open(session, user)
+    ref, started_at = user.kyc_pending_ref, user.kyc_pending_at
+    if ref is None or started_at is None or ensure_utc(started_at) < now_utc() - KYC_PENDING_TTL:
+        if ref is not None:
+            clear_kyc_pending(user)
+            await session.commit()
+        raise conflict(key="account.realNameNotStarted")
+    try:
+        provider = await get_kyc_provider(session)
+        outcome = await provider.check(ref)
+    except KycError as exc:
+        raise _kyc_channel_error(user, exc) from exc
+    if outcome.state == "pending":
+        raise conflict(key="account.realNameIncomplete")
+    if outcome.state == "failed":
+        clear_kyc_pending(user)
+        await session.commit()
+        logger.info("kyc_failed", user_id=user.id, provider=provider.name, detail=outcome.detail)
+        raise AppError(ErrorCode.REAL_NAME_MISMATCH, key="account.realNameFailed")
+    digest = user.kyc_pending_identity_hmac
+    if digest is not None:
+        await _ensure_identity_capacity(session, user, [digest])
+    user.kyc_name = user.kyc_pending_name
+    user.kyc_identity_masked = user.kyc_pending_identity_masked
+    user.kyc_identity_hmac = digest
+    user.kyc_provider = provider.name
+    user.kyc_ref = ref
     user.kyc_verified_at = now_utc()
     user.kyc_status = "verified"
+    clear_kyc_pending(user)
     await session.commit()
-    logger.info("kyc_verified", user_id=user.id, provider=result.provider)
+    logger.info("kyc_verified", user_id=user.id, provider=provider.name)
     return user
 
 
@@ -725,7 +790,7 @@ async def admin_set_kyc(
 ) -> User:
     """An operator records the identity as verified, without the provider and whether or not
     verification is switched on. The form validation and the per-identity account limit of
-    submit_kyc apply; only the masked identity and its digest are stored. No commit."""
+    start_kyc apply; only the masked identity and its digest are stored. No commit."""
     user = await _kyc_editable_user(session, user_id)
     if not cn.validate_id_number(identity_number):
         raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
@@ -739,6 +804,7 @@ async def admin_set_kyc(
     user.kyc_ref = f"admin:{admin_id}"
     user.kyc_verified_at = now_utc()
     user.kyc_status = "verified"
+    clear_kyc_pending(user)
     await session.flush()
     logger.info("kyc_set_by_admin", user_id=user.id, admin_id=admin_id)
     return user

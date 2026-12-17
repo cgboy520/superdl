@@ -26,7 +26,9 @@ from app.core.handles import parse_handle
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.platform_config import set_platform_settings
 from app.core.timeutil import now_utc
-from app.modules.account.models import VerificationCode
+from app.modules.account import service as account_service
+from app.modules.account.kyc import KycDevice, KycOutcome, KycStart, KycState, KycSubject
+from app.modules.account.models import User, VerificationCode
 from app.modules.adminapi.auth_service import create_admin
 from app.modules.billing import service as billing_service, wallet
 from app.modules.catalog.models import PlatformImage, Sku
@@ -35,6 +37,45 @@ from app.modules.orchestrator.reconciler import reconcile_once
 from app.modules.orchestrator.service import _encode_token
 
 IMAGE_PYTORCH = "registry.superdl.local/pytorch:2.9.0-cu128"
+
+
+class FakeKyc:
+    """KYC provider double: `start` hands out ref-<n>, `check` answers `state`."""
+
+    name = "fake"
+
+    def __init__(self, state: KycState = "passed") -> None:
+        self.state: KycState = state
+        self.started: list[KycSubject] = []
+        self.start_args: list[dict[str, str]] = []
+        self.checked: list[str] = []
+
+    async def start(
+        self, subject: KycSubject, *, meta_info: str, device: KycDevice, return_url: str
+    ) -> KycStart:
+        self.started.append(subject)
+        self.start_args.append({"meta_info": meta_info, "device": device, "return_url": return_url})
+        return KycStart(ref=f"ref-{len(self.started)}", url="https://kyc.test/verify")
+
+    async def check(self, ref: str) -> KycOutcome:
+        self.checked.append(ref)
+        return KycOutcome(self.state)
+
+
+async def verify_kyc(
+    session: AsyncSession, user: User, full_name: str, identity_number: str
+) -> None:
+    """Start and confirm face verification through the service (a provider must be injected)."""
+    await account_service.start_kyc(
+        session,
+        user,
+        full_name=full_name,
+        identity_number=identity_number,
+        meta_info="{}",
+        device="pc",
+        ip=None,
+    )
+    await account_service.finish_kyc(session, user)
 
 
 def use_kubeconfig(path: str) -> None:

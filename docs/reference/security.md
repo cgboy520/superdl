@@ -108,7 +108,7 @@ These edge-layer settings "fail silently when misconfigured"; after a change run
 
 ## Accepted trade-offs
 
-- **Tokens in localStorage**; CSP narrowed per site (web allow-lists domains, admin strict 'self'). The web CSP allow-lists both CAPTCHA providers' origins (`o.alicdn.com` / `*.captcha-open.aliyuncs.com` and `challenges.cloudflare.com`) so `captcha_provider` can be switched online without a frontend rollout; operators wanting a single-provider policy can template the header at container start (`envsubst`, as `nginx.admin.conf` already does for `ADMIN_EDGE_TOKEN`).
+- **Tokens in localStorage**; CSP narrowed per site (web allow-lists domains, admin strict 'self'). The web CSP allow-lists both CAPTCHA providers' origins (`o.alicdn.com` / `*.captcha-open.aliyuncs.com` and `challenges.cloudflare.com`) and the face verification Web SDK (`https://o.alicdn.com/yd-cloudauth/`, script only; the face scan runs on the provider's page) so `captcha_provider` can be switched online without a frontend rollout; operators wanting a single-provider policy can template the header at container start (`envsubst`, as `nginx.admin.conf` already does for `ADMIN_EDGE_TOKEN`).
 - **Fixed-window rate limiting allows a 2× burst**; precision-sensitive actions (MFA / SMS) get tighter windows and quotas of their own.
 - **No 2FA on the user side**: the verification code (email / SMS) is the trust root; the admin console enforces TOTP + recovery codes + replay protection for every role, the switch `admin_mfa_enabled` defaults to on, and switching it off is refused in prod (`prod_forbidden`).
 - **Phone handles are E.164**; the `cn` compliance profile restricts dial codes to +86 and makes the phone mandatory, other profiles treat it as optional.

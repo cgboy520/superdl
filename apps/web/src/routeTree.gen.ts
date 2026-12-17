@@ -31,6 +31,7 @@ import { Route as LegalTermsRouteImport } from './routes/legal.terms'
 import { Route as ConsoleInstancesUuidRouteImport } from './routes/_console.instances_.$uuid'
 import { Route as ConsoleServicesSlugRouteImport } from './routes/_console.services_.$slug'
 import { Route as ConsoleServicesNewRouteImport } from './routes/_console.services_.new'
+import { Route as ConsoleSettingsKycRouteImport } from './routes/_console.settings_.kyc'
 import { Route as ConsoleSupportTicketIdRouteImport } from './routes/_console.support_.$ticketId'
 import { Route as ConsoleMarketCreateSkuIdRouteImport } from './routes/_console.market_.create.$skuId'
 
@@ -143,6 +144,11 @@ const ConsoleServicesNewRoute = ConsoleServicesNewRouteImport.update({
   path: '/services/new',
   getParentRoute: () => ConsoleRoute,
 } as any)
+const ConsoleSettingsKycRoute = ConsoleSettingsKycRouteImport.update({
+  id: '/settings_/kyc',
+  path: '/settings/kyc',
+  getParentRoute: () => ConsoleRoute,
+} as any)
 const ConsoleSupportTicketIdRoute = ConsoleSupportTicketIdRouteImport.update({
   id: '/support_/$ticketId',
   path: '/support/$ticketId',
@@ -177,6 +183,7 @@ export interface FileRoutesByFullPath {
   '/instances/$uuid': typeof ConsoleInstancesUuidRoute
   '/services/$slug': typeof ConsoleServicesSlugRoute
   '/services/new': typeof ConsoleServicesNewRoute
+  '/settings/kyc': typeof ConsoleSettingsKycRoute
   '/support/$ticketId': typeof ConsoleSupportTicketIdRoute
   '/market/create/$skuId': typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -202,6 +209,7 @@ export interface FileRoutesByTo {
   '/instances/$uuid': typeof ConsoleInstancesUuidRoute
   '/services/$slug': typeof ConsoleServicesSlugRoute
   '/services/new': typeof ConsoleServicesNewRoute
+  '/settings/kyc': typeof ConsoleSettingsKycRoute
   '/support/$ticketId': typeof ConsoleSupportTicketIdRoute
   '/market/create/$skuId': typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -229,6 +237,7 @@ export interface FileRoutesById {
   '/_console/instances_/$uuid': typeof ConsoleInstancesUuidRoute
   '/_console/services_/$slug': typeof ConsoleServicesSlugRoute
   '/_console/services_/new': typeof ConsoleServicesNewRoute
+  '/_console/settings_/kyc': typeof ConsoleSettingsKycRoute
   '/_console/support_/$ticketId': typeof ConsoleSupportTicketIdRoute
   '/_console/market_/create/$skuId': typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -256,6 +265,7 @@ export interface FileRouteTypes {
     | '/instances/$uuid'
     | '/services/$slug'
     | '/services/new'
+    | '/settings/kyc'
     | '/support/$ticketId'
     | '/market/create/$skuId'
   fileRoutesByTo: FileRoutesByTo
@@ -281,6 +291,7 @@ export interface FileRouteTypes {
     | '/instances/$uuid'
     | '/services/$slug'
     | '/services/new'
+    | '/settings/kyc'
     | '/support/$ticketId'
     | '/market/create/$skuId'
   id:
@@ -307,6 +318,7 @@ export interface FileRouteTypes {
     | '/_console/instances_/$uuid'
     | '/_console/services_/$slug'
     | '/_console/services_/new'
+    | '/_console/settings_/kyc'
     | '/_console/support_/$ticketId'
     | '/_console/market_/create/$skuId'
   fileRoutesById: FileRoutesById
@@ -478,6 +490,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleServicesNewRouteImport
       parentRoute: typeof ConsoleRoute
     }
+    '/_console/settings_/kyc': {
+      id: '/_console/settings_/kyc'
+      path: '/settings/kyc'
+      fullPath: '/settings/kyc'
+      preLoaderRoute: typeof ConsoleSettingsKycRouteImport
+      parentRoute: typeof ConsoleRoute
+    }
     '/_console/support_/$ticketId': {
       id: '/_console/support_/$ticketId'
       path: '/support/$ticketId'
@@ -510,6 +529,7 @@ interface ConsoleRouteChildren {
   ConsoleInstancesUuidRoute: typeof ConsoleInstancesUuidRoute
   ConsoleServicesSlugRoute: typeof ConsoleServicesSlugRoute
   ConsoleServicesNewRoute: typeof ConsoleServicesNewRoute
+  ConsoleSettingsKycRoute: typeof ConsoleSettingsKycRoute
   ConsoleSupportTicketIdRoute: typeof ConsoleSupportTicketIdRoute
   ConsoleMarketCreateSkuIdRoute: typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -529,6 +549,7 @@ const ConsoleRouteChildren: ConsoleRouteChildren = {
   ConsoleInstancesUuidRoute: ConsoleInstancesUuidRoute,
   ConsoleServicesSlugRoute: ConsoleServicesSlugRoute,
   ConsoleServicesNewRoute: ConsoleServicesNewRoute,
+  ConsoleSettingsKycRoute: ConsoleSettingsKycRoute,
   ConsoleSupportTicketIdRoute: ConsoleSupportTicketIdRoute,
   ConsoleMarketCreateSkuIdRoute: ConsoleMarketCreateSkuIdRoute,
 }

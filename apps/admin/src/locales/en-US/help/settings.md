@@ -64,13 +64,13 @@ A change of provider takes effect on saving and can be checked with "Send test".
 
 ## Getting identity verification credentials {#realname}
 
-Identity verification uses the "element verification" of Alibaba Cloud ID Verification, which checks that the name, the ID number and the phone number belong together.
+Identity verification uses the financial-grade face verification of Alibaba Cloud ID Verification: the user enters a name and ID number, then scans their face, which is compared with the authoritative ID photo.
 
-1. Activate the "element verification" service at Alibaba Cloud.
-2. Create a sub-account, grant it the permission for this service, create an AccessKey and enter it here.
+1. Activate financial-grade face verification at Alibaba Cloud and create a verification scene (Web SDK integration); enter its scene ID here.
+2. Create a sub-account, grant it the ID Verification permission (AliyunAntCloudAuthFullAccess), create an AccessKey and enter it here.
 3. Switch on "Enable identity verification" at the top of the page and save. To require verification before a top-up, switch on "Require verification before top-up" as well.
 
-A user who passes is marked as verified. Only the masked ID number is stored; the plaintext is discarded after use.
+A user whose face check passes is marked as verified. Only the masked ID number is stored; the plaintext is discarded after use.
 
 When a user cannot pass the online check, you can [edit the identity by hand](users.md#kyc).
 

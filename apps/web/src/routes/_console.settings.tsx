@@ -15,7 +15,7 @@ import {
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { App, Alert, Button, Card, Form, Input, Modal, Skeleton, Space, Tabs, Tag, Typography } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   useAddSshKey,
@@ -26,7 +26,7 @@ import {
   useLogout,
   useRemovePhone,
   useResetPassword,
-  useSubmitKyc,
+  useStartKyc,
 } from "../api/mutations";
 import { useMe, useMyDeletionRequest, usePolicies, useSiteConfig, useSshKeys } from "../api/queries";
 import { ResponsiveTable } from "../components/ResponsiveTable";
@@ -38,6 +38,7 @@ import { CodeField } from "../components/CodeField";
 import { isEmail as isEmailHandle, isPhone as isPhoneHandle } from "../features/auth/handles";
 import { useHandleField } from "../features/auth/useHandleField";
 import { useVerificationCode } from "../lib/useVerificationCode";
+import { faceVerifyDevice, faceVerifyMetaInfo, preloadFaceVerify } from "../lib/faceVerify";
 import { authStore } from "../stores/auth";
 
 export const SETTINGS_TABS = ["ssh", "notify", "realname", "account"] as const;
@@ -588,7 +589,8 @@ function DeletionZone({ handle }: { handle: string }) {
 }
 
 /** Identity verification (shown only when the compliance profile offers a KYC form): skeleton /
- *  error with retry / verified tag / form; with real_name_enabled=false one line says it is not offered. */
+ *  error with retry / verified tag / form; with real_name_enabled=false one line says it is not offered.
+ *  Submitting opens the provider's face verification page, which returns to /settings/kyc. */
 function KycTab({
   me,
   enabled,
@@ -605,12 +607,37 @@ function KycTab({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [form] = Form.useForm<{ full_name: string; identity_number: string }>();
-  const submit = useSubmitKyc({
-    onSuccess: () => {
-      message.success(t("settings.realNameDone"));
+  const [preparing, setPreparing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const start = useStartKyc({
+    onSuccess: (r) => {
+      setLeaving(true);
+      window.location.assign(r.verify_url);
     },
   });
+  const begin = async (v: { full_name: string; identity_number: string }) => {
+    setPreparing(true);
+    let metaInfo: string;
+    try {
+      metaInfo = await faceVerifyMetaInfo();
+    } catch {
+      message.error(t("settings.realNameSdkFailed"));
+      return;
+    } finally {
+      setPreparing(false);
+    }
+    start.mutate({
+      full_name: v.full_name.trim(),
+      identity_number: v.identity_number.trim().toUpperCase(),
+      meta_info: metaInfo,
+      device: faceVerifyDevice(),
+    });
+  };
   const verified = me?.kyc_status === "verified";
+  const showForm = !loading && !error && !verified && enabled;
+  useEffect(() => {
+    if (showForm) preloadFaceVerify();
+  }, [showForm]);
   return (
     <Card>
       {loading ? (
@@ -628,11 +655,7 @@ function KycTab({
             {" · "}
             <HelpLink topic="account" anchor="real-name" />
           </Typography.Text>
-          <Form
-            form={form}
-            layout="inline"
-            onFinish={(v) => submit.mutate({ full_name: v.full_name, identity_number: v.identity_number })}
-          >
+          <Form form={form} layout="inline" onFinish={(v) => void begin(v)}>
             <Form.Item name="full_name" rules={[{ required: true, min: 2, message: t("settings.realNameNameRule") }]}>
               <Input
                 placeholder={t("settings.realNamePlaceholder")}
@@ -658,7 +681,7 @@ function KycTab({
                 maxLength={18}
               />
             </Form.Item>
-            <Button type="primary" htmlType="submit" loading={submit.isPending}>
+            <Button type="primary" htmlType="submit" loading={preparing || start.isPending || leaving}>
               {t("settings.submitVerify")}
             </Button>
           </Form>
