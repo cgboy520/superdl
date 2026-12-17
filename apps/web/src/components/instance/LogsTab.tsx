@@ -1,7 +1,7 @@
-/** Logs tab (shared by instance / service details): subject picks the endpoint; live says whether the workload can still print, which is when the view refreshes on its own. */
+/** Logs tab (shared by instance / service details): subject picks the endpoint; live says whether the workload can still print, which is when the view refreshes on its own. One more read follows the moment it stops, for the lines printed after the last one. */
 
 import { POLL } from "@superdl/ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkloadLogs, type WorkloadSubject } from "../../api/queries";
 import { LogsPanel } from "./LogsPanel";
@@ -15,6 +15,14 @@ export function LogsTab({ subject, live }: { subject: WorkloadSubject; live: boo
     { refetchInterval: live && autoRefresh ? POLL.logs : false, retry: 0 },
   );
   const lines = useMemo(() => data?.lines ?? [], [data]);
+  const wasLive = useRef(live);
+  useEffect(() => {
+    const stopped = wasLive.current && !live;
+    wasLive.current = live;
+    if (!stopped) return;
+    const timer = setTimeout(() => void refetch(), POLL.logs);
+    return () => clearTimeout(timer);
+  }, [live, refetch]);
   return (
     <LogsPanel
       live={live}
