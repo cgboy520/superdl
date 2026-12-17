@@ -112,8 +112,11 @@ async def _follow_nodes(
                 async for event in orch.kube.watch(NODE, resource_version=version):
                     version = version_of(event.obj) or version
                     facts = None if event.type == "DELETED" else orch.node_facts(event.obj)
-                    if view.changed(name_of(event.obj), facts):
-                        changed.set()
+                    if not view.changed(name_of(event.obj), facts):
+                        continue
+                    if not await leads():
+                        return
+                    changed.set()
             except KubeError as exc:
                 if exc.status == 410:
                     logger.info("node_watch_version_expired")
