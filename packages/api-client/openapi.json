@@ -7633,8 +7633,98 @@
         "title": "IpsecOut",
         "type": "object"
       },
-      "KycSubmitRequest": {
-        "description": "Identity verification; the compliance profile decides which identity number is expected.",
+      "KycScanFinishOut": {
+        "properties": {
+          "state": {
+            "enum": [
+              "passed",
+              "failed",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "KycScanFinishOut",
+        "type": "object"
+      },
+      "KycScanFinishRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 512,
+            "minLength": 16,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "KycScanFinishRequest",
+        "type": "object"
+      },
+      "KycScanStartOut": {
+        "description": "The provider's face verification page; it returns to `/kyc/done`.",
+        "properties": {
+          "verify_url": {
+            "title": "Verify Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verify_url"
+        ],
+        "title": "KycScanStartOut",
+        "type": "object"
+      },
+      "KycScanStartRequest": {
+        "description": "Sent by the phone that scanned the QR code: the token from the URL fragment and what the\nprovider's browser script `getMetaInfo()` returned on that phone.",
+        "properties": {
+          "meta_info": {
+            "maxLength": 8192,
+            "minLength": 2,
+            "title": "Meta Info",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 512,
+            "minLength": 16,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "meta_info"
+        ],
+        "title": "KycScanStartRequest",
+        "type": "object"
+      },
+      "KycStartOut": {
+        "description": "`scan_url` is what the QR code carries; it stops working at `expires_at` or when a new\none is issued.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "scan_url": {
+            "title": "Scan Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scan_url",
+          "expires_at"
+        ],
+        "title": "KycStartOut",
+        "type": "object"
+      },
+      "KycStartRequest": {
+        "description": "Identity verification with the PRC ID card; the face scan happens on a phone through the\nreturned QR code.",
         "properties": {
           "full_name": {
             "maxLength": 128,
@@ -7643,23 +7733,51 @@
             "type": "string"
           },
           "identity_number": {
+            "maxLength": 18,
+            "minLength": 18,
+            "title": "Identity Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "full_name",
+          "identity_number"
+        ],
+        "title": "KycStartRequest",
+        "type": "object"
+      },
+      "KycStatusOut": {
+        "description": "scan = QR code waiting for a phone, face = the phone started, failed = the face check did\nnot pass, expired = the attempt timed out.",
+        "properties": {
+          "expires_at": {
             "anyOf": [
               {
-                "maxLength": 64,
-                "minLength": 1,
+                "format": "date-time",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Identity Number"
+            "title": "Expires At"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "scan",
+              "face",
+              "failed",
+              "expired",
+              "verified"
+            ],
+            "title": "State",
+            "type": "string"
           }
         },
         "required": [
-          "full_name"
+          "state"
         ],
-        "title": "KycSubmitRequest",
+        "title": "KycStatusOut",
         "type": "object"
       },
       "L3In": {
@@ -27848,6 +27966,90 @@
         ]
       }
     },
+    "/api/v1/kyc/scan/finish": {
+      "post": {
+        "description": "Public, called by the phone back from the provider page: settles the attempt. passed /\nfailed / pending (not finished at the provider); 409 kycScanExpired for a voided code.",
+        "operationId": "kyc_scan_finish_api_v1_kyc_scan_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycScanFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KycScanFinishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kyc Scan Finish",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/kyc/scan/start": {
+      "post": {
+        "description": "Public, called by the phone that scanned the QR code (the token authenticates): starts the\nprovider's face verification with the phone's MetaInfo. 409 kycScanExpired for a voided or\nexpired code, 502 provider unavailable.",
+        "operationId": "kyc_scan_start_api_v1_kyc_scan_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycScanStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KycScanStartOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kyc Scan Start",
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/api/v1/legal/{doc_key}": {
       "get": {
         "description": "Current published version (no auth). Missing locales fall back along the chain (requested →\nprofile default → others) with fallback=true; unknown doc_key or nothing published → 404.",
@@ -28155,14 +28357,39 @@
       }
     },
     "/api/v1/me/kyc": {
+      "get": {
+        "description": "Where the verification stands, polled by the console while the QR code is shown.",
+        "operationId": "get_kyc_status_api_v1_me_kyc_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KycStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Kyc Status",
+        "tags": [
+          "account"
+        ]
+      },
       "post": {
-        "description": "Identity verification through the configured provider; the identity number is stored\nmasked.",
-        "operationId": "submit_kyc_api_v1_me_kyc_post",
+        "description": "Start identity verification: returns the URL for the QR code the user scans with a phone\n(valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /\nswitched off / not offered / identity cap.",
+        "operationId": "start_kyc_api_v1_me_kyc_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/KycSubmitRequest"
+                "$ref": "#/components/schemas/KycStartRequest"
               }
             }
           },
@@ -28173,7 +28400,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserOut"
+                  "$ref": "#/components/schemas/KycStartOut"
                 }
               }
             },
@@ -28195,7 +28422,34 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Submit Kyc",
+        "summary": "Start Kyc",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/me/kyc/complete": {
+      "post": {
+        "description": "The console confirms with the provider after the user finished on the phone. 400 failed,\n409 not finished yet / nothing in progress, 502 provider unavailable; an already verified\naccount is returned unchanged.",
+        "operationId": "complete_kyc_api_v1_me_kyc_complete_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete Kyc",
         "tags": [
           "account"
         ]

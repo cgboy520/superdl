@@ -8,15 +8,16 @@ Signing up takes only a verification code: enter the phone number or email the s
 
 ## Identity verification {#real-name}
 
-Some sites must verify your identity before you can top up or create resources. Submit your name and ID number in [Account settings]({{console}}/settings); they are checked together with the phone number on the account.
+Some sites must verify your identity before you can top up or create resources. Enter your name and ID number in [Account settings]({{console}}/settings), scan the QR code on the page with your phone and finish the face scan there.
 
+- The QR code stays valid for 10 minutes; once it expires, click it to refresh.
 - The data is used for the check only, and the ID number is stored masked.
 - One identity can verify a limited number of accounts.
 - Member accounts created by a tenant need no verification.
 
 ## Phone number and email {#contact}
 
-Bind or change them in [Account settings]({{console}}/settings) by entering the code sent to the new number or address. Notices such as low balance and upcoming expiry arrive in the app; with a phone number bound, important ones are also sent by text message.
+Bind or change them in [Account settings]({{console}}/settings) by entering the code sent to the new number or address. Notices such as low balance and upcoming expiry arrive in the app; text messages carry verification codes only.
 
 ## Password and sessions {#sessions}
 

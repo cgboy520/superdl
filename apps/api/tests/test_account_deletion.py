@@ -246,6 +246,9 @@ class TestPatrolCompletes:
                     kyc_name="Alice Example",
                     kyc_identity_masked="1101************12",
                     kyc_status="verified",
+                    kyc_pending_ref="ref-1",
+                    kyc_pending_name="Alice Example",
+                    kyc_pending_identity_masked="1101************12",
                 )
             )
             await session.commit()
@@ -273,6 +276,7 @@ class TestPatrolCompletes:
             assert user.phone is None
             assert user.kyc_name is None and user.kyc_identity_masked is None
             assert user.kyc_provider is None and user.kyc_verified_at is None
+            assert user.kyc_pending_name is None and user.kyc_pending_identity_masked is None
             assert user.kyc_status == "unverified"
             assert user.status == "deleted"
 

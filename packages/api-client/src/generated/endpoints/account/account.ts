@@ -10,7 +10,13 @@ import type {
   DeletionRequestOut,
   HandleCodeRequest,
   HandleConfirmRequest,
-  KycSubmitRequest,
+  KycScanFinishOut,
+  KycScanFinishRequest,
+  KycScanStartOut,
+  KycScanStartRequest,
+  KycStartOut,
+  KycStartRequest,
+  KycStatusOut,
   LoginRequest,
   PasswordChange,
   PasswordResetRequest,
@@ -274,6 +280,85 @@ return customFetch<void>(getSendVerificationCodeApiV1AuthVerificationCodePostUrl
 );}
 
 
+export const getKycScanFinishApiV1KycScanFinishPostUrl = () => {
+
+
+
+
+  return `/api/v1/kyc/scan/finish`
+}
+
+/**
+ * Public, called by the phone back from the provider page: settles the attempt. passed /
+ * failed / pending (not finished at the provider); 409 kycScanExpired for a voided code.
+ * @summary Kyc Scan Finish
+ */
+export const kycScanFinishApiV1KycScanFinishPost = async (kycScanFinishRequest: KycScanFinishRequest, options?: Parameters<typeof customFetch>[1]): Promise<KycScanFinishOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<KycScanFinishOut>(getKycScanFinishApiV1KycScanFinishPostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(kycScanFinishRequest)
+  }
+);}
+
+
+export const getKycScanStartApiV1KycScanStartPostUrl = () => {
+
+
+
+
+  return `/api/v1/kyc/scan/start`
+}
+
+/**
+ * Public, called by the phone that scanned the QR code (the token authenticates): starts the
+ * provider's face verification with the phone's MetaInfo. 409 kycScanExpired for a voided or
+ * expired code, 502 provider unavailable.
+ * @summary Kyc Scan Start
+ */
+export const kycScanStartApiV1KycScanStartPost = async (kycScanStartRequest: KycScanStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<KycScanStartOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<KycScanStartOut>(getKycScanStartApiV1KycScanStartPostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(kycScanStartRequest)
+  }
+);}
+
+
 export const getMeApiV1MeGetUrl = () => {
 
 
@@ -485,7 +570,7 @@ export const removePhoneApiV1MeHandlesPhoneDelete = async ( options?: Parameters
 );}
 
 
-export const getSubmitKycApiV1MeKycPostUrl = () => {
+export const getGetKycStatusApiV1MeKycGetUrl = () => {
 
 
 
@@ -494,11 +579,36 @@ export const getSubmitKycApiV1MeKycPostUrl = () => {
 }
 
 /**
- * Identity verification through the configured provider; the identity number is stored
- * masked.
- * @summary Submit Kyc
+ * Where the verification stands, polled by the console while the QR code is shown.
+ * @summary Get Kyc Status
  */
-export const submitKycApiV1MeKycPost = async (kycSubmitRequest: KycSubmitRequest, options?: Parameters<typeof customFetch>[1]): Promise<UserOut> => {
+export const getKycStatusApiV1MeKycGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<KycStatusOut> => {
+
+  return customFetch<KycStatusOut>(getGetKycStatusApiV1MeKycGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getStartKycApiV1MeKycPostUrl = () => {
+
+
+
+
+  return `/api/v1/me/kyc`
+}
+
+/**
+ * Start identity verification: returns the URL for the QR code the user scans with a phone
+ * (valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /
+ * switched off / not offered / identity cap.
+ * @summary Start Kyc
+ */
+export const startKycApiV1MeKycPost = async (kycStartRequest: KycStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<KycStartOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -514,12 +624,38 @@ export const submitKycApiV1MeKycPost = async (kycSubmitRequest: KycSubmitRequest
     }
     return headers;
   };
-return customFetch<UserOut>(getSubmitKycApiV1MeKycPostUrl(),
+return customFetch<KycStartOut>(getStartKycApiV1MeKycPostUrl(),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(kycSubmitRequest)
+    body: JSON.stringify(kycStartRequest)
+  }
+);}
+
+
+export const getCompleteKycApiV1MeKycCompletePostUrl = () => {
+
+
+
+
+  return `/api/v1/me/kyc/complete`
+}
+
+/**
+ * The console confirms with the provider after the user finished on the phone. 400 failed,
+ * 409 not finished yet / nothing in progress, 502 provider unavailable; an already verified
+ * account is returned unchanged.
+ * @summary Complete Kyc
+ */
+export const completeKycApiV1MeKycCompletePost = async ( options?: Parameters<typeof customFetch>[1]): Promise<UserOut> => {
+
+  return customFetch<UserOut>(getCompleteKycApiV1MeKycCompletePostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
   }
 );}
 

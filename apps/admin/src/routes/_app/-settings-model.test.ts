@@ -70,7 +70,7 @@ const ITEMS: PlatformConfigItem[] = [
   item("captcha_provider", "captcha", "choice", { value: "aliyun", choices: ["aliyun", "turnstile"] }),
   item("captcha_turnstile_site_key", "captcha"),
   item("captcha_turnstile_secret_key", "captcha", "secret"),
-  item("kyc_provider", "real_name", "choice", { value: "aliyun_mobile3", choices: ["aliyun_mobile3"] }),
+  item("kyc_provider", "real_name", "choice", { value: "aliyun_face", choices: ["aliyun_face"] }),
 ];
 const BY_KEY = new Map(ITEMS.map((it) => [it.key, it]));
 const keysOf = (items: PlatformConfigItem[]) => items.map((it) => it.key);

@@ -494,7 +494,7 @@ async def admin_test_sms(body: SmsTestRequest, session: DbSession, request: Requ
     code = f"{secrets.randbelow(10**6):06d}"
     try:
         channel = await get_sms_channel(session)
-        await channel.send(body.phone, "verify", {"code": code})
+        await channel.send_code(body.phone, code)
     except SmsError as exc:
         raise AppError(
             ErrorCode.CODE_SEND_FAILED,

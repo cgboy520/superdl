@@ -10,6 +10,7 @@ import type {
 
 export const keys = {
   me: ["me"],
+  kyc: ["me", "kyc"],
   deletionRequest: ["deletion-request"],
   wallet: ["wallet"],
   notifications: {

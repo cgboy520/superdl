@@ -100,7 +100,6 @@ class Settings(BaseSettings):
     sms_access_key_secret: str | None = None
     sms_sign_name: str | None = None
     sms_template_verify: str | None = None
-    sms_template_notice: str | None = None
     sms_twilio_account_sid: str | None = None
     sms_twilio_auth_token: str | None = None
     sms_twilio_from: str | None = None
@@ -133,7 +132,8 @@ class Settings(BaseSettings):
     real_name_max_accounts_per_identity: int = 3
     real_name_access_key_id: str | None = None
     real_name_access_key_secret: str | None = None
-    kyc_provider: Literal["aliyun_mobile3"] = "aliyun_mobile3"
+    real_name_scene_id: str | None = None
+    kyc_provider: Literal["aliyun_face"] = "aliyun_face"
 
     captcha_enabled: bool = False
     captcha_scene_id: str | None = None
@@ -283,7 +283,6 @@ class Settings(BaseSettings):
 
     alertmanager_token: str | None = None
     grafana_url: str = ""
-    oncall_phone: str = ""
 
     metrics_token: str | None = None
 

@@ -259,10 +259,6 @@ _COPY: dict[str, dict[str, str]] = {
             "若实例因此停机,将按停机瞬间结算,之后不再计费。"  # cjk-ok
         ),
     },
-    "notify.oncall_sms.title": {
-        "en-US": "[platform critical] {alertname}",
-        "zh-CN": "[平台critical]{alertname}",  # cjk-ok
-    },
     "tickets.reply.title": {"en-US": "New reply on a ticket", "zh-CN": "工单有新回复"},  # cjk-ok
     "tickets.staff_reply.content": {
         "en-US": "Support replied to your ticket {ticket_no} ({subject}); open Support to read it.",

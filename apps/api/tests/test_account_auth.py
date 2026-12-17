@@ -637,15 +637,15 @@ class TestCodeBackoffHardening:
         assert resp.json()["code"] == "RATE_LIMITED"
 
     @pytest.mark.usefixtures("sm")
-    async def test_notify_budget_is_separate_from_verify(self):
+    async def test_platform_sms_budget_blocks_once_spent(self):
+        """The hourly platform SMS budget, once spent, refuses the next verification code."""
         from app.core.ratelimit import check_rate_limit
         from app.core.sms import SMS_PLATFORM_LIMITS, ensure_sms_platform_quota
 
-        hourly, _ = SMS_PLATFORM_LIMITS["verify"]
+        hourly, _ = SMS_PLATFORM_LIMITS
         for _ in range(hourly):
             await check_rate_limit(
                 "sms-platform:verify:hourly", max_attempts=hourly, window_seconds=3600.0
             )
         with pytest.raises(AppError):
-            await ensure_sms_platform_quota("verify")
-        await ensure_sms_platform_quota("notify")
+            await ensure_sms_platform_quota()

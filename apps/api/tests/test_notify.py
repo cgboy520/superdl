@@ -15,7 +15,6 @@ from tests.helpers import (
     admin_headers,
     get_instance,
     provision_running,
-    set_platform_setting,
     user_headers_with_id,
 )
 
@@ -213,28 +212,21 @@ class TestBalanceWarnNotification:
 
 
 class TestAlertmanagerWebhook:
-    async def test_critical_alert_sms_to_oncall(self, client, sm, fake):
-        """critical platform alert: with an on-call phone configured it goes out as SMS via outbox,
-        replay is idempotent."""
+    async def test_critical_alert_sends_no_sms(self, client, sm, fake):
+        """SMS carries verification codes only: a critical platform alert opens its row and
+        enqueues no text message."""
         from app.core.outbox import OutboxTask
 
-        await set_platform_setting(sm, "oncall_phone", "+8613900001111")
         resp = await client.post(
             "/api/v1/webhooks/alertmanager", json=AM_PAYLOAD, headers=AM_HEADERS
         )
         assert resp.status_code == 200
         assert resp.json()["ingested"] == 1
-
         async with sm() as session:
-            tasks = list(
-                (
-                    await session.execute(select(OutboxTask).where(OutboxTask.type == "notify.sms"))
-                ).scalars()
-            )
-        assert any(t.payload.get("phone") == "+8613900001111" for t in tasks)
+            types = set((await session.execute(select(OutboxTask.type))).scalars())
+        assert "notify.sms" not in types
 
     async def test_ingest_and_dedup(self, client, sm, fake):
-        from app.core.outbox import OutboxTask
 
         headers, _uuid, _user_id = await provision_running(client, sm, fake)
         resp = await client.post(
@@ -242,23 +234,10 @@ class TestAlertmanagerWebhook:
         )
         assert resp.status_code == 200
         assert resp.json()["ingested"] == 1
-        async with sm() as session:
-            sms_tasks = list(
-                (
-                    await session.execute(select(OutboxTask).where(OutboxTask.type == "notify.sms"))
-                ).scalars()
-            )
         resp = await client.post(
             "/api/v1/webhooks/alertmanager", json=AM_PAYLOAD, headers=AM_HEADERS
         )
         assert resp.json()["ingested"] == 0
-        async with sm() as session:
-            again = list(
-                (
-                    await session.execute(select(OutboxTask).where(OutboxTask.type == "notify.sms"))
-                ).scalars()
-            )
-        assert len(again) == len(sms_tasks)
 
         rows = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
         assert any(r["type"] == "gpu_fault" for r in rows)
@@ -297,23 +276,13 @@ class TestAlertmanagerWebhook:
 class TestAlertLifecycle:
     """One row per ongoing problem: repeats fold, a resolve closes, a re-fire reopens and counts."""
 
-    async def test_repeat_keeps_one_row_and_one_sms(self, client, sm, fake):
-        """A repeat of a firing alert neither adds a row nor texts the on-call again."""
-        from app.core.outbox import OutboxTask
-
-        await set_platform_setting(sm, "oncall_phone", "+8613900001111")
+    async def test_repeat_keeps_one_row(self, client, sm, fake):
+        """A repeat of a firing alert does not add a row."""
         fire = am_alert("fp-repeat", "NodeDown", severity="critical")
         assert await post_am(client, fire) == 1
         assert await post_am(client, fire) == 0
         rows = await alert_rows(sm, "NodeDown")
         assert len(rows) == 1 and rows[0].occurrences == 1
-        async with sm() as session:
-            sms = (
-                (await session.execute(select(OutboxTask).where(OutboxTask.type == "notify.sms")))
-                .scalars()
-                .all()
-            )
-        assert len(sms) == 1
 
     async def test_resolve_closes_and_refire_reopens_with_a_count(self, client, sm, fake):
         fire = am_alert("fp-cycle", "ApiHighErrorRate")

@@ -243,14 +243,10 @@ SETTING_SPECS: dict[str, SettingSpec] = {
     "sms_template_verify": SettingSpec(
         "sms",
         "str",
-        pattern=r"SMS_[0-9A-Za-z]+",
-        hint="Verification template code, e.g. SMS_123456789 (variable code)",
-    ),
-    "sms_template_notice": SettingSpec(
-        "sms",
-        "str",
-        pattern=r"SMS_[0-9A-Za-z]+",
-        hint="Notice template code, e.g. SMS_123456789 (variable title)",
+        pattern=r"SMS_[0-9]{1,20}",
+        hint="Template code of the approved verification-code template (SMS console, starts with"
+        " SMS_, e.g. SMS_123456789); its variable must be ${code}. SMS carries verification codes"
+        " only",
     ),
     "sms_twilio_account_sid": SettingSpec(
         "sms", "str", pattern=r"AC[0-9a-fA-F]{32}", hint="Twilio Account SID (starts with AC)"
@@ -313,12 +309,18 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         hint="AccessKey ID (a dedicated RAM sub-account)",
     ),
     "real_name_access_key_secret": SettingSpec("real_name", "secret", max_len=128),
+    "real_name_scene_id": SettingSpec(
+        "real_name",
+        "str",
+        pattern=r"[0-9]{1,20}",
+        hint="Scene ID of the financial-grade face verification scene (ID Verification console)",
+    ),
     "kyc_provider": SettingSpec(
         "real_name",
         "choice",
-        choices=("aliyun_mobile3",),
-        hint="Identity-verification provider; aliyun_mobile3 = Aliyun three-factor mobile check "
-        "(needs the real_name_* AccessKey and a +86 phone on the account)",
+        choices=("aliyun_face",),
+        hint="Identity-verification provider; aliyun_face = Aliyun financial-grade face"
+        " verification (needs the real_name_* AccessKey and scene ID)",
     ),
     "captcha_scene_id": SettingSpec(
         "captcha",
@@ -632,12 +634,6 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         pattern=r"https?://\S+",
         hint='Optional Grafana URL; when set the admin nodes page shows an "Open in Grafana" link',
     ),
-    "oncall_phone": SettingSpec(
-        "observability",
-        "str",
-        pattern=r"|\+[1-9]\d{6,14}",
-        hint="On-call phone: critical alerts are sent as SMS directly; empty = disabled",
-    ),
     "disk_price_gb_month": _num(
         "decimal",
         "0.0010",
@@ -724,7 +720,6 @@ class RuntimeConfig:
     sms_access_key_secret: str
     sms_sign_name: str
     sms_template_verify: str
-    sms_template_notice: str
     sms_twilio_account_sid: str
     sms_twilio_auth_token: str
     sms_twilio_from: str
@@ -738,6 +733,7 @@ class RuntimeConfig:
     email_reply_to: str
     real_name_access_key_id: str
     real_name_access_key_secret: str
+    real_name_scene_id: str
     kyc_provider: str
     captcha_scene_id: str
     captcha_prefix: str
@@ -783,7 +779,6 @@ class RuntimeConfig:
     ceph_auth_prefix: str
     ceph_mount_options: str
     grafana_url: str
-    oncall_phone: str
     disk_price_gb_month: Decimal
     public_ip_price_month: Decimal
     recharge_min: Decimal
@@ -956,16 +951,30 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
     if captcha_warning is not None:
         out.append(captcha_warning)
     if cfg.real_name_enabled and not (
-        cfg.real_name_access_key_id and cfg.real_name_access_key_secret
+        cfg.real_name_access_key_id and cfg.real_name_access_key_secret and cfg.real_name_scene_id
     ):
         out.append(
             ConfigWarning(
                 "real_name_enabled",
                 "error",
-                "Identity verification is on but the Aliyun credentials are incomplete, user"
-                " submissions"
-                " will always be 502",
+                "Identity verification is on but the Aliyun AccessKey or scene ID is missing,"
+                " user submissions will always be 502",
                 "config.real_name_credentials",
+            )
+        )
+    if cfg.sms_provider == "aliyun" and not (
+        cfg.sms_access_key_id
+        and cfg.sms_access_key_secret
+        and cfg.sms_sign_name
+        and cfg.sms_template_verify
+    ):
+        out.append(
+            ConfigWarning(
+                "sms_provider",
+                "error",
+                "SMS provider is Aliyun but the AccessKey, signature or verification template is"
+                " missing: verification codes cannot be sent by SMS",
+                "config.sms_credentials",
             )
         )
     if cfg.sms_provider == "twilio" and not (
@@ -975,7 +984,8 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
             ConfigWarning(
                 "sms_provider",
                 "error",
-                "SMS provider is Twilio but its credentials are incomplete: every SMS will fail",
+                "SMS provider is Twilio but its credentials are incomplete: verification codes"
+                " cannot be sent by SMS",
                 "config.sms_credentials",
             )
         )
