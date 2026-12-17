@@ -118,11 +118,20 @@ class WarnThresholdUpdate(BaseModel):
     low_balance_warn_hours: int = Field(ge=1, le=168)
 
 
-class KycSubmitRequest(BaseModel):
-    """Identity verification; the compliance profile decides which identity number is expected."""
+class KycStartRequest(BaseModel):
+    """Start face verification with the PRC ID card; `meta_info` is what the provider's browser
+    script `getMetaInfo()` returned, `device` picks the provider's PC or mobile page."""
 
     full_name: str = Field(min_length=2, max_length=128)
-    identity_number: str | None = Field(default=None, min_length=1, max_length=64)
+    identity_number: str = Field(min_length=18, max_length=18)
+    meta_info: str = Field(min_length=2, max_length=8192)
+    device: Literal["pc", "mobile"]
+
+
+class KycStartOut(BaseModel):
+    """The provider page the browser opens; it returns to `/settings/kyc`."""
+
+    verify_url: str
 
 
 class DeletionRequestCreate(BaseModel):

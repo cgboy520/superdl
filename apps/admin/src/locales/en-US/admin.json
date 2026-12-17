@@ -1013,6 +1013,7 @@
       "real_name_access_key_secret": "AccessKey Secret",
       "real_name_enabled": "Enable identity verification",
       "real_name_required_for_recharge": "Require verification before top-up",
+      "real_name_scene_id": "Scene ID",
       "registry_ca_pem": "CA certificate",
       "registry_host": "Registry address",
       "registry_project": "Platform image project",
@@ -1114,7 +1115,7 @@
     },
     "option": {
       "aliyun": "Aliyun",
-      "aliyun_mobile3": "Aliyun mobile three-factor",
+      "aliyun_face": "Aliyun financial-grade face verification",
       "cn": "Mainland China mirror",
       "mock": "Mock (development only)",
       "none": "None",

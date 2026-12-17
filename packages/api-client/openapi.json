@@ -7633,9 +7633,31 @@
         "title": "IpsecOut",
         "type": "object"
       },
-      "KycSubmitRequest": {
-        "description": "Identity verification; the compliance profile decides which identity number is expected.",
+      "KycStartOut": {
+        "description": "The provider page the browser opens; it returns to `/settings/kyc`.",
         "properties": {
+          "verify_url": {
+            "title": "Verify Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verify_url"
+        ],
+        "title": "KycStartOut",
+        "type": "object"
+      },
+      "KycStartRequest": {
+        "description": "Start face verification with the PRC ID card; `meta_info` is what the provider's browser\nscript `getMetaInfo()` returned, `device` picks the provider's PC or mobile page.",
+        "properties": {
+          "device": {
+            "enum": [
+              "pc",
+              "mobile"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
           "full_name": {
             "maxLength": 128,
             "minLength": 2,
@@ -7643,23 +7665,25 @@
             "type": "string"
           },
           "identity_number": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Identity Number"
+            "maxLength": 18,
+            "minLength": 18,
+            "title": "Identity Number",
+            "type": "string"
+          },
+          "meta_info": {
+            "maxLength": 8192,
+            "minLength": 2,
+            "title": "Meta Info",
+            "type": "string"
           }
         },
         "required": [
-          "full_name"
+          "full_name",
+          "identity_number",
+          "meta_info",
+          "device"
         ],
-        "title": "KycSubmitRequest",
+        "title": "KycStartRequest",
         "type": "object"
       },
       "L3In": {
@@ -28156,13 +28180,13 @@
     },
     "/api/v1/me/kyc": {
       "post": {
-        "description": "Identity verification through the configured provider; the identity number is stored\nmasked.",
-        "operationId": "submit_kyc_api_v1_me_kyc_post",
+        "description": "Start face verification: returns the provider page the browser opens. 400 malformed ID\nnumber, 409 already verified / switched off / not offered, 502 provider unavailable.",
+        "operationId": "start_kyc_api_v1_me_kyc_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/KycSubmitRequest"
+                "$ref": "#/components/schemas/KycStartRequest"
               }
             }
           },
@@ -28173,7 +28197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserOut"
+                  "$ref": "#/components/schemas/KycStartOut"
                 }
               }
             },
@@ -28195,7 +28219,34 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Submit Kyc",
+        "summary": "Start Kyc",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/me/kyc/complete": {
+      "post": {
+        "description": "Confirm the started face verification with the provider once the browser is back. 400\nfailed (start again), 409 not finished yet / nothing started or expired, 502 provider\nunavailable; an already verified account is returned unchanged.",
+        "operationId": "complete_kyc_api_v1_me_kyc_complete_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete Kyc",
         "tags": [
           "account"
         ]

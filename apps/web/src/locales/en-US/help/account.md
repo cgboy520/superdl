@@ -8,8 +8,9 @@ Signing up takes only a verification code: enter the phone number or email the s
 
 ## Identity verification {#real-name}
 
-Some sites must verify your identity before you can top up or create resources. Submit your name and ID number in [Account settings]({{console}}/settings); they are checked together with the phone number on the account.
+Some sites must verify your identity before you can top up or create resources. Enter your name and ID number in [Account settings]({{console}}/settings), then follow the face scan. A computer needs a camera; you can also sign in on your phone and verify there.
 
+- The verification page stays valid for 30 minutes; if it times out or you leave midway, start again.
 - The data is used for the check only, and the ID number is stored masked.
 - One identity can verify a limited number of accounts.
 - Member accounts created by a tenant need no verification.

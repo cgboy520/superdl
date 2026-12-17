@@ -313,12 +313,18 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         hint="AccessKey ID (a dedicated RAM sub-account)",
     ),
     "real_name_access_key_secret": SettingSpec("real_name", "secret", max_len=128),
+    "real_name_scene_id": SettingSpec(
+        "real_name",
+        "str",
+        pattern=r"[0-9]{1,20}",
+        hint="Scene ID of the financial-grade face verification scene (ID Verification console)",
+    ),
     "kyc_provider": SettingSpec(
         "real_name",
         "choice",
-        choices=("aliyun_mobile3",),
-        hint="Identity-verification provider; aliyun_mobile3 = Aliyun three-factor mobile check "
-        "(needs the real_name_* AccessKey and a +86 phone on the account)",
+        choices=("aliyun_face",),
+        hint="Identity-verification provider; aliyun_face = Aliyun financial-grade face"
+        " verification (needs the real_name_* AccessKey and scene ID)",
     ),
     "captcha_scene_id": SettingSpec(
         "captcha",
@@ -738,6 +744,7 @@ class RuntimeConfig:
     email_reply_to: str
     real_name_access_key_id: str
     real_name_access_key_secret: str
+    real_name_scene_id: str
     kyc_provider: str
     captcha_scene_id: str
     captcha_prefix: str
@@ -956,15 +963,14 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
     if captcha_warning is not None:
         out.append(captcha_warning)
     if cfg.real_name_enabled and not (
-        cfg.real_name_access_key_id and cfg.real_name_access_key_secret
+        cfg.real_name_access_key_id and cfg.real_name_access_key_secret and cfg.real_name_scene_id
     ):
         out.append(
             ConfigWarning(
                 "real_name_enabled",
                 "error",
-                "Identity verification is on but the Aliyun credentials are incomplete, user"
-                " submissions"
-                " will always be 502",
+                "Identity verification is on but the Aliyun AccessKey or scene ID is missing,"
+                " user submissions will always be 502",
                 "config.real_name_credentials",
             )
         )

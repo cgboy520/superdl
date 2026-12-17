@@ -10,7 +10,8 @@ import type {
   DeletionRequestOut,
   HandleCodeRequest,
   HandleConfirmRequest,
-  KycSubmitRequest,
+  KycStartOut,
+  KycStartRequest,
   LoginRequest,
   PasswordChange,
   PasswordResetRequest,
@@ -485,7 +486,7 @@ export const removePhoneApiV1MeHandlesPhoneDelete = async ( options?: Parameters
 );}
 
 
-export const getSubmitKycApiV1MeKycPostUrl = () => {
+export const getStartKycApiV1MeKycPostUrl = () => {
 
 
 
@@ -494,11 +495,11 @@ export const getSubmitKycApiV1MeKycPostUrl = () => {
 }
 
 /**
- * Identity verification through the configured provider; the identity number is stored
- * masked.
- * @summary Submit Kyc
+ * Start face verification: returns the provider page the browser opens. 400 malformed ID
+ * number, 409 already verified / switched off / not offered, 502 provider unavailable.
+ * @summary Start Kyc
  */
-export const submitKycApiV1MeKycPost = async (kycSubmitRequest: KycSubmitRequest, options?: Parameters<typeof customFetch>[1]): Promise<UserOut> => {
+export const startKycApiV1MeKycPost = async (kycStartRequest: KycStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<KycStartOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -514,12 +515,38 @@ export const submitKycApiV1MeKycPost = async (kycSubmitRequest: KycSubmitRequest
     }
     return headers;
   };
-return customFetch<UserOut>(getSubmitKycApiV1MeKycPostUrl(),
+return customFetch<KycStartOut>(getStartKycApiV1MeKycPostUrl(),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(kycSubmitRequest)
+    body: JSON.stringify(kycStartRequest)
+  }
+);}
+
+
+export const getCompleteKycApiV1MeKycCompletePostUrl = () => {
+
+
+
+
+  return `/api/v1/me/kyc/complete`
+}
+
+/**
+ * Confirm the started face verification with the provider once the browser is back. 400
+ * failed (start again), 409 not finished yet / nothing started or expired, 502 provider
+ * unavailable; an already verified account is returned unchanged.
+ * @summary Complete Kyc
+ */
+export const completeKycApiV1MeKycCompletePost = async ( options?: Parameters<typeof customFetch>[1]): Promise<UserOut> => {
+
+  return customFetch<UserOut>(getCompleteKycApiV1MeKycCompletePostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
   }
 );}
 

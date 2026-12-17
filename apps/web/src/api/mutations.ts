@@ -83,7 +83,8 @@ import {
   sendVerificationCodeApiV1AuthVerificationCodePost,
   setAutoRenewApiV1InstancesUuidAutoRenewPost,
   setWarnThresholdApiV1MeWarnThresholdPatch,
-  submitKycApiV1MeKycPost,
+  startKycApiV1MeKycPost,
+  completeKycApiV1MeKycCompletePost,
   startInstanceApiV1InstancesUuidStartPost,
   startServiceApiV1ServicesSlugStartPost,
   stopInstanceApiV1InstancesUuidStopPost,
@@ -130,7 +131,8 @@ import type {
   InstanceRenew,
   InvoiceCreate,
   LoginRequest,
-  KycSubmitRequest,
+  KycStartOut,
+  KycStartRequest,
   RechargeCreate,
   RefundCreate,
   PasswordResetRequest,
@@ -387,8 +389,11 @@ export const useCreateInvoice = (o?: { onSuccess?: () => void }) =>
       createInvoiceApiV1BillingInvoicesPost(body, { "Idempotency-Key": idempotencyKey }),
     { ...o, invalidates: [keys.invoices.all, keys.invoiceEligible] },
   );
-export const useSubmitKyc = (o?: { onSuccess?: () => void }) =>
-  useApiMutation((body: KycSubmitRequest) => submitKycApiV1MeKycPost(body), { ...o, invalidates: [keys.me] });
+/** Face verification: start returns the provider page the browser opens; complete confirms it on return. */
+export const useStartKyc = (o?: CallerOpts<KycStartOut>) =>
+  useApiMutation((body: KycStartRequest) => startKycApiV1MeKycPost(body), { ...o, invalidates: [] });
+export const useCompleteKyc = (o?: CallerOpts<UserOut>) =>
+  useApiMutation(() => completeKycApiV1MeKycCompletePost(), { ...o, invalidates: [keys.me] });
 export const useSetWarnThreshold = (o?: { onSuccess?: () => void }) =>
   useApiMutation((hours: number) => setWarnThresholdApiV1MeWarnThresholdPatch({ low_balance_warn_hours: hours }), {
     ...o,

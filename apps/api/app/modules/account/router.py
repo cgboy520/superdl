@@ -18,7 +18,8 @@ from app.modules.account.schemas import (
     DeletionRequestOut,
     HandleCodeRequest,
     HandleConfirmRequest,
-    KycSubmitRequest,
+    KycStartOut,
+    KycStartRequest,
     LoginRequest,
     PasswordChange,
     PasswordResetRequest,
@@ -270,13 +271,31 @@ async def remove_phone(user: CurrentUser, session: DbSession, request: Request) 
 
 
 @router.post("/me/kyc")
-async def submit_kyc(
-    body: KycSubmitRequest, user: CurrentUser, session: DbSession, request: Request
-) -> UserOut:
-    """Identity verification through the configured provider; the identity number is stored
-    masked."""
-    updated = await service.submit_kyc(session, user, body.full_name, body.identity_number)
-    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_verified"})
+async def start_kyc(
+    body: KycStartRequest, user: CurrentUser, session: DbSession, request: Request
+) -> KycStartOut:
+    """Start face verification: returns the provider page the browser opens. 400 malformed ID
+    number, 409 already verified / switched off / not offered, 502 provider unavailable."""
+    url = await service.start_kyc(
+        session,
+        user,
+        full_name=body.full_name,
+        identity_number=body.identity_number,
+        meta_info=body.meta_info,
+        device=body.device,
+        ip=client_ip(request),
+    )
+    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_started"})
+    return KycStartOut(verify_url=url)
+
+
+@router.post("/me/kyc/complete")
+async def complete_kyc(user: CurrentUser, session: DbSession, request: Request) -> UserOut:
+    """Confirm the started face verification with the provider once the browser is back. 400
+    failed (start again), 409 not finished yet / nothing started or expired, 502 provider
+    unavailable; an already verified account is returned unchanged."""
+    updated = await service.finish_kyc(session, user)
+    set_audit_target(request, f"user:{user.id}", detail={"action": "kyc_completed"})
     return UserOut.model_validate(updated)
 
 
