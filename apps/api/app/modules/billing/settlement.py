@@ -16,7 +16,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import AppError, ErrorCode, conflict
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import (
     SETTLEMENT_FAILED_TOTAL,
@@ -641,7 +640,6 @@ async def _catchup_settle(
     sm: async_sessionmaker[AsyncSession],
     *,
     kind: str,
-    lock_key: LockKey,
     target_start: datetime,
     step: timedelta,
     max_catchup: int,
@@ -649,8 +647,8 @@ async def _catchup_settle(
     settle_window: Callable[[datetime, datetime], Awaitable[tuple[int, list[int]]]],
     shift: Callable[[datetime, int], datetime] | None = None,
 ) -> int:
-    """Catch up window by window under the advisory lock; the watermark advances only past windows
-    that succeeded or recorded a gap.
+    """Catch up window by window; the watermark advances only past windows that succeeded or
+    recorded a gap.
 
     Without a watermark only the target window is settled, with earlier history a
     watermark_missing gap is recorded; windows beyond the cap record a truncation gap.
@@ -659,61 +657,56 @@ async def _catchup_settle(
     """
     move = shift or (lambda start, n: start + n * step)
     settled = 0
-    async with advisory_lock(sm, lock_key) as got:
-        if not got:
-            return 0
+    async with sm() as session:
+        watermark = await get_watermark(session, kind)
+    if watermark is None:
         async with sm() as session:
-            watermark = await get_watermark(session, kind)
-        if watermark is None:
-            async with sm() as session:
-                has_history = await orchestrator_queries.billing_history_exists_before(
-                    session, kind, target_start
-                )
-            if has_history:
-                logger.warning(
-                    f"{kind}_watermark_missing",
-                    hint="no settlement watermark but historical objects exist: the watermark was"
-                    " lost,"
-                    " only the most recent window is settled, earlier windows need manual review",
-                )
-                await _record_gaps(
-                    sm, kind=kind, windows=[target_start], object_id=0, reason="watermark_missing"
-                )
-            else:
-                logger.info(f"{kind}_watermark_bootstrap", window_start=target_start.isoformat())
-        first_start = target_start if watermark is None else move(floor_fn(watermark), 1)
-        floor_start = move(target_start, -(max_catchup - 1))
-        if first_start < floor_start:
-            skipped: list[datetime] = []
-            w = first_start
-            while w < floor_start:
-                skipped.append(w)
-                w = move(w, 1)
-            logger.error(
-                f"{kind}_catchup_truncated",
-                watermark=watermark.isoformat() if watermark else None,
-                skipped_windows=len(skipped),
-                hint="windows beyond the catch-up cap were recorded in settlement_gaps, they need a"
-                " replay task or manual handling",
+            has_history = await orchestrator_queries.billing_history_exists_before(
+                session, kind, target_start
+            )
+        if has_history:
+            logger.warning(
+                f"{kind}_watermark_missing",
+                hint="no settlement watermark but historical objects exist: the watermark was"
+                " lost,"
+                " only the most recent window is settled, earlier windows need manual review",
             )
             await _record_gaps(
-                sm, kind=kind, windows=skipped, object_id=0, reason="catchup_truncated"
+                sm, kind=kind, windows=[target_start], object_id=0, reason="watermark_missing"
             )
-            first_start = floor_start
-        window_start = first_start
-        contiguous_ok = True
-        while window_start <= target_start:
-            window_end = move(window_start, 1)
-            charged, failed = await settle_window(window_start, window_end)
-            settled += charged
-            if not failed and contiguous_ok:
-                await _advance_watermark(sm, kind, window_start)
-            else:
-                contiguous_ok = False
-            window_start = window_end
-        async with sm() as session:
-            done_through = await get_watermark(session, kind)
-        SETTLEMENT_LAG.labels(kind=kind).set(_lag_windows(done_through, target_start, step, shift))
+        else:
+            logger.info(f"{kind}_watermark_bootstrap", window_start=target_start.isoformat())
+    first_start = target_start if watermark is None else move(floor_fn(watermark), 1)
+    floor_start = move(target_start, -(max_catchup - 1))
+    if first_start < floor_start:
+        skipped: list[datetime] = []
+        w = first_start
+        while w < floor_start:
+            skipped.append(w)
+            w = move(w, 1)
+        logger.error(
+            f"{kind}_catchup_truncated",
+            watermark=watermark.isoformat() if watermark else None,
+            skipped_windows=len(skipped),
+            hint="windows beyond the catch-up cap were recorded in settlement_gaps, they need a"
+            " replay task or manual handling",
+        )
+        await _record_gaps(sm, kind=kind, windows=skipped, object_id=0, reason="catchup_truncated")
+        first_start = floor_start
+    window_start = first_start
+    contiguous_ok = True
+    while window_start <= target_start:
+        window_end = move(window_start, 1)
+        charged, failed = await settle_window(window_start, window_end)
+        settled += charged
+        if not failed and contiguous_ok:
+            await _advance_watermark(sm, kind, window_start)
+        else:
+            contiguous_ok = False
+        window_start = window_end
+    async with sm() as session:
+        done_through = await get_watermark(session, kind)
+    SETTLEMENT_LAG.labels(kind=kind).set(_lag_windows(done_through, target_start, step, shift))
     return settled
 
 
@@ -796,7 +789,6 @@ async def settle_due_hours(
     return await _catchup_settle(
         sm,
         kind="hourly",
-        lock_key=LockKey.HOURLY_SETTLEMENT,
         target_start=target_start,
         step=timedelta(hours=1),
         max_catchup=MAX_CATCHUP_HOURS,
@@ -991,7 +983,6 @@ async def settle_daily_disks(
     return await _catchup_settle(
         sm,
         kind="daily_disk",
-        lock_key=LockKey.DAILY_DISK_SETTLEMENT,
         target_start=target_day,
         step=timedelta(days=1),
         max_catchup=MAX_CATCHUP_DAYS,

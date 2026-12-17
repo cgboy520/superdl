@@ -1,4 +1,4 @@
-"""Image size patrol (image-ops, 5 min, advisory lock): reads from the registry how many
+"""Image size patrol (image-ops, 5 min): reads from the registry how many
 compressed bytes each platform image downloads per CPU architecture, for the console's first-start
 estimate. Only images whose download_ref differs from image_ref are read; a failed read is
 retried next round."""
@@ -9,7 +9,6 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.platform_config import RuntimeConfig, get_runtime_config
 from app.core.registry import split_image_ref
@@ -38,33 +37,30 @@ def measure_download_bytes(image_ref: str, cfg: RuntimeConfig) -> dict[str, int]
 
 async def image_size_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
     counts = {"measured": 0, "failed": 0}
-    async with advisory_lock(sm, LockKey.IMAGE_SIZE_PATROL) as got:
-        if not got:
-            return counts
-        async with sm() as session:
-            cfg = await get_runtime_config(session)
-            todo = (
-                await session.execute(
-                    select(PlatformImage.id, PlatformImage.image_ref).where(
-                        PlatformImage.download_ref.is_distinct_from(PlatformImage.image_ref)
-                    )
+    async with sm() as session:
+        cfg = await get_runtime_config(session)
+        todo = (
+            await session.execute(
+                select(PlatformImage.id, PlatformImage.image_ref).where(
+                    PlatformImage.download_ref.is_distinct_from(PlatformImage.image_ref)
                 )
-            ).all()
-        for image_id, image_ref in todo:
-            try:
-                sizes = await asyncio.to_thread(measure_download_bytes, image_ref, cfg)
-            except (RegistryPushError, httpx.HTTPError, KeyError, ValueError) as exc:
-                counts["failed"] += 1
-                logger.warning("image_size_failed", image_id=image_id, error=str(exc)[:200])
+            )
+        ).all()
+    for image_id, image_ref in todo:
+        try:
+            sizes = await asyncio.to_thread(measure_download_bytes, image_ref, cfg)
+        except (RegistryPushError, httpx.HTTPError, KeyError, ValueError) as exc:
+            counts["failed"] += 1
+            logger.warning("image_size_failed", image_id=image_id, error=str(exc)[:200])
+            continue
+        async with sm() as session:
+            img = await session.get(PlatformImage, image_id)
+            if img is None or img.image_ref != image_ref:
                 continue
-            async with sm() as session:
-                img = await session.get(PlatformImage, image_id)
-                if img is None or img.image_ref != image_ref:
-                    continue
-                img.download_bytes = sizes
-                img.download_ref = image_ref
-                await session.commit()
-            counts["measured"] += 1
+            img.download_bytes = sizes
+            img.download_ref = image_ref
+            await session.commit()
+        counts["measured"] += 1
     if any(counts.values()):
         logger.info("image_size_patrol", **counts)
     return counts

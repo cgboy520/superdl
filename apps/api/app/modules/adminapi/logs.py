@@ -1,102 +1,52 @@
-"""Runtime log search for the admin console: LogQL is built here from fixed selectors, the caller
-supplies only filter values. Lines are parsed as the JSON the platform logs in and masked again
-before they leave."""
+"""Runtime log search for the admin console: the platform sources and their selectors, the level
+each line is shown at, and the entry the console renders. Queries run through core/logquery."""
 
 import json
-import re
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from app.core import loki
+from app.core import logquery, loki
+from app.core.components import SPLIT_COMPONENTS
 from app.core.config import get_settings
-from app.core.errors import AppError, ErrorCode
 from app.core.k8s.base import WORKSPACE_CONTAINER
-from app.workers.components import SPLIT_COMPONENTS
+from app.core.logquery import (
+    DEFAULT_LIMIT,
+    MAX_LIMIT,
+    MAX_SPAN,
+    MAX_SPAN_REQUEST_ID,
+    Q_MAX_LENGTH,
+    LogQuery,
+    invalid,
+)
 
 LogSource = Literal["api", "worker", "gateway", "events"]
 LogLevel = Literal["debug", "info", "warning", "error", "critical"]
 
-MAX_LIMIT = 500
-DEFAULT_LIMIT = 200
-MAX_SPAN = timedelta(hours=24)
-#: A request id lookup may reach back through the whole retention.
-MAX_SPAN_REQUEST_ID = timedelta(days=7)
-DEFAULT_SPAN = timedelta(hours=1)
-Q_MAX_LENGTH = 200
-LINE_MAX_LENGTH = 4000
+__all__ = ["DEFAULT_LIMIT", "MAX_LIMIT", "Q_MAX_LENGTH", "LogLevel", "LogQuery", "LogSource"]
 
 APP_NAMESPACE = "superdl"
 GATEWAY_NAMESPACE = "envoy-gateway-system"
 EVENTS_JOB = "kubernetes-events"
 
-_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-_SECRET_KEY_RE = re.compile(
-    r"(password|passwd|secret|token|authorization|api[_-]?key|access[_-]?key|credential)", re.I
-)
-_BEARER_RE = re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}")
-_PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S
-)
-MASK = "***"
-
-#: Pod name pattern per worker component: core runs as superdl-worker, the rest carry their name.
-_WORKER_POD_RE: dict[str, str] = {
-    c.value: (
-        "superdl-worker-[a-z0-9]+-[a-z0-9]+"
-        if c.value == "core"
-        else f"superdl-worker-{c.value}-.+"
-    )
-    for c in SPLIT_COMPONENTS
+_SELECTORS: dict[str, str] = {
+    "api": f'{{namespace="{APP_NAMESPACE}", container="api"}}',
+    "worker": f'{{namespace="{APP_NAMESPACE}", container="worker"}}',
+    "gateway": f'{{namespace="{GATEWAY_NAMESPACE}"}}',
+    "events": f'{{job="{EVENTS_JOB}"}}',
 }
-
-
-@dataclass(frozen=True)
-class LogQuery:
-    logql: str
-    org: str
-    start: datetime
-    end: datetime
-    limit: int
-
-
-def _invalid(message: str) -> AppError:
-    return AppError(ErrorCode.VALIDATION_ERROR, message)
-
-
-def escape_logql(value: str) -> str:
-    """Escape a value for a double-quoted LogQL string."""
-    return value.replace("\\", "\\\\").replace('"', '\\"')
+_COMPONENTS = frozenset(c.value for c in SPLIT_COMPONENTS)
 
 
 def _selector(source: str, component: str | None) -> str:
-    if source == "api":
-        return f'{{namespace="{APP_NAMESPACE}", container="api"}}'
-    if source == "worker":
-        base = f'namespace="{APP_NAMESPACE}", container="worker"'
-        if component is None:
-            return f"{{{base}}}"
-        if component not in _WORKER_POD_RE:
-            raise _invalid(f"unknown worker component: {component}")
-        return f'{{{base}, pod=~"{_WORKER_POD_RE[component]}"}}'
-    if source == "gateway":
-        return f'{{namespace="{GATEWAY_NAMESPACE}"}}'
-    if source == "events":
-        return f'{{job="{EVENTS_JOB}"}}'
-    raise _invalid(f"unknown log source: {source}")
-
-
-def _window(
-    since: datetime | None, until: datetime | None, now: datetime, max_span: timedelta
-) -> tuple[datetime, datetime]:
-    end = min(until or now, now)
-    start = since or end - DEFAULT_SPAN
-    if start >= end:
-        raise _invalid("since must be earlier than until")
-    if end - start > max_span:
-        raise _invalid(f"the time range is capped at {int(max_span.total_seconds() // 3600)} hours")
-    return start, end
+    """Stream selector of the source; a worker component narrows by the `component` field every
+    worker line carries."""
+    if source not in _SELECTORS:
+        raise invalid(f"unknown log source: {source}")
+    if source != "worker" or component is None:
+        return _SELECTORS[source]
+    if component not in _COMPONENTS:
+        raise invalid(f"unknown worker component: {component}")
+    return f'{_SELECTORS[source]} | json component="component" | component="{component}"'
 
 
 #: Status classes of a gateway access line and the type of a cluster event that read as a level
@@ -120,21 +70,6 @@ def _level_filter(source: str, level: str) -> str:
     return f' | json level="level" | level="{level}"'
 
 
-def _filters(source: str, level: str | None, q: str | None, request_id: str | None) -> str:
-    out = ""
-    if request_id:
-        if not _REQUEST_ID_RE.fullmatch(request_id):
-            raise _invalid("request_id is malformed")
-        out += f' |= "{request_id}"'
-    if q:
-        if len(q) > Q_MAX_LENGTH or _CONTROL_RE.search(q):
-            raise _invalid("q is too long or holds control characters")
-        out += f' |= "{escape_logql(q)}"'
-    if level:
-        out += _level_filter(source, level)
-    return out
-
-
 def build_platform_query(
     *,
     source: str,
@@ -149,9 +84,10 @@ def build_platform_query(
 ) -> LogQuery:
     """Query over the platform's own logs. Only the fixed selectors can be produced."""
     max_span = MAX_SPAN_REQUEST_ID if request_id else MAX_SPAN
-    start, end = _window(since, until, now, max_span)
+    start, end = logquery.window(since, until, now, max_span)
+    stages = logquery.line_filters(q, request_id) + (_level_filter(source, level) if level else "")
     return LogQuery(
-        logql=_selector(source, component) + _filters(source, level, q, request_id),
+        logql=_selector(source, component) + stages,
         org=loki.ORG_PLATFORM,
         start=start,
         end=end,
@@ -172,37 +108,16 @@ def build_instance_query(
     """Query over one tenant instance's output, in the tenant log scope."""
     prefix = get_settings().k8s_namespace_prefix
     if not namespace.startswith(prefix):
-        raise _invalid("not a tenant namespace")
-    start, end = _window(since, until, now, MAX_SPAN)
-    selector = (
-        f'{{namespace="{escape_logql(namespace)}", pod="{escape_logql(pod)}",'
-        f' container="{WORKSPACE_CONTAINER}"}}'
-    )
+        raise invalid("not a tenant namespace")
+    start, end = logquery.window(since, until, now, MAX_SPAN)
+    selector = logquery.container_selector(namespace, pod, WORKSPACE_CONTAINER)
     return LogQuery(
-        logql=selector + _filters("instance", None, q, None),
+        logql=selector + logquery.line_filters(q, None),
         org=loki.ORG_TENANT,
         start=start,
         end=end,
         limit=max(1, min(limit, MAX_LIMIT)),
     )
-
-
-def mask_line(line: str) -> str:
-    """Hide bearer tokens and private keys in a raw line."""
-    line = _BEARER_RE.sub(rf"\1 {MASK}", line)
-    return _PRIVATE_KEY_RE.sub(MASK, line)[:LINE_MAX_LENGTH]
-
-
-def _mask_fields(fields: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in fields.items():
-        if _SECRET_KEY_RE.search(key):
-            out[key] = MASK
-        elif isinstance(value, str):
-            out[key] = mask_line(value)
-        else:
-            out[key] = value
-    return out
 
 
 def _cluster_event(fields: dict[str, Any], labels: dict[str, str]) -> tuple[str, str]:
@@ -247,7 +162,7 @@ def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]
         except ValueError:
             parsed = None
         if isinstance(parsed, dict):
-            fields = _mask_fields(parsed)
+            fields = parsed
     gateway = labels.get("namespace") == GATEWAY_NAMESPACE
     if labels.get("job") == EVENTS_JOB and "msg" in fields:
         level, event = _cluster_event(fields, labels)
@@ -268,7 +183,7 @@ def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]
         "level": str(level).lower() if level else None,
         "event": str(event) if event is not None else None,
         "request_id": str(request_id) if request_id else None,
-        "line": mask_line(line),
+        "line": logquery.clip(line),
         "fields": fields,
     }
 
@@ -276,24 +191,12 @@ def parse_entry(ts_ns: int, line: str, labels: dict[str, str]) -> dict[str, Any]
 async def run(query: LogQuery, *, cursor: str | None = None) -> dict[str, Any]:
     """Run the query newest-first; cursor (the last ts_ns of the previous page) pages backwards.
     A missing or unreachable log service yields available=False instead of an error."""
-    if not loki.configured():
-        return {"available": False, "reason": "not_configured", "items": [], "next_cursor": None}
-    end_ns = int(query.end.timestamp() * 1e9)
-    if cursor:
-        if not cursor.isdigit():
-            raise _invalid("cursor is malformed")
-        end_ns = min(end_ns, int(cursor))
     try:
-        entries = await loki.query_range(
-            query.logql,
-            org=query.org,
-            start_ns=int(query.start.timestamp() * 1e9),
-            end_ns=end_ns,
-            limit=query.limit,
-        )
+        found = await logquery.entries(query, cursor=cursor)
     except loki.LokiUnavailable:
-        return {"available": False, "reason": "unreachable", "items": [], "next_cursor": None}
-    items = [parse_entry(ts, line, labels) for ts, line, labels in entries]
+        reason = "unreachable" if loki.configured() else "not_configured"
+        return {"available": False, "reason": reason, "items": [], "next_cursor": None}
+    items = [parse_entry(ts, line, labels) for ts, line, labels in found]
     full = len(items) >= query.limit
     return {
         "available": True,

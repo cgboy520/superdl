@@ -36,13 +36,16 @@ class TestQueryBuilder:
             ({"source": "worker"}, '{namespace="superdl", container="worker"}'),
             (
                 {"source": "worker", "component": "core"},
-                '{namespace="superdl", container="worker",'
-                ' pod=~"superdl-worker-[a-z0-9]+-[a-z0-9]+"}',
+                '{namespace="superdl", container="worker"}'
+                ' | json component="component" | component="core"',
             ),
             (
-                {"source": "worker", "component": "prewarm"},
-                '{namespace="superdl", container="worker", pod=~"superdl-worker-prewarm-.+"}',
+                {"source": "worker", "component": "prewarm", "level": "error"},
+                '{namespace="superdl", container="worker"}'
+                ' | json component="component" | component="prewarm"'
+                ' | json level="level" | level="error"',
             ),
+            ({"source": "api", "component": "core"}, '{namespace="superdl", container="api"}'),
             ({"source": "gateway"}, '{namespace="envoy-gateway-system"}'),
             ({"source": "events"}, '{job="kubernetes-events"}'),
             (
@@ -136,15 +139,16 @@ class TestQueryBuilder:
 
 
 class TestEntries:
-    def test_structured_line_is_split_and_secrets_masked(self):
+    def test_structured_line_is_split_into_level_event_and_fields(self):
+        """The console renders level, event and request id from their own fields; the rest of the
+        line is shown as written (masking is the writer's and the collector's job)."""
         line = json.dumps(
             {
                 "event": "payment_failed",
                 "level": "ERROR",
                 "request_id": "req-9",
                 "timestamp": "2026-12-08T12:00:00Z",
-                "api_key": "sk_live_abcdefgh",
-                "note": "Authorization: Bearer abcdefgh12345678",
+                "component": "core",
                 "amount": 12,
             }
         )
@@ -154,12 +158,8 @@ class TestEntries:
             "payment_failed",
             "req-9",
         )
-        assert entry["fields"] == {
-            "api_key": "***",
-            "note": "Authorization: Bearer ***",
-            "amount": 12,
-        }
-        assert "abcdefgh12345678" not in entry["line"]
+        assert entry["fields"] == {"component": "core", "amount": 12}
+        assert entry["line"] == line
         assert entry["pod"] == "api-1" and entry["ts_ns"] == "1765195200000000000"
 
     def test_cluster_event_reads_as_one_line_with_its_level(self):
@@ -205,7 +205,6 @@ class TestEntries:
                 "x-request-id": "req-gw-1",
                 ":authority": "admin.example.test",
                 "upstream_host": None,
-                "authorization": "Bearer abcdefgh12345678",
                 **over,
             }
             return logs.parse_entry(1, json.dumps(line), labels)
@@ -219,7 +218,6 @@ class TestEntries:
         assert ok["fields"] == {
             "protocol": "HTTP/2",
             ":authority": "admin.example.test",
-            "authorization": "***",
         }
         assert [access(code)["level"] for code in (301, 404, 429, 502, 0)] == [
             "info",
@@ -240,10 +238,9 @@ class TestEntries:
         assert (entry["level"], entry["event"]) == ("error", None)
         assert entry["fields"] == {"kind": "Pod", "msg": "hello", "reason": "x"}
 
-    def test_plain_line_keeps_text_and_hides_private_keys(self):
-        raw = "boot ok -----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
-        entry = logs.parse_entry(1, raw, {})
-        assert entry["line"] == "boot ok ***"
+    def test_plain_line_keeps_its_text_up_to_the_length_cap(self):
+        entry = logs.parse_entry(1, "boot ok " + "x" * 5000, {})
+        assert entry["line"].startswith("boot ok ") and len(entry["line"]) == 4000
         assert (entry["level"], entry["event"], entry["fields"]) == (None, None, {})
 
 
@@ -317,7 +314,7 @@ class TestLogRoutes:
         assert sent.headers["x-scope-orgid"] == "platform"
         assert sent.url.params["direction"] == "backward"
         assert sent.url.params["query"].startswith(
-            '{namespace="superdl", container="worker", pod=~'
+            '{namespace="superdl", container="worker"} | json component="component"'
         )
 
         bad = await client.get("/api/admin/v1/logs", params={"q": "a\x01b"}, headers=ro)

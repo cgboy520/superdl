@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 
 from app.core.money import disk_daily_charge
 from app.core.outbox import OutboxTask, enqueue
+from app.core.platform_config import env_layer
 from app.core.timeutil import (
     billing_day_floor,
     billing_day_shift,
@@ -473,10 +474,8 @@ class TestDiskArrearsChain:
 
 class TestDiskQuota:
     async def test_count_quota_blocks_creation(self, client, sm, fake, monkeypatch):
-        from app.core.config import get_settings
-
         headers, _user_id, _key = await funded_user(client, sm, "u13500000040@test.local")
-        monkeypatch.setattr(get_settings(), "max_disks_per_user", 2, raising=False)
+        monkeypatch.setitem(env_layer(), "max_disks_per_user", "2")
         await create_disk(client, headers, name="d1")
         await create_disk(client, headers, name="d2", mount_path="/data2")
         resp = await client.post(

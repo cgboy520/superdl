@@ -149,14 +149,6 @@ class TestReconcilePoller:
         w = (await client.get("/api/v1/wallet", headers=headers)).json()
         assert w["balance"] == "0.00"
 
-    async def test_skipped_when_lock_held(self, client: AsyncClient, sm):
-        """The advisory lock is held (another replica is running) → this round yields."""
-        from app.core.locks import LockKey, try_advisory_lock
-
-        async with sm() as session, try_advisory_lock(session, LockKey.PAYMENT_RECONCILE) as got:
-            assert got
-            assert await reconcile_pending_orders(sm) == 0
-
     async def test_channel_unreachable_skipped(self, client: AsyncClient, sm):
         """Channel unreachable (e.g. credentials missing) → skip the order, retry next round,
         without blocking the others."""

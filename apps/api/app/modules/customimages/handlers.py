@@ -9,6 +9,7 @@ import httpx
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.components import WorkerComponent
 from app.core.db import get_sessionmaker
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
@@ -100,7 +101,11 @@ def _ready(image: CustomImage, cfg: RuntimeConfig, result: ImportResult) -> None
     image.error_detail = None
 
 
-@outbox_handler(IMPORT_TASK, retry=RetryPolicy(max_retries=2, timeout_seconds=7200))
+@outbox_handler(
+    IMPORT_TASK,
+    component=WorkerComponent.IMAGE_OPS,
+    retry=RetryPolicy(max_retries=2, timeout_seconds=7200),
+)
 async def handle_import(session: AsyncSession, task: OutboxTask) -> None:
     """An archive that is not an importable image fails the row with a reason (staged chunks are
     dropped); registry or volume errors raise for the outbox to retry."""
@@ -138,7 +143,11 @@ async def handle_import(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("custom_image_imported", image_uuid=image.uuid, digest=result.digest)
 
 
-@outbox_handler(DELETE_TASK, retry=RetryPolicy(max_retries=8, backoff_base_seconds=30))
+@outbox_handler(
+    DELETE_TASK,
+    component=WorkerComponent.IMAGE_OPS,
+    retry=RetryPolicy(max_retries=8, backoff_base_seconds=30),
+)
 async def handle_delete(session: AsyncSession, task: OutboxTask) -> None:
     image = await session.get(CustomImage, task.payload["image_id"])
     if image is None or image.status != STATUS_DELETING:

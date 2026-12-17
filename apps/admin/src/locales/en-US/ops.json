@@ -64,10 +64,6 @@
       "action": "Check the issuance events and the DNS records.",
       "title": "Certificate not issued"
     },
-    "DiskProvisionFailed": {
-      "action": "Check storage; the platform keeps retrying.",
-      "title": "Data disk not ready"
-    },
     "EndpointAuthDenialSustained": {
       "action": "Find the service in the logs and rotate its keys.",
       "title": "Service keys being guessed"
@@ -187,6 +183,10 @@
     "OutboxTaskDead": {
       "action": "Retry it under Platform status › Failed tasks.",
       "title": "Background task failed"
+    },
+    "OutboxTaskStalled": {
+      "action": "Check storage; the platform keeps retrying.",
+      "title": "Storage task keeps failing"
     },
     "OutboxTaskTimeout": {
       "action": "Check the runtime logs of the task.",
@@ -651,6 +651,8 @@
     "health_sweep": "Check platform status",
     "hourly_settlement": "Hourly settlement",
     "image_size_patrol": "Measure image sizes",
+    "instance_retention": "Release instances past retention",
+    "instance_tick": "Check instances in transition",
     "netgw_patrol": "Check private network gateways",
     "node_enroll_reconciler": "Follow node joins",
     "node_spec_patrol": "Refresh node inventory",
@@ -695,12 +697,8 @@
     "image_delete": "Delete image",
     "image_import": "Import image",
     "image_prewarm": "Prewarm image",
-    "instance_create": "Create instance",
+    "instance_converge": "Apply instance state",
     "instance_disk_cleanup": "Clean instance disk",
-    "instance_release": "Release instance",
-    "instance_restart": "Restart instance",
-    "instance_start": "Start instance",
-    "instance_stop": "Stop instance",
     "netgw_apply": "Apply private network gateway",
     "netgw_delete": "Delete private network gateway",
     "node_admit": "Admit removed node again",

@@ -7,9 +7,9 @@ import asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.components import WorkerComponent
 from app.core.db import get_sessionmaker
-from app.core.k8s import get_orchestrator
-from app.core.k8s.base import K8sOrchestrator
+from app.core.k8s import Orchestrator, get_orchestrator
 from app.core.locks import LockKey
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
@@ -45,7 +45,7 @@ async def sync_addresses() -> None:
         await get_orchestrator().write_public_ip_addresses(table)
 
 
-async def _confirmed(orch: K8sOrchestrator, node: str, address: str) -> str:
+async def _confirmed(orch: Orchestrator, node: str, address: str) -> str:
     """Boot id of the node once its agent reports the address. Without a report from the node's
     current boot there is nothing to wait for."""
     for attempt in range(CONFIRM_ATTEMPTS):
@@ -71,7 +71,7 @@ async def _release(session: AsyncSession, binding: PublicIpBinding) -> None:
     logger.info("public_ip_released", binding_uuid=binding.uuid, address=binding.address)
 
 
-@outbox_handler(service.APPLY_TASK, retry=_RETRY)
+@outbox_handler(service.APPLY_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
 async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     """Render the current rows (not those at enqueue time). The egress policy is written only
     after the node confirmed the address, and removed before the address moves or leaves; a
@@ -99,7 +99,7 @@ async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("public_ip_applied", binding_uuid=binding.uuid, address=binding.address, node=node)
 
 
-@outbox_handler(service.RELEASE_TASK, retry=_RETRY)
+@outbox_handler(service.RELEASE_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
 async def handle_release(session: AsyncSession, task: OutboxTask) -> None:
     binding = await _binding(session, task.payload["binding_id"])
     if binding is None or binding.status == BINDING_RELEASED:

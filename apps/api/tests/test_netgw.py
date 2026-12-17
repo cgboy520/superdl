@@ -488,13 +488,16 @@ class TestPatrol:
     async def test_orphan_deployment_reclaimed(self, sm, fake):
         """Fails when a gateway Deployment without a row (and its tenant VPN secret) survives."""
         orphan = uuid4().hex
-        fake.netgw[orphan] = NetgwSpec(
-            uuid=orphan,
-            tenant_namespace="tenant-99",
-            socks_name="x",
-            image=IMAGE,
-            spec_json="{}",
-            egress_ports=(),
+        await fake.ensure_namespace("tenant-99")
+        await fake.apply_netgw(
+            NetgwSpec(
+                uuid=orphan,
+                tenant_namespace="tenant-99",
+                socks_name="x",
+                image=IMAGE,
+                spec_json="{}",
+                egress_ports=(),
+            )
         )
         await netgw_patrol(sm)
         assert orphan not in fake.netgw
@@ -519,14 +522,34 @@ class TestPatrol:
 
 @pytest.mark.usefixtures("enabled")
 class TestLogsAndAdmin:
-    async def test_logs(self, client, sm, fake):
+    async def test_logs(self, client, sm, fake, log_store):
+        """The owner reads the gateway container across the Pods it has had; another gateway's
+        Pods and other containers stay out."""
         headers, _ = await _user(client)
         gw = await _create(client, headers)
-        fake.netgw_logs[gw["uuid"]] = "a\nb\nc"
+        async with sm() as session:
+            created = await session.scalar(
+                select(NetGateway.created_at).where(NetGateway.uuid == gw["uuid"])
+            )
+        start = int(created.timestamp() * 1e9) + 1
+        for index, (pod, container, line) in enumerate(
+            [
+                (f"netgw-{gw['uuid']}-7d9f-abcde", "gateway", "a"),
+                (f"netgw-{gw['uuid']}-7d9f-fghij", "gateway", "b"),
+                (f"netgw-{gw['uuid']}-7d9f-fghij", "gateway", "c"),
+                (f"netgw-{gw['uuid']}-7d9f-fghij", "sidecar", "other container"),
+                ("netgw-someone-else-7d9f-abcde", "gateway", "other gateway"),
+            ]
+        ):
+            labels = {"namespace": "superdl-netgw", "pod": pod, "container": container}
+            log_store.add("platform", labels, start + index, line)
         resp = await client.get(
             f"/api/v1/netgw/gateways/{gw['uuid']}/logs?tail_lines=2", headers=headers
         )
-        assert resp.json() == {"lines": ["b", "c"], "truncated": True}
+        body = resp.json()
+        assert [line.split(" ", 1)[1] for line in body["lines"]] == ["b", "c"]
+        assert body["truncated"] is True
+        assert log_store.requests[-1].headers["x-scope-orgid"] == "platform"
 
     async def test_admin_list_and_delete(self, client, sm, fake):
         """Fails when ops cannot tear down a tenant gateway, or readonly can."""

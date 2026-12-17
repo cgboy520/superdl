@@ -179,8 +179,10 @@ PLATFORM_RULES: dict[str, AlertRule] = {
         "Cleanup held back",
         "Too many unknown workloads on the nodes. Check them by hand.",
     ),
-    "DiskProvisionFailed": _r(
-        JOURNEY_CREATE, "Data disk not ready", "Check storage; the platform keeps retrying."
+    "OutboxTaskStalled": _r(
+        JOURNEY_CREATE,
+        "Storage task keeps failing",
+        "Check storage; the platform keeps retrying.",
     ),
     "SshPortPoolLow": _r(
         JOURNEY_CREATE, "SSH ports running low", "Release long-stopped instances."

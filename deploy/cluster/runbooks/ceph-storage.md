@@ -40,12 +40,12 @@ The platform does not migrate instance disks or data disks from TopoLVM / Rook. 
 
 ## Unreachable
 
-Alert `CephUnreachable` (the storage patrol failed for 5 minutes) or `DiskProvisionFailed`; instance create / start / restart answer `nodes.storageNotReady`.
+Alert `CephUnreachable` (the storage patrol failed for 5 minutes) or `OutboxTaskStalled`; instance create / start / restart answer `nodes.storageNotReady`.
 
 1. Admin console › Cluster › Storage: the `cephError` fact carries the last CLI error.
 2. From a `tenant-mgr` Pod's node and from a GPU node: `nc -zv <mon> 3300`; then the NetworkPolicy `tenant-mgr-ceph-egress` and the node routes.
 3. Authentication errors (`EACCES`, `-13`): the admin key or id in the platform configuration changed, or its caps on the Ceph side did.
-4. Running instances keep working as long as their nodes reach Ceph; only new Pods and disk changes wait for the platform's probe. Dead-lettered volume tasks are re-dispatched by the reconciler once Ceph answers.
+4. Running instances keep working as long as their nodes reach Ceph; only new Pods and disk changes wait for the platform's probe. Volume tasks never go dead: they keep retrying (at most 30 minutes apart) and complete once Ceph answers.
 
 Acceptance: the storage item is green, a test instance starts with a data disk mounted (`df -h /root /data`).
 

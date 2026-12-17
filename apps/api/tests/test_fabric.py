@@ -28,8 +28,8 @@ from app.core.k8s.base import (
 )
 from app.modules.fabric import service as fabric_service
 from app.modules.fabric.models import FabricAccount, FabricAddress
-from app.modules.orchestrator.service import build_pod_spec
-from tests.helpers import gpu_spec, make_instance
+from app.modules.orchestrator.podspec import build_pod_spec
+from tests.helpers import gpu_spec, make_instance, provision_running
 
 _NET = FabricNetwork(
     namespace="tenant-7",
@@ -207,21 +207,34 @@ class TestAllocation:
             rows = {r.instance_id: r.address for r in (await session.scalars(_all_addresses()))}
         assert rows == {second.id: "172.24.0.2", third.id: "172.24.0.1"}
 
-    async def test_instance_attach_ensures_the_namespace_network(self, sm, fake):
+    async def test_instance_attach_allocates_and_leaves_the_cluster_to_the_caller(self, sm, fake):
+        """Allocation must not write to the cluster: resolving a Pod spec would create objects."""
         async with sm() as session:
             inst = make_instance(uuid="inst-fab-4")
             session.add(inst)
             await session.flush()
+            await fake.ensure_namespace(inst.k8s_namespace)
             attach = await fabric_service.instance_attach(session, inst)
             await session.commit()
         assert attach is not None
         assert attach.address == "172.24.0.1/24"
         assert attach.node_label == ("superdl.io/fabric", "roce")
         assert attach.env == {"NCCL_IB_HCA": "mlx5", "NCCL_IB_GID_INDEX": "3", "NCCL_IB_TC": "106"}
-        assert fake.fabric_networks[("tenant-1", FABRIC_NAD_NAME)].vlan == 2001
-        assert fake.fabric_networks[("tenant-1", FABRIC_NAD_NAME)].max_tx_mbps == 50000
+        assert (attach.network.nad_name, attach.network.vlan) == (FABRIC_NAD_NAME, 2001)
+        assert attach.network.max_tx_mbps == 50000
+        assert fake.fabric_networks == {}
+        await fake.ensure_fabric_network(attach.network)
+        assert fake.fabric_networks[("tenant-1", FABRIC_NAD_NAME)] == attach.network
         assert attach.setup_image is None and not attach.network.vm
         assert "NCCL_NET_GDR_LEVEL" not in attach.env
+
+    async def test_provisioning_ensures_the_network_before_the_pod(self, client, sm, fake):
+        """A fabric instance whose namespace lacks the network definition never gets its VF:
+        provisioning must write it and annotate the Pod."""
+        _headers, uuid, user_id = await provision_running(client, sm, fake)
+        ns = f"tenant-{user_id}"
+        assert (ns, FABRIC_NAD_NAME) in fake.fabric_networks
+        assert POD_NETWORKS_ANNOTATION in fake.pods[(ns, uuid)].spec.annotations
 
     @pytest.mark.usefixtures("kata_fabric_on")
     async def test_kata_instance_gets_the_vm_network(self, sm, fake):
@@ -231,6 +244,7 @@ class TestAllocation:
             inst = make_instance(uuid="inst-fab-6", spec=gpu_spec("dedicated", "kata"))
             session.add(inst)
             await session.flush()
+            await fake.ensure_namespace(inst.k8s_namespace)
             attach = await fabric_service.instance_attach(session, inst)
             await session.commit()
         assert attach is not None and attach.network.vm
@@ -239,7 +253,7 @@ class TestAllocation:
         assert attach.setup_image == _NETGW
         assert attach.env["NCCL_NET_GDR_LEVEL"] == "SYS" and attach.env["NCCL_IB_TC"] == "106"
         assert attach.address.endswith("/24")
-        assert fake.fabric_networks[("tenant-1", FABRIC_VM_NAD_NAME)].vlan == 2001
+        assert (attach.network.nad_name, attach.network.vlan) == (FABRIC_VM_NAD_NAME, 2001)
 
     async def test_ineligible_instance_gets_nothing(self, sm, fake):
         async with sm() as session:
@@ -318,7 +332,7 @@ class TestGuestSetupContainer:
     _SETUP = FabricSetup(image=_NETGW, address="172.24.2.6/24", mtu=9000)
 
     def _pod(self, setup: FabricSetup | None) -> Any:
-        from app.core.k8s.real import build_instance_pod
+        from app.core.k8s.orchestrator import build_instance_pod
 
         spec = build_pod_spec(make_instance(spec=gpu_spec("dedicated", "kata")))
         return cast(Any, build_instance_pod(dataclasses.replace(spec, fabric_setup=setup))).spec

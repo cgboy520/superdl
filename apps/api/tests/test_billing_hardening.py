@@ -337,7 +337,7 @@ class TestPatrolUnsettledBurn:
 
             tasks = (await session.execute(select(OutboxTask))).scalars().all()
         assert all(t.type != "notify.sms" for t in tasks)
-        assert any(t.type == "instance.stop" for t in tasks)
+        assert any(t.type == "instance.converge" for t in tasks)
 
     async def test_tail_billed_segment_not_double_counted(self, sm, _freeze_now):
         """A stretch already tail-billed this hour is not estimated again as unsettled."""
@@ -778,12 +778,12 @@ class TestPatrolLockedRecheck:
         from unittest.mock import AsyncMock
 
         from app.modules.billing import subscriptions
-        from app.modules.orchestrator import queries, service, transitions
+        from app.modules.orchestrator import lifecycle, queries, service, transitions
         from app.modules.orchestrator.models import Instance, InstanceEvent
         from tests.helpers import create_test_sku
 
         at = H + timedelta(minutes=30)
-        for module in (patrol, subscriptions, service, transitions):
+        for module in (patrol, subscriptions, lifecycle, transitions):
             monkeypatch.setattr(module, "now_utc", lambda: at)
         sku_id = await create_test_sku(sm, price_hourly=Decimal("2.0000"))
         inst_id, uuid = await seed_instance(

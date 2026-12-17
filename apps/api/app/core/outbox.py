@@ -1,5 +1,6 @@
 """Transactional outbox: business writes commit together with enqueue(); the worker claims and runs
-tasks, failures back off exponentially, exhausted retries go dead.
+tasks, failures back off exponentially, exhausted retries go dead; a task type declared as one
+that must complete never goes dead and keeps retrying.
 
 Claiming has three stages: claim (FOR UPDATE SKIP LOCKED → running, commit) → run the handler
 (own transaction, must be idempotent) → done / back to pending with backoff / dead. The reaper
@@ -13,17 +14,31 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
 import structlog
-from sqlalchemy import CheckConstraint, CursorResult, Index, String, Text, func, select, update
+from sqlalchemy import (
+    CheckConstraint,
+    Connection,
+    CursorResult,
+    Index,
+    String,
+    Text,
+    event,
+    func,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.components import WorkerComponent
+from app.core.db import Base, get_engine
 from app.core.errors import current_request_id
 from app.core.logging import get_logger
 from app.core.metrics import (
     OUTBOX_DEAD_TOTAL,
     OUTBOX_PENDING_OLDEST_AGE,
+    OUTBOX_STALLED_TOTAL,
     OUTBOX_TASK_TIMEOUT_TOTAL,
     OUTBOX_TASKS,
 )
@@ -32,6 +47,8 @@ from app.core.timeutil import ensure_utc, now_utc
 logger = get_logger(__name__)
 
 MAX_RETRIES = 5
+#: Failed attempts after which a task that must complete is reported as stalled.
+STALLED_ATTEMPTS = 8
 BACKOFF_BASE_SECONDS = 10
 BACKOFF_MAX_SECONDS = 600
 TASK_TIMEOUT_SECONDS = 600.0
@@ -41,9 +58,10 @@ RUNNING_TIMEOUT = timedelta(seconds=2 * TASK_TIMEOUT_SECONDS)
 @dataclass(frozen=True)
 class RetryPolicy:
     """Retry budget, backoff and timeout of a task type; timeout_seconds None or 0 uses the global
-    timeout."""
+    timeout. max_retries None marks a task that must complete: it never goes dead and keeps
+    retrying at the capped backoff."""
 
-    max_retries: int = MAX_RETRIES
+    max_retries: int | None = MAX_RETRIES
     backoff_base_seconds: int = BACKOFF_BASE_SECONDS
     backoff_max_seconds: int = BACKOFF_MAX_SECONDS
     timeout_seconds: float | None = None
@@ -61,8 +79,28 @@ def backoff_delay(policy: RetryPolicy, attempt: int) -> timedelta:
     """Exponential backoff (capped) after the attempt-th failure. Retries and running-reclamation
     share the formula."""
     return timedelta(
-        seconds=min(policy.backoff_base_seconds * 2 ** (attempt - 1), policy.backoff_max_seconds)
+        seconds=min(
+            policy.backoff_base_seconds * 2 ** min(attempt - 1, 32), policy.backoff_max_seconds
+        )
     )
+
+
+def _retries(policy: RetryPolicy, attempt: int) -> bool:
+    """Whether the task goes back to pending after its attempt-th failure."""
+    return policy.max_retries is None or attempt <= policy.max_retries
+
+
+def _note_stalled(policy: RetryPolicy, task: "OutboxTask", attempt: int, error: str | None) -> None:
+    """A task that must complete and keeps failing is reported from STALLED_ATTEMPTS on."""
+    if policy.max_retries is None and attempt >= STALLED_ATTEMPTS:
+        logger.error(
+            "outbox_task_stalled",
+            task_id=task.id,
+            task_type=task.type,
+            attempts=attempt,
+            error=error,
+        )
+        OUTBOX_STALLED_TOTAL.labels(task_type=task.type).inc()
 
 
 class OutboxTask(Base):
@@ -87,30 +125,82 @@ class OutboxTask(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+#: Channel a commit that inserted a task notifies, with the task type as payload.
+NOTIFY_CHANNEL = "superdl_outbox"
+LISTEN_KEEPALIVE_SECONDS = 30.0
+LISTEN_RETRY_SECONDS = 5.0
+
+
+@event.listens_for(OutboxTask, "after_insert")
+def _notify_inserted(_mapper: Any, connection: Connection, task: OutboxTask) -> None:
+    """Same transaction as the insert: the notification is delivered when it commits."""
+    connection.execute(
+        text("SELECT pg_notify(:channel, :type)"), {"channel": NOTIFY_CHANNEL, "type": task.type}
+    )
+
+
+async def listen_for_tasks(on_task: Callable[[str], None]) -> None:
+    """Runs until cancelled: on_task(type) for every task a transaction committed, on a connection
+    of its own. A lost connection is re-established; callers keep polling as the fallback."""
+    while True:
+        try:
+            async with get_engine().connect() as connection:
+                raw = await connection.get_raw_connection()
+                driver: Any = raw.driver_connection
+
+                def notified(_conn: Any, _pid: int, _channel: str, payload: str) -> None:
+                    on_task(payload)
+
+                await driver.add_listener(NOTIFY_CHANNEL, notified)
+                try:
+                    while True:
+                        await asyncio.sleep(LISTEN_KEEPALIVE_SECONDS)
+                        await driver.fetchval("SELECT 1")
+                finally:
+                    await connection.invalidate()
+        except Exception:
+            logger.warning("outbox_listen_reconnecting", exc_info=True)
+            await asyncio.sleep(LISTEN_RETRY_SECONDS)
+
+
 Handler = Callable[[AsyncSession, "OutboxTask"], Awaitable[None]]
 
 Outcome = Literal["done", "retry", "dead"]
 
 _registry: dict[str, Handler] = {}
+_components: dict[str, WorkerComponent] = {}
 
 REQUEST_ID_KEY = "_request_id"
 
 
 def outbox_handler(
-    task_type: str, *, retry: RetryPolicy | None = None
+    task_type: str, *, component: WorkerComponent, retry: RetryPolicy | None = None
 ) -> Callable[[Handler], Handler]:
-    """Register an outbox task handler. The handler must be idempotent (at-least-once); retry
-    overrides the type's retry budget."""
+    """Register an outbox task handler. The handler must be idempotent (at-least-once); component
+    is the worker component that claims the type, retry overrides the type's retry budget."""
 
     def deco(fn: Handler) -> Handler:
         if task_type in _registry:
             raise RuntimeError(f"duplicate outbox handler: {task_type}")
         _registry[task_type] = fn
+        _components[task_type] = component
         if retry is not None:
             _retry_policies[task_type] = retry
         return fn
 
     return deco
+
+
+def component_of(task_type: str) -> WorkerComponent | None:
+    """Component that claims the task type; None for a type without a handler."""
+    return _components.get(task_type)
+
+
+def task_types_for(component: WorkerComponent) -> frozenset[str] | None:
+    """The component's claim set; ALL claims every type (None, no filter)."""
+    if component is WorkerComponent.ALL:
+        return None
+    return frozenset(t for t, owner in _components.items() if owner is component)
 
 
 def enqueue(
@@ -167,7 +257,7 @@ async def _process_one(
         return None
     policy = retry_policy_for(task.type)
     attempt = task.retries + 1
-    will_retry = attempt <= policy.max_retries
+    will_retry = _retries(policy, attempt)
     error = await _run_handler(sm, task, policy, attempt=attempt, will_retry=will_retry)
     outcome: Outcome = "done" if error is None else ("retry" if will_retry else "dead")
     if outcome == "done":
@@ -203,6 +293,8 @@ async def _process_one(
     elif outcome == "dead":
         logger.error("outbox_task_dead", task_id=task.id, task_type=task.type, error=error)
         OUTBOX_DEAD_TOTAL.labels(task_type=task.type).inc()
+    elif outcome == "retry":
+        _note_stalled(policy, task, attempt, error)
     return outcome
 
 
@@ -217,8 +309,8 @@ async def _run_handler(
     """Run the handler in its own transaction, committing on success; returns an error summary or
     None.
 
-    Applies the coroutine timeout and binds the payload's request_id; a timeout does not stop the
-    underlying sync thread.
+    Applies the coroutine timeout and binds the type's component and the payload's request_id to
+    the log context.
     """
     timeout = policy.timeout_seconds or TASK_TIMEOUT_SECONDS
     request_id = task.payload.get(REQUEST_ID_KEY)
@@ -226,15 +318,15 @@ async def _run_handler(
         handler = _registry.get(task.type)
         if handler is None:
             raise RuntimeError(f"no handler for outbox task type: {task.type}")
+        context: dict[str, str] = {}
+        if (owner := _components.get(task.type)) is not None:
+            context["component"] = owner.value
         if request_id:
-            structlog.contextvars.bind_contextvars(request_id=str(request_id))
-        try:
+            context["request_id"] = str(request_id)
+        with structlog.contextvars.bound_contextvars(**context):
             async with sm() as session:
                 await asyncio.wait_for(handler(session, task), timeout=timeout)
                 await session.commit()
-        finally:
-            if request_id:
-                structlog.contextvars.unbind_contextvars("request_id")
     except TimeoutError:
         error = f"TimeoutError: handler exceeded {timeout:.0f}s"
         OUTBOX_TASK_TIMEOUT_TOTAL.labels(task_type=task.type).inc()
@@ -306,11 +398,12 @@ async def reap_stuck_running(sm: async_sessionmaker[AsyncSession]) -> int:
         for task in rows:
             policy = retry_policy_for(task.type)
             attempt = task.retries + 1
-            if attempt <= policy.max_retries:
+            if _retries(policy, attempt):
                 task.status = "pending"
                 task.retries = attempt
                 task.next_retry_at = now_utc() + backoff_delay(policy, attempt)
                 task.last_error = "reaped: running timeout (worker lost)"
+                _note_stalled(policy, task, attempt, task.last_error)
             else:
                 task.status = "dead"
                 task.retries = attempt

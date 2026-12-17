@@ -3,7 +3,7 @@
 import pytest
 from httpx import AsyncClient
 
-from app.core.config import get_settings
+from app.core.platform_config import env_layer
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
@@ -14,13 +14,9 @@ from tests.helpers import (
 
 
 @pytest.fixture
-def _tight_quota():
-    settings = get_settings()
-    old = (settings.max_instances_per_user, settings.max_gpus_per_user)
-    settings.max_instances_per_user = 1
-    settings.max_gpus_per_user = 1
-    yield
-    settings.max_instances_per_user, settings.max_gpus_per_user = old
+def _tight_quota(monkeypatch):
+    monkeypatch.setitem(env_layer(), "max_instances_per_user", "1")
+    monkeypatch.setitem(env_layer(), "max_gpus_per_user", "1")
 
 
 async def _create(client: AsyncClient, headers: dict, sku_id: int, key_id: int):

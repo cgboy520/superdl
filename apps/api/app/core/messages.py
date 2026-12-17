@@ -581,9 +581,6 @@ MESSAGES: dict[str, str] = {
     "orchestrator.invalidTransition": (
         "The instance's current state ({from}) does not allow this operation"
     ),
-    "orchestrator.logsNeedsRunning": (
-        "Logs are available only while the instance is running or stopping; start it first"
-    ),
     "orchestrator.logsUnavailable": "Failed to read logs — please retry shortly",
     "orchestrator.noCapacity": (
         "{model} has no capacity left right now — retry later or pick another spec"

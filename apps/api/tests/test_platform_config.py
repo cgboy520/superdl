@@ -104,13 +104,11 @@ class TestClusterJoinTokenShape:
         """Deployment-layer (env) values cannot bypass the format allow-list."""
         from app.core import platform_config
 
-        monkeypatch.setattr(
-            platform_config,
-            "_env_layer",
-            lambda: {"cluster_join_token": "K10abc::server:s\nkubelet-arg: x"},
+        monkeypatch.setitem(
+            platform_config.env_layer(), "cluster_join_token", "K10abc::server:s\nkubelet-arg: x"
         )
         problems = platform_config.env_layer_problems()
-        assert problems and "cluster_join_token" in problems[0]
+        assert len(problems) == 1 and "cluster_join_token" in problems[0]
 
 
 class TestProdDegradeForbidden:
@@ -883,22 +881,37 @@ class TestProdImageAllowlistGate:
         )
 
 
-class TestSpecsMatchSettingsAndRuntimeConfig:
-    def test_every_key_has_env_default_with_matching_type(self):
-        from decimal import Decimal
-
+class TestOneDeclarationPerSetting:
+    def test_a_setting_is_not_declared_again_as_an_infrastructure_setting(self):
+        """A key in both places would be read from the environment twice with two defaults."""
         from app.core.config import Settings
-        from app.core.platform_config import RUNTIME_CONFIG_FIELDS, SETTING_SPECS, RuntimeConfig
+        from app.core.platform_config import SETTING_SPECS
 
-        assert set(RUNTIME_CONFIG_FIELDS) == set(SETTING_SPECS)
-        assert set(SETTING_SPECS) <= set(Settings.model_fields)
-        expected = {"bool": bool, "int": int, "decimal": Decimal}
-        hints = RuntimeConfig.__dataclass_fields__
+        assert not set(SETTING_SPECS) & set(Settings.model_fields)
         for key, spec in SETTING_SPECS.items():
-            assert hints[key].type is expected.get(spec.kind, str), key
             if spec.kind in ("int", "decimal"):
                 assert spec.lo is not None and spec.hi is not None, key
                 assert spec.group == "policy", key
+
+    def test_the_environment_overrides_the_declared_default(self, monkeypatch):
+        """SUPERDL_<KEY> is the deployment layer of every setting: a value the process does not
+        read would leave prod on the code default."""
+        from app.core.platform_config import RuntimeConfig, env_layer, runtime_config_from_strings
+
+        assert RuntimeConfig().disk_min_gb == 10 and RuntimeConfig().captcha_enabled is False
+        monkeypatch.setenv("SUPERDL_DISK_MIN_GB", "25")
+        monkeypatch.setenv("SUPERDL_CAPTCHA_ENABLED", "1")
+        monkeypatch.setenv("SUPERDL_SMS_SIGN_NAME", "Acme")
+        monkeypatch.setenv("SUPERDL_DISK_PRICE_GB_MONTH", "0.0500")
+        env_layer.cache_clear()
+        try:
+            cfg = runtime_config_from_strings({})
+            assert (cfg.disk_min_gb, cfg.captcha_enabled, cfg.sms_sign_name) == (25, True, "Acme")
+            assert str(cfg.disk_price_gb_month) == "0.0500"
+            assert runtime_config_from_strings({"disk_min_gb": "40"}).disk_min_gb == 40
+        finally:
+            monkeypatch.undo()
+            env_layer.cache_clear()
 
     def test_env_defaults_round_trip(self):
         """Every env default passes its own allow-list validation and converts to the target

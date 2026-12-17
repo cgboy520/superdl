@@ -92,10 +92,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             )
         from app.core.db import get_sessionmaker
         from app.core.platform_config import (
+            assert_env_layer,
             assert_prod_compliance_gates,
             assert_prod_image_allowlist,
             compute_config_warnings,
-            env_layer_problems,
             get_runtime_config,
         )
 
@@ -122,14 +122,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             )
         assert_prod_compliance_gates(cfg, settings.environment)
         assert_prod_image_allowlist(cfg, settings.environment)
-        env_problems = env_layer_problems()
-        if env_problems:
-            if settings.environment == "prod":
-                raise RuntimeError(
-                    "deployment-layer platform settings are malformed, refusing to boot: "
-                    + "; ".join(env_problems)
-                )
-            log.error("config_env_invalid", problems=env_problems)
+        assert_env_layer(settings.environment)
     from app.core.db import get_sessionmaker
     from app.modules.billing.service import assert_billing_identity
 

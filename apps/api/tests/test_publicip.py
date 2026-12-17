@@ -4,13 +4,13 @@ renewal, the admin pool."""
 import asyncio
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from kubernetes import client as k8s_client
 from sqlalchemy import func, select, update
 
 from app.core.k8s.base import PRIVATE_CIDRS, PublicIpSpec
+from app.core.k8s.kube import to_dict
 from app.core.k8s.publicip import (
     build_egress_policy,
     build_public_ip_netpol,
@@ -52,7 +52,7 @@ PUBLIC2, BIND2 = "203.0.113.11", "10.24.2.11"
 
 def _wire(obj: Any) -> dict[str, Any]:
     """The object as it is sent to the API server."""
-    return cast(dict[str, Any], k8s_client.ApiClient().sanitize_for_serialization(obj))
+    return to_dict(obj)
 
 
 async def _user(client, n: int = 1) -> tuple[dict[str, str], int]:

@@ -161,18 +161,76 @@ async def test_reaper_dead_letter_after_budget_exhausted(sm: async_sessionmaker[
 
 class TestRetryPolicy:
     async def test_per_type_budget_overrides_default(self, sm):
-        """disk.deprovision has a longer retry budget."""
         from app.core.outbox import DEFAULT_RETRY_POLICY, retry_policy_for
-        from app.modules.orchestrator import handlers as _handlers  # noqa: F401
 
-        assert retry_policy_for("instance.create") is DEFAULT_RETRY_POLICY
-        wipe = retry_policy_for("disk.deprovision")
-        assert wipe.max_retries > DEFAULT_RETRY_POLICY.max_retries
-        total = sum(
-            min(wipe.backoff_base_seconds * 2**i, wipe.backoff_max_seconds)
-            for i in range(wipe.max_retries)
-        )
-        assert total > 1800
+        assert retry_policy_for("no.such.task") is DEFAULT_RETRY_POLICY
+        assert retry_policy_for("instance.converge").max_retries == 8
+
+    async def test_storage_tasks_must_complete(self, sm):
+        """A data disk that never gets its subvolume, a deleted disk or a released instance whose
+        data stays in Ceph: these tasks have no state in which giving up is right."""
+        from app.core.outbox import retry_policy_for
+
+        for task_type in ("disk.provision", "disk.deprovision", "instance.disk_cleanup"):
+            assert retry_policy_for(task_type).max_retries is None, task_type
+
+    async def test_a_task_that_must_complete_never_goes_dead(self, sm, monkeypatch):
+        """It keeps retrying at the capped backoff and is reported once it has failed
+        STALLED_ATTEMPTS times; when the cause is gone the same task completes."""
+        from prometheus_client import REGISTRY
+
+        from app.core.outbox import STALLED_ATTEMPTS, RetryPolicy
+
+        def stalled() -> float:
+            labels = {"task_type": "t_must"}
+            return REGISTRY.get_sample_value("superdl_outbox_stalled_total", labels) or 0.0
+
+        broken = True
+
+        async def handler(session, task) -> None:
+            if broken:
+                raise RuntimeError("storage down")
+
+        policy = RetryPolicy(max_retries=None, backoff_base_seconds=30, backoff_max_seconds=120)
+        monkeypatch.setitem(outbox._registry, "t_must", handler)
+        monkeypatch.setitem(outbox._retry_policies, "t_must", policy)
+        async with sm() as session:
+            enqueue(session, "t_must", {})
+            await session.commit()
+        before = stalled()
+        for attempt in range(1, STALLED_ATTEMPTS + 3):
+            assert await outbox._process_one(sm) == "retry"
+            async with sm() as session:
+                task = (await session.execute(select(OutboxTask))).scalar_one()
+                assert (task.status, task.retries) == ("pending", attempt)
+                assert task.next_retry_at <= now_utc() + timedelta(seconds=121)
+                task.next_retry_at = now_utc() - timedelta(seconds=1)
+                await session.commit()
+        assert stalled() - before == 3
+        broken = False
+        assert await outbox._process_one(sm) == "done"
+
+    async def test_the_reaper_returns_a_task_that_must_complete(self, sm, monkeypatch):
+        """A worker lost mid-run past any budget: the task still goes back to pending."""
+        from app.core.outbox import RetryPolicy
+
+        monkeypatch.setitem(outbox._retry_policies, "t_must", RetryPolicy(max_retries=None))
+        async with sm() as session:
+            session.add(
+                OutboxTask(
+                    type="t_must",
+                    payload={},
+                    status="running",
+                    retries=50,
+                    locked_by="dead-worker",
+                    locked_at=now_utc() - timedelta(minutes=30),
+                )
+            )
+            await session.commit()
+        assert await reap_stuck_running(sm) == 1
+        async with sm() as session:
+            task = (await session.execute(select(OutboxTask))).scalar_one()
+            assert (task.status, task.retries) == ("pending", 51)
 
 
 class TestTaskTimeout:
@@ -324,3 +382,57 @@ class TestPendingMetrics:
         await report_pending_metrics(sm)
         assert OUTBOX_PENDING_OLDEST_AGE.labels(task_type="t_drained")._value.get() == 0
         assert OUTBOX_TASKS.labels(task_type="t_drained", status="pending")._value.get() == 0
+
+
+class TestNotify:
+    async def test_a_committed_task_reaches_the_listener(self, sm):
+        """A worker waiting for work must hear of a task the moment its transaction commits, and
+        not before; a rolled-back enqueue stays silent."""
+        import asyncio
+        import contextlib
+
+        from app.core.outbox import enqueue, listen_for_tasks
+
+        heard: asyncio.Queue[str] = asyncio.Queue()
+        listener = asyncio.create_task(listen_for_tasks(heard.put_nowait))
+        try:
+            await asyncio.sleep(0.5)
+            async with sm() as session:
+                enqueue(session, "test.rolled_back", {})
+                await session.flush()
+                await session.rollback()
+            async with sm() as session:
+                enqueue(session, "test.committed", {})
+                await session.flush()
+                assert heard.empty()
+                await session.commit()
+            assert await asyncio.wait_for(heard.get(), timeout=5) == "test.committed"
+            assert heard.empty()
+        finally:
+            listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await listener
+
+
+class TestLogContext:
+    async def test_a_running_task_logs_under_its_component(self, sm, monkeypatch):
+        """The console narrows worker logs by component: a task's lines must carry the component
+        that claims its type (in a process serving all of them too), and nothing after it."""
+        import structlog
+
+        from app.core import outbox
+        from app.core.components import WorkerComponent
+
+        seen: list[dict] = []
+
+        async def handler(_session, _task) -> None:
+            seen.append(dict(structlog.contextvars.get_contextvars()))
+
+        monkeypatch.setitem(outbox._registry, "test.context", handler)
+        monkeypatch.setitem(outbox._components, "test.context", WorkerComponent.NODE_MGR)
+        async with sm() as session:
+            outbox.enqueue(session, "test.context", {outbox.REQUEST_ID_KEY: "req-ctx"})
+            await session.commit()
+        assert await outbox.process_one(sm, "w-ctx", frozenset({"test.context"})) is True
+        assert seen == [{"component": "node-mgr", "request_id": "req-ctx"}]
+        assert "component" not in structlog.contextvars.get_contextvars()

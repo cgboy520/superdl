@@ -33,7 +33,7 @@ from app.modules.orchestrator import (
     statemachine as sm_def,
     transitions as orchestrator_transitions,
 )
-from app.modules.orchestrator.schemas import InstanceOut
+from app.modules.orchestrator.schemas import InstanceLogsOut, InstanceOut
 from app.modules.orchestrator.service import InstanceRequest, ServiceBinding
 from app.modules.services.models import DESIRED_RUNNING, DESIRED_STOPPED, Service, ServiceApiKey
 from app.modules.services.schemas import (
@@ -48,7 +48,6 @@ from app.modules.services.state import RELEASED, derive_status
 
 if TYPE_CHECKING:
     from app.modules.orchestrator.models import Instance, InstanceEvent
-    from app.modules.orchestrator.schemas import InstanceLogsOut
     from app.modules.services.schemas import ServiceSpecIn
 
 logger = get_logger(__name__)
@@ -548,16 +547,14 @@ def _event_fields(e: "InstanceEvent") -> dict[str, Any]:
 
 async def read_service_logs(
     session: AsyncSession, user_id: int, slug: str, *, tail_lines: int
-) -> "InstanceLogsOut":
-    """Read the rollout revision's container log, the current revision without a rollout; validation
-    is delegated to the orchestrator service."""
+) -> InstanceLogsOut:
+    """Output of the rollout revision, of the current revision without a rollout; a service that
+    has no revision yet reads empty."""
     svc = await get_service(session, user_id, slug)
     shown = svc.rollout_instance_id or svc.current_instance_id
-    if shown is None:
-        raise conflict(key="orchestrator.logsNeedsRunning")
-    rows = await orchestrator_queries.instances_by_ids(session, [shown])
+    rows = await orchestrator_queries.instances_by_ids(session, [shown]) if shown else []
     if not rows:
-        raise conflict(key="orchestrator.logsNeedsRunning")
+        return InstanceLogsOut(lines=[], truncated=False)
     return await orchestrator_service.read_instance_logs(
         session, user_id, rows[0].uuid, tail_lines=tail_lines
     )

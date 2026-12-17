@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.core.platform_config import env_layer
 from app.core.timeutil import now_utc
 from app.modules.account.models import AccountDeletionRequest, User
 from app.modules.adminapi.patrol import deletion_patrol
@@ -152,8 +153,8 @@ class TestCreate:
         headers, _ = await org_user(client, 1)
         settings = get_settings()
         monkeypatch.setattr(settings, "compliance_profile", "cn")
-        monkeypatch.setattr(settings, "real_name_enabled", True)
-        monkeypatch.setattr(settings, "real_name_required_for_recharge", True)
+        monkeypatch.setitem(env_layer(), "real_name_enabled", "true")
+        monkeypatch.setitem(env_layer(), "real_name_required_for_recharge", "true")
         resp = await client.post(
             "/api/v1/org", json={"name": "Acme", "code": "acme"}, headers=headers
         )

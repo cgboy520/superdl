@@ -1,4 +1,6 @@
 # pyright: reportPrivateUsage=false
+import asyncio
+import contextlib
 from datetime import timedelta
 from typing import Any, cast
 
@@ -10,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.k8s.base import PodStatus
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
+from app.core.platform_config import env_layer
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
-from app.modules.orchestrator.reconciler import reconcile_once
+from app.modules.orchestrator.reconciler import observe_pod, reconcile_once, tick
+from app.workers.watch import watch_instance_pods
 from tests.helpers import (
     IMAGE_PYTORCH,
     admin_headers,
@@ -25,6 +29,7 @@ from tests.helpers import (
     funded_user,
     get_instance,
     make_instance,
+    new_user,
     provision_running,
     register,
     seed_node_spec,
@@ -94,7 +99,7 @@ class TestCreateLifecycle:
         import hmac
         from urllib.parse import parse_qs, urlparse
 
-        from app.modules.orchestrator.service import _token_plain
+        from app.modules.orchestrator.access import token_plain
 
         qs = parse_qs(urlparse(access["jupyter_url"]).query)
         async with sm() as session:
@@ -103,7 +108,7 @@ class TestCreateLifecycle:
             ).scalar_one()
         assert inst.jupyter_token.startswith("enc:v2:")
         expected_sig = hmac.new(
-            _token_plain(inst).encode(),
+            token_plain(inst).encode(),
             f"{qs['code'][0]}.{qs['exp'][0]}".encode(),
             hashlib.sha256,
         ).hexdigest()
@@ -214,29 +219,20 @@ class TestStopStartRestart:
 
     async def test_restart_waits_for_pod_to_actually_disappear(self, client, sm, fake):
         """Restart waits for the old Pod to vanish before recreating it under the same name."""
-        from app.core.outbox import OutboxTask
-
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         fake.graceful_delete = True
 
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopping"
-        async with sm() as session:
-            task = (
-                await session.execute(
-                    select(OutboxTask).where(OutboxTask.type == "instance.restart")
-                )
-            ).scalar_one()
-            assert task.status == "pending" and task.retries == 1
-            task.next_retry_at = now_utc()
-            await session.commit()
 
         fake.finish_delete(ns, uuid)
         fake.graceful_delete = False
-        await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "starting"
+        await drain(sm)
         assert (ns, uuid) in fake.pods
         fake.mark_ready(ns, uuid)
         await reconcile_once(sm)
@@ -244,29 +240,26 @@ class TestStopStartRestart:
         events = (await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)).json()[
             "items"
         ]
-        chain = [(e["from_status"], e["to_status"]) for e in events]
-        assert ("running", "stopping") in chain
-        assert ("stopping", "stopped") in chain
-        assert ("stopped", "starting") in chain
+        chain = [(e["from_status"], e["to_status"], e["reason"]) for e in events]
+        assert ("running", "stopping", "restart") in chain
+        assert ("stopping", "stopped", "restart") in chain
+        assert ("stopped", "starting", "restart") in chain
 
-    async def test_old_restart_replay_does_not_undo_later_user_stop(self, client, sm, fake):
-        """A retry after provisioning must not restart a later user-stopped instance."""
+    async def test_a_later_stop_is_not_restarted(self, client, sm, fake):
+        """A stop the user asks for after a restart must end in stopped: only the stop that a
+        restart asked for continues into starting, whatever task replays."""
         from app.core.outbox import enqueue
 
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
-        async with sm() as session:
-            task = (
-                await session.execute(
-                    select(OutboxTask).where(OutboxTask.type == "instance.restart")
-                )
-            ).scalar_one()
-            payload = dict(task.payload)
-        assert payload["restart_event_id"] > 0
+        await drain_strict(sm)
+        await reconcile_once(sm)
         await drain_strict(sm)
         fake.mark_ready(ns, uuid)
         await reconcile_once(sm)
+        assert (await get_instance(client, headers, uuid))["status"] == "running"
+
         await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
         await drain_strict(sm)
         await reconcile_once(sm)
@@ -274,25 +267,29 @@ class TestStopStartRestart:
             await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)
         ).json()
         async with sm() as session:
-            enqueue(session, "instance.restart", payload)
+            instance_id = (
+                await session.execute(select(Instance.id).where(Instance.uuid == uuid))
+            ).scalar_one()
+            enqueue(session, "instance.converge", {"instance_id": instance_id})
             await session.commit()
         assert await drain_strict(sm) == (1, 0)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         assert (ns, uuid) not in fake.pods
         assert (
             await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)
         ).json() == events_before
 
-    async def test_restart_resumes_after_reconciler_completes_delete(self, client, sm, fake):
-        """The reconciler's stopped edge belongs to the same restart command."""
+    async def test_restart_continues_when_the_pod_vanished_by_itself(self, client, sm, fake):
+        """The stopped edge the reconciler writes belongs to the restart: the instance starts
+        again in the same transaction, whoever deleted the Pod."""
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         await fake.delete_instance(ns, uuid)
         await reconcile_once(sm)
-        assert (await get_instance(client, headers, uuid))["status"] == "stopped"
-        assert await drain_strict(sm) == (1, 0)
         assert (await get_instance(client, headers, uuid))["status"] == "starting"
+        assert await drain_strict(sm) == (2, 0)
         assert (ns, uuid) in fake.pods
 
     async def test_stop_requires_running(self, client, sm, fake):
@@ -481,6 +478,83 @@ class TestUnreadyTimer:
         assert events[0]["event_metadata"]["unready_since"] == ensure_utc(restarted).isoformat()
 
 
+class TestEventDriven:
+    """State moves on a Pod event or the timer pass, without waiting for the full pass."""
+
+    async def _creating(self, client, sm) -> tuple[dict, str, str]:
+        """An instance whose Pod exists and is not ready yet: (headers, uuid, namespace)."""
+        headers, user_id, key_id, sku_id = await new_user(client, sm, "u13900000160@test.local")
+        data = await create_instance_api(client, headers, sku_id, key_id)
+        await drain(sm)
+        return headers, data["uuid"], f"tenant-{user_id}"
+
+    async def test_a_pod_event_moves_the_instance(self, client, sm, fake):
+        """A ready Pod must make the instance running when its event is observed; waiting for
+        the next full pass would delay the start by minutes."""
+        headers, uuid, ns = await self._creating(client, sm)
+        fake.mark_ready(ns, uuid)
+        await observe_pod(sm, ns, uuid)
+        assert (await get_instance(client, headers, uuid))["status"] == "running"
+        await observe_pod(sm, ns, "no-such-instance")
+
+    async def test_the_timer_pass_reads_only_instances_in_transition(
+        self, client, sm, fake, monkeypatch
+    ):
+        """The 30 s pass must not list every Pod: it reads the Pod of each waiting instance."""
+        headers, uuid, ns = await self._creating(client, sm)
+        fake.mark_ready(ns, uuid)
+
+        async def no_listing() -> list:
+            raise AssertionError("the timer pass listed all Pods")
+
+        monkeypatch.setattr(fake, "list_instance_pods", no_listing)
+        assert (await tick(sm))["to_running"] == 1
+        assert (await get_instance(client, headers, uuid))["status"] == "running"
+        assert (await tick(sm))["to_running"] == 0
+
+    async def test_the_watch_follows_pod_changes(self, client, sm, fake):
+        """With the watch running, a Pod turning ready moves its instance without any pass."""
+
+        async def leading() -> bool:
+            return True
+
+        task = asyncio.create_task(watch_instance_pods(sm, leading))
+        try:
+            await asyncio.sleep(0.2)
+            headers, uuid, ns = await self._creating(client, sm)
+            fake.mark_ready(ns, uuid)
+            for _ in range(50):
+                if (await get_instance(client, headers, uuid))["status"] == "running":
+                    break
+                await asyncio.sleep(0.1)
+            assert (await get_instance(client, headers, uuid))["status"] == "running"
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def test_the_watch_stops_converging_once_the_lead_is_lost(self, client, sm, fake):
+        """Fails when a worker that lost the lead keeps moving instances from its open stream,
+        next to the process that leads now."""
+        leading = True
+
+        async def leads() -> bool:
+            return leading
+
+        task = asyncio.create_task(watch_instance_pods(sm, leads))
+        try:
+            await asyncio.sleep(0.2)
+            headers, uuid, ns = await self._creating(client, sm)
+            leading = False
+            fake.mark_ready(ns, uuid)
+            await asyncio.sleep(0.5)
+            assert (await get_instance(client, headers, uuid))["status"] == "creating"
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
 class TestRelease:
     async def test_release_flow_and_port_reuse(self, client, sm, fake):
         headers, uuid, user_id = await provision_running(client, sm, fake)
@@ -512,32 +586,59 @@ class TestRelease:
             ).scalar_one()
             assert row.instance_id is None
 
-    async def test_dead_disk_cleanup_is_redriven(self, client, sm, fake, ceph):
-        """A released instance whose disk cleanup dead-lettered keeps tenant data and its key in
-        Ceph unless the reconciler sends the task again."""
+    async def test_stop_keeps_the_ssh_service_and_release_removes_it(self, client, sm, fake):
+        """A stop must take the Jupyter Service, the route and the Secret with the Pod and keep
+        the SSH Service (its port survives the stop); a release must leave nothing behind."""
+        from app.core.k8s.kube import HTTP_ROUTE, SECRET, SERVICE
+
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        ns = f"tenant-{user_id}"
+
+        def names(kind) -> set[str]:
+            return {
+                o["metadata"]["name"] if isinstance(o, dict) else o.metadata.name
+                for o in fake.cluster.objects(kind, ns)
+            }
+
+        assert names(SERVICE) == {uuid, f"{uuid}-jupyter"}
+        assert names(HTTP_ROUTE) == {uuid}
+        assert f"jupyter-{uuid}" in names(SECRET)
+
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        assert names(SERVICE) == {uuid}
+        assert names(HTTP_ROUTE) == set()
+        assert f"jupyter-{uuid}" not in names(SECRET)
+
+        await client.delete(f"/api/v1/instances/{uuid}", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        await drain(sm)
+        assert names(SERVICE) == set()
+
+    async def test_disk_cleanup_keeps_retrying_past_any_budget(self, client, sm, fake, ceph):
+        """A released instance whose disk cleanup gave up would keep tenant data and its key in
+        Ceph for good."""
         headers, uuid, user_id = await provision_running(client, sm, fake)
         await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
         await drain(sm)
         await reconcile_once(sm)
         await client.delete(f"/api/v1/instances/{uuid}", headers=headers)
-        await drain(sm, task_types=frozenset({"instance.release"}))
+        await drain(sm, task_types=frozenset({"instance.converge"}))
         assert (await reconcile_once(sm))["to_released"] == 1
+        subvolume = f"u{user_id}-sys-{uuid}"
+        assert subvolume in ceph.subvolumes
         async with sm() as session:
             await session.execute(
                 update(OutboxTask)
                 .where(OutboxTask.type == "instance.disk_cleanup")
-                .values(status="dead", retries=12)
+                .values(retries=40)
             )
             await session.commit()
-        subvolume = f"u{user_id}-sys-{uuid}"
-        assert subvolume in ceph.subvolumes
-
-        assert (await reconcile_once(sm))["disk_cleanup_redriven"] == 1
-        assert (await reconcile_once(sm))["disk_cleanup_redriven"] == 0
         await drain(sm)
         assert subvolume in ceph.removed
         assert (f"tenant-{user_id}", f"{uuid}-root") not in fake.ceph_volumes
-        assert (await reconcile_once(sm))["disk_cleanup_redriven"] == 0
 
     async def test_release_requires_stopped(self, client, sm, fake):
         headers, uuid, _user_id = await provision_running(client, sm, fake)
@@ -710,7 +811,7 @@ class TestPortPool:
         async with sm() as session:
             await session.execute(
                 update(OutboxTask)
-                .where(OutboxTask.type == "instance.create")
+                .where(OutboxTask.type == "instance.converge")
                 .values(next_retry_at=now_utc())
             )
             await session.commit()
@@ -829,14 +930,9 @@ class TestImageRefValidation:
         assert resp.json()["message_key"] == "orchestrator.imageRefInvalid"
 
     async def test_registry_allowlist_blocks_foreign_registry(self, client, sm, monkeypatch):
-        from app.core.config import get_settings
-
         headers, _user_id, key_id = await funded_user(client, sm, "u13500000091@test.local")
         sku_id = await create_test_sku(sm)
-        settings = get_settings()
-        monkeypatch.setattr(
-            settings, "image_allowed_registries", "registry.superdl.local/", raising=False
-        )
+        monkeypatch.setitem(env_layer(), "image_allowed_registries", "registry.superdl.local/")
         resp = await client.post(
             "/api/v1/instances",
             json={

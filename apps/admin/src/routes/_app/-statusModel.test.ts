@@ -85,7 +85,7 @@ describe("where a check is handled", () => {
 
   it("process and queue checks stay on the page; unknown kinds get no link", () => {
     expect(checkAction({ kind: "workers" })).toMatchObject({ kind: "anchor", label: "background" });
-    expect(checkAction({ kind: "queue", id: "instance.create" })).toMatchObject({ kind: "anchor" });
+    expect(checkAction({ kind: "queue", id: "instance.converge" })).toMatchObject({ kind: "anchor" });
     expect(checkAction({ kind: "mystery", id: "1" })).toBeNull();
     expect(checkAction(null)).toBeNull();
   });
@@ -97,15 +97,15 @@ describe("background tasks", () => {
       processCounts([
         check("worker.core", "ok"),
         check("worker.prewarm", "down"),
-        check("queue.instance.create", "ok"),
+        check("queue.instance.converge", "ok"),
       ]),
     ).toEqual({ alive: 1, total: 2 });
   });
 
   it("a process's queue is the sum and the longest wait of its own task types", () => {
     const types = [
-      queue("instance.create", "tenant-mgr", { pending: 2, oldest_pending_age_seconds: 40 }),
-      queue("instance.stop", "tenant-mgr", { pending: 1, oldest_pending_age_seconds: 90 }),
+      queue("instance.converge", "tenant-mgr", { pending: 2, oldest_pending_age_seconds: 40 }),
+      queue("instance.disk_cleanup", "tenant-mgr", { pending: 1, oldest_pending_age_seconds: 90 }),
       queue("image.prewarm", "prewarm", { pending: 7, oldest_pending_age_seconds: 5 }),
     ];
     expect(processQueue("tenant-mgr", types)).toEqual({ pending: 3, oldest: 90 });

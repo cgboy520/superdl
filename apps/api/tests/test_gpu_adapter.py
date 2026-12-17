@@ -24,7 +24,7 @@ from app.core.k8s.base import (
     MIG_CONFIG_LABEL,
 )
 from app.core.k8s.health import RuntimeClassRow, kata_runtime_bound
-from app.modules.orchestrator.service import build_pod_spec
+from app.modules.orchestrator.podspec import build_pod_spec
 from tests.helpers import gpu_spec, make_instance
 
 

@@ -16,7 +16,6 @@ from app.core.idempotency import (
     insert_idempotent,
     request_fingerprint,
 )
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import SUBSCRIPTION_UNPAID_RUNNING
 from app.core.money import money_label
@@ -549,15 +548,12 @@ async def refund_unstarted(session: AsyncSession, instance_id: int, user_id: int
 
 
 async def subscription_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """Under the advisory lock run expiry warnings, auto-renewals, expiry stops and freezes,
+    """Run expiry warnings, auto-renewals, expiry stops and freezes,
     returning action counts."""
     counts = {"warned": 0, "renewed": 0, "renew_failed": 0, "stopped": 0, "frozen": 0}
-    async with advisory_lock(sm, LockKey.SUBSCRIPTION_PATROL) as got:
-        if not got:
-            return counts
-        await _patrol_due(sm, counts)
-        await _patrol_expired_sweep(sm, counts)
-        await _refresh_unpaid_running_gauge(sm)
+    await _patrol_due(sm, counts)
+    await _patrol_expired_sweep(sm, counts)
+    await _refresh_unpaid_running_gauge(sm)
     logger.info("subscription_patrol_done", **counts)
     return counts
 

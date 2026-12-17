@@ -436,7 +436,6 @@
     "logsFilter": "Filter logs…",
     "logsFilterCount": "{{shown}} / {{total}} lines match",
     "logsFilterNoMatch": "No matching lines in the fetched logs",
-    "logsNotRunning": "Logs are available while the instance is running",
     "logsTail": "Lines",
     "logsTruncatedNote": "Large log volume — showing the last {{lines}} lines",
     "logsWrap": "Wrap lines",

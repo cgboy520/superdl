@@ -10,29 +10,39 @@ import socketserver
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
 
+import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from prometheus_client import make_wsgi_app
 
+from app.core.components import (
+    WorkerComponent,
+    current_component,
+    served_components,
+)
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.http import bearer_matches
+from app.core.locks import Leadership, drop_stale_gauges
 from app.core.logging import get_logger, setup_logging
 from app.core.metrics import WORKER_HEARTBEAT_TS
-from app.core.outbox import process_one
+from app.core.outbox import listen_for_tasks, process_one, task_types_for
+from app.core.platform_config import CLOUD_PROVIDER_KEYS, assert_env_layer
 from app.core.timeutil import now_utc
 from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
 from app.wiring import wire_modules
-from app.workers.components import current_component, outbox_types_for, served_components
 from app.workers.jobs import scheduled_jobs_for
+from app.workers.watch import watch_instance_pods
 
 logger = get_logger(__name__)
 
-POLL_INTERVAL_SECONDS = 1.0
+#: Fallback when no notification arrives: delayed tasks and retries become due on the clock.
+POLL_INTERVAL_SECONDS = 5.0
 HEARTBEAT_INTERVAL_SECONDS = 10.0
 #: The database heartbeat row is written every Nth tick of the heartbeat loop.
 DB_HEARTBEAT_EVERY = 3
@@ -95,8 +105,22 @@ async def heartbeat_loop(worker_id: str = "", components: tuple[str, ...] = ()) 
             await asyncio.wait_for(_stop.wait(), timeout=HEARTBEAT_INTERVAL_SECONDS)
 
 
+async def _idle(wake: asyncio.Event) -> None:
+    """Wait for a task notification, the stop signal or the polling interval."""
+    waits = [asyncio.ensure_future(wake.wait()), asyncio.ensure_future(_stop.wait())]
+    try:
+        await asyncio.wait(
+            waits, timeout=POLL_INTERVAL_SECONDS, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        for wait in waits:
+            wait.cancel()
+    wake.clear()
+
+
 async def outbox_loop(worker_id: str, task_types: frozenset[str] | None = None) -> None:
-    """Process the outbox concurrently; task_types None = no filter, an empty set claims nothing."""
+    """Process the outbox concurrently; task_types None = no filter, an empty set claims nothing.
+    A committed task of a served type wakes the lanes at once."""
     sm = get_sessionmaker()
     logger.info(
         "outbox_worker_started",
@@ -104,6 +128,11 @@ async def outbox_loop(worker_id: str, task_types: frozenset[str] | None = None) 
         concurrency=OUTBOX_CONCURRENCY,
         task_types=sorted(task_types) if task_types is not None else "all",
     )
+    wake = asyncio.Event()
+
+    def on_task(task_type: str) -> None:
+        if task_types is None or task_type in task_types:
+            wake.set()
 
     async def claim_loop(lane: int) -> None:
         lane_id = f"{worker_id}-{lane}"
@@ -114,10 +143,15 @@ async def outbox_loop(worker_id: str, task_types: frozenset[str] | None = None) 
                 logger.exception("outbox_loop_error")
                 processed = False
             if not processed and not _stop.is_set():
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(_stop.wait(), timeout=POLL_INTERVAL_SECONDS)
+                await _idle(wake)
 
-    await asyncio.gather(*(claim_loop(i) for i in range(OUTBOX_CONCURRENCY)))
+    listener = asyncio.create_task(listen_for_tasks(on_task))
+    try:
+        await asyncio.gather(*(claim_loop(i) for i in range(OUTBOX_CONCURRENCY)))
+    finally:
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener
 
 
 def _metrics_wsgi_app(token: str | None) -> Callable[..., Any]:
@@ -159,16 +193,25 @@ def _timed_job(
     *,
     component: str = "",
     worker_id: str = "",
+    leads: Callable[[], Awaitable[bool]] | None = None,
 ) -> Callable[..., Awaitable[Any]]:
-    """Wrap with duration observation and the run record: one round above 80 % of the period logs
-    a warning; the outcome is stored in scheduled_job_runs and the exception re-raised."""
+    """Wrap with the leadership check, the job's component in the log context, duration
+    observation and the run record: a process that does not lead the component skips the round
+    and stops exporting the job's gauges; one round above 80 % of the period logs a warning; the
+    outcome is stored in scheduled_job_runs and the exception re-raised."""
+
+    context = {"component": component} if component else {}
 
     async def wrapped(*args: Any) -> Any:
+        if leads is not None and not await leads():
+            drop_stale_gauges(job_id)
+            return None
         started = time.monotonic()
         started_at = now_utc()
         error: BaseException | None = None
         try:
-            return await fn(*args)
+            with structlog.contextvars.bound_contextvars(**context):
+                return await fn(*args)
         except Exception as exc:
             error = exc
             raise
@@ -209,8 +252,11 @@ def _timed_job(
     return wrapped
 
 
-def register_scheduled_jobs(scheduler: AsyncIOScheduler, worker_id: str = "") -> None:
-    """Register the current component's scheduled jobs and record runs above 80 % of the period."""
+def register_scheduled_jobs(
+    scheduler: AsyncIOScheduler, worker_id: str = "", leadership: Leadership | None = None
+) -> None:
+    """Register the current component's scheduled jobs; with a leadership each runs only while
+    this process leads the job's component."""
     sm = get_sessionmaker()
     for job in scheduled_jobs_for(current_component()):
         kwargs: dict[str, Any] = {
@@ -232,6 +278,7 @@ def register_scheduled_jobs(scheduler: AsyncIOScheduler, worker_id: str = "") ->
                 job.period_seconds,
                 component=job.component.value,
                 worker_id=worker_id,
+                leads=partial(leadership.confirm, job.component) if leadership else None,
             ),
             **kwargs,
         )
@@ -240,11 +287,15 @@ def register_scheduled_jobs(scheduler: AsyncIOScheduler, worker_id: str = "") ->
 async def main() -> None:
     setup_logging()
     wire_modules()
+    settings = get_settings()
+    if "cloud" in settings.secret_domains():
+        assert_env_layer(settings.environment, CLOUD_PROVIDER_KEYS)
     async with get_sessionmaker()() as session:
         await assert_billing_identity(session)
     worker_id = make_worker_id()
     component = current_component()
-    logger.info("worker_component_resolved", component=component.value)
+    structlog.contextvars.bind_contextvars(component=component.value)
+    logger.info("worker_component_resolved")
 
     _start_metrics_server(METRICS_PORT, get_settings().metrics_token)
     logger.info("worker_metrics_listening", port=METRICS_PORT)
@@ -254,19 +305,29 @@ async def main() -> None:
         with contextlib.suppress(NotImplementedError):  # pragma: no cover
             loop.add_signal_handler(sig, _stop.set)
 
-    scheduler = AsyncIOScheduler(timezone="UTC")
-    register_scheduled_jobs(scheduler, worker_id)
-    scheduler.start()
     components = served_components(component)
+    leadership = Leadership(tuple(WorkerComponent(name) for name in components))
+    await leadership.campaign()
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    register_scheduled_jobs(scheduler, worker_id, leadership)
+    scheduler.start()
     _touch_heartbeat(components)
-    heartbeat = asyncio.create_task(heartbeat_loop(worker_id, components))
+    background = [
+        asyncio.create_task(heartbeat_loop(worker_id, components)),
+        asyncio.create_task(leadership.run()),
+    ]
+    if WorkerComponent.TENANT_MGR.value in components:
+        leads = partial(leadership.confirm, WorkerComponent.TENANT_MGR)
+        background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker(), leads)))
     try:
-        await outbox_loop(worker_id, outbox_types_for(component))
+        await outbox_loop(worker_id, task_types_for(component))
     finally:
         _stop.set()
-        heartbeat.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await heartbeat
+        for task in background:
+            task.cancel()
+        for task in background:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         scheduler.shutdown(wait=False)
         logger.info("worker_shutdown_complete", worker_id=worker_id)
 

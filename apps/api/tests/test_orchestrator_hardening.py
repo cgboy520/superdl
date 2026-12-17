@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 
 from app.core.k8s import NodePortTaken
-from app.core.outbox import RUNNING_TIMEOUT, OutboxTask
+from app.core.outbox import OutboxTask
 from app.core.timeutil import (
     billing_day_floor,
     billing_day_shift,
@@ -28,7 +28,7 @@ from app.modules.billing.patrol import balance_patrol
 from app.modules.billing.settlement import settle_daily_disks
 from app.modules.nodes.schemas import BootstrapRequest
 from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, PortAllocation
-from app.modules.orchestrator.reconciler import reconcile_once
+from app.modules.orchestrator.reconciler import reconcile_once, retention_pass
 from app.modules.orchestrator.schemas import InstanceCreate
 from app.modules.services.schemas import ServiceSpecIn
 from tests.helpers import (
@@ -276,11 +276,32 @@ class TestReadyWithoutPort:
 
 
 class TestStuckEscape:
-    async def test_stopping_two_tier_escape(self, client, sm, fake):
-        """stopping stuck: first timeout re-sends the delete, second timeout force-deletes and
-        converges to stopped."""
+    async def test_lost_delete_is_repaired(self, client, sm, fake):
+        """A stopping instance whose delete never reached the cluster keeps running and billed
+        by nobody unless the reconciler deletes the Pod itself."""
         headers, uuid, user_id = await provision_running(
             client, sm, fake, "u13900000103@test.local"
+        )
+        ns = f"tenant-{user_id}"
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        async with sm() as session:
+            await session.execute(
+                update(OutboxTask).where(OutboxTask.status == "pending").values(status="dead")
+            )
+            await session.commit()
+        assert (ns, uuid) in fake.pods
+
+        counts = await reconcile_once(sm)
+        assert counts["delete_repaired"] == 1
+        assert (ns, uuid) not in fake.pods
+        assert (await reconcile_once(sm))["to_stopped"] == 1
+        assert (await get_instance(client, headers, uuid))["status"] == "stopped"
+
+    async def test_stuck_terminating_pod_is_force_deleted(self, client, sm, fake):
+        """A Pod that stays terminating is left alone until twice the timeout, then force-deleted
+        and the instance converges to stopped with its port kept."""
+        headers, uuid, user_id = await provision_running(
+            client, sm, fake, "u13900000107@test.local"
         )
         ns = f"tenant-{user_id}"
         fake.graceful_delete = True
@@ -290,22 +311,8 @@ class TestStuckEscape:
 
         await _backdate_status(sm, uuid, "stopping", timedelta(minutes=11))
         counts = await reconcile_once(sm)
-        assert counts["delete_requeued"] == 1
-        assert counts["force_deleted"] == 0
+        assert (counts["delete_repaired"], counts["force_deleted"]) == (0, 0)
         assert (await get_instance(client, headers, uuid))["status"] == "stopping"
-        async with sm() as session:
-            pending = (
-                (
-                    await session.execute(
-                        select(OutboxTask).where(
-                            OutboxTask.type == "instance.stop", OutboxTask.status == "pending"
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        assert len(pending) == 1
 
         await _backdate_status(sm, uuid, "stopping", timedelta(minutes=21))
         counts = await reconcile_once(sm)
@@ -337,61 +344,6 @@ class TestStuckEscape:
         assert (await get_instance(client, headers, uuid))["status"] == "released"
         await drain(sm)
         assert (ns, f"{uuid}-root") not in fake.ceph_volumes
-
-    async def test_stopping_reenqueue_ignores_expired_lease(self, client, sm, fake):
-        """An expired locked_at lease on the running delete task is not in flight; the stuck check
-        re-sends as usual."""
-        headers, uuid, _user_id = await provision_running(
-            client, sm, fake, "u13900000107@test.local"
-        )
-        fake.graceful_delete = True
-        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
-        await drain(sm)
-
-        async with sm() as session:
-            inst_id = (
-                await session.execute(select(Instance.id).where(Instance.uuid == uuid))
-            ).scalar_one()
-            session.add(
-                OutboxTask(
-                    type="instance.stop",
-                    payload={"instance_id": inst_id},
-                    status="running",
-                    locked_by="dead-worker",
-                    locked_at=now_utc() - RUNNING_TIMEOUT - timedelta(seconds=1),
-                )
-            )
-            await session.commit()
-        await _backdate_status(sm, uuid, "stopping", timedelta(minutes=11))
-        counts = await reconcile_once(sm)
-        assert counts["delete_requeued"] == 1
-
-    async def test_stopping_reenqueue_skips_fresh_lease(self, client, sm, fake):
-        """A running row with locked_at within the lease = in flight, no duplicate task."""
-        headers, uuid, _user_id = await provision_running(
-            client, sm, fake, "u13900000108@test.local"
-        )
-        fake.graceful_delete = True
-        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
-        await drain(sm)
-
-        async with sm() as session:
-            inst_id = (
-                await session.execute(select(Instance.id).where(Instance.uuid == uuid))
-            ).scalar_one()
-            session.add(
-                OutboxTask(
-                    type="instance.stop",
-                    payload={"instance_id": inst_id},
-                    status="running",
-                    locked_by="live-worker",
-                    locked_at=now_utc(),
-                )
-            )
-            await session.commit()
-        await _backdate_status(sm, uuid, "stopping", timedelta(minutes=11))
-        counts = await reconcile_once(sm)
-        assert counts["delete_requeued"] == 0
 
 
 class TestLeakReclaim:
@@ -428,29 +380,6 @@ class TestLeakReclaim:
         assert counts["leaked"] == 1
         assert (ns, uuid) not in fake.pods
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
-
-    async def test_job_pod_not_counted_in_breaker_ratio(self, client, sm, fake):
-        """Pods with the job-name label do not count as unknown; ownerless Pods are still
-        reclaimed."""
-        from app.core.k8s.base import JOB_NAME_LABEL
-        from app.core.k8s.fake import MANAGED_LABEL
-
-        _headers, uuid, user_id = await provision_running(
-            client, sm, fake, "u13900000114@test.local"
-        )
-        ns = f"tenant-{user_id}"
-        spec = fake.pods[(ns, uuid)].spec
-        fake.job_pods[(ns, "some-job-pod")] = {
-            MANAGED_LABEL: "true",
-            JOB_NAME_LABEL: "some-job",
-        }
-        fake.inject_leaked_pod(ns, "leaked000000000000000000", spec)
-        counts = await reconcile_once(sm)
-        assert counts["leaked"] == 1
-        assert counts["job_pod_skipped"] == 1
-        assert len(fake.job_pods) == 1
-        counts = await reconcile_once(sm)
-        assert counts["leaked"] == 0 and len(fake.job_pods) == 1
 
 
 class TestCreateCriticalSection:
@@ -584,7 +513,7 @@ class TestRetentionGC:
 
         await _backdate_status(sm, uuid, "failed", timedelta(days=8))
         await _backdate_created(sm, uuid, timedelta(days=8))
-        counts = await reconcile_once(sm)
+        counts = await retention_pass(sm)
         assert counts["gc_released"] == 1
         assert (await get_instance(client, headers, uuid))["status"] == "releasing"
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
@@ -607,14 +536,14 @@ class TestRetentionGC:
 
         await _backdate_status(sm, uuid, "stopped", timedelta(days=24))
         await _backdate_created(sm, uuid, timedelta(days=24))
-        counts = await reconcile_once(sm)
+        counts = await retention_pass(sm)
         assert counts["gc_warned"] == 1 and counts["gc_released"] == 0
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
         assert any("released soon" in n["title"] for n in notes)
 
         await _backdate_status(sm, uuid, "stopped", timedelta(days=31))
-        counts = await reconcile_once(sm)
+        counts = await retention_pass(sm)
         assert counts["gc_released"] == 1
         assert (await get_instance(client, headers, uuid))["status"] == "releasing"
 
@@ -634,11 +563,11 @@ class TestRetentionGC:
             return sum(1 for n in notes if "released soon" in n["title"])
 
         await _backdate_status(sm, uuid, "stopped", timedelta(days=24))
-        await reconcile_once(sm)
-        await reconcile_once(sm)
+        await retention_pass(sm)
+        await retention_pass(sm)
         assert await warnings() == 1
         await _backdate_status(sm, uuid, "stopped", timedelta(days=25))
-        await reconcile_once(sm)
+        await retention_pass(sm)
         assert await warnings() == 2
 
 
@@ -834,8 +763,8 @@ class TestSchemaCaps:
 
 class TestRestartPortConflict:
     async def test_port_conflict_keeps_tail_bill(self, client, sm, fake, monkeypatch):
-        """Restart hits NodePortTaken: stopping→stopped and the tail bill were committed
-        independently and are not swallowed by the rollback."""
+        """Restart hits NodePortTaken while starting again: the edges and the tail bill are
+        committed before provisioning and are not swallowed by its rollback."""
         headers, uuid, user_id = await provision_running(
             client, sm, fake, "u13900000141@test.local"
         )
@@ -852,6 +781,9 @@ class TestRestartPortConflict:
         monkeypatch.setattr(fake, "create_instance", guarded)
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         await drain(sm)
+        await reconcile_once(sm)
+        await drain(sm)
+        assert fired["hit"]
 
         data = await get_instance(client, headers, uuid)
         assert data["status"] == "starting"
@@ -874,7 +806,7 @@ class TestRestartPortConflict:
         async with sm() as session:
             await session.execute(
                 update(OutboxTask)
-                .where(OutboxTask.type == "instance.restart")
+                .where(OutboxTask.type == "instance.converge", OutboxTask.status == "pending")
                 .values(next_retry_at=now_utc())
             )
             await session.commit()
@@ -1036,7 +968,7 @@ class TestNeverReadyOccupancy:
 
     def test_startup_probe_threshold_below_platform_timeout(self):
         from app.core.k8s.base import STARTUP_PROBE_PERIOD_SECONDS
-        from app.modules.orchestrator.service import startup_failure_threshold
+        from app.modules.orchestrator.podspec import startup_failure_threshold
 
         assert startup_failure_threshold(300) * STARTUP_PROBE_PERIOD_SECONDS < 300
         assert startup_failure_threshold(10) == 3
@@ -1047,7 +979,7 @@ class TestLifecycleRateLimit:
         """Start / stop share the per-user hourly bucket: once full, stop / start / restart and
         service start are all 429."""
         from app.core.ratelimit import check_rate_limit
-        from app.modules.orchestrator.service import LIFECYCLE_MAX_PER_HOUR
+        from app.modules.orchestrator.lifecycle import LIFECYCLE_MAX_PER_HOUR
 
         headers, uuid, user_id = await provision_running(
             client, sm, fake, "u13900000604@test.local"

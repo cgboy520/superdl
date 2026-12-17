@@ -9,9 +9,9 @@ import pytest
 import yaml
 from prometheus_client import REGISTRY
 
+from app.core.components import SPLIT_COMPONENTS
 from app.main import app
 from app.modules.notify import alert_catalog
-from app.workers.components import SPLIT_COMPONENTS
 
 VALUES = Path(__file__).resolve().parents[3] / "deploy" / "cluster" / "values"
 #: Written by host scripts through the node exporter's textfile collector, not by the application.

@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.core.config import get_settings
+from app.core.platform_config import env_layer
 from app.modules.billing.models import BillHourly
 from app.modules.notify.models import Notification
 from app.modules.orchestrator.models import Instance, InstanceEvent
@@ -258,21 +259,16 @@ class TestGuards:
         back = (await client.get(f"/api/v1/services/{slug}", headers=headers)).json()
         assert back["status"] == "running" and back["current_instance"]["uuid"] == old_uuid
 
-    async def test_quota_excludes_old_instance(self, client, sm, fake):
-        settings = get_settings()
-        saved = (settings.max_instances_per_user, settings.max_gpus_per_user)
-        settings.max_instances_per_user = 1
-        settings.max_gpus_per_user = 1
-        try:
-            headers, svc, _ = await _provision(client, sm, fake, "u13900000405@test.local")
-            resp = await client.post(
-                f"/api/v1/services/{svc['slug']}/revisions",
-                json=revision_body(svc),
-                headers=headers,
-            )
-            assert resp.status_code == 202, resp.text
-        finally:
-            settings.max_instances_per_user, settings.max_gpus_per_user = saved
+    async def test_quota_excludes_old_instance(self, client, sm, fake, monkeypatch):
+        monkeypatch.setitem(env_layer(), "max_instances_per_user", "1")
+        monkeypatch.setitem(env_layer(), "max_gpus_per_user", "1")
+        headers, svc, _ = await _provision(client, sm, fake, "u13900000405@test.local")
+        resp = await client.post(
+            f"/api/v1/services/{svc['slug']}/revisions",
+            json=revision_body(svc),
+            headers=headers,
+        )
+        assert resp.status_code == 202, resp.text
 
     async def test_idempotent_replay(self, client, sm, fake):
         headers, svc, _ = await _provision(client, sm, fake, "u13900000406@test.local")

@@ -7,10 +7,10 @@ from typing import Literal
 from fastapi import APIRouter, Query, Request
 
 from app.core.audit import mark_audited_read
+from app.core.components import SPLIT_COMPONENTS
 from app.core.db import DbSession
-from app.core.outbox import TaskTypeStats, registered_task_types, task_type_stats
+from app.core.outbox import TaskTypeStats, component_of, registered_task_types, task_type_stats
 from app.core.params import Cursor, Limit
-from app.core.ratelimit import check_rate_limit
 from app.core.timeutil import now_utc
 from app.core.workerstate import (
     API_COMPONENT,
@@ -22,7 +22,7 @@ from app.core.workerstate import (
     list_job_runs,
 )
 from app.modules.adminapi import logs as admin_logs
-from app.modules.adminapi.deps import CurrentAdmin, require_roles
+from app.modules.adminapi.deps import require_roles
 from app.modules.adminapi.schemas import (
     LogsOut,
     OutboxSummaryOut,
@@ -39,7 +39,6 @@ from app.modules.metering import service as metering_service
 from app.modules.metering.schemas import MonitoringPanelOut
 from app.modules.nodes import service as nodes_service
 from app.modules.orchestrator import service as orchestrator_service
-from app.workers.components import SPLIT_COMPONENTS, TASK_COMPONENT
 
 router = APIRouter(tags=["admin"])
 
@@ -134,7 +133,7 @@ async def admin_outbox_summary(session: DbSession) -> OutboxSummaryOut:
     """Queue level per task type: waiting, retrying, running, failed for good, and how long the
     oldest has waited."""
     stats = await task_type_stats(session)
-    types = sorted(set(TASK_COMPONENT) | registered_task_types() | stats.keys())
+    types = sorted(registered_task_types() | stats.keys())
     rows = [stats.get(t, TaskTypeStats(type=t)) for t in types]
     return OutboxSummaryOut(
         generated_at=now_utc().isoformat(),
@@ -146,7 +145,7 @@ async def admin_outbox_summary(session: DbSession) -> OutboxSummaryOut:
         types=[
             OutboxTypeOut(
                 type=r.type,
-                component=TASK_COMPONENT.get(r.type),
+                component=component_of(r.type),
                 pending=r.pending,
                 retrying=r.retrying,
                 running=r.running,
@@ -159,13 +158,8 @@ async def admin_outbox_summary(session: DbSession) -> OutboxSummaryOut:
     )
 
 
-LOGS_PER_MINUTE = 60
-INSTANCE_LOGS_PER_HOUR = 30
-
-
 @router.get("/logs", dependencies=[require_roles("ops", "readonly")])
 async def admin_runtime_logs(
-    admin: CurrentAdmin,
     source: admin_logs.LogSource = "api",
     component: str | None = Query(default=None, max_length=16),
     level: admin_logs.LogLevel | None = None,
@@ -177,11 +171,8 @@ async def admin_runtime_logs(
     cursor: str | None = Query(default=None, max_length=32),
 ) -> LogsOut:
     """Runtime logs of the platform: API, task processes (optionally one component), the gateway
-    or cluster events. One call spans at most 24 hours (7 days with a request id) and 500 lines;
-    60 calls a minute per admin."""
-    await check_rate_limit(
-        f"admin-logs:{admin.id}", max_attempts=LOGS_PER_MINUTE, window_seconds=60.0
-    )
+    or cluster events. One call spans at most 24 hours (7 days with a request id) and 500
+    lines."""
     query = admin_logs.build_platform_query(
         source=source,
         component=component,
@@ -199,7 +190,6 @@ async def admin_runtime_logs(
 @router.get("/instances/{uuid}/logs", dependencies=[require_roles("ops")])
 async def admin_instance_logs(
     uuid: str,
-    admin: CurrentAdmin,
     session: DbSession,
     request: Request,
     q: str | None = Query(default=None, max_length=admin_logs.Q_MAX_LENGTH),
@@ -208,14 +198,8 @@ async def admin_instance_logs(
     limit: int = Query(default=admin_logs.DEFAULT_LIMIT, ge=1, le=admin_logs.MAX_LIMIT),
     cursor: str | None = Query(default=None, max_length=32),
 ) -> LogsOut:
-    """Output of one tenant instance. Every call writes an operation record; 30 calls an hour per
-    admin. The content is the tenant's own and is not masked beyond bearer tokens and private
-    keys."""
-    await check_rate_limit(
-        f"admin-instance-logs:{admin.id}",
-        max_attempts=INSTANCE_LOGS_PER_HOUR,
-        window_seconds=3600.0,
-    )
+    """Output of one tenant instance, as its owner reads it. Every call writes an operation
+    record."""
     instance = await orchestrator_service.admin_get_instance(session, uuid)
     mark_audited_read(request, f"instance:{instance.uuid}", detail={"action": "view_logs"})
     query = admin_logs.build_instance_query(

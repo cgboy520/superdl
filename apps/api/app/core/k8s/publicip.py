@@ -7,7 +7,7 @@ import ipaddress
 from collections.abc import Iterable
 from typing import Any
 
-from kubernetes import client
+from kubernetes_asyncio import client
 
 from app.core.k8s.base import (
     EGRESS_POLICY_GROUP,

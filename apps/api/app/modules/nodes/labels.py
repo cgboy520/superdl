@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.gpu_adapter import POOL_MIG, LabelPlan, plan_node_labels
-from app.core.k8s import K8sOrchestrator
+from app.core.k8s import Orchestrator
 from app.core.k8s.base import NodeInfo
 from app.core.logging import get_logger
 from app.modules.nodes.models import MigLayout, NodeEnrollment, NodeSpec
@@ -86,7 +86,7 @@ async def plan_label_steps(
     return steps
 
 
-async def apply_label_step(orch: K8sOrchestrator, step: LabelStep) -> bool:
+async def apply_label_step(orch: Orchestrator, step: LabelStep) -> bool:
     """Write the step's labels; False when there is nothing to write or the write failed. A
     blocked step (the layout must change under running instances) is only logged."""
     if step.plan.blocked:

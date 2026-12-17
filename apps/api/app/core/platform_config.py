@@ -5,12 +5,15 @@ security switches / compliance info / cluster access / policy parameters). Secre
 AES-GCM encrypted via crypto.py; adminapi returns only the state and a last-4 preview."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Any, Literal, get_args
 
+from pydantic import create_model
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import String, Text, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core import crypto
 from app.core.compliance import ComplianceProfile, profile_for
-from app.core.config import check_real_name_invariant, get_settings
+from app.core.config import get_settings
 from app.core.db import Base
 from app.core.locks import LockKey
 from app.core.logging import get_logger
@@ -64,11 +67,13 @@ POLICY_GROUP: SettingGroup = "policy"
 
 @dataclass(frozen=True)
 class SettingSpec:
-    """Validation rule of a setting; patterns must avoid catastrophic backtracking, numeric kinds
-    must provide lo and hi."""
+    """Rule of a setting: its default in string form (the env layer overrides it) and how a value
+    is validated; patterns must avoid catastrophic backtracking, numeric kinds must provide lo and
+    hi."""
 
     group: SettingGroup
     kind: SettingKind
+    default: str = ""
     choices: tuple[str, ...] = ()
     pattern: str | None = None
     line_pattern: str | None = None
@@ -87,14 +92,46 @@ class SettingSpec:
 _SINGLE_LINE = r"[^\x00-\x1f\x7f]*"
 
 
-def _num(kind: Literal["int", "decimal"], lo: str, hi: str, hint: str = "") -> SettingSpec:
-    return SettingSpec(POLICY_GROUP, kind, lo=Decimal(lo), hi=Decimal(hi), hint=hint)
+def _typed(kind: SettingKind, raw: str) -> Any:
+    """String form → the Python type of the kind."""
+    if kind == "bool":
+        return raw == "true"
+    if kind == "int":
+        return int(raw)
+    if kind == "decimal":
+        return Decimal(raw)
+    return raw
 
 
-SETTING_SPECS: dict[str, SettingSpec] = {
-    "captcha_enabled": SettingSpec(
+def _declares[**P](spec_of: Callable[P, SettingSpec]) -> Callable[P, Any]:
+    """Field declaration taking the arguments of SettingSpec: the dataclass default is the typed
+    default, the spec rides in the field metadata."""
+
+    def declare(*args: P.args, **kwargs: P.kwargs) -> Any:
+        spec = spec_of(*args, **kwargs)
+        return field(default=_typed(spec.kind, spec.default), metadata={"spec": spec})
+
+    return declare
+
+
+_setting = _declares(SettingSpec)
+
+
+def _num(kind: Literal["int", "decimal"], default: str, lo: str, hi: str, hint: str = "") -> Any:
+    return _setting(POLICY_GROUP, kind, default=default, lo=Decimal(lo), hi=Decimal(hi), hint=hint)
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    """The platform settings, each declared once: the field type is the typed view, `_setting`
+    carries the group, the kind, the default and the validation rule. An instance is the effective
+    configuration (defaults, then the env layer, then DB overrides).
+    Secrets are decrypted, so the whole object must never enter logs / responses."""
+
+    captcha_enabled: bool = _setting(
         "security",
         "bool",
+        default="false",
         prod_forbidden=("false",),
         prod_forbidden_profiles=("cn",),
         prod_gate=True,
@@ -106,20 +143,22 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         prod_hint="CAPTCHA is off in production: /auth/verification-code is open to scripts, only"
         " IP /"
         " handle rate limits remain",
-    ),
-    "admin_mfa_enabled": SettingSpec(
+    )
+    admin_mfa_enabled: bool = _setting(
         "security",
         "bool",
+        default="true",
         prod_forbidden=("false",),
         hint="On = TOTP two-factor mandatory for every admin role (enrolled at first login); off ="
         " password alone signs in, enrolled admins are no longer checked; switching off in"
         " production is"
         " a high-risk operation and blocked online (needs a deployment-layer change)",
         prod_hint="Admin two-factor is off in production: a leaked password is enough to sign in",
-    ),
-    "real_name_enabled": SettingSpec(
+    )
+    real_name_enabled: bool = _setting(
         "security",
         "bool",
+        default="false",
         prod_forbidden=("false",),
         prod_forbidden_profiles=("cn",),
         prod_gate=True,
@@ -131,10 +170,11 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         prod_hint="Identity verification is off in production: the cn compliance profile requires"
         " it"
         " before compute can be used",
-    ),
-    "real_name_required_for_recharge": SettingSpec(
+    )
+    real_name_required_for_recharge: bool = _setting(
         "security",
         "bool",
+        default="false",
         prod_forbidden=("false",),
         prod_forbidden_profiles=("cn",),
         prod_gate=True,
@@ -143,288 +183,294 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         " online in prod is blocked and fails fast at boot (cn compliance requirement)",
         prod_hint="Top-ups do not require identity verification in production: cn compliance"
         " requirement",
-    ),
-    "payment_wechat_enabled": SettingSpec("payment_wechat", "bool"),
-    "wechat_mchid": SettingSpec(
+    )
+    payment_wechat_enabled: bool = _setting("payment_wechat", "bool", default="false")
+    wechat_mchid: str = _setting(
         "payment_wechat", "str", pattern=r"\d{8,12}", hint="Merchant ID is 8-12 digits"
-    ),
-    "wechat_appid": SettingSpec(
+    )
+    wechat_appid: str = _setting(
         "payment_wechat", "str", pattern=r"wx[0-9a-zA-Z]{10,30}", hint="AppID starts with wx"
-    ),
-    "wechat_cert_serial_no": SettingSpec(
+    )
+    wechat_cert_serial_no: str = _setting(
         "payment_wechat",
         "str",
         pattern=r"[0-9A-Fa-f]{8,64}",
         hint="Merchant API certificate serial (hex)",
-    ),
-    "wechat_private_key": SettingSpec(
+    )
+    wechat_private_key: str = _setting(
         "payment_wechat",
         "secret",
         must_contain="-----BEGIN",
         hint="Paste the full PEM (contents of apiclient_key.pem, including -----BEGIN PRIVATE"
         " KEY-----)",
-    ),
-    "wechat_apiv3_key": SettingSpec(
+    )
+    wechat_apiv3_key: str = _setting(
         "payment_wechat",
         "secret",
         pattern=r"[0-9A-Za-z]{32}",
         hint="The APIv3 key is 32 characters",
-    ),
-    "wechat_public_key_id": SettingSpec(
+    )
+    wechat_public_key_id: str = _setting(
         "payment_wechat",
         "str",
         pattern=r"PUB_KEY_ID_[0-9A-Za-z]+",
         hint="WeChat Pay public key ID starts with PUB_KEY_ID_ (merchant platform · API security ·"
         " WeChat Pay public key)",
-    ),
-    "wechat_public_key": SettingSpec(
+    )
+    wechat_public_key: str = _setting(
         "payment_wechat",
         "text",
         must_contain="-----BEGIN PUBLIC KEY-----",
         hint="Paste the full WeChat Pay public key PEM (contents of pub_key.pem)",
-    ),
-    "payment_alipay_enabled": SettingSpec("payment_alipay", "bool"),
-    "alipay_app_id": SettingSpec(
+    )
+    payment_alipay_enabled: bool = _setting("payment_alipay", "bool", default="false")
+    alipay_app_id: str = _setting(
         "payment_alipay", "str", pattern=r"\d{13,16}", hint="The app APPID is 13-16 digits"
-    ),
-    "alipay_private_key": SettingSpec(
+    )
+    alipay_private_key: str = _setting(
         "payment_alipay",
         "secret",
         forbid_contains="-----",
         hint="Paste the bare base64 app private key body (no -----BEGIN----- lines, official SDK"
         " format)",
-    ),
-    "alipay_public_key": SettingSpec(
+    )
+    alipay_public_key: str = _setting(
         "payment_alipay",
         "text",
         forbid_contains="-----",
         hint="Paste the bare base64 Alipay public key body (open platform · signing method · Alipay"
         " public key)",
-    ),
-    "alipay_seller_id": SettingSpec(
+    )
+    alipay_seller_id: str = _setting(
         "payment_alipay",
         "str",
         pattern=r"|2088\d{12}",
         hint="Payee PID (16 digits starting with 2088), found in the open platform account centre;"
         " required in prod when Alipay is enabled",
-    ),
-    "payment_stripe_enabled": SettingSpec("payment_stripe", "bool"),
-    "stripe_secret_key": SettingSpec(
+    )
+    payment_stripe_enabled: bool = _setting("payment_stripe", "bool", default="false")
+    stripe_secret_key: str = _setting(
         "payment_stripe",
         "secret",
         pattern=r"(sk|rk)_(test|live)_[0-9A-Za-z]{10,}",
         hint="Secret or restricted API key from the Stripe dashboard (sk_live_… in prod; "
         "sk_test_… only for sandbox deployments)",
-    ),
-    "stripe_webhook_secret": SettingSpec(
+    )
+    stripe_webhook_secret: str = _setting(
         "payment_stripe",
         "secret",
         pattern=r"whsec_[0-9A-Za-z]{10,}",
         hint="Signing secret of the webhook endpoint {public_base_url}/api/v1/webhooks/stripe "
         "(events: checkout.session.*, charge.refunded, charge.dispute.created)",
-    ),
-    "sms_provider": SettingSpec(
+    )
+    sms_provider: str = _setting(
         "sms",
         "choice",
+        default="mock",
         choices=("mock", "aliyun", "twilio"),
         prod_forbidden=("mock",),
         hint="mock only logs (development); aliyun needs the sms_* credentials, "
         "twilio the sms_twilio_* credentials",
         prod_hint="The SMS channel is mock in production: verification codes are a fixed value",
-    ),
-    "sms_access_key_id": SettingSpec(
+    )
+    sms_access_key_id: str = _setting(
         "sms",
         "str",
         pattern=r"[0-9A-Za-z]{16,30}",
         hint="AccessKey ID (a least-privilege RAM sub-account)",
-    ),
-    "sms_access_key_secret": SettingSpec("sms", "secret", max_len=128),
-    "sms_sign_name": SettingSpec("sms", "str", max_len=24, hint="Registered SMS signature name"),
-    "sms_template_verify": SettingSpec(
+    )
+    sms_access_key_secret: str = _setting("sms", "secret", max_len=128)
+    sms_sign_name: str = _setting("sms", "str", max_len=24, hint="Registered SMS signature name")
+    sms_template_verify: str = _setting(
         "sms",
         "str",
         pattern=r"SMS_[0-9]{1,20}",
         hint="Template code of the approved verification-code template (SMS console, starts with"
         " SMS_, e.g. SMS_123456789); its variable must be ${code}. SMS carries verification codes"
         " only",
-    ),
-    "sms_twilio_account_sid": SettingSpec(
+    )
+    sms_twilio_account_sid: str = _setting(
         "sms", "str", pattern=r"AC[0-9a-fA-F]{32}", hint="Twilio Account SID (starts with AC)"
-    ),
-    "sms_twilio_auth_token": SettingSpec("sms", "secret", max_len=64),
-    "sms_twilio_from": SettingSpec(
+    )
+    sms_twilio_auth_token: str = _setting("sms", "secret", max_len=64)
+    sms_twilio_from: str = _setting(
         "sms",
         "str",
         pattern=r"\+[1-9]\d{6,14}|MG[0-9a-fA-F]{32}",
         hint="Sender: an E.164 Twilio number (+14155550123) or a Messaging Service SID (MG…)",
-    ),
-    "email_provider": SettingSpec(
+    )
+    email_provider: str = _setting(
         "email",
         "choice",
+        default="mock",
         choices=("mock", "smtp"),
         prod_forbidden=("mock",),
         hint="mock only logs the message (development); smtp delivers through the server below",
         prod_hint="Email provider is mock in production: verification codes are a fixed value",
-    ),
-    "smtp_host": SettingSpec(
+    )
+    smtp_host: str = _setting(
         "email",
         "str",
         pattern=r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
         max_len=253,
         hint="Mail server hostname, e.g. smtp.example.com",
-    ),
-    "smtp_port": SettingSpec(
+    )
+    smtp_port: str = _setting(
         "email",
         "str",
+        default="587",
         pattern=r"[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]",
         hint="TCP port 1-65535: 587 for STARTTLS, 465 for implicit TLS",
-    ),
-    "smtp_security": SettingSpec(
+    )
+    smtp_security: str = _setting(
         "email",
         "choice",
+        default="starttls",
         choices=("starttls", "tls", "none"),
         hint="starttls upgrades after connecting (587); tls connects over TLS (465); "
         "none sends in clear (private networks only)",
-    ),
-    "smtp_username": SettingSpec("email", "str", max_len=128, hint="Leave empty for no auth"),
-    "smtp_password": SettingSpec("email", "secret", max_len=256),
-    "email_from": SettingSpec(
+    )
+    smtp_username: str = _setting("email", "str", max_len=128, hint="Leave empty for no auth")
+    smtp_password: str = _setting("email", "secret", max_len=256)
+    email_from: str = _setting(
         "email",
         "str",
         pattern=r"[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+|[^<>]+ <[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+>",
         max_len=254,
         hint='Sender, e.g. "SuperDL <no-reply@example.com>"',
-    ),
-    "email_reply_to": SettingSpec(
+    )
+    email_reply_to: str = _setting(
         "email",
         "str",
         pattern=r"|[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+",
         max_len=254,
         hint="Optional Reply-To address",
-    ),
-    "real_name_access_key_id": SettingSpec(
+    )
+    real_name_access_key_id: str = _setting(
         "real_name",
         "str",
         pattern=r"[0-9A-Za-z]{16,30}",
         hint="AccessKey ID (a dedicated RAM sub-account)",
-    ),
-    "real_name_access_key_secret": SettingSpec("real_name", "secret", max_len=128),
-    "real_name_scene_id": SettingSpec(
+    )
+    real_name_access_key_secret: str = _setting("real_name", "secret", max_len=128)
+    real_name_scene_id: str = _setting(
         "real_name",
         "str",
         pattern=r"[0-9]{1,20}",
         hint="Scene ID of the financial-grade face verification scene (ID Verification console)",
-    ),
-    "kyc_provider": SettingSpec(
+    )
+    kyc_provider: str = _setting(
         "real_name",
         "choice",
+        default="aliyun_face",
         choices=("aliyun_face",),
         hint="Identity-verification provider; aliyun_face = Aliyun financial-grade face"
         " verification (needs the real_name_* AccessKey and scene ID)",
-    ),
-    "captcha_scene_id": SettingSpec(
+    )
+    captcha_scene_id: str = _setting(
         "captcha",
         "str",
         max_len=64,
         hint="Scene ID (console · scene management; written into the server-side verification"
         " against tampering)",
-    ),
-    "captcha_prefix": SettingSpec(
+    )
+    captcha_prefix: str = _setting(
         "captcha",
         "str",
         max_len=64,
         hint="Identity prefix (console · overview; used by the frontend SDK, public information)",
-    ),
-    "captcha_access_key_id": SettingSpec(
+    )
+    captcha_access_key_id: str = _setting(
         "captcha",
         "str",
         pattern=r"[0-9A-Za-z]{16,30}",
         hint="AccessKey ID (a dedicated RAM sub-account with only AliyunYundunAFSFullAccess)",
-    ),
-    "captcha_access_key_secret": SettingSpec("captcha", "secret", max_len=128),
-    "captcha_provider": SettingSpec(
+    )
+    captcha_access_key_secret: str = _setting("captcha", "secret", max_len=128)
+    captcha_provider: str = _setting(
         "captcha",
         "choice",
+        default="turnstile",
         choices=("aliyun", "turnstile"),
         hint="turnstile needs the site key and secret key; aliyun needs scene ID, prefix and "
         "AccessKey",
-    ),
-    "captcha_turnstile_site_key": SettingSpec(
+    )
+    captcha_turnstile_site_key: str = _setting(
         "captcha",
         "str",
         pattern=r"[0-9A-Za-z_-]{10,128}",
         hint="Turnstile site key (public; the web app renders the widget with it)",
-    ),
-    "captcha_turnstile_secret_key": SettingSpec("captcha", "secret", max_len=128),
-    "site_name": SettingSpec(
+    )
+    captcha_turnstile_secret_key: str = _setting("captcha", "secret", max_len=128)
+    site_name: str = _setting(
         "branding",
         "str",
         pattern=_SINGLE_LINE,
         max_len=32,
         hint="Site name in the console logo, page titles, sign-in page and footer; empty = SuperDL",
-    ),
-    "site_slogan": SettingSpec(
+    )
+    site_slogan: str = _setting(
         "branding",
         "str",
         pattern=_SINGLE_LINE,
         max_len=64,
         hint="Slogan on the home page and the sign-in page; empty = the built-in copy",
-    ),
-    "icp_number": SettingSpec(
+    )
+    icp_number: str = _setting(
         "compliance",
         "str",
         max_len=64,
         hint="ICP filing number, e.g. 京ICP备2026012345号-1",  # cjk-ok
-    ),
-    "police_record_number": SettingSpec(
+    )
+    police_record_number: str = _setting(
         "compliance",
         "str",
         max_len=64,
         hint="Public security filing number, e.g. 京公网安备11010502000000号",  # cjk-ok
-    ),
-    "company_name": SettingSpec(
+    )
+    company_name: str = _setting(
         "compliance", "str", max_len=128, hint="Full company name as on the business licence"
-    ),
-    "company_address": SettingSpec(
+    )
+    company_address: str = _setting(
         "compliance",
         "str",
         max_len=256,
         hint="Registered company address (as on the business licence)",
-    ),
-    "company_phone": SettingSpec(
+    )
+    company_phone: str = _setting(
         "compliance",
         "str",
         max_len=32,
         hint="Public contact phone, e.g. 010-12345678 or 400-800-1234",
-    ),
-    "business_license_url": SettingSpec(
+    )
+    business_license_url: str = _setting(
         "compliance",
         "str",
         pattern=r"|https?://\S+",
         max_len=256,
         hint="Link to the electronic business licence; empty = not shown",
-    ),
-    "support_email": SettingSpec(
+    )
+    support_email: str = _setting(
         "support",
         "str",
         pattern=r"[^@\s]+@[^@\s]+\.[^@\s]+",
         max_len=128,
         hint="Support email, e.g. support@example.com",
-    ),
-    "support_wechat": SettingSpec(
+    )
+    support_wechat: str = _setting(
         "support",
         "str",
         max_len=64,
         hint="WeCom / WeChat support account (shown as text for users to search)",
-    ),
-    "cluster_server_url": SettingSpec(
+    )
+    cluster_server_url: str = _setting(
         "cluster",
         "str",
         pattern=r"https://[0-9A-Za-z.\-\[\]:]+:\d{1,5}",
         hint="HA clusters: the control-plane VIP, RKE2 like https://<vip>:9345; single-server k3s:"
         " https://<server-ip>:6443",
-    ),
-    "cluster_join_token": SettingSpec(
+    )
+    cluster_join_token: str = _setting(
         "cluster",
         "secret",
         # negative lookahead rejects the server node-token shape (K10<64hex>::server:<pw>);
@@ -434,36 +480,39 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         max_len=512,
         hint="Dedicated agent token (the agent-token value of the server config);"
         " never the server node-token (K10...::server:...), agent token only",
-    ),
-    "cluster_agent_version": SettingSpec(
+    )
+    cluster_agent_version: str = _setting(
         "cluster",
         "str",
+        default="v1.36.7+rke2r1",
         pattern=r"v\d+\.\d+\.\d+(\+(rke2r|k3s)\d+)?",
         hint="Version pinned by the install script, e.g. v1.36.7+rke2r1 / v1.36.7+k3s1",
-    ),
-    "node_driver_version": SettingSpec(
+    )
+    node_driver_version: str = _setting(
         "cluster",
         "str",
+        default="580",
         pattern=r"\d{3}",
         hint="NVIDIA driver major version, e.g. 580 (check the GPU Operator compatibility matrix)",
-    ),
-    "node_registries_yaml": SettingSpec(
+    )
+    node_registries_yaml: str = _setting(
         "cluster",
         "text",
         max_len=8192,
         hint="Advanced override: empty = generated by the platform from the server address (Spegel"
         " P2P +"
         " internal registry mirror)",
-    ),
-    "node_install_mirror": SettingSpec(
+    )
+    node_install_mirror: str = _setting(
         "cluster",
         "choice",
+        default="official",
         choices=("official", "cn"),
         hint="Installer source for node-join: official = get.k3s.io / get.rke2.io (default); "
         "cn = mainland-China mirror rancher-mirror.rancher.cn (opt in when the official hosts "
         "are unreachable)",
-    ),
-    "registry_host": SettingSpec(
+    )
+    registry_host: str = _setting(
         "registry",
         "str",
         pattern=r"[a-z0-9.-]+(?::\d{1,5})?",
@@ -471,17 +520,18 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         hint="Harbor address without scheme, e.g. harbor.example.com (also fill the CA for an"
         " internal"
         " self-signed certificate)",
-    ),
-    "registry_project": SettingSpec(
+    )
+    registry_project: str = _setting(
         "registry",
         "str",
+        default="superdl",
         pattern=r"[a-z0-9]+(?:[._-][a-z0-9]+)*",
         max_len=255,
         hint="Harbor project holding the platform images (default superdl): tenant instance images"
         " and"
         " prewarm Jobs pull from here",
-    ),
-    "registry_robot_name": SettingSpec(
+    )
+    registry_robot_name: str = _setting(
         "registry",
         "str",
         pattern=r"robot\$[A-Za-z0-9._+-]+",
@@ -489,16 +539,16 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         hint="Robot account (project-level robot$<project>+<name> or system-level robot$<name>)"
         " with at"
         " least Pull Repository + List Repository; may be empty for a public project",
-    ),
-    "registry_robot_secret": SettingSpec(
+    )
+    registry_robot_secret: str = _setting(
         "registry",
         "secret",
         max_len=256,
         hint="Robot account secret; on rotation save the new value here first and revoke the old"
         " one in"
         " Harbor once new Pods pull successfully",
-    ),
-    "registry_ca_pem": SettingSpec(
+    )
+    registry_ca_pem: str = _setting(
         "registry",
         "text",
         must_contain="-----BEGIN CERTIFICATE-----",
@@ -508,8 +558,8 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         " containerd tls.ca_file, the platform verifies the Harbor API with it too; leave empty for"
         " a"
         " public certificate",
-    ),
-    "registry_proxy_projects": SettingSpec(
+    )
+    registry_proxy_projects: str = _setting(
         "registry",
         "text",
         line_pattern=r"[a-z0-9.-]+=[a-z0-9]+([._-][a-z0-9]+)*",
@@ -518,30 +568,31 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         " docker.io=dockerhub,"
         " ghcr.io=ghcr (create the project in Harbor as public first); node containerd mirrors the"
         " upstream through it and falls back to the upstream",
-    ),
-    "registry_user_project": SettingSpec(
+    )
+    registry_user_project: str = _setting(
         "registry",
         "str",
+        default="superdl-users",
         pattern=r"[a-z0-9]+(?:[._-][a-z0-9]+)*",
         max_len=255,
         hint="Harbor project holding the images users upload (default superdl-users), one"
         " repository per user under u<user id>/; the pull robot must read it too",
-    ),
-    "registry_push_robot_name": SettingSpec(
+    )
+    registry_push_robot_name: str = _setting(
         "registry",
         "str",
         pattern=r"robot\$[A-Za-z0-9._+-]+",
         max_len=255,
         hint="Robot account the image importer pushes with: Push + Pull Repository and Delete"
         " Artifact on the user project only",
-    ),
-    "registry_push_robot_secret": SettingSpec(
+    )
+    registry_push_robot_secret: str = _setting(
         "registry",
         "secret",
         max_len=256,
         hint="Secret of the push robot",
-    ),
-    "image_allowed_registries": SettingSpec(
+    )
+    image_allowed_registries: str = _setting(
         "registry",
         "text",
         line_pattern=r"[a-z0-9][a-z0-9.\-:/_]*",
@@ -550,16 +601,16 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         " docker.io/); empty = unrestricted; the Harbor address is always allowed, references from"
         " the"
         " platform image catalog always pass",
-    ),
-    "ceph_fsid": SettingSpec(
+    )
+    ceph_fsid: str = _setting(
         "storage",
         "str",
         pattern=r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         max_len=36,
         hint="fsid of the external Ceph cluster (ceph.conf [global] fsid); also the clusterID of"
         " the ceph-csi configuration on the cluster side",
-    ),
-    "ceph_mon_host": SettingSpec(
+    )
+    ceph_mon_host: str = _setting(
         "storage",
         "str",
         pattern=r"[A-Za-z0-9.:/\[\], _-]+",
@@ -567,248 +618,140 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         hint="mon_host line copied from ceph.conf, e.g. [v2:10.0.0.1:3300/0,v1:10.0.0.1:6789/0]"
         " [v2:10.0.0.2:3300/0,...]; the platform workers must reach the monitors (3300 / 6789)"
         " and managers (6800-7300)",
-    ),
-    "ceph_fs_name": SettingSpec(
+    )
+    ceph_fs_name: str = _setting(
         "storage",
         "str",
+        default="cephfs",
         pattern=r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}",
         max_len=64,
         hint="CephFS file system name (default cephfs)",
-    ),
-    "ceph_subvolume_group": SettingSpec(
+    )
+    ceph_subvolume_group: str = _setting(
         "storage",
         "str",
         pattern=r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}",
         max_len=64,
         hint="Subvolume group holding every system disk and data disk; the admin key must be"
         " allowed to manage subvolumes in it",
-    ),
-    "ceph_pool_layout": SettingSpec(
+    )
+    ceph_pool_layout: str = _setting(
         "storage",
         "str",
         pattern=r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
         max_len=128,
         hint="Data pool passed as --pool_layout on every subvolume create; empty = the group's"
         " default pool",
-    ),
-    "ceph_namespace_isolated": SettingSpec(
+    )
+    ceph_namespace_isolated: bool = _setting(
         "storage",
         "bool",
+        default="true",
         hint="Pass --namespace-isolated on every subvolume create: each subvolume's objects live"
         " in their own RADOS namespace",
-    ),
-    "ceph_admin_id": SettingSpec(
+    )
+    ceph_admin_id: str = _setting(
         "storage",
         "str",
         pattern=r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}",
         max_len=64,
         hint="cephx id of the restricted admin key without the client. prefix, e.g. cloud-admin;"
         " it creates, resizes, authorizes and removes subvolumes and reads the keys it issued",
-    ),
-    "ceph_admin_key": SettingSpec(
+    )
+    ceph_admin_key: str = _setting(
         "storage",
         "secret",
         pattern=r"[A-Za-z0-9+/]{20,120}={0,2}",
         max_len=128,
         hint="Secret of the admin key (the key = value of its keyring); never handed to tenants",
-    ),
-    "ceph_auth_prefix": SettingSpec(
+    )
+    ceph_auth_prefix: str = _setting(
         "storage",
         "str",
+        default="superdl.",
         pattern=r"[a-z0-9][a-z0-9_-]{0,31}\.",
         max_len=33,
         hint="Prefix of the per-subvolume cephx ids the platform issues, ending with a dot; must be"
         " a prefix the admin key may authorize (e.g. cloud.)",
-    ),
-    "ceph_mount_options": SettingSpec(
+    )
+    ceph_mount_options: str = _setting(
         "storage",
         "str",
+        default="ms_mode=prefer-crc",
         pattern=r"[A-Za-z0-9_=,.-]{0,256}",
         max_len=256,
         hint="Kernel client mount options written into every volume (default ms_mode=prefer-crc"
         " for msgr2 monitors on port 3300); empty = kernel defaults",
-    ),
-    "grafana_url": SettingSpec(
+    )
+    grafana_url: str = _setting(
         "observability",
         "str",
         pattern=r"https?://\S+",
         hint='Optional Grafana URL; when set the admin nodes page shows an "Open in Grafana" link',
-    ),
-    "disk_price_gb_month": _num(
+    )
+    disk_price_gb_month: Decimal = _num(
         "decimal",
+        "0.0350",
         "0.0010",
         "1.0000",
         "Per GB·month in the platform currency; snapshot price for new disks",
-    ),
-    "public_ip_price_month": _num(
+    )
+    public_ip_price_month: Decimal = _num(
         "decimal",
+        "0.0000",
         "0",
         "100000",
         "Per public IP and month in the platform currency, charged ahead; 0 = no charge",
-    ),
-    "recharge_min": _num("decimal", "0.01", "1000000", "Smallest top-up a user may submit"),
-    "recharge_max": _num("decimal", "1", "10000000", "Largest single top-up"),
-    "recharge_presets": SettingSpec(
+    )
+    recharge_min: Decimal = _num(
+        "decimal", "1.00", "0.01", "1000000", "Smallest top-up a user may submit"
+    )
+    recharge_max: Decimal = _num("decimal", "50000.00", "1", "10000000", "Largest single top-up")
+    recharge_presets: str = _setting(
         POLICY_GROUP,
         "str",
+        default="50,100,500",
         pattern=r"\d{1,9}(\.\d{1,2})?(,\d{1,9}(\.\d{1,2})?){0,7}",
         max_len=128,
         hint="Comma-separated preset amounts offered in the top-up dialog (1–8 values)",
-    ),
-    "max_custom_images_per_user": _num("int", "0", "1000", "Uploaded images per user"),
-    "max_custom_image_gb_per_user": _num(
-        "int", "1", "100000", "Registry storage of a user's uploaded images, GB"
-    ),
-    "custom_image_max_upload_gb": _num("int", "1", "1024", "Largest archive one upload may be, GB"),
-    "disk_min_gb": _num("int", "1", "1024"),
-    "disk_max_gb": _num("int", "10", "65536"),
-    "disk_grace_days": _num("int", "1", "365"),
-    "disk_frozen_days": _num("int", "1", "365"),
-    "freeze_grace_hours": _num("int", "1", "720", "Hours from arrears freeze to reclamation"),
-    "afford_cover_hours": _num("int", "1", "24", "Hours the balance must cover before creation"),
-    "prewarm_min_coverage_pct": _num("int", "1", "100"),
-    "prewarm_recheck_hours": _num("int", "1", "168"),
-    "max_instances_per_user": _num("int", "1", "1000"),
-    "max_gpus_per_user": _num("int", "1", "1024"),
-    "max_vcpus_per_user": _num("int", "1", "4096"),
-    "max_disks_per_user": _num("int", "1", "1000"),
-    "max_disk_gb_per_user": _num("int", "10", "1048576", "Total data-disk capacity per user"),
-    "max_public_ips_per_user": _num("int", "0", "1000", "Public IPs bound at once per user"),
-    "gpu_node_cpu_instance_vcpu_cap": _num("int", "0", "1024"),
-    "period_discount_day": _num("int", "50", "100"),
-    "period_discount_week": _num("int", "50", "100"),
-    "period_discount_month": _num("int", "50", "100"),
-    "period_discount_year": _num("int", "50", "100"),
-    "period_expire_warn_days": _num("int", "1", "30"),
-    "spot_discount_pct": _num("int", "10", "90"),
-    "spot_grace_seconds": _num("int", "30", "600"),
-}
-
-POLICY_KEYS: tuple[str, ...] = tuple(k for k, s in SETTING_SPECS.items() if s.group == POLICY_GROUP)
-
-PREEMPT_TIME_RESERVE_SECONDS = 120
-
-
-@dataclass(frozen=True)
-class RuntimeConfig:
-    """Strongly typed view of the effective configuration (env defaults + DB overrides); fields map
-    one to one to SETTING_SPECS, types follow kind.
-    Secrets are decrypted, so the whole object must never enter logs / responses."""
-
-    captcha_enabled: bool
-    admin_mfa_enabled: bool
-    real_name_enabled: bool
-    real_name_required_for_recharge: bool
-    payment_wechat_enabled: bool
-    wechat_mchid: str
-    wechat_appid: str
-    wechat_cert_serial_no: str
-    wechat_private_key: str
-    wechat_apiv3_key: str
-    wechat_public_key_id: str
-    wechat_public_key: str
-    payment_alipay_enabled: bool
-    alipay_app_id: str
-    alipay_private_key: str
-    alipay_public_key: str
-    alipay_seller_id: str
-    payment_stripe_enabled: bool
-    stripe_secret_key: str
-    stripe_webhook_secret: str
-    sms_provider: str
-    sms_access_key_id: str
-    sms_access_key_secret: str
-    sms_sign_name: str
-    sms_template_verify: str
-    sms_twilio_account_sid: str
-    sms_twilio_auth_token: str
-    sms_twilio_from: str
-    email_provider: str
-    smtp_host: str
-    smtp_port: str
-    smtp_security: str
-    smtp_username: str
-    smtp_password: str
-    email_from: str
-    email_reply_to: str
-    real_name_access_key_id: str
-    real_name_access_key_secret: str
-    real_name_scene_id: str
-    kyc_provider: str
-    captcha_scene_id: str
-    captcha_prefix: str
-    captcha_access_key_id: str
-    captcha_access_key_secret: str
-    captcha_provider: str
-    captcha_turnstile_site_key: str
-    captcha_turnstile_secret_key: str
-    site_name: str
-    site_slogan: str
-    icp_number: str
-    police_record_number: str
-    company_name: str
-    company_address: str
-    company_phone: str
-    business_license_url: str
-    support_email: str
-    support_wechat: str
-    cluster_server_url: str
-    cluster_join_token: str
-    cluster_agent_version: str
-    node_driver_version: str
-    node_registries_yaml: str
-    node_install_mirror: str
-    registry_host: str
-    registry_project: str
-    registry_robot_name: str
-    registry_robot_secret: str
-    registry_ca_pem: str
-    registry_proxy_projects: str
-    registry_user_project: str
-    registry_push_robot_name: str
-    registry_push_robot_secret: str
-    image_allowed_registries: str
-    ceph_fsid: str
-    ceph_mon_host: str
-    ceph_fs_name: str
-    ceph_subvolume_group: str
-    ceph_pool_layout: str
-    ceph_namespace_isolated: bool
-    ceph_admin_id: str
-    ceph_admin_key: str
-    ceph_auth_prefix: str
-    ceph_mount_options: str
-    grafana_url: str
-    disk_price_gb_month: Decimal
-    public_ip_price_month: Decimal
-    recharge_min: Decimal
-    recharge_max: Decimal
-    recharge_presets: str
-    max_custom_images_per_user: int
-    max_custom_image_gb_per_user: int
-    custom_image_max_upload_gb: int
-    disk_min_gb: int
-    disk_max_gb: int
-    disk_grace_days: int
-    disk_frozen_days: int
-    freeze_grace_hours: int
-    afford_cover_hours: int
-    prewarm_min_coverage_pct: int
-    prewarm_recheck_hours: int
-    max_instances_per_user: int
-    max_gpus_per_user: int
-    max_vcpus_per_user: int
-    max_disks_per_user: int
-    max_disk_gb_per_user: int
-    max_public_ips_per_user: int
-    gpu_node_cpu_instance_vcpu_cap: int
-    period_discount_day: int
-    period_discount_week: int
-    period_discount_month: int
-    period_discount_year: int
-    period_expire_warn_days: int
-    spot_discount_pct: int
-    spot_grace_seconds: int
+    )
+    max_custom_images_per_user: int = _num("int", "20", "0", "1000", "Uploaded images per user")
+    max_custom_image_gb_per_user: int = _num(
+        "int", "200", "1", "100000", "Registry storage of a user's uploaded images, GB"
+    )
+    custom_image_max_upload_gb: int = _num(
+        "int", "50", "1", "1024", "Largest archive one upload may be, GB"
+    )
+    disk_min_gb: int = _num("int", "10", "1", "1024")
+    disk_max_gb: int = _num("int", "4096", "10", "65536")
+    disk_grace_days: int = _num("int", "7", "1", "365")
+    disk_frozen_days: int = _num("int", "30", "1", "365")
+    freeze_grace_hours: int = _num(
+        "int", "72", "1", "720", "Hours from arrears freeze to reclamation"
+    )
+    afford_cover_hours: int = _num(
+        "int", "1", "1", "24", "Hours the balance must cover before creation"
+    )
+    prewarm_min_coverage_pct: int = _num("int", "90", "1", "100")
+    prewarm_recheck_hours: int = _num("int", "24", "1", "168")
+    max_instances_per_user: int = _num("int", "10", "1", "1000")
+    max_gpus_per_user: int = _num("int", "8", "1", "1024")
+    max_vcpus_per_user: int = _num("int", "64", "1", "4096")
+    max_disks_per_user: int = _num("int", "20", "1", "1000")
+    max_disk_gb_per_user: int = _num(
+        "int", "8192", "10", "1048576", "Total data-disk capacity per user"
+    )
+    max_public_ips_per_user: int = _num(
+        "int", "8", "0", "1000", "Public IPs bound at once per user"
+    )
+    gpu_node_cpu_instance_vcpu_cap: int = _num("int", "16", "0", "1024")
+    period_discount_day: int = _num("int", "95", "50", "100")
+    period_discount_week: int = _num("int", "90", "50", "100")
+    period_discount_month: int = _num("int", "80", "50", "100")
+    period_discount_year: int = _num("int", "70", "50", "100")
+    period_expire_warn_days: int = _num("int", "3", "1", "30")
+    spot_discount_pct: int = _num("int", "40", "10", "90")
+    spot_grace_seconds: int = _num("int", "60", "30", "600")
 
     def image_allowlist(self) -> list[str]:
         """Effective image source allow-list (configured lines ∪ Harbor address prefix); empty =
@@ -818,32 +761,27 @@ class RuntimeConfig:
         )
 
 
-RUNTIME_CONFIG_FIELDS: tuple[str, ...] = tuple(f.name for f in fields(RuntimeConfig))
-if set(RUNTIME_CONFIG_FIELDS) != set(SETTING_SPECS):
-    raise RuntimeError("RuntimeConfig fields must map one to one to SETTING_SPECS")
+SETTING_SPECS: dict[str, SettingSpec] = {f.name: f.metadata["spec"] for f in fields(RuntimeConfig)}
+_KIND_TYPES: dict[str, type] = {"bool": bool, "int": int, "decimal": Decimal}
+for _field in fields(RuntimeConfig):
+    if _field.type is not _KIND_TYPES.get(SETTING_SPECS[_field.name].kind, str):
+        raise RuntimeError(f"RuntimeConfig.{_field.name}: the field type must follow the kind")
 
+POLICY_KEYS: tuple[str, ...] = tuple(k for k, s in SETTING_SPECS.items() if s.group == POLICY_GROUP)
 
-def _coerce(key: str, raw: str) -> Any:
-    kind = SETTING_SPECS[key].kind
-    if kind == "bool":
-        return raw == "true"
-    if kind == "int":
-        return int(raw)
-    if kind == "decimal":
-        return Decimal(raw)
-    return raw
+PREEMPT_TIME_RESERVE_SECONDS = 120
 
 
 def runtime_config_from_strings(values: Mapping[str, str]) -> RuntimeConfig:
     """Merge env defaults and convert types; unknown keys and empty numeric overrides are ignored,
     no value validation."""
-    merged = _env_layer()
+    merged = dict(env_layer())
     for key, value in values.items():
         spec = SETTING_SPECS.get(key)
         if spec is None or (value == "" and spec.kind in ("int", "decimal")):
             continue
         merged[key] = value
-    return RuntimeConfig(**{k: _coerce(k, v) for k, v in merged.items()})
+    return RuntimeConfig(**{k: _typed(SETTING_SPECS[k].kind, v) for k, v in merged.items()})
 
 
 @dataclass(frozen=True)
@@ -1136,26 +1074,96 @@ def _to_string(value: object) -> str:
     return str(value)
 
 
-def _env_default(key: str) -> str:
-    return _to_string(getattr(get_settings(), key))
+class _EnvSource(BaseSettings):
+    """Where the env layer is read: SUPERDL_<KEY> from the environment or .env."""
+
+    model_config = SettingsConfigDict(env_prefix="SUPERDL_", env_file=".env", extra="ignore")
 
 
-def _env_layer() -> dict[str, str]:
-    return {key: _env_default(key) for key in SETTING_SPECS}
+_ENV_TYPES: dict[str, type] = {"bool": bool, "int": int}
 
 
-def env_layer_problems() -> list[str]:
-    """Validate format, range and prod-forbidden values of non-empty env settings; returns error
-    descriptions."""
+def _env_field(spec: SettingSpec) -> tuple[type, Any]:
+    """Type and default the environment value of a setting is parsed with."""
+    parsed = _ENV_TYPES.get(spec.kind, str)
+    return parsed, spec.default if parsed is str else _typed(spec.kind, spec.default)
+
+
+@lru_cache
+def env_layer() -> dict[str, str]:
+    """Deployment-layer value of every setting in string form (the default where the environment
+    does not set it), read once per process."""
+    definitions: dict[str, Any] = {key: _env_field(spec) for key, spec in SETTING_SPECS.items()}
+    source = create_model("PlatformEnv", __base__=_EnvSource, **definitions)
+    return {key: _to_string(value) for key, value in source().model_dump().items()}
+
+
+#: Provider selectors delivered by the cloud Secret domain: a worker that mounts it checks them
+#: at boot.
+CLOUD_PROVIDER_KEYS: tuple[str, ...] = ("sms_provider", "email_provider")
+
+
+def env_layer_problems(keys: Iterable[str] | None = None) -> list[str]:
+    """Problems of the env layer: format, range and prod-forbidden values of its non-empty
+    settings (every setting, or only `keys`), and the cross-key rules when every setting is
+    checked."""
+    env = env_layer()
     problems: list[str] = []
-    for key, value in _env_layer().items():
-        if value == "":
+    for key in SETTING_SPECS if keys is None else keys:
+        if env[key] == "":
             continue
         try:
-            validate_setting_value(key, value)
+            validate_setting_value(key, env[key])
         except ValueError as exc:
             problems.append(str(exc))
+    if keys is None:
+        problems.extend(_env_invariant_problems(env))
     return problems
+
+
+def _env_invariant_problems(env: Mapping[str, str]) -> list[str]:
+    """The cross-key rules on the env layer; a malformed number is reported under its own key."""
+    problems: list[str] = []
+    try:
+        check_real_name_invariant(
+            enabled=env["real_name_enabled"] == "true",
+            required_for_recharge=env["real_name_required_for_recharge"] == "true",
+        )
+    except ValueError as exc:
+        problems.append(str(exc))
+    try:
+        check_recharge_policy_invariant(
+            minimum=Decimal(env["recharge_min"]),
+            maximum=Decimal(env["recharge_max"]),
+            presets=env["recharge_presets"],
+        )
+    except InvalidOperation:
+        pass
+    except ValueError as exc:
+        problems.append(str(exc))
+    if (
+        get_settings().environment == "prod"
+        and env["payment_alipay_enabled"] == "true"
+        and not env["alipay_seller_id"]
+    ):
+        problems.append(
+            "alipay_seller_id is required when payment_alipay_enabled=true"
+            " (payee PID starting with 2088; without it callbacks cannot verify the payee)"
+        )
+    return problems
+
+
+def assert_env_layer(environment: str, keys: Iterable[str] | None = None) -> None:
+    """Boot check of the env layer: prod refuses to start on a problem, elsewhere it is logged."""
+    problems = env_layer_problems(keys)
+    if not problems:
+        return
+    if environment == "prod":
+        raise RuntimeError(
+            "deployment-layer platform settings are malformed, refusing to boot: "
+            + "; ".join(problems)
+        )
+    logger.error("config_env_invalid", problems=problems)
 
 
 def _decrypt_row(key: str, value: str, *, aad: str) -> str:
@@ -1173,7 +1181,7 @@ def _decrypt_row(key: str, value: str, *, aad: str) -> str:
 async def effective_strings(session: AsyncSession) -> dict[str, str]:
     """String map of the effective configuration (secrets decrypted; shared by the admin config page
     and the RuntimeConfig build), not cached."""
-    eff = _env_layer()
+    eff = dict(env_layer())
     for row in (await session.execute(select(PlatformSetting))).scalars():
         spec = SETTING_SPECS.get(row.key)
         if spec is None:
@@ -1213,7 +1221,7 @@ async def set_platform_settings(
             raise ValueError(f"unknown setting key: {key}")
         PLATFORM_CONFIG_WRITE_TOTAL.labels(domain=spec.group).inc()
         if raw.strip() == "":
-            fallback = _env_default(key)
+            fallback = env_layer()[key]
             if _prod_forbids(spec, fallback):
                 raise ValueError(
                     f"{key} cannot clear the override: it would fall back to the deployment value"
@@ -1237,7 +1245,7 @@ async def set_platform_settings(
         rows = await list_platform_overrides(session)
 
         def effective(key: str) -> str:
-            return rows[key].value if key in rows else _env_default(key)
+            return rows[key].value if key in rows else env_layer()[key]
 
         if updates.keys() & {"real_name_enabled", "real_name_required_for_recharge"}:
             check_real_name_invariant(
@@ -1266,6 +1274,15 @@ _CROSS_KEY_INVARIANT_KEYS = frozenset(
 def recharge_presets_of(cfg: "RuntimeConfig") -> list[Decimal]:
     """Preset top-up amounts in configured order (`recharge_presets` is a comma list)."""
     return [Decimal(part) for part in cfg.recharge_presets.split(",") if part]
+
+
+def check_real_name_invariant(*, enabled: bool, required_for_recharge: bool) -> None:
+    """required_for_recharge=true ⇒ enabled=true, on the env layer and on every write."""
+    if required_for_recharge and not enabled:
+        raise ValueError(
+            "real_name_required_for_recharge=true requires real_name_enabled=true"
+            " (users could never verify, so top-ups and instance creation would stay blocked)"
+        )
 
 
 def check_recharge_policy_invariant(*, minimum: Decimal, maximum: Decimal, presets: str) -> None:

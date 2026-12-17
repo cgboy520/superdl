@@ -328,9 +328,9 @@ export const getGetInstanceLogsApiV1InstancesUuidLogsGetUrl = (uuid: string,
 }
 
 /**
- * Container log (read-only, not audited): non-owner 404; rate limit 20/min/user;
- * running/stopping only, otherwise 409;
- * tail_lines default 200, truncated above 2000.
+ * Instance output from the log store, in any status (read-only, not audited): non-owner 404;
+ * rate limit 20/min/user; tail_lines default 200, at most 2000; the newest lines since the
+ * instance was created, at most 30 days back.
  * @summary Get Instance Logs
  */
 export const getInstanceLogsApiV1InstancesUuidLogsGet = async (uuid: string,

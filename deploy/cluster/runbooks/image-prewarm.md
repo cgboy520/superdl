@@ -41,4 +41,4 @@ Rules:
 ## Security boundary
 
 - The pull robot has Pull + List only and is rotated quarterly; the push robot exists only in CI.
-- The tenant Pod egress NetworkPolicy denies every private range (PRIVATE_CIDRS in app/core/k8s/real.py); when Harbor has a public address, confirm it is not in the tenant egress allow-list (image pulls are made by kubelet and do not pass the tenant Pod network policy).
+- The tenant Pod egress NetworkPolicy denies every private range (PRIVATE_CIDRS in app/core/k8s/base.py); when Harbor has a public address, confirm it is not in the tenant egress allow-list (image pulls are made by kubelet and do not pass the tenant Pod network policy).

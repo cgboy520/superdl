@@ -36,7 +36,7 @@ from app.core.k8s.netgw import (
     build_tenant_services,
     service_shape,
 )
-from app.core.k8s.real import build_instance_pod
+from app.core.k8s.orchestrator import build_instance_pod
 from app.modules.netgw import ovpn, service
 from app.modules.netgw.models import NetGateway, NetGatewayAttachment, NetGatewayForward
 from app.modules.netgw.schemas import GatewayIn

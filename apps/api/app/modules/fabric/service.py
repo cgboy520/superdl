@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.k8s import get_orchestrator
 from app.core.k8s.base import FabricAttach, FabricNetwork
 from app.core.logging import get_logger
 from app.modules.fabric.models import FabricAccount, FabricAddress
@@ -93,8 +92,8 @@ async def instance_address(session: AsyncSession, instance: Any, account: Fabric
 
 async def instance_attach(session: AsyncSession, instance: Any) -> FabricAttach | None:
     """Fabric side of the instance's next Pod: None when it does not qualify; otherwise the
-    account slot and the instance address are allocated and the namespace's
-    NetworkAttachmentDefinition is ensured before the Pod is created."""
+    account slot and the instance address are allocated. The caller ensures
+    FabricAttach.network in the namespace before it creates the Pod."""
     if not eligible(instance):
         return None
     s = get_settings()
@@ -110,7 +109,6 @@ async def instance_attach(session: AsyncSession, instance: Any) -> FabricAttach 
         vf_resource=s.fabric_vm_vf_resource if vm else s.fabric_vf_resource,
         vm=vm,
     )
-    await get_orchestrator().ensure_fabric_network(network)
     return FabricAttach(
         network=network,
         address=address,

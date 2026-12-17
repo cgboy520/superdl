@@ -25,7 +25,7 @@ flowchart LR
 
 ## 2. Stack
 
-**Backend:** Python 3.13 (uv) + FastAPI + SQLAlchemy 2.0 (async) + asyncpg + Alembic + PostgreSQL 18; APScheduler + transactional outbox; the official `kubernetes` client; `stripe`, `wechatpayv3` and `alipay-sdk-python` payment SDKs; structlog + prometheus-client.
+**Backend:** Python 3.13 (uv) + FastAPI + SQLAlchemy 2.0 (async) + asyncpg + Alembic + PostgreSQL 18; APScheduler + transactional outbox; `kubernetes_asyncio` (official models, server-side apply); `stripe`, `wechatpayv3` and `alipay-sdk-python` payment SDKs; structlog + prometheus-client.
 
 **Frontend:** React 19 + Vite + Ant Design 6 + TanStack Router / Query + Zustand + ECharts; i18next + react-i18next (en-US / zh-CN); pnpm + Turborepo. antd 6 primitives wrapped locally, no `@ant-design/pro-components`; admin monitoring charts are drawn in-house (ECharts), Grafana is only linked.
 
@@ -48,7 +48,7 @@ Dependency versions are defined in `apps/api/pyproject.toml`, `package.json` and
 | Envoy Gateway            | The only north-south entry (Gateway API, `GatewayClass superdl`): three platform domains + tenant Jupyter wildcard + service-endpoint wildcard                                                                                                                                         |
 | cert-manager + acme-dns  | Certificates for the three platform domains and the wildcards (DNS01 via acme-dns); Gateway `certificateRefs` point at Certificates declared in `deploy/app/k8s/05-cert-manager.yaml`                                                                                                  |
 
-GPU resource request syntax is centralised in `app/core/gpu_adapter`; moving to DRA additionally means changing the PodSpec `resourceClaims` in `core/k8s/real.py`.
+GPU resource request syntax is centralised in `app/core/gpu_adapter`; moving to DRA additionally means changing the PodSpec `resourceClaims` in `core/k8s/orchestrator.py`.
 
 ## 3. Modular monolith
 
@@ -57,7 +57,7 @@ apps/api/app/
 ├─ core/            # config, DB, JWT, audit, error body, money, time, outbox, rate limits, policies and platform config,
 │  │                # process heartbeats and job run records (workerstate), Loki client (loki), operator copy catalogue (opscopy)
 │  ├─ gpu_adapter/  # GPU resource request abstraction
-│  └─ k8s/          # base (interface) / real (kubernetes client) / fake (dev and tests)
+│  └─ k8s/          # kube (generic access: real / in-memory) / orchestrator (builders and operations) / fake (dev and tests)
 ├─ modules/
 │  ├─ account/      # registration and login, JWT, SSH keys, identity verification
 │  ├─ orgs/         # tenants: membership and roles, invitations, read-only member finance, created accounts, balance moves, storage mounts
@@ -84,11 +84,11 @@ OpenAPI-first: the FastAPI schema is exported to `openapi.json` and orval genera
 
 ## 4. Outbox and reconciler
 
-**Transactional outbox.** "Change the DB and touch K8s" happens in one transaction: the business write and the `outbox_tasks` insert commit together; the worker claims tasks with `SELECT ... FOR UPDATE SKIP LOCKED` and calls K8s asynchronously (retries, backoff, dead letters). A task is claimable once `next_retry_at` has passed; `core/outbox.py`'s `enqueue(delay_seconds=...)` is the delayed-task primitive.
+**Transactional outbox.** "Change the DB and touch K8s" happens in one transaction: the business write and the `outbox_tasks` insert commit together; the worker claims tasks with `SELECT ... FOR UPDATE SKIP LOCKED` and calls K8s asynchronously (retries, backoff, dead letters; a task type declared with `max_retries=None` must complete and retries without end). A task is claimable once `next_retry_at` has passed; `core/outbox.py`'s `enqueue(delay_seconds=...)` is the delayed-task primitive. The insert notifies the PostgreSQL channel `superdl_outbox` in the same transaction, so a worker that serves the task type claims it when the transaction commits; the 5 s poll picks up delayed tasks, retries and anything a lost notification left behind.
 
-**Reconciler.** Every 30 s it compares the desired state in the DB with the actual state in K8s (listing by tenant namespace prefix): Pod gone while the DB says running → `failed`, billing stops and an alert fires; Pod present while the DB says released → force-deleted and alerted; `creating` timed out → failed and refunded. The reconciler must never be switched off.
+**Reconciler.** It compares the desired state in the DB with the actual state in K8s: Pod gone while the DB says running → `failed`, billing stops and an alert fires; Pod present while the DB says released → force-deleted and alerted; `creating` timed out → failed and refunded. Three triggers share the same comparison: a watch on the instance Pods (the instance of every event, at once), a timer pass every 30 s over the instances waiting for the cluster (each against its own Pod), and a full pass every 5 minutes against one listing of the instance Pods, which also reclaims leaked Pods. The reconciler must never be switched off.
 
-Other scheduled worker jobs: stuck-outbox reaping, hourly settlement, daily disk settlement, fund reconciliation, usage aggregation, balance patrol, subscription expiry patrol, payment lookup and order expiry, image prewarm patrol, image size patrol (registry download size of platform images), node spec patrol and enrollment reconciler, storage patrol (Ceph reachability and volume usage), uploaded-image patrol, stale-ticket patrol, deletion patrol (account deletion requests past their cooling-off), health sweep (the platform verdict, every 60 s), outbox metrics, data cleanup. Each job first takes a PG advisory lock so it runs on one instance; the list and periods are in `apps/api/app/workers/jobs.py` (every job declares its worker component). Every run is recorded in `scheduled_job_runs`, and the API and every worker process write `service_heartbeats` (`core/workerstate.py`, [reference/observability.md](./reference/observability.md)).
+Other scheduled worker jobs: stuck-outbox reaping, hourly settlement, daily disk settlement, fund reconciliation, usage aggregation, balance patrol, subscription expiry patrol, payment lookup and order expiry, image prewarm patrol, image size patrol (registry download size of platform images), node spec patrol and enrollment reconciler, storage patrol (Ceph reachability and volume usage), uploaded-image patrol, stale-ticket patrol, deletion patrol (account deletion requests past their cooling-off), health sweep (the platform verdict, every 60 s), outbox metrics, data cleanup. A job runs on the process that leads its worker component (one session advisory lock per component, `core/locks.py`), so it runs on one instance; the list and periods are in `apps/api/app/workers/jobs.py` (every job declares its worker component). Every run is recorded in `scheduled_job_runs`, and the API and every worker process write `service_heartbeats` (`core/workerstate.py`, [reference/observability.md](./reference/observability.md)).
 
 ## 5. Access layer
 
@@ -176,7 +176,7 @@ Invariant: every hop on this path (Envoy data-plane Pod CIDR, front-proxy egress
 
 **The billing source of truth is `instance_events`**; Prometheus metrics are for display and reconciliation only.
 
-Triggered at :02 every hour (advisory lock); the settlement window advances through `settlement_watermarks`, missed windows are caught up next round (catch-up is capped; excess windows are recorded as gaps and alerted). Each window rebuilds running seconds from `instance_events` → idempotently upserts `bills_hourly` → debits `wallets` under `FOR UPDATE` and writes `balance_ledger` in the same transaction. Leaving `running` issues the tail bill immediately through the billing-edge listener, in the same transaction as the state transition. Daily disk settlement and fund reconciliation run on the **deployment's billing day** (00:10 / 00:30 in `SUPERDL_BILLING_TIMEZONE`, see `core/timeutil.billing_day_floor`); reconciliation only reports, never corrects. Details in [`reference/billing.md`](./reference/billing.md).
+Triggered at :02 every hour; the settlement window advances through `settlement_watermarks`, missed windows are caught up next round (catch-up is capped; excess windows are recorded as gaps and alerted). Each window rebuilds running seconds from `instance_events` → idempotently upserts `bills_hourly` → debits `wallets` under `FOR UPDATE` and writes `balance_ledger` in the same transaction. Leaving `running` issues the tail bill immediately through the billing-edge listener, in the same transaction as the state transition. Daily disk settlement and fund reconciliation run on the **deployment's billing day** (00:10 / 00:30 in `SUPERDL_BILLING_TIMEZONE`, see `core/timeutil.billing_day_floor`); reconciliation only reports, never corrects. Details in [`reference/billing.md`](./reference/billing.md).
 
 ### 7.4 Arrears and reclamation
 

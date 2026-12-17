@@ -19,7 +19,7 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import yaml
-from kubernetes import client
+from kubernetes_asyncio import client
 
 from app.core.gpu_adapter import POOL_CPU, POOL_HAMI, POOL_KATA, POOL_MIG, build_gpu_request
 from app.core.k8s.base import (
@@ -34,6 +34,7 @@ from app.core.k8s.base import (
     PodVolumeMount,
     PublicIpSpec,
 )
+from app.core.k8s.kube import to_dict
 from app.core.k8s.netgw import (
     build_netgw_deployment,
     build_netgw_netpol,
@@ -41,15 +42,15 @@ from app.core.k8s.netgw import (
     build_netgw_services,
     build_tenant_services,
 )
+from app.core.k8s.orchestrator import (
+    build_ceph_pv,
+    build_instance_pod,
+    build_prewarm_job,
+)
 from app.core.k8s.publicip import (
     build_egress_policy,
     build_public_ip_netpol,
     build_public_ip_service,
-)
-from app.core.k8s.real import (
-    build_ceph_pv,
-    build_instance_pod,
-    build_prewarm_job,
 )
 
 TENANT_NS = "tenant-probe"
@@ -348,7 +349,6 @@ def _pv_deny_probes(pv: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def main(out_dir: pathlib.Path) -> None:
-    api = client.ApiClient()
     out_dir.mkdir(parents=True, exist_ok=True)
     objects: list[tuple[str, object, str]] = []
 
@@ -440,7 +440,7 @@ def main(out_dir: pathlib.Path) -> None:
     rendered: list[tuple[str, dict[str, Any], str]] = []
     for name, obj, as_user in objects:
         obj.api_version, obj.kind = kinds[type(obj)]  # type: ignore[attr-defined]
-        rendered.append((name, api.sanitize_for_serialization(obj), as_user))
+        rendered.append((name, to_dict(obj), as_user))
     egress = build_egress_policy(PUBIP_PROBE, node="probe-node", boot_id="probe-boot")
     rendered.append(("pubip-egress-policy", egress, SA + "superdl-tenant-mgr"))
     attached_dict = next(d for n, d, _ in rendered if n == "instance-l3")

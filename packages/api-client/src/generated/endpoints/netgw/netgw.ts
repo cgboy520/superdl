@@ -394,7 +394,7 @@ export const getGatewayLogsApiV1NetgwGatewaysUuidLogsGetUrl = (uuid: string,
 }
 
 /**
- * Gateway container log: owner only, 20/min per user, not audited.
+ * Gateway output from the log store: owner only, 20/min per user, not audited.
  * @summary Gateway Logs
  */
 export const gatewayLogsApiV1NetgwGatewaysUuidLogsGet = async (uuid: string,
@@ -640,7 +640,7 @@ export const getOrgGatewayLogsApiV1OrgNetgwGatewaysUuidLogsGetUrl = (uuid: strin
 }
 
 /**
- * Gateway container log: owners and admins, 20/min per user, not audited.
+ * Gateway output from the log store: owners and admins, 20/min per user, not audited.
  * @summary Org Gateway Logs
  */
 export const orgGatewayLogsApiV1OrgNetgwGatewaysUuidLogsGet = async (uuid: string,

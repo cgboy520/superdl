@@ -6,10 +6,10 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.gpu_adapter import POOL_CPU
 from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, enqueue, outbox_handler
 from app.core.platform_config import get_runtime_config
@@ -23,7 +23,9 @@ PENDING_REQUEUE_TIMEOUT = timedelta(minutes=10)
 TARGET_NODE_STATUSES = ("Ready", "Cordoned")
 
 
-@outbox_handler("image.prewarm", retry=RetryPolicy(timeout_seconds=120))
+@outbox_handler(
+    "image.prewarm", component=WorkerComponent.PREWARM, retry=RetryPolicy(timeout_seconds=120)
+)
 async def handle_image_prewarm(session: AsyncSession, task: OutboxTask) -> None:
     """Idempotent: row already cached / deleted, image deleted / disabled → skip; K8s errors raise
     for backoff retry."""
@@ -50,20 +52,17 @@ async def handle_image_prewarm(session: AsyncSession, task: OutboxTask) -> None:
 
 
 async def prewarm_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """One patrol round (single instance via advisory lock), returns action counts."""
+    """One patrol round, returns action counts."""
     counts = {"planned": 0, "cached": 0, "failed": 0, "requeued": 0, "removed": 0}
-    async with advisory_lock(sm, LockKey.PREWARM_PATROL) as got:
-        if not got:
-            return counts
-        orch = get_orchestrator()
-        nodes = await orch.list_nodes(gpu_usage=False)
-        known_nodes = {n.name for n in nodes}
-        target_nodes = {
-            n.name for n in nodes if n.status in TARGET_NODE_STATUSES and n.pool_label != POOL_CPU
-        }
+    orch = get_orchestrator()
+    nodes = await orch.list_nodes(gpu_usage=False)
+    known_nodes = {n.name for n in nodes}
+    target_nodes = {
+        n.name for n in nodes if n.status in TARGET_NODE_STATUSES and n.pool_label != POOL_CPU
+    }
 
-        ref_by_id = await _plan(sm, known_nodes, target_nodes, counts)
-        await _converge_pulling(sm, ref_by_id, counts)
+    ref_by_id = await _plan(sm, known_nodes, target_nodes, counts)
+    await _converge_pulling(sm, ref_by_id, counts)
     if any(counts.values()):
         logger.info("prewarm_patrol", **counts)
     return counts

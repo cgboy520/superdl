@@ -91,7 +91,10 @@ rules:
     resources: ["namespaces"]
     verbs: ["get", "create", "patch"]
   - apiGroups: [""]
-    resources: ["pods", "persistentvolumeclaims"]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "create", "delete"]
   # Static CephFS PVs of system / data disks and organization storage (shape pinned by admission
   # policy 1).
@@ -104,14 +107,11 @@ rules:
   - apiGroups: [""]
     resources: ["services", "resourcequotas", "limitranges"]
     verbs: ["get", "list", "create", "delete", "patch"]
-  # Secrets access in tenant namespaces is no longer a Role written by tenant-mgr on the fly; the preset ClusterRole superdl-tenant-secrets is bound into the ns with a RoleBinding,
-  # bind restricted to that ClusterRole name. roles keeps only delete (cleanup of the legacy superdl-tenant-mgr-secrets Role), no create/patch/escalate/bind.
+  # Secrets access in tenant namespaces: the preset ClusterRole superdl-tenant-secrets is bound into the ns with a RoleBinding,
+  # bind restricted to that ClusterRole name; no verb on roles.
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["get", "create", "patch", "delete"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["roles"]
-    verbs: ["delete"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     resourceNames: ["superdl-tenant-secrets"]
@@ -126,7 +126,7 @@ rules:
     verbs: ["get", "create", "patch"]
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
-    verbs: ["get", "list", "create", "delete"]
+    verbs: ["get", "list", "create", "patch", "delete"]
   # Public IPs: the platform writes the address of a binding's LoadBalancer Service itself, and one
   # egress gateway policy per binding (shape pinned by admission policy 1). Its access to the
   # address agent's namespace ships with the agent (deploy/pubip/agent.yaml).
@@ -150,7 +150,7 @@ subjects:
     name: superdl-tenant-mgr
     namespace: superdl
 ---
-# No ClusterRoleBinding: effective only through the RoleBinding tenant-mgr creates in every tenant-* ns (core/k8s/real.py::_ensure_tenant_rbac_sync)
+# No ClusterRoleBinding: effective only through the RoleBinding tenant-mgr creates in every tenant-* ns (core/k8s/orchestrator.py::ensure_namespace)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -159,29 +159,6 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]
----
-# Read-only direct instance log read (docs/reference/orchestrator.md), bound to superdl-api only
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: superdl-api-logs
-rules:
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: superdl-api-logs
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: superdl-api-logs
-subjects:
-  - kind: ServiceAccount
-    name: superdl-api
-    namespace: superdl
 ---
 # Private-network gateways: tenant-mgr converges gateway Deployments and their spec Secrets in
 # superdl-netgw only (Services / NetworkPolicies / Pods come from the superdl-tenant-mgr ClusterRole).
@@ -193,7 +170,7 @@ metadata:
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
-    verbs: ["get", "list", "create", "update", "delete"]
+    verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]

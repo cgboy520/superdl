@@ -21,9 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.gpu_adapter import MIG_STATE_FAILED, POOL_MIG
 from app.core.gpu_models import canonical_gpu_model, default_vram_gb, mig_profile, qualify_gpu_model
-from app.core.k8s import K8sOrchestrator, get_orchestrator, health
+from app.core.k8s import Orchestrator, get_orchestrator, health
 from app.core.k8s.base import GPU_MODEL_NODE_LABEL, ClusterProbe, NodeInfo
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import (
     LIGHT_DISTRO_IN_PROD,
@@ -110,32 +109,29 @@ async def node_spec_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, in
         "pool_drift": 0,
         "bar_converged": 0,
     }
-    async with advisory_lock(sm, LockKey.NODE_SPEC_PATROL) as got:
-        if not got:
-            return counts
-        orch = get_orchestrator()
-        probe = await orch.probe_cluster()
-        if not probe.api_reachable:
-            async with sm() as session:
-                await service.save_cluster_probe(session, probe)
-                await session.commit()
-            logger.warning("cluster_probe_unreachable", error=probe.error)
-            return counts
-        counts["probe_ok"] = 1
-        probe = await _merge_prometheus_facts(probe)
-        _report_light_distro(probe)
-        nodes = await orch.list_nodes(include_unlabeled=True)
-        plan = await _converge_ledger(sm, probe, nodes, counts)
-        await _quarantine_unenrolled(sm, nodes, counts)
-        await _sync_model_labels(sm, orch, plan.labels, counts)
-        await _fix_pool_labels(sm, orch, plan.steps, counts)
-        await _converge_cordon(sm, orch, nodes, counts)
-        await _converge_bars(sm, orch, counts)
+    orch = get_orchestrator()
+    probe = await orch.probe_cluster()
+    if not probe.api_reachable:
+        async with sm() as session:
+            await service.save_cluster_probe(session, probe)
+            await session.commit()
+        logger.warning("cluster_probe_unreachable", error=probe.error)
+        return counts
+    counts["probe_ok"] = 1
+    probe = await _merge_prometheus_facts(probe)
+    _report_light_distro(probe)
+    nodes = await orch.list_nodes(include_unlabeled=True)
+    plan = await _converge_ledger(sm, probe, nodes, counts)
+    await _quarantine_unenrolled(sm, nodes, counts)
+    await _sync_model_labels(sm, orch, plan.labels, counts)
+    await _fix_pool_labels(sm, orch, plan.steps, counts)
+    await _converge_cordon(sm, orch, nodes, counts)
+    await _converge_bars(sm, orch, counts)
     return counts
 
 
 async def _converge_bars(
-    sm: async_sessionmaker[AsyncSession], orch: K8sOrchestrator, counts: dict[str, int]
+    sm: async_sessionmaker[AsyncSession], orch: Orchestrator, counts: dict[str, int]
 ) -> None:
     """Level-triggered copy of node_removals into the cluster's refusal list: repairs a list that
     was lost or edited, and a bar written out of order by replayed tasks."""
@@ -373,7 +369,7 @@ def _upsert_node_spec(
 
 async def _sync_model_labels(
     sm: async_sessionmaker[AsyncSession],
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     labels: list[tuple[str, str]],
     counts: dict[str, int],
 ) -> None:
@@ -398,7 +394,7 @@ async def _sync_model_labels(
 
 async def _fix_pool_labels(
     sm: async_sessionmaker[AsyncSession],
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     steps: list[LabelStep],
     counts: dict[str, int],
 ) -> None:
@@ -441,7 +437,7 @@ async def _fix_pool_labels(
 
 async def _converge_cordon(
     sm: async_sessionmaker[AsyncSession],
-    orch: K8sOrchestrator,
+    orch: Orchestrator,
     nodes: list[NodeInfo],
     counts: dict[str, int],
 ) -> None:

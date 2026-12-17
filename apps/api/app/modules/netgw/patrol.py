@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.k8s import get_orchestrator
 from app.core.k8s.base import NetgwStatus
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.outbox import enqueue
 from app.core.timeutil import now_utc
@@ -71,17 +70,14 @@ async def _converge(session: AsyncSession, observed: dict[str, NetgwStatus]) -> 
 
 
 async def netgw_patrol(sm: async_sessionmaker[AsyncSession]) -> None:
-    async with advisory_lock(sm, LockKey.NETGW_PATROL) as got:
-        if not got:
-            return
-        orch = get_orchestrator()
-        try:
-            observed = {s.uuid: s for s in await orch.list_netgw()}
-        except Exception:
-            logger.exception("netgw_patrol_list_failed")
-            return
-        async with sm() as session:
-            orphans = await _converge(session, observed)
-        for orphan in orphans:
-            logger.error("netgw_orphan_reclaimed", gateway_uuid=orphan.uuid)
-            await orch.delete_netgw(orphan.uuid)
+    orch = get_orchestrator()
+    try:
+        observed = {s.uuid: s for s in await orch.list_netgw()}
+    except Exception:
+        logger.exception("netgw_patrol_list_failed")
+        return
+    async with sm() as session:
+        orphans = await _converge(session, observed)
+    for orphan in orphans:
+        logger.error("netgw_orphan_reclaimed", gateway_uuid=orphan.uuid)
+        await orch.delete_netgw(orphan.uuid)

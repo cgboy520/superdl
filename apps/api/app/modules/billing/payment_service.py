@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode, conflict, not_found
 from app.core.idempotency import find_replay, insert_idempotent, request_fingerprint
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import (
     PAYMENT_CALLBACK_MISMATCH_TOTAL,
@@ -405,77 +404,72 @@ async def handle_callback(session: AsyncSession, channel_name: str, result: Call
 
 
 async def reconcile_pending_orders(sm: async_sessionmaker[AsyncSession]) -> int:
-    """Under the advisory lock, verify pending/failed/closed orders created 60 s to 48 h ago, at
+    """Verify pending/failed/closed orders created 60 s to 48 h ago, at
     most 50.
 
     closed additionally requires expires_at within the last 48 h; paid on the channel side is
     handled like a callback, a single failure does not end the round.
     """
     credited = 0
-    async with advisory_lock(sm, LockKey.PAYMENT_RECONCILE) as got:
-        if not got:
-            return 0
-        async with sm() as session:
-            orders = list(
-                (
-                    await session.execute(
-                        select(Order)
-                        .where(
-                            or_(
-                                Order.status.in_(("pending", "failed")),
-                                Order.status == "closed",
-                            ),
-                            Order.created_at < now_utc() - timedelta(seconds=60),
-                            Order.created_at > now_utc() - timedelta(hours=48),
-                            or_(
-                                Order.status != "closed",
-                                Order.expires_at > now_utc() - timedelta(hours=48),
-                            ),
-                        )
-                        .order_by(Order.id)
-                        .limit(50)
-                    )
-                ).scalars()
-            )
-        for order in orders:
-            try:
-                async with sm() as cfg_session:
-                    channel = await get_channel(order.channel, cfg_session)
-                result = await _query_with_timeout(channel, order)
-            except Exception as exc:
-                logger.warning("order_query_failed", order_no=order.order_no, error=str(exc))
-                continue
-            if not (
-                result.status == "paid" and result.channel_txn_id and result.amount is not None
-            ):
-                continue
-            if not _currency_matches(order, result.currency):
-                logger.error(
-                    "order_currency_mismatch",
-                    order_no=order.order_no,
-                    expected=order.currency,
-                    got=result.currency,
-                )
-                continue
-            try:
-                async with sm() as session:
-                    await handle_callback(
-                        session,
-                        order.channel,
-                        CallbackResult(
-                            order.order_no,
-                            result.channel_txn_id,
-                            result.amount,
-                            True,
-                            currency=result.currency,
+    async with sm() as session:
+        orders = list(
+            (
+                await session.execute(
+                    select(Order)
+                    .where(
+                        or_(
+                            Order.status.in_(("pending", "failed")),
+                            Order.status == "closed",
+                        ),
+                        Order.created_at < now_utc() - timedelta(seconds=60),
+                        Order.created_at > now_utc() - timedelta(hours=48),
+                        or_(
+                            Order.status != "closed",
+                            Order.expires_at > now_utc() - timedelta(hours=48),
                         ),
                     )
-            except Exception as exc:
-                logger.exception("order_recover_failed", order_no=order.order_no)
-                PAYMENT_RECOVER_FAILED_TOTAL.labels(error=type(exc).__name__).inc()
-                continue
-            credited += 1
-            logger.info("lost_callback_recovered", order_no=order.order_no)
+                    .order_by(Order.id)
+                    .limit(50)
+                )
+            ).scalars()
+        )
+    for order in orders:
+        try:
+            async with sm() as cfg_session:
+                channel = await get_channel(order.channel, cfg_session)
+            result = await _query_with_timeout(channel, order)
+        except Exception as exc:
+            logger.warning("order_query_failed", order_no=order.order_no, error=str(exc))
+            continue
+        if not (result.status == "paid" and result.channel_txn_id and result.amount is not None):
+            continue
+        if not _currency_matches(order, result.currency):
+            logger.error(
+                "order_currency_mismatch",
+                order_no=order.order_no,
+                expected=order.currency,
+                got=result.currency,
+            )
+            continue
+        try:
+            async with sm() as session:
+                await handle_callback(
+                    session,
+                    order.channel,
+                    CallbackResult(
+                        order.order_no,
+                        result.channel_txn_id,
+                        result.amount,
+                        True,
+                        currency=result.currency,
+                    ),
+                )
+        except Exception as exc:
+            logger.exception("order_recover_failed", order_no=order.order_no)
+            PAYMENT_RECOVER_FAILED_TOTAL.labels(error=type(exc).__name__).inc()
+            continue
+        credited += 1
+        logger.info("lost_callback_recovered", order_no=order.order_no)
     return credited
 
 

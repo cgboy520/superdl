@@ -3,45 +3,45 @@ from functools import lru_cache
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.k8s.base import (
-    InstancePodSpec,
-    K8sOrchestrator,
-    NodePortTaken,
-    PodStatus,
-)
+from app.core.k8s.base import InstancePodSpec, NodePortTaken, PodStatus
 from app.core.k8s.fake import FakeOrchestrator
+from app.core.k8s.kube_real import RealKube
+from app.core.k8s.orchestrator import Orchestrator
 from app.core.platform_config import get_runtime_config
 from app.core.registry import PULL_SECRET_NAME, dockerconfigjson, pull_secret_fingerprint
 
 __all__ = [
     "FakeOrchestrator",
     "InstancePodSpec",
-    "K8sOrchestrator",
     "NodePortTaken",
+    "Orchestrator",
     "PodStatus",
     "ensure_registry_pull_secret",
     "get_orchestrator",
     "set_orchestrator",
 ]
 
-_override: K8sOrchestrator | None = None
+_override: Orchestrator | None = None
 
 
 @lru_cache
-def _default_orchestrator() -> K8sOrchestrator:
+def _default_orchestrator() -> Orchestrator:
     settings = get_settings()
     if settings.k8s_backend == "real":  # pragma: no cover
-        from app.core.k8s.real import RealOrchestrator  # noqa: PLC0415
-
-        return RealOrchestrator()
+        return Orchestrator(
+            RealKube(
+                connect_timeout=settings.k8s_connect_timeout_seconds,
+                read_timeout=settings.k8s_read_timeout_seconds,
+            )
+        )
     return FakeOrchestrator()
 
 
-def get_orchestrator() -> K8sOrchestrator:
+def get_orchestrator() -> Orchestrator:
     return _override if _override is not None else _default_orchestrator()
 
 
-def set_orchestrator(orch: K8sOrchestrator | None) -> None:
+def set_orchestrator(orch: Orchestrator | None) -> None:
     """Test injection. None restores the default."""
     global _override
     _override = orch

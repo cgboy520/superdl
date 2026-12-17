@@ -2064,7 +2064,6 @@ export default interface Resources {
       "instanceNotFound": "实例不存在",
       "instanceQuota": "实例数已达上限({{max}} 台),请释放后再创建或联系客服提额",
       "invalidTransition": "实例当前状态({{from}})不允许该操作",
-      "logsNeedsRunning": "仅运行中或关机中的实例可查看日志,请开机后再试",
       "logsUnavailable": "日志读取失败,请稍后重试",
       "noCapacity": "{{model}} 暂时没有可用资源,请稍后重试或选择其他规格",
       "noCapacityCpu": "暂时没有可用的 CPU 资源,请稍后重试或选择其他规格",
@@ -2227,10 +2226,6 @@ export default interface Resources {
         "action": "查看签发事件和域名解析记录。",
         "title": "证书没有签发成功"
       },
-      "DiskProvisionFailed": {
-        "action": "检查存储，平台会继续重试。",
-        "title": "数据盘没有就绪"
-      },
       "EndpointAuthDenialSustained": {
         "action": "在日志里找到对应服务并更换密钥。",
         "title": "有人在猜服务密钥"
@@ -2350,6 +2345,10 @@ export default interface Resources {
       "OutboxTaskDead": {
         "action": "到平台状态的失败任务里重试。",
         "title": "后台任务失败"
+      },
+      "OutboxTaskStalled": {
+        "action": "检查存储，平台会继续重试。",
+        "title": "存储任务一直失败"
       },
       "OutboxTaskTimeout": {
         "action": "查看这个任务的运行日志。",
@@ -2814,6 +2813,8 @@ export default interface Resources {
       "health_sweep": "检查平台状态",
       "hourly_settlement": "每小时结算",
       "image_size_patrol": "统计镜像大小",
+      "instance_retention": "回收超过保留期的实例",
+      "instance_tick": "检查变更中的实例",
       "netgw_patrol": "检查私网网关",
       "node_enroll_reconciler": "跟进节点加入",
       "node_spec_patrol": "刷新节点信息",
@@ -2858,12 +2859,8 @@ export default interface Resources {
       "image_delete": "删除镜像",
       "image_import": "导入镜像",
       "image_prewarm": "预热镜像",
-      "instance_create": "创建实例",
+      "instance_converge": "同步实例状态",
       "instance_disk_cleanup": "清理实例磁盘",
-      "instance_release": "释放实例",
-      "instance_restart": "重启实例",
-      "instance_start": "开机",
-      "instance_stop": "关机",
       "netgw_apply": "配置私网网关",
       "netgw_delete": "删除私网网关",
       "node_admit": "放行重新添加的节点",
