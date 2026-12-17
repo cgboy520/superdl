@@ -165,20 +165,24 @@ kubectl label nodes -l node-role.kubernetes.io/control-plane \
 
 Pod addresses come from Cilium's multi-pool IPAM (`ipam.mode: multi-pool` in `values/cilium.yaml`, both tiers): every node draws `/24` blocks from the pool `default`, which the operator creates with the range of `cluster-cidr` in the rke2 / k3s `server-config.yaml` (10.42.0.0/16); change both together. A public IP is a single-address pool the platform writes and the bound instance's Pod names (`docs/reference/publicip.md`); none ships here.
 
-**Switching an installed cluster to multi-pool IPAM.** Cilium has no online path from `ipam.mode: kubernetes`: after the switch every node holds another block than its old Pod range, and Pods created before it are unreachable until they are re-created. Do it in a maintenance window, before the release that needs it:
+**Switching an installed cluster to multi-pool IPAM.** The operator's cluster-pool migration (`enable-cluster-pool-to-multi-pool-migration`) also converts a cluster of `ipam.mode: kubernetes`: every node keeps its Pod range as its block of the pool `default`, Pods keep their addresses and stay connected. Do it before the release that needs it:
 
-1. Stop every instance (a running instance whose Pod is deleted is marked failed, `pod_lost`) and stop the platform (`kubectl -n superdl scale deployment --all --replicas=0`).
-2. `helmfile -e <full|light> -l name=cilium apply`, then `kubectl -n kube-system rollout restart deployment/cilium-operator daemonset/cilium` and wait for both rollouts.
-3. `kubectl get ciliumpodippools` lists `default`; `kubectl get ciliumnodes -o custom-columns=NODE:.metadata.name,ALLOCATED:.spec.ipam.pools.allocated` shows a block for every node.
-4. Re-create every Pod that is not on the host network; their controllers bring them back with addresses of the new blocks:
+1. Switch the configuration and restart the operator only (the chart and values as the `cilium` release of `helmfile.yaml.gotmpl` names them, `--version` its version):
 
    ```bash
-   kubectl get pods -A -o json |
-     jq -r '.items[] | select(.spec.hostNetwork != true) | "\(.metadata.namespace) \(.metadata.name)"' |
-     while read -r ns name; do kubectl -n "$ns" delete pod "$name" --wait=false; done
+   helm upgrade cilium cilium/cilium -n kube-system --version <version> \
+     -f values/cilium.yaml [-f values/light/cilium-light.yaml] \
+     --set-string extraConfig.enable-cluster-pool-to-multi-pool-migration=true \
+     --set operator.rollOutPods=true --set rollOutCiliumPods=false
+   kubectl -n kube-system rollout status deployment/cilium-operator
    ```
 
-5. `kubectl get pods -A -o wide` shows every Pod Running with an address inside its node's block; then release the platform as usual (`scripts/release.sh`) and start the instances.
+2. `kubectl get ciliumpodippools` lists `default`; `kubectl get ciliumnodes -o custom-columns=NODE:.metadata.name,ALLOCATED:.spec.ipam.pools.allocated` shows for every node the range `kubectl get nodes -o custom-columns=NODE:.metadata.name,RANGE:.spec.podCIDR` shows. Go on only when all match.
+3. Restart the agents, a node at a time or all at once: `kubectl -n kube-system rollout restart daemonset/cilium`, wait for the rollout.
+4. `helmfile -e <full|light> -l name=cilium apply` (drops the migration flag), then `kubectl -n kube-system rollout restart deployment/cilium-operator daemonset/cilium`.
+5. Check Pod-to-Pod and Service traffic across nodes, and that a new Pod gets an address inside its node's block.
+
+A node whose block differs from its old range after step 3 cannot reach its old Pods: re-create that node's Pods that are not on the host network (`kubectl delete pod`, their controllers bring them back); a running instance whose Pod is deleted is marked failed (`pod_lost`), so stop instances on such a node first.
 
 **Two Cilium policy semantics must be supplied by `cilium-policies.yaml`** (shipped by the cilium release postsync); when it is missing the symptom is "every component Running but the platform cannot reach the database". The policies of tenant namespaces are written by the platform (`docs/reference/security.md`), none ships here.
 
