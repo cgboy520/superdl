@@ -132,6 +132,32 @@ async def restart_instance(session: AsyncSession, user_id: int, uuid: str) -> In
     return instance
 
 
+async def _subscription_replay(
+    session: AsyncSession,
+    instance: Instance,
+    *,
+    period: str,
+    period_count: int,
+    idempotency_key: str | None,
+    renewal: bool,
+) -> SubscriptionQuote | None:
+    """The quote of the order this key already placed for the instance; None for a new order."""
+    if not idempotency_key:
+        return None
+    replayed = await billing_service.find_subscription_replay(
+        session,
+        user_id=instance.user_id,
+        key=idempotency_key,
+        instance_id=instance.id,
+        period=period,
+        period_count=period_count,
+        renewal=renewal,
+    )
+    if replayed is None:
+        return None
+    return await billing_service.quote_of_subscription_row(session, replayed, instance.gpu_count)
+
+
 async def renew_instance(
     session: AsyncSession,
     user_id: int,
@@ -145,9 +171,19 @@ async def renew_instance(
     replay.
     Renewing with a different period refreshes `instances.price_hourly`; renewing while frozen
     unfreezes back to stopped. A stopped or frozen instance gets its place on a node back first
-    (409 when no node takes it), so the period it pays for can start.
+    (409 when no node takes it), so the period it pays for can start; a replay asks for none.
     """
     instance = await get_instance(session, user_id, uuid)
+    replayed = await _subscription_replay(
+        session,
+        instance,
+        period=period,
+        period_count=period_count,
+        idempotency_key=idempotency_key,
+        renewal=True,
+    )
+    if replayed is not None:
+        return instance, replayed, False
     instance = await lock_instance_row(session, instance)
     if instance.market != MARKET_SUBSCRIPTION:
         raise AppError(
@@ -195,23 +231,16 @@ async def subscribe_instance(
     stopped only.
     """
     instance = await get_instance(session, user_id, uuid)
-    if idempotency_key:
-        replayed = await billing_service.find_subscription_replay(
-            session,
-            user_id=user_id,
-            key=idempotency_key,
-            instance_id=instance.id,
-            period=period,
-            period_count=period_count,
-        )
-        if replayed is not None:
-            return (
-                instance,
-                await billing_service.quote_of_subscription_row(
-                    session, replayed, instance.gpu_count
-                ),
-                False,
-            )
+    replayed = await _subscription_replay(
+        session,
+        instance,
+        period=period,
+        period_count=period_count,
+        idempotency_key=idempotency_key,
+        renewal=False,
+    )
+    if replayed is not None:
+        return instance, replayed, False
     instance = await lock_instance_row(session, instance)
     if instance.market != MARKET_ON_DEMAND:
         raise AppError(ErrorCode.SUBSCRIPTION_NOT_RENEWABLE, key="orchestrator.convertNotOnDemand")
