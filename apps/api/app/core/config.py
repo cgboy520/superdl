@@ -29,6 +29,9 @@ _DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 # Every kata RuntimeClass starts with this: deploy/cluster/admission/tenant-restrictions.yaml admits
 # tenant Pods on `nvidia` and on runtimeClassName.startsWith(KATA_RUNTIME_CLASS_PREFIX) only.
 KATA_RUNTIME_CLASS_PREFIX = "kata-qemu-nvidia-gpu"
+#: Most destinations of tenant_egress_allow: the node deny of the tenant policy holds one port
+#: range per listed port plus two, and a Cilium port rule holds 40.
+TENANT_EGRESS_ALLOW_MAX = 16
 _HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{1,5})?$"
@@ -111,6 +114,9 @@ class Settings(BaseSettings):
     k8s_backend: Literal["fake", "real"] = "fake"
     tenant_pod_cidr: str = "10.42.0.0/16"
     tenant_service_cidr: str = "10.43.0.0/16"
+    # Destinations inside the private ranges that every instance may open TCP connections to (a
+    # package mirror), "address[/prefix]:port[,...]"; an address may be a cluster node's.
+    tenant_egress_allow: str = ""
     hami_use_gputype: bool = False
     k8s_namespace_prefix: str = "tenant-"
     k8s_platform_namespace: str = "superdl"
@@ -222,6 +228,7 @@ class Settings(BaseSettings):
                 ) from exc
         self._validate_netgw()
         self.parsed_public_ip_blocked_ports()
+        self.parsed_tenant_egress_allow()
         self._validate_fabric()
         self.parsed_kata_runtime_classes()
         for name in ("config_encryption_key", "config_encryption_key_previous"):
@@ -340,6 +347,28 @@ class Settings(BaseSettings):
             if not item.isdigit() or not 1 <= int(item) <= 65535:
                 raise ValueError(f"public_ip_blocked_ports: {item!r} is not a port")
             out.add(int(item))
+        return tuple(sorted(out))
+
+    def parsed_tenant_egress_allow(self) -> tuple[tuple[str, int], ...]:
+        """tenant_egress_allow as sorted, distinct (network, TCP port) pairs."""
+        out: set[tuple[str, int]] = set()
+        for item in (p.strip() for p in self.tenant_egress_allow.split(",")):
+            if not item:
+                continue
+            address, _, port = item.rpartition(":")
+            try:
+                network = ipaddress.IPv4Network(address)
+            except ValueError as exc:
+                raise ValueError(
+                    f"tenant_egress_allow: {item!r} is not address[/prefix]:port"
+                ) from exc
+            if not port.isdigit() or not 1 <= int(port) <= 65535:
+                raise ValueError(f"tenant_egress_allow: {item!r} names no port")
+            out.add((str(network), int(port)))
+        if len(out) > TENANT_EGRESS_ALLOW_MAX:
+            raise ValueError(
+                f"tenant_egress_allow lists more than {TENANT_EGRESS_ALLOW_MAX} destinations"
+            )
         return tuple(sorted(out))
 
     def parsed_netgw_egress_ips(self) -> tuple[str, ...]:

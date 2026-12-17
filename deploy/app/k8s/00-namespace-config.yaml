@@ -74,6 +74,9 @@ data:
   # Pod and Service ranges of the cluster (tunnelled networks and the bind addresses of public IPs
   # must not overlap them).
   SUPERDL_TENANT_POD_CIDR: "10.42.0.0/16"
+  # Destinations inside the private ranges every instance reaches over TCP (a package mirror),
+  # "address[/prefix]:port[,...]"; an address may be a cluster node's. Empty = none.
+  SUPERDL_TENANT_EGRESS_ALLOW: ""
   # Ports of a bound public IP that stay closed to the Internet, TCP and UDP; empty closes none.
   SUPERDL_PUBLIC_IP_BLOCKED_PORTS: "53,80,443,445,8080,8443"
   # Kata guest per GPU model ("MODEL=RuntimeClass[,...]", canonical model names); empty = every

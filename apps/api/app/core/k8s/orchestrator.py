@@ -967,7 +967,10 @@ class Orchestrator:
         comes first: every other object is written with the access it grants."""
         baseline: list[tuple[Kind, Any]] = [
             (ROLE_BINDING, self._tenant_role_binding(namespace)),
-            (CILIUM_NETWORK_POLICY, build_tenant_policy(namespace)),
+            (
+                CILIUM_NETWORK_POLICY,
+                build_tenant_policy(namespace, self.settings.parsed_tenant_egress_allow()),
+            ),
             (
                 RESOURCE_QUOTA,
                 client.V1ResourceQuota(
