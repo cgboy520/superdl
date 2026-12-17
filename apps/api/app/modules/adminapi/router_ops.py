@@ -22,7 +22,7 @@ from app.core.email import EmailError, ensure_email_platform_quota, get_email_ch
 from app.core.errors import AppError, ErrorCode, conflict
 from app.core.handles import NormalizedEmail, NormalizedPhone, mask_handle
 from app.core.http import mark_idempotent_replay
-from app.core.outbox import REQUEST_ID_KEY, OutboxTask, parse_task_error
+from app.core.outbox import REQUEST_ID_KEY, OutboxTask, component_of, parse_task_error
 from app.core.pagination import Page, decode_cursor_int
 from app.core.params import Cursor, IdempotencyKey, Limit, TzOffset
 from app.core.platform_config import (
@@ -78,7 +78,6 @@ from app.modules.tickets.schemas import (
     AdminTicketReply,
     AdminTicketStatusUpdate,
 )
-from app.workers.components import TASK_COMPONENT
 
 router = APIRouter(tags=["admin"])
 
@@ -673,7 +672,7 @@ def dead_task_out(task: OutboxTask) -> DeadTaskOut:
     return DeadTaskOut(
         id=task.id,
         type=task.type,
-        component=TASK_COMPONENT.get(task.type),
+        component=component_of(task.type),
         subject=subject,
         error_kind=error.kind if error else None,
         error_type=error.error_type if error else None,

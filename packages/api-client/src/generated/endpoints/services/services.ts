@@ -364,9 +364,8 @@ export const getGetServiceLogsApiV1ServicesSlugLogsGetUrl = (slug: string,
 }
 
 /**
- * Read the rollout revision's container log first, the current revision without a rollout.
- *
- * running/stopping only, otherwise 409; shares the rate limit with instance logs, not audited.
+ * Output of the rollout revision, of the current revision without a rollout; empty before the
+ * first revision. Shares the rate limit with instance logs, not audited.
  * @summary Get Service Logs
  */
 export const getServiceLogsApiV1ServicesSlugLogsGet = async (slug: string,

@@ -180,16 +180,6 @@ class Kube(Protocol):
         a watch from it misses nothing since."""
         ...
 
-    async def pod_log(
-        self,
-        namespace: str,
-        name: str,
-        *,
-        container: str | None = None,
-        tail_lines: int,
-        timestamps: bool = False,
-    ) -> str: ...
-
     async def version(self) -> str:
         """gitVersion of the API server."""
         ...

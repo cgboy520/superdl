@@ -2,8 +2,8 @@
 real cluster runs (a kubelet that starts Pods, the Job controller), plus what tests drive and read.
 
 Nodes, public IPs and the health probe are answered from simulated state instead of the store.
-fail_next_volume, fail_next_logs and fail_next_netgw reset once consumed; fail_probe stays until
-cleared explicitly.
+fail_next_volume and fail_next_netgw reset once consumed; fail_probe stays until cleared
+explicitly.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -97,16 +97,6 @@ _FAKE_LISTENERS = (
 )
 _FAKE_NODE = "fake-node-1"
 _FAKE_POD_IP = "10.42.0.10"
-_FAKE_LOG = (
-    "2026-08-23T03:14:01Z [entrypoint] instance {name} booting",
-    "2026-08-23T03:14:01Z [entrypoint] mounting instance disk at /root",
-    "2026-08-23T03:14:02Z [entrypoint] starting sshd on :22",
-    "2026-08-23T03:14:02Z [sshd] Server listening on 0.0.0.0 port 22",
-    "2026-08-23T03:14:03Z [entrypoint] starting jupyter…",
-    "2026-08-23T03:14:03Z [jupyter] Jupyter Server 2.16.0 is running at http://0.0.0.0:8888/lab",
-    "2026-08-23T03:14:04Z [jupyter] incoming websocket from console ({name})",
-    "2026-08-23T03:14:05Z [entrypoint] bootstrap done, workspace ready",
-)
 
 
 def _fake_ds(name: str, ready: int, desired: int, image: str = "") -> WorkloadRow:
@@ -156,8 +146,6 @@ class FakeCluster(MemoryKube):
         #: Asked for every created instance Pod when auto_ready; False keeps it Pending.
         self.schedulable: Callable[[Any], bool] = lambda _pod: True
         self.removed_claims: list[tuple[str, str]] = []
-        self.fail_next_logs = False
-        self.log_calls: list[tuple[str, str, int]] = []
         settings = get_settings()
         for namespace in ("kube-system", settings.k8s_platform_namespace, NETGW_NAMESPACE):
             self.put(NAMESPACE, client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace)))
@@ -194,29 +182,6 @@ class FakeCluster(MemoryKube):
     def _removed(self, kind: Kind, obj: Any) -> None:
         if kind == PERSISTENT_VOLUME_CLAIM:
             self.removed_claims.append((obj.metadata.namespace, obj.metadata.name))
-
-    async def pod_log(
-        self,
-        namespace: str,
-        name: str,
-        *,
-        container: str | None = None,
-        tail_lines: int,
-        timestamps: bool = False,
-    ) -> str:
-        """A few fixed timestamped lines whatever the Pod, unless pod_logs holds a text for it."""
-        del container, timestamps
-        if self.fail_next_logs:
-            self.fail_next_logs = False
-            raise RuntimeError("fake: pod_log failed (injected)")
-        self.log_calls.append((namespace, name, tail_lines))
-        text = self.pod_logs.get((namespace, name))
-        lines = (
-            text.splitlines()
-            if text is not None
-            else [line.format(name=name) for line in _FAKE_LOG]
-        )
-        return "\n".join(lines[-tail_lines:])
 
 
 class _PodView:
@@ -278,7 +243,6 @@ class FakeOrchestrator(Orchestrator):
         self.fail_next_volume = False
         self.fail_next_netgw = False
         self.netgw_deleted: list[str] = []
-        self.netgw_logs: dict[str, str] = {}
         self.extra_nodes: list[NodeInfo] = []
         self.unlabeled_nodes: list[NodeInfo] = []
         self.node_labels: dict[str, dict[str, str]] = {}
@@ -338,18 +302,6 @@ class FakeOrchestrator(Orchestrator):
     @graceful_delete.setter
     def graceful_delete(self, value: bool) -> None:
         self.cluster.pod_termination = "manual" if value else "instant"
-
-    @property
-    def fail_next_logs(self) -> bool:
-        return self.cluster.fail_next_logs
-
-    @fail_next_logs.setter
-    def fail_next_logs(self, value: bool) -> None:
-        self.cluster.fail_next_logs = value
-
-    @property
-    def log_calls(self) -> list[tuple[str, str, int]]:
-        return self.cluster.log_calls
 
     # --- views of the store -------------------------------------------------------------------
 
@@ -514,10 +466,6 @@ class FakeOrchestrator(Orchestrator):
         self.cluster.drop(POD, f"{netgw_object_name(gateway_uuid)}-0", NETGW_NAMESPACE)
         self._netgw_specs.pop(gateway_uuid, None)
         self.netgw_deleted.append(gateway_uuid)
-
-    async def read_netgw_logs(self, gateway_uuid: str, *, tail_lines: int) -> str:
-        lines = self.netgw_logs.get(gateway_uuid, "").splitlines()
-        return "\n".join(lines[-tail_lines:])
 
     # --- what tests drive ---------------------------------------------------------------------
 

@@ -8,6 +8,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.constants import ADMIN_LIST_CAP
 from app.core.errors import AppError, conflict, not_found
@@ -82,7 +83,9 @@ async def notify(
 SMS_TASK_TYPE = "notify.sms"
 
 
-@outbox_handler(SMS_TASK_TYPE, retry=RetryPolicy(timeout_seconds=60))
+@outbox_handler(
+    SMS_TASK_TYPE, component=WorkerComponent.CORE, retry=RetryPolicy(timeout_seconds=60)
+)
 async def handle_notify_sms(session: AsyncSession, task: OutboxTask) -> None:
     """Send the notification SMS to payload.phone or the user; a missing recipient or a failed
     budget

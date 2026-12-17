@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.constants import ADMIN_LIST_CAP
 from app.core.errors import AppError, ErrorCode, conflict, forbidden, not_found
@@ -694,7 +695,7 @@ async def revoke_invitation(session: AsyncSession, user_id: int, uuid: str) -> N
     await session.commit()
 
 
-@outbox_handler(INVITE_NOTIFY_TASK)
+@outbox_handler(INVITE_NOTIFY_TASK, component=WorkerComponent.CORE)
 async def handle_invite_notify(session: AsyncSession, task: OutboxTask) -> None:
     """Resolve the invited email or phone to an active account and notify it in-app (deduplicated
     per invitation); nothing happens without such an account."""

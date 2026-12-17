@@ -1,8 +1,13 @@
 alloy:
   configMap:
     content: |
+      // Each collector follows the Pods of its own node: every line is shipped once.
       discovery.kubernetes "pods" {
         role = "pod"
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + coalesce(sys.env("HOSTNAME"), constants.hostname)
+        }
       }
 
       discovery.relabel "pod_logs" {
@@ -74,14 +79,11 @@ alloy:
 
       loki.process "tenant" {
         forward_to = [loki.write.default.receiver]
+        // The one redaction on the way in: a credential after "token=" or "Bearer ". The stage
+        // swaps the capture group for the replacement, so the group holds the credential.
         stage.replace {
-          expression = "(?i)(token=)[A-Za-z0-9_\\-]+"
-          replace    = "${1}<redacted>"
-        }
-        // plaintext JUPYTER_TOKEN / AUTHORIZED_KEYS of Pod templates in apiserver audit lines
-        stage.replace {
-          expression = "(\"name\":\"(?:JUPYTER_TOKEN|AUTHORIZED_KEYS)\",\"value\":\")[^\"]*"
-          replace    = "${1}<redacted>"
+          expression = "(?i)(?:token=|bearer\\s+)([A-Za-z0-9._~+/=\\-]{8,})"
+          replace    = "<redacted>"
         }
         stage.tenant {
           source = "tenant"

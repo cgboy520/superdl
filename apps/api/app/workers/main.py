@@ -14,25 +14,25 @@ from pathlib import Path
 from typing import Any
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
 
+import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from prometheus_client import make_wsgi_app
 
+from app.core.components import (
+    WorkerComponent,
+    current_component,
+    served_components,
+)
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.http import bearer_matches
 from app.core.logging import get_logger, setup_logging
 from app.core.metrics import WORKER_HEARTBEAT_TS
-from app.core.outbox import listen_for_tasks, process_one
+from app.core.outbox import listen_for_tasks, process_one, task_types_for
 from app.core.timeutil import now_utc
 from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
 from app.wiring import wire_modules
-from app.workers.components import (
-    WorkerComponent,
-    current_component,
-    outbox_types_for,
-    served_components,
-)
 from app.workers.jobs import scheduled_jobs_for
 from app.workers.watch import watch_instance_pods
 
@@ -191,15 +191,19 @@ def _timed_job(
     component: str = "",
     worker_id: str = "",
 ) -> Callable[..., Awaitable[Any]]:
-    """Wrap with duration observation and the run record: one round above 80 % of the period logs
-    a warning; the outcome is stored in scheduled_job_runs and the exception re-raised."""
+    """Wrap with the job's component in the log context, duration observation and the run record:
+    one round above 80 % of the period logs a warning; the outcome is stored in
+    scheduled_job_runs and the exception re-raised."""
+
+    context = {"component": component} if component else {}
 
     async def wrapped(*args: Any) -> Any:
         started = time.monotonic()
         started_at = now_utc()
         error: BaseException | None = None
         try:
-            return await fn(*args)
+            with structlog.contextvars.bound_contextvars(**context):
+                return await fn(*args)
         except Exception as exc:
             error = exc
             raise
@@ -275,7 +279,8 @@ async def main() -> None:
         await assert_billing_identity(session)
     worker_id = make_worker_id()
     component = current_component()
-    logger.info("worker_component_resolved", component=component.value)
+    structlog.contextvars.bind_contextvars(component=component.value)
+    logger.info("worker_component_resolved")
 
     _start_metrics_server(METRICS_PORT, get_settings().metrics_token)
     logger.info("worker_metrics_listening", port=METRICS_PORT)
@@ -294,7 +299,7 @@ async def main() -> None:
     if WorkerComponent.TENANT_MGR.value in components:
         background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker())))
     try:
-        await outbox_loop(worker_id, outbox_types_for(component))
+        await outbox_loop(worker_id, task_types_for(component))
     finally:
         _stop.set()
         for task in background:

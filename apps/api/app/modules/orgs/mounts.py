@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ceph import CephError, load_ceph
+from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.crypto import decrypt_str, encrypt_str
 from app.core.errors import conflict, not_found
@@ -343,7 +344,7 @@ async def ready_mounts_for_user(session: AsyncSession, user_id: int) -> list[Org
     ]
 
 
-@outbox_handler(MOUNT_CHECK_TASK)
+@outbox_handler(MOUNT_CHECK_TASK, component=WorkerComponent.TENANT_MGR)
 async def handle_mount_check(session: AsyncSession, task: OutboxTask) -> None:
     """Mount the directory in user space with the organization's key and list it; the result
     lands only when the revision is still the one that was checked."""
@@ -366,7 +367,7 @@ async def handle_mount_check(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("org_mount_checked", mount_uuid=locked.uuid, ok=error is None)
 
 
-@outbox_handler(MOUNT_SWEEP_TASK)
+@outbox_handler(MOUNT_SWEEP_TASK, component=WorkerComponent.TENANT_MGR)
 async def handle_mount_sweep(_session: AsyncSession, task: OutboxTask) -> None:
     """Delete organization mount objects: per mount (everywhere, or except keep_revision) and
     optionally only in one namespace."""

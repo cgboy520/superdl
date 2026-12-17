@@ -2063,7 +2063,6 @@ export default interface Resources {
       "instanceNotFound": "实例不存在",
       "instanceQuota": "实例数已达上限({{max}} 台),请释放后再创建或联系客服提额",
       "invalidTransition": "实例当前状态({{from}})不允许该操作",
-      "logsNeedsRunning": "仅运行中或关机中的实例可查看日志,请开机后再试",
       "logsUnavailable": "日志读取失败,请稍后重试",
       "noCapacity": "{{model}} 暂时没有可用资源,请稍后重试或选择其他规格",
       "noCapacityCpu": "暂时没有可用的 CPU 资源,请稍后重试或选择其他规格",

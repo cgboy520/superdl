@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.components import WorkerComponent
 from app.core.outbox import reap_stuck_running, report_pending_metrics
 from app.core.timeutil import billing_zone
 from app.modules.adminapi.patrol import deletion_patrol
@@ -27,7 +28,6 @@ from app.modules.orchestrator.storage_patrol import storage_patrol
 from app.modules.publicip.patrol import public_ip_patrol, public_ip_renewal_patrol
 from app.modules.tickets.patrol import stale_ticket_patrol
 from app.workers.cleanup import cleanup_expired_rows
-from app.workers.components import WorkerComponent
 
 JobFn = Callable[[async_sessionmaker[AsyncSession]], Awaitable[Any]]
 

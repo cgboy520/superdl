@@ -5,7 +5,6 @@ Instance Pod, SSH Service and HTTPRoute use the instance name; the Jupyter and s
 Services carry suffixes.
 """
 
-import asyncio
 import hashlib
 import json
 import math
@@ -39,7 +38,6 @@ from app.core.k8s.base import (
     MIG_CONFIG_LABEL,
     MIG_CONFIG_STATE_LABEL,
     MIG_RESOURCE_PREFIX,
-    NETGW_CONTAINER,
     NETGW_L3_LABEL,
     NETGW_LABEL,
     NETGW_NAMESPACE,
@@ -824,9 +822,6 @@ def _assemble_probe(
     )
 
 
-LOG_READ_TIMEOUT_SECONDS = 5.0
-
-
 def _node_port_taken(exc: KubeError) -> bool:
     """The API server refusing an explicit nodePort that another Service holds."""
     return exc.invalid and "already allocated" in exc.message
@@ -1221,16 +1216,6 @@ class Orchestrator:
             started_at=_container_started_at(pod),
             pod_ip=pod.status.pod_ip,
         )
-
-    async def read_instance_logs(self, namespace: str, name: str, *, tail_lines: int) -> str:
-        async with asyncio.timeout(LOG_READ_TIMEOUT_SECONDS):
-            return await self.kube.pod_log(
-                namespace,
-                name,
-                container=WORKSPACE_CONTAINER,
-                tail_lines=tail_lines,
-                timestamps=True,
-            )
 
     async def list_instance_pods(self) -> list[PodStatus]:
         prefix = self.settings.k8s_namespace_prefix
@@ -1932,23 +1917,6 @@ class Orchestrator:
                 )
             )
         return out
-
-    async def read_netgw_logs(self, gateway_uuid: str, *, tail_lines: int) -> str:
-        """Log of the gateway's newest Pod; empty without one."""
-        async with asyncio.timeout(LOG_READ_TIMEOUT_SECONDS):
-            pods = await self.kube.list(
-                POD, namespace=NETGW_NAMESPACE, labels=f"{NETGW_LABEL}={gateway_uuid}"
-            )
-            if not pods:
-                return ""
-            newest = max(pods, key=lambda p: p.metadata.creation_timestamp)
-            return await self.kube.pod_log(
-                NETGW_NAMESPACE,
-                newest.metadata.name,
-                container=NETGW_CONTAINER,
-                tail_lines=tail_lines,
-                timestamps=True,
-            )
 
     @staticmethod
     def _prewarm_job_name(node_name: str, image_ref: str) -> str:

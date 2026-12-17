@@ -5,12 +5,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
+from app.core.components import SPLIT_COMPONENTS
 from app.core.gpu_adapter import TIERS
-from app.core.outbox import TaskTypeStats
+from app.core.outbox import TaskTypeStats, task_types_for
 from app.core.platform_config import SETTING_SPECS, ConfigWarning
 from app.core.workerstate import API_COMPONENT, ComponentLiveness, ScheduledJobRun, job_state
 from app.modules.notify.schemas import JOURNEYS, journey_of
-from app.workers.components import COMPONENT_OUTBOX_TYPES, SPLIT_COMPONENTS
 
 State = Literal["ok", "degraded", "down", "unknown", "disabled"]
 Level = Literal["down", "degraded", "unknown", "info"]
@@ -415,7 +415,7 @@ def worker_checks(f: Facts) -> list[CheckResult]:
             )
         )
         causes: list[Cause] = []
-        for task_type in sorted(COMPONENT_OUTBOX_TYPES[component]):
+        for task_type in sorted(task_types_for(component) or ()):
             stats = f.queue.get(task_type)
             if stats is None:
                 continue

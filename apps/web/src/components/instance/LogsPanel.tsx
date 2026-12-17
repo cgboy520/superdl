@@ -1,16 +1,16 @@
-/** Container log panel (display only): last N lines + keyword filter + wrap toggle + auto-refresh toggle + follow bottom + download. Data and tail / auto-refresh state are held by the caller; shared by the instance and service detail pages. */
+/** Workload output panel (display only): last N lines + keyword filter + wrap toggle + auto-refresh toggle + follow bottom + download. Data and tail / auto-refresh state are held by the caller; shared by the instance and service detail pages. */
 
 import { SearchOutlined } from "@ant-design/icons";
 import { controlWidth, fontSize, space } from "@superdl/ui";
 import { DataErrorAlert } from "@superdl/ui/components";
-import { Alert, Button, Input, Select, Space, Switch, theme, Typography } from "antd";
+import { Button, Input, Select, Space, Switch, theme, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 export const LOG_TAIL_OPTIONS = [100, 200, 500, 1000];
 
 export function LogsPanel({
-  viewable,
+  live,
   lines,
   truncated,
   error,
@@ -21,8 +21,8 @@ export function LogsPanel({
   onAutoRefresh,
   downloadName,
 }: {
-  /** false renders an explanation without requesting */
-  viewable: boolean;
+  /** false: the workload prints nothing more, auto-refresh is off */
+  live: boolean;
   lines: string[];
   truncated?: boolean;
   error: unknown;
@@ -79,10 +79,6 @@ export function LogsPanel({
     if (atBottom) setNewCount(0);
   };
 
-  if (!viewable) {
-    return <Alert type="info" showIcon title={t("instances.logsNotRunning")} />;
-  }
-
   const download = () => {
     const blob = new Blob([`${lines.join("\n")}\n`], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -104,7 +100,12 @@ export function LogsPanel({
           onChange={onTail}
         />
         <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-          <Switch checked={autoRefresh} onChange={onAutoRefresh} aria-label={t("instances.logsAutoRefresh")} />
+          <Switch
+            checked={live && autoRefresh}
+            disabled={!live}
+            onChange={onAutoRefresh}
+            aria-label={t("instances.logsAutoRefresh")}
+          />
           <Typography.Text>{t("instances.logsAutoRefresh")}</Typography.Text>
         </label>
         <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>

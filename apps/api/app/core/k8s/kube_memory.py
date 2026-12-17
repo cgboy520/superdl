@@ -121,7 +121,6 @@ class MemoryKube:
         #: finish_pod_delete (a forced delete always removes it).
         self.pod_termination: Literal["instant", "manual"] = "instant"
         self.git_version = "v1.36.2+rke2r1"
-        self.pod_logs: dict[tuple[str, str], str] = {}
 
     # --- store ----------------------------------------------------------------------------
 
@@ -389,21 +388,6 @@ class MemoryKube:
     async def resource_version(self, kind: Kind) -> str:
         del kind
         return str(self._serial)
-
-    async def pod_log(
-        self,
-        namespace: str,
-        name: str,
-        *,
-        container: str | None = None,
-        tail_lines: int,
-        timestamps: bool = False,
-    ) -> str:
-        del container, timestamps
-        if (POD, namespace, name) not in self._objects:
-            raise KubeError(404, "NotFound", f'pods "{name}" not found')
-        lines = self.pod_logs.get((namespace, name), "").splitlines()
-        return "\n".join(lines[-tail_lines:])
 
     async def version(self) -> str:
         return self.git_version

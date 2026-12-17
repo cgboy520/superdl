@@ -6,40 +6,24 @@ a component process claims only its own tasks."""
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.components import WorkerComponent, current_component
 from app.core.config import get_settings
-from app.workers.components import (
-    COMPONENT_OUTBOX_TYPES,
-    WorkerComponent,
-    current_component,
-    outbox_types_for,
-)
+from app.core.outbox import component_of, registered_task_types, task_types_for
 from app.workers.jobs import JOBS, scheduled_jobs_for
 
 _SHARDED = [c for c in WorkerComponent if c is not WorkerComponent.ALL]
 
 
 class TestPartition:
-    def test_outbox_types_disjoint(self):
-        seen: dict[str, WorkerComponent] = {}
-        for component in _SHARDED:
-            for task_type in COMPONENT_OUTBOX_TYPES[component]:
-                assert task_type not in seen, (
-                    f"{task_type} belongs to both {seen[task_type]} and {component}"
-                )
-                seen[task_type] = component
-
-    def test_outbox_types_cover_all_registered_handlers(self):
-        """The full _registry == the union of the components."""
-        from app.core.outbox import _registry
-        from app.wiring import wire_modules
-
-        wire_modules()
-        registered = set(_registry)
-        sharded = set().union(*(COMPONENT_OUTBOX_TYPES[c] for c in _SHARDED))
-        assert registered == sharded, (
-            f"handler task types without a component: {sorted(registered - sharded)};"
-            f" component task types without a handler: {sorted(sharded - registered)}"
-        )
+    def test_every_task_type_is_claimed_by_exactly_one_component(self):
+        """A task type no component claims would wait forever in a split deployment; one claimed
+        twice would run on a process without its permissions."""
+        claimed = [task_types_for(component) or frozenset() for component in _SHARDED]
+        assert sum(len(types) for types in claimed) == len(registered_task_types())
+        assert frozenset().union(*claimed) == registered_task_types()
+        assert task_types_for(WorkerComponent.ALL) is None
+        assert component_of("instance.converge") is WorkerComponent.TENANT_MGR
+        assert component_of("no.such_type") is None
 
     async def test_scheduled_jobs_table_matches_scheduler(self, pg_url):
         """Component jobs are disjoint and cover JOBS completely; the scheduler id set equals
@@ -83,14 +67,12 @@ class TestClaimFilter:
             enqueue(session, "notify.sms", {"phone": "13800000096", "title": "x"})
             await session.commit()
 
-        assert await process_one(sm, "w-node", outbox_types_for(WorkerComponent.NODE_MGR)) is False
+        assert await process_one(sm, "w-node", task_types_for(WorkerComponent.NODE_MGR)) is False
+        assert await process_one(sm, "w-tenant", task_types_for(WorkerComponent.TENANT_MGR)) is True
         assert (
-            await process_one(sm, "w-tenant", outbox_types_for(WorkerComponent.TENANT_MGR)) is True
+            await process_one(sm, "w-tenant", task_types_for(WorkerComponent.TENANT_MGR)) is False
         )
-        assert (
-            await process_one(sm, "w-tenant", outbox_types_for(WorkerComponent.TENANT_MGR)) is False
-        )
-        assert await process_one(sm, "w-core", outbox_types_for(WorkerComponent.CORE)) is True
+        assert await process_one(sm, "w-core", task_types_for(WorkerComponent.CORE)) is True
         async with sm() as session:
             rows = (await session.execute(select(OutboxTask))).scalars().all()
             assert {r.type for r in rows} == {"instance.converge", "notify.sms"}

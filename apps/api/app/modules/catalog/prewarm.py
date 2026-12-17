@@ -6,6 +6,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.gpu_adapter import POOL_CPU
 from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
@@ -23,7 +24,9 @@ PENDING_REQUEUE_TIMEOUT = timedelta(minutes=10)
 TARGET_NODE_STATUSES = ("Ready", "Cordoned")
 
 
-@outbox_handler("image.prewarm", retry=RetryPolicy(timeout_seconds=120))
+@outbox_handler(
+    "image.prewarm", component=WorkerComponent.PREWARM, retry=RetryPolicy(timeout_seconds=120)
+)
 async def handle_image_prewarm(session: AsyncSession, task: OutboxTask) -> None:
     """Idempotent: row already cached / deleted, image deleted / disabled → skip; K8s errors raise
     for backoff retry."""

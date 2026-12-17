@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any, get_args
 
 from app.core import opscopy
+from app.core.components import SPLIT_COMPONENTS
+from app.core.outbox import registered_task_types
 from app.core.timeutil import now_utc
 from app.modules.catalog.schemas import PrewarmErrorCode
 from app.modules.health import checks
 from app.modules.nodes import service as nodes_service
 from app.modules.notify import alert_catalog
-from app.workers.components import SPLIT_COMPONENTS, TASK_COMPONENT
 from app.workers.jobs import JOBS
 
 REPO = Path(__file__).resolve().parents[3]
@@ -59,7 +60,7 @@ def test_zh_cn_matches_the_export_key_for_key() -> None:
 
 def test_every_task_job_process_and_journey_has_a_label() -> None:
     """A new task type or scheduled job without a label shows its raw id on the status page."""
-    assert set(opscopy.TASKS) == set(TASK_COMPONENT)
+    assert set(opscopy.TASKS) == registered_task_types()
     assert set(opscopy.JOBS) == {job.id for job in JOBS}
     assert set(opscopy.PROCESSES) == {"api"} | {c.value for c in SPLIT_COMPONENTS}
     assert set(opscopy.JOURNEYS) == set(alert_catalog.JOURNEYS)

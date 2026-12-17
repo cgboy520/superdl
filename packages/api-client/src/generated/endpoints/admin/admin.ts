@@ -1858,9 +1858,8 @@ export const getAdminInstanceLogsApiAdminV1InstancesUuidLogsGetUrl = (uuid: stri
 }
 
 /**
- * Output of one tenant instance. Every call writes an operation record; 30 calls an hour per
- * admin. The content is the tenant's own and is not masked beyond bearer tokens and private
- * keys.
+ * Output of one tenant instance, as its owner reads it. Every call writes an operation
+ * record.
  * @summary Admin Instance Logs
  */
 export const adminInstanceLogsApiAdminV1InstancesUuidLogsGet = async (uuid: string,
@@ -2264,8 +2263,8 @@ export const getAdminRuntimeLogsApiAdminV1LogsGetUrl = (params?: AdminRuntimeLog
 
 /**
  * Runtime logs of the platform: API, task processes (optionally one component), the gateway
- * or cluster events. One call spans at most 24 hours (7 days with a request id) and 500 lines;
- * 60 calls a minute per admin.
+ * or cluster events. One call spans at most 24 hours (7 days with a request id) and 500
+ * lines.
  * @summary Admin Runtime Logs
  */
 export const adminRuntimeLogsApiAdminV1LogsGet = async (params?: AdminRuntimeLogsApiAdminV1LogsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<LogsOut> => {

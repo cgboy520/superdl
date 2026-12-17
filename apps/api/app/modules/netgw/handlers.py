@@ -5,6 +5,7 @@ from dataclasses import replace
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.components import WorkerComponent
 from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
 from app.core.k8s.base import NETGW_NAMESPACE
 from app.core.logging import get_logger
@@ -24,7 +25,7 @@ async def _lock(session: AsyncSession, gateway_id: int) -> NetGateway | None:
     )
 
 
-@outbox_handler(service.APPLY_TASK, retry=_RETRY)
+@outbox_handler(service.APPLY_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
 async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     """Render the current row (not the one at enqueue time) and converge it; a later generation
     is applied by its own task, so recording max(applied, rendered) is enough. The tenant side
@@ -46,7 +47,7 @@ async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("netgw_applied", gateway_uuid=gw.uuid, generation=generation)
 
 
-@outbox_handler(service.DELETE_TASK, retry=_RETRY)
+@outbox_handler(service.DELETE_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
 async def handle_delete(session: AsyncSession, task: OutboxTask) -> None:
     gw = await _lock(session, task.payload["gateway_id"])
     if gw is None:

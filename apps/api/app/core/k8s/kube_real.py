@@ -12,7 +12,6 @@ from kubernetes_asyncio.client.exceptions import ApiException
 
 from app.core.k8s.kube import (
     FIELD_MANAGER,
-    POD,
     Kind,
     KubeError,
     Propagation,
@@ -277,26 +276,6 @@ class RealKube:
     async def resource_version(self, kind: Kind) -> str:
         page = await self._call("GET", kind.path(), query=[("limit", "1")])
         return str((page.get("metadata") or {}).get("resourceVersion") or "")
-
-    async def pod_log(
-        self,
-        namespace: str,
-        name: str,
-        *,
-        container: str | None = None,
-        tail_lines: int,
-        timestamps: bool = False,
-    ) -> str:
-        query = [("tailLines", str(tail_lines))]
-        if container:
-            query.append(("container", container))
-        if timestamps:
-            query.append(("timestamps", "true"))
-        return str(
-            await self._call(
-                "GET", f"{POD.path(namespace, name)}/log", query=query, response_type="str"
-            )
-        )
 
     async def version(self) -> str:
         info = await self._call("GET", "/version")

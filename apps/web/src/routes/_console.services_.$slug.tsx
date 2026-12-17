@@ -407,7 +407,7 @@ function ServiceDetail() {
               children: (
                 <LogsTab
                   subject={{ kind: "service", slug: service.slug }}
-                  viewable={["deploying", "running", "unready"].includes(service.status)}
+                  live={["deploying", "running", "unready"].includes(service.status)}
                 />
               ),
             },

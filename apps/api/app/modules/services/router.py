@@ -184,10 +184,8 @@ async def get_service_logs(
     session: DbSession,
     tail_lines: int = Query(default=200, ge=1),
 ) -> InstanceLogsOut:
-    """Read the rollout revision's container log first, the current revision without a rollout.
-
-    running/stopping only, otherwise 409; shares the rate limit with instance logs, not audited.
-    """
+    """Output of the rollout revision, of the current revision without a rollout; empty before the
+    first revision. Shares the rate limit with instance logs, not audited."""
     return await service.read_service_logs(session, user.id, slug, tail_lines=tail_lines)
 
 

@@ -30,6 +30,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.components import WorkerComponent
 from app.core.db import Base, get_engine
 from app.core.errors import current_request_id
 from app.core.logging import get_logger
@@ -142,25 +143,39 @@ Handler = Callable[[AsyncSession, "OutboxTask"], Awaitable[None]]
 Outcome = Literal["done", "retry", "dead"]
 
 _registry: dict[str, Handler] = {}
+_components: dict[str, WorkerComponent] = {}
 
 REQUEST_ID_KEY = "_request_id"
 
 
 def outbox_handler(
-    task_type: str, *, retry: RetryPolicy | None = None
+    task_type: str, *, component: WorkerComponent, retry: RetryPolicy | None = None
 ) -> Callable[[Handler], Handler]:
-    """Register an outbox task handler. The handler must be idempotent (at-least-once); retry
-    overrides the type's retry budget."""
+    """Register an outbox task handler. The handler must be idempotent (at-least-once); component
+    is the worker component that claims the type, retry overrides the type's retry budget."""
 
     def deco(fn: Handler) -> Handler:
         if task_type in _registry:
             raise RuntimeError(f"duplicate outbox handler: {task_type}")
         _registry[task_type] = fn
+        _components[task_type] = component
         if retry is not None:
             _retry_policies[task_type] = retry
         return fn
 
     return deco
+
+
+def component_of(task_type: str) -> WorkerComponent | None:
+    """Component that claims the task type; None for a type without a handler."""
+    return _components.get(task_type)
+
+
+def task_types_for(component: WorkerComponent) -> frozenset[str] | None:
+    """The component's claim set; ALL claims every type (None, no filter)."""
+    if component is WorkerComponent.ALL:
+        return None
+    return frozenset(t for t, owner in _components.items() if owner is component)
 
 
 def enqueue(
@@ -267,8 +282,8 @@ async def _run_handler(
     """Run the handler in its own transaction, committing on success; returns an error summary or
     None.
 
-    Applies the coroutine timeout and binds the payload's request_id; a timeout does not stop the
-    underlying sync thread.
+    Applies the coroutine timeout and binds the type's component and the payload's request_id to
+    the log context.
     """
     timeout = policy.timeout_seconds or TASK_TIMEOUT_SECONDS
     request_id = task.payload.get(REQUEST_ID_KEY)
@@ -276,15 +291,15 @@ async def _run_handler(
         handler = _registry.get(task.type)
         if handler is None:
             raise RuntimeError(f"no handler for outbox task type: {task.type}")
+        context: dict[str, str] = {}
+        if (owner := _components.get(task.type)) is not None:
+            context["component"] = owner.value
         if request_id:
-            structlog.contextvars.bind_contextvars(request_id=str(request_id))
-        try:
+            context["request_id"] = str(request_id)
+        with structlog.contextvars.bound_contextvars(**context):
             async with sm() as session:
                 await asyncio.wait_for(handler(session, task), timeout=timeout)
                 await session.commit()
-        finally:
-            if request_id:
-                structlog.contextvars.unbind_contextvars("request_id")
     except TimeoutError:
         error = f"TimeoutError: handler exceeded {timeout:.0f}s"
         OUTBOX_TASK_TIMEOUT_TOTAL.labels(task_type=task.type).inc()

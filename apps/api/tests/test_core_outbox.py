@@ -354,3 +354,27 @@ class TestNotify:
             listener.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await listener
+
+
+class TestLogContext:
+    async def test_a_running_task_logs_under_its_component(self, sm, monkeypatch):
+        """The console narrows worker logs by component: a task's lines must carry the component
+        that claims its type (in a process serving all of them too), and nothing after it."""
+        import structlog
+
+        from app.core import outbox
+        from app.core.components import WorkerComponent
+
+        seen: list[dict] = []
+
+        async def handler(_session, _task) -> None:
+            seen.append(dict(structlog.contextvars.get_contextvars()))
+
+        monkeypatch.setitem(outbox._registry, "test.context", handler)
+        monkeypatch.setitem(outbox._components, "test.context", WorkerComponent.NODE_MGR)
+        async with sm() as session:
+            outbox.enqueue(session, "test.context", {outbox.REQUEST_ID_KEY: "req-ctx"})
+            await session.commit()
+        assert await outbox.process_one(sm, "w-ctx", frozenset({"test.context"})) is True
+        assert seen == [{"component": "node-mgr", "request_id": "req-ctx"}]
+        assert "component" not in structlog.contextvars.get_contextvars()

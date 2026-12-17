@@ -353,7 +353,6 @@ function useCursorPages<TPage extends CursorPage, P extends CursorParams>(
     limit?: number;
     refetchOnWindowFocus?: boolean;
     refetchInterval?: number | false;
-    retry?: boolean | number;
   },
 ) {
   const limit = opts?.limit ?? 50;
@@ -361,7 +360,6 @@ function useCursorPages<TPage extends CursorPage, P extends CursorParams>(
     queryKey: key,
     enabled: opts?.enabled ?? true,
     refetchOnWindowFocus: opts?.refetchOnWindowFocus,
-    retry: opts?.retry,
     refetchInterval: (query: Query<TPage, Error, InfiniteData<TPage, string | undefined>>) =>
       (query.state.data?.pages.length ?? 1) > 1 ? false : (opts?.refetchInterval ?? false),
     initialPageParam: undefined as string | undefined,
@@ -649,11 +647,11 @@ export function useRuntimeLogs(
     ["admin", "logs", params, options?.limit ?? 200],
     params === null ? null : adminRuntimeLogsApiAdminV1LogsGet,
     params ?? undefined,
-    { limit: options?.limit ?? 200, refetchOnWindowFocus: false, retry: false },
+    { limit: options?.limit ?? 200, refetchOnWindowFocus: false },
   );
 }
 
-/** Output of one tenant instance; every fetch is recorded server-side, so nothing refetches on its own. */
+/** Output of one tenant instance; every fetch is recorded server-side, so it is not refetched on window focus. */
 export function useInstanceLogs(
   uuid: string | null,
   params?: Omit<AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams, "cursor" | "limit">,
@@ -665,7 +663,7 @@ export function useInstanceLogs(
       : (p?: AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams) =>
           adminInstanceLogsApiAdminV1InstancesUuidLogsGet(uuid, p),
     params,
-    { limit: 200, refetchOnWindowFocus: false, retry: false },
+    { limit: 200, refetchOnWindowFocus: false },
   );
 }
 

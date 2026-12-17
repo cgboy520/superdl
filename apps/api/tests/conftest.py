@@ -14,6 +14,7 @@ from testcontainers.community.postgres import PostgresContainer
 if TYPE_CHECKING:
     from app.core.ceph import FakeCephAdmin
     from app.core.k8s.fake import FakeOrchestrator
+    from tests.logstore import LogStore
 
 os.environ["SUPERDL_ENVIRONMENT"] = "test"
 os.environ["SUPERDL_K8S_BACKEND"] = "fake"
@@ -30,6 +31,14 @@ def _logging_pipeline() -> None:
     from app.core.logging import setup_logging
 
     setup_logging()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _wired() -> None:
+    """Task handlers and listeners registered once, as both process entry points do at start."""
+    from app.wiring import wire_modules
+
+    wire_modules()
 
 
 @pytest.fixture(scope="session")
@@ -183,6 +192,20 @@ def fake() -> Iterator["FakeOrchestrator"]:
 def fake_auto_ready() -> Iterator["FakeOrchestrator"]:
     """FakeOrchestrator whose Pods become ready automatically."""
     yield from _inject_fake(auto_ready=True)
+
+
+@pytest.fixture
+def log_store(monkeypatch: pytest.MonkeyPatch) -> Iterator["LogStore"]:
+    """The log service connected, answering from what the test put into it."""
+    from app.core import loki
+    from app.core.config import get_settings
+    from tests.logstore import BASE_URL, LogStore
+
+    store = LogStore()
+    monkeypatch.setattr(get_settings(), "loki_url", BASE_URL)
+    loki.set_client(store.client())
+    yield store
+    loki.set_client(None)
 
 
 @pytest.fixture(autouse=True)

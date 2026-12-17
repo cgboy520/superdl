@@ -19,6 +19,7 @@ from fastapi import status as http_status
 from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import logquery, loki
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_str, encrypt_str
 from app.core.errors import AppError, ErrorCode, conflict, not_found
@@ -35,13 +36,14 @@ from app.core.idempotency import (
     insert_idempotent,
     request_fingerprint,
 )
-from app.core.k8s import InstancePodSpec, get_orchestrator
+from app.core.k8s import InstancePodSpec
 from app.core.k8s.base import (
     FABRIC_INTERFACE,
     FABRIC_NAD_NAME,
     FABRIC_VM_NAD_NAME,
     POD_NETWORKS_ANNOTATION,
     STARTUP_PROBE_PERIOD_SECONDS,
+    WORKSPACE_CONTAINER,
     FabricAttach,
     FabricSetup,
     NetgwAttach,
@@ -1486,7 +1488,6 @@ async def reset_jupyter_token(session: AsyncSession, user_id: int, uuid: str) ->
     return instance
 
 
-LOGS_MAX_TAIL_LINES = 2000
 #: Three open log views at the console's 10 s refresh, with room for manual refreshes.
 LOGS_PER_MINUTE_MAX = 20
 
@@ -1494,30 +1495,28 @@ LOGS_PER_MINUTE_MAX = 20
 async def read_instance_logs(
     session: AsyncSession, user_id: int, uuid: str, *, tail_lines: int
 ) -> "InstanceLogsOut":
-    """Read the instance container log (read-only, not audited): non-owner 404; running/stopping
-    only, otherwise 409;
-    tail_lines truncated at the cap."""
+    """Output of the caller's instance from the log store, in any status (read-only, not
+    audited): the newest lines since the instance was created; non-owner 404."""
     instance = await get_instance(session, user_id, uuid)
-    if instance.status not in (sm_def.RUNNING, sm_def.STOPPING):
-        raise conflict(key="orchestrator.logsNeedsRunning")
     await check_rate_limit(
         f"instance-logs:{user_id}", max_attempts=LOGS_PER_MINUTE_MAX, window_seconds=60.0
     )
-    tail = min(tail_lines, LOGS_MAX_TAIL_LINES)
     try:
-        raw = await get_orchestrator().read_instance_logs(
-            instance.k8s_namespace, instance.uuid, tail_lines=tail + 1
+        lines, truncated = await logquery.tail(
+            logquery.container_selector(instance.k8s_namespace, instance.uuid, WORKSPACE_CONTAINER),
+            org=loki.ORG_TENANT,
+            since=instance.created_at,
+            now=now_utc(),
+            lines=tail_lines,
         )
-    except Exception as exc:
+    except loki.LokiUnavailable as exc:
         logger.warning("instance_logs_read_failed", instance_uuid=uuid, error=str(exc))
         raise AppError(
             ErrorCode.INTERNAL,
             key="orchestrator.logsUnavailable",
             http_status=http_status.HTTP_503_SERVICE_UNAVAILABLE,
         ) from exc
-    lines = raw.splitlines()
-    truncated = len(lines) > tail
-    return InstanceLogsOut(lines=lines[-tail:] if truncated else lines, truncated=truncated)
+    return InstanceLogsOut(lines=lines, truncated=truncated)
 
 
 async def estimate_available_many(session: AsyncSession, skus: list["Sku"]) -> dict[int, int]:

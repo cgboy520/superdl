@@ -287,7 +287,7 @@ function InstanceDetail() {
               children: (
                 <LogsTab
                   subject={{ kind: "instance", uuid }}
-                  viewable={instance.status === "running" || instance.status === "stopping"}
+                  live={["creating", "starting", "running", "stopping"].includes(instance.status)}
                 />
               ),
             },

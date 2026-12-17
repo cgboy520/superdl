@@ -433,7 +433,6 @@
     "logsFilter": "过滤日志…",
     "logsFilterCount": "匹配 {{shown}} / {{total}} 行",
     "logsFilterNoMatch": "已拉取的日志里没有匹配行",
-    "logsNotRunning": "运行中才能查看日志",
     "logsTail": "行数",
     "logsTruncatedNote": "日志较多,仅显示末尾 {{lines}} 行",
     "logsWrap": "自动换行",

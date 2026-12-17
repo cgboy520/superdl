@@ -3,6 +3,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 from app.core.audit import set_audit_target
 from app.core.db import DbSession
 from app.core.http import mark_idempotent_replay
+from app.core.logquery import TAIL_MAX_LINES
 from app.core.params import IdempotencyKey
 from app.core.ratelimit import check_rate_limit
 from app.modules.account import service as account_service
@@ -137,9 +138,9 @@ async def gateway_logs(
     uuid: str,
     user: CurrentUser,
     session: DbSession,
-    tail_lines: int = Query(default=200, ge=1, le=service.LOGS_MAX_TAIL_LINES),
+    tail_lines: int = Query(default=200, ge=1, le=TAIL_MAX_LINES),
 ) -> InstanceLogsOut:
-    """Gateway container log: owner only, 20/min per user, not audited."""
+    """Gateway output from the log store: owner only, 20/min per user, not audited."""
     return await service.read_gateway_logs(session, user.id, uuid, tail_lines=tail_lines)
 
 
@@ -243,9 +244,9 @@ async def org_gateway_logs(
     uuid: str,
     user: CurrentUser,
     session: DbSession,
-    tail_lines: int = Query(default=200, ge=1, le=service.LOGS_MAX_TAIL_LINES),
+    tail_lines: int = Query(default=200, ge=1, le=TAIL_MAX_LINES),
 ) -> InstanceLogsOut:
-    """Gateway container log: owners and admins, 20/min per user, not audited."""
+    """Gateway output from the log store: owners and admins, 20/min per user, not audited."""
     return await service.read_org_gateway_logs(session, user.id, uuid, tail_lines=tail_lines)
 
 

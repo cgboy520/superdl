@@ -27,6 +27,7 @@ from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import logquery, loki
 from app.core.config import get_settings
 from app.core.crypto import decrypt_str, encrypt_str
 from app.core.errors import AppError, ErrorCode, conflict, not_found
@@ -38,8 +39,14 @@ from app.core.idempotency import (
     insert_idempotent,
     request_fingerprint,
 )
-from app.core.k8s import get_orchestrator
-from app.core.k8s.base import NETGW_SOCKS_PORT, NetgwAttach, netgw_hub_host
+from app.core.k8s.base import (
+    NETGW_CONTAINER,
+    NETGW_NAMESPACE,
+    NETGW_SOCKS_PORT,
+    NetgwAttach,
+    netgw_hub_host,
+    netgw_object_name,
+)
 from app.core.logging import get_logger
 from app.core.outbox import enqueue
 from app.core.ratelimit import check_rate_limit
@@ -87,7 +94,6 @@ logger = get_logger(__name__)
 
 APPLY_TASK = "netgw.apply"
 DELETE_TASK = "netgw.delete"
-LOGS_MAX_TAIL_LINES = 2000
 LOGS_PER_MINUTE_MAX = 20
 _SECRET_FIELDS = ("preshared_key", "psk", "config", "password")
 
@@ -1272,22 +1278,26 @@ async def org_gateway_view(session: AsyncSession, gw: NetGateway) -> OrgGatewayO
 
 
 async def _read_logs(gw: NetGateway, user_id: int, tail_lines: int) -> InstanceLogsOut:
+    """The gateway container's newest lines from the log store, across the Pods it has had."""
     await check_rate_limit(
         f"netgw-logs:{user_id}", max_attempts=LOGS_PER_MINUTE_MAX, window_seconds=60.0
     )
-    tail = min(tail_lines, LOGS_MAX_TAIL_LINES)
     try:
-        raw = await get_orchestrator().read_netgw_logs(gw.uuid, tail_lines=tail + 1)
-    except Exception as exc:
+        lines, truncated = await logquery.tail(
+            logquery.replica_selector(NETGW_NAMESPACE, netgw_object_name(gw.uuid), NETGW_CONTAINER),
+            org=loki.ORG_PLATFORM,
+            since=gw.created_at,
+            now=now_utc(),
+            lines=tail_lines,
+        )
+    except loki.LokiUnavailable as exc:
         logger.warning("netgw_logs_read_failed", gateway_uuid=gw.uuid, error=str(exc))
         raise AppError(
             ErrorCode.INTERNAL,
             key="netgw.logsUnavailable",
             http_status=http_status.HTTP_503_SERVICE_UNAVAILABLE,
         ) from exc
-    lines = raw.splitlines()
-    truncated = len(lines) > tail
-    return InstanceLogsOut(lines=lines[-tail:] if truncated else lines, truncated=truncated)
+    return InstanceLogsOut(lines=lines, truncated=truncated)
 
 
 async def read_gateway_logs(

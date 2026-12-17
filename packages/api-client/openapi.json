@@ -19685,7 +19685,7 @@
     },
     "/api/admin/v1/instances/{uuid}/logs": {
       "get": {
-        "description": "Output of one tenant instance. Every call writes an operation record; 30 calls an hour per\nadmin. The content is the tenant's own and is not masked beyond bearer tokens and private\nkeys.",
+        "description": "Output of one tenant instance, as its owner reads it. Every call writes an operation\nrecord.",
         "operationId": "admin_instance_logs_api_admin_v1_instances__uuid__logs_get",
         "parameters": [
           {
@@ -20500,7 +20500,7 @@
     },
     "/api/admin/v1/logs": {
       "get": {
-        "description": "Runtime logs of the platform: API, task processes (optionally one component), the gateway\nor cluster events. One call spans at most 24 hours (7 days with a request id) and 500 lines;\n60 calls a minute per admin.",
+        "description": "Runtime logs of the platform: API, task processes (optionally one component), the gateway\nor cluster events. One call spans at most 24 hours (7 days with a request id) and 500\nlines.",
         "operationId": "admin_runtime_logs_api_admin_v1_logs_get",
         "parameters": [
           {
@@ -27163,7 +27163,7 @@
     },
     "/api/v1/instances/{uuid}/logs": {
       "get": {
-        "description": "Container log (read-only, not audited): non-owner 404; rate limit 20/min/user;\nrunning/stopping only, otherwise 409;\ntail_lines default 200, truncated above 2000.",
+        "description": "Instance output from the log store, in any status (read-only, not audited): non-owner 404;\nrate limit 20/min/user; tail_lines default 200, at most 2000; the newest lines since the\ninstance was created, at most 30 days back.",
         "operationId": "get_instance_logs_api_v1_instances__uuid__logs_get",
         "parameters": [
           {
@@ -28907,7 +28907,7 @@
     },
     "/api/v1/netgw/gateways/{uuid}/logs": {
       "get": {
-        "description": "Gateway container log: owner only, 20/min per user, not audited.",
+        "description": "Gateway output from the log store: owner only, 20/min per user, not audited.",
         "operationId": "gateway_logs_api_v1_netgw_gateways__uuid__logs_get",
         "parameters": [
           {
@@ -30767,7 +30767,7 @@
     },
     "/api/v1/org/netgw/gateways/{uuid}/logs": {
       "get": {
-        "description": "Gateway container log: owners and admins, 20/min per user, not audited.",
+        "description": "Gateway output from the log store: owners and admins, 20/min per user, not audited.",
         "operationId": "org_gateway_logs_api_v1_org_netgw_gateways__uuid__logs_get",
         "parameters": [
           {
@@ -31711,7 +31711,7 @@
     },
     "/api/v1/services/{slug}/logs": {
       "get": {
-        "description": "Read the rollout revision's container log first, the current revision without a rollout.\n\nrunning/stopping only, otherwise 409; shares the rate limit with instance logs, not audited.",
+        "description": "Output of the rollout revision, of the current revision without a rollout; empty before the\nfirst revision. Shares the rate limit with instance logs, not audited.",
         "operationId": "get_service_logs_api_v1_services__slug__logs_get",
         "parameters": [
           {

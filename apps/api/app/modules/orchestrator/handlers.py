@@ -3,6 +3,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.components import WorkerComponent
 from app.core.db import get_sessionmaker
 from app.core.k8s import (
     NodePortTaken,
@@ -87,14 +88,22 @@ async def act(session: AsyncSession, instance: Instance) -> None:
             pass
 
 
-@outbox_handler("instance.converge", retry=RetryPolicy(max_retries=8, timeout_seconds=300))
+@outbox_handler(
+    "instance.converge",
+    component=WorkerComponent.TENANT_MGR,
+    retry=RetryPolicy(max_retries=8, timeout_seconds=300),
+)
 async def handle_converge(session: AsyncSession, task: OutboxTask) -> None:
     instance = await _load(session, task)
     if instance is not None:
         await act(session, instance)
 
 
-@outbox_handler("instance.disk_cleanup", retry=RetryPolicy(max_retries=12, backoff_base_seconds=30))
+@outbox_handler(
+    "instance.disk_cleanup",
+    component=WorkerComponent.TENANT_MGR,
+    retry=RetryPolicy(max_retries=12, backoff_base_seconds=30),
+)
 async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) -> None:
     """Deferred wrap-up of a released instance (its remaining Services, Secrets and route, then
     the instance disk) and of a failed first boot (the instance disk only; started again later it
@@ -112,7 +121,11 @@ async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) 
     await release_system_volume(session, instance)
 
 
-@outbox_handler("disk.provision", retry=RetryPolicy(max_retries=8, backoff_base_seconds=30))
+@outbox_handler(
+    "disk.provision",
+    component=WorkerComponent.TENANT_MGR,
+    retry=RetryPolicy(max_retries=8, backoff_base_seconds=30),
+)
 async def handle_disk_provision(session: AsyncSession, task: OutboxTask) -> None:
     """Create the data disk's subvolume (quota = size, the hard limit) and bind it into the
     owner's namespace, or apply a grown size; mark provisioned on success. Dead letters are
@@ -128,6 +141,7 @@ async def handle_disk_provision(session: AsyncSession, task: OutboxTask) -> None
 
 @outbox_handler(
     "disk.deprovision",
+    component=WorkerComponent.TENANT_MGR,
     retry=RetryPolicy(max_retries=12, backoff_base_seconds=30, timeout_seconds=180),
 )
 async def handle_disk_deprovision(session: AsyncSession, task: OutboxTask) -> None:

@@ -198,8 +198,7 @@ jobs:
           need superdl-prewarm list nodes
           need superdl-prewarm list pods -n superdl
           deny superdl-prewarm list pods --all-namespaces
-          need superdl-api get pods --subresource=log
-          for sa in superdl-worker superdl-tenant-mgr superdl-node-mgr superdl-prewarm superdl-image-ops; do
+          for sa in superdl-api superdl-worker superdl-tenant-mgr superdl-node-mgr superdl-prewarm superdl-image-ops; do
             deny "$sa" get pods --subresource=log
           done
           for sa in superdl-api superdl-worker superdl-tenant-mgr superdl-node-mgr superdl-prewarm superdl-image-ops; do
