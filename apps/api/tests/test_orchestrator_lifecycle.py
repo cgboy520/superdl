@@ -639,6 +639,27 @@ class TestEventDriven:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
+    async def test_the_watch_stops_converging_once_the_lead_is_lost(self, client, sm, fake):
+        """Fails when a worker that lost the lead keeps moving instances from its open stream,
+        next to the process that leads now."""
+        leading = True
+
+        async def leads() -> bool:
+            return leading
+
+        task = asyncio.create_task(watch_instance_pods(sm, leads))
+        try:
+            await asyncio.sleep(0.2)
+            headers, uuid, ns = await self._creating(client, sm)
+            leading = False
+            fake.mark_ready(ns, uuid)
+            await asyncio.sleep(0.5)
+            assert (await get_instance(client, headers, uuid))["status"] == "creating"
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
 
 class TestRelease:
     async def test_release_flow(self, client, sm, fake):

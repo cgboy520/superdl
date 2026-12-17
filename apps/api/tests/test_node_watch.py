@@ -118,3 +118,40 @@ async def test_a_changed_label_is_written_back_from_the_watch(sm, monkeypatch) -
         with pytest.raises(asyncio.CancelledError):
             await task
         set_orchestrator(None)
+
+
+async def test_a_change_runs_nothing_once_the_lead_is_lost(sm, monkeypatch) -> None:
+    """Fails when a worker that lost the lead keeps running node passes from its open stream,
+    next to the process that leads now."""
+    kube = MemoryKube()
+    kube.put(NODE, _node("w-1", {POOL_NODE_LABEL: "kata"}))
+    set_orchestrator(Orchestrator(kube))
+    passes = 0
+    leading = True
+    node_pass = watch.node_pass
+
+    async def counted(sessions: Any) -> dict[str, int]:
+        nonlocal passes
+        counts = await node_pass(sessions)
+        passes += 1
+        return counts
+
+    async def leads() -> bool:
+        return leading
+
+    monkeypatch.setattr(watch, "node_pass", counted)
+    monkeypatch.setattr(watch, "NODE_SETTLE_SECONDS", 0.01)
+    task = asyncio.create_task(watch.watch_nodes(sm, leads))
+    try:
+        await _until(lambda: passes == 1)
+        leading = False
+        changed = kube.peek(NODE, "w-1")
+        changed.metadata.labels[POOL_NODE_LABEL] = "hami"
+        kube.touch(NODE, changed)
+        await asyncio.sleep(0.3)
+        assert passes == 1
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        set_orchestrator(None)
