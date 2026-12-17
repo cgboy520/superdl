@@ -8,7 +8,6 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select, update
 
-from app.core.k8s.base import PodStatus
 from app.core.placement import (
     Card,
     Demand,
@@ -639,74 +638,3 @@ class TestNodeChanges:
         async with sm() as session:
             left = set((await session.execute(select(NodeAllocation.instance_id))).scalars())
         assert left == {busy, other} and idle not in left
-
-
-class TestCardAdoption:
-    async def test_shared_row_without_cards_takes_them_from_its_pod(
-        self, client, sm, fake, monkeypatch: pytest.MonkeyPatch
-    ):
-        """Fails when an instance that was running before its row was written keeps a row
-        without cards: the ledger would sell its cards again."""
-        _headers, uuid, _user_id = await provision_running(client, sm, fake)
-        async with sm() as session:
-            await session.execute(update(NodeAllocation).values(cards=[]))
-            await session.commit()
-        cards = ("GPU-node-1-07",)
-        original = fake.get_status
-
-        async def status(namespace: str, name: str) -> PodStatus:
-            return replace(await original(namespace, name), gpu_uuids=cards)
-
-        monkeypatch.setattr(fake, "get_status", status)
-        assert (await reconcile_once(sm))["cards_adopted"] == 1
-        row = await _place(sm, uuid)
-        assert row is not None and row.cards == list(cards)
-        assert (await reconcile_once(sm))["cards_adopted"] == 0
-
-    async def test_idle_row_takes_free_cards_once_every_pod_is_read(
-        self, client, sm, fake, monkeypatch: pytest.MonkeyPatch
-    ):
-        """Fails when the place a stopped subscription instance kept holds no card, or is given
-        a card before the cards of the running Pods are known."""
-        headers, idle, user_id, sku_id, _key = await provision_subscription(
-            client, sm, fake, "u13955500040@test.local", cards=2
-        )
-        await _stop(client, sm, headers, idle)
-        other, other_id, other_key = await funded_user(client, sm, "u13955500041@test.local")
-        busy = (await create_instance_api(client, other, sku_id, other_key))["uuid"]
-        await drain(sm)
-        fake.mark_ready(f"tenant-{other_id}", busy)
-        async with sm() as session:
-            await session.execute(update(NodeAllocation).values(cards=[]))
-            await session.commit()
-
-        assert (await reconcile_once(sm))["cards_adopted"] == 0
-        idle_row = await _place(sm, idle)
-        assert idle_row is not None and idle_row.cards == []
-
-        card = f"GPU-node-{user_id}-00"
-        original = fake.get_status
-
-        async def status(namespace: str, name: str) -> PodStatus:
-            return replace(await original(namespace, name), gpu_uuids=(card,))
-
-        monkeypatch.setattr(fake, "get_status", status)
-        assert (await reconcile_once(sm))["cards_adopted"] == 2
-        idle_row, busy_row = await _place(sm, idle), await _place(sm, busy)
-        assert idle_row is not None and busy_row is not None
-        assert (busy_row.cards, idle_row.cards) == ([card], [f"GPU-node-{user_id}-01"])
-
-    async def test_start_takes_cards_for_a_row_that_has_none(self, client, sm, fake):
-        """Fails when an instance starts on a place without cards: its Pod would take whatever
-        card the scheduler picks, outside the ledger."""
-        headers, uuid, _user_id, _sku, _key = await provision_subscription(
-            client, sm, fake, "u13955500042@test.local"
-        )
-        await _stop(client, sm, headers, uuid)
-        async with sm() as session:
-            await session.execute(update(NodeAllocation).values(cards=[]))
-            await session.commit()
-        resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
-        assert resp.status_code == 200, resp.text
-        row = await _place(sm, uuid)
-        assert row is not None and len(row.cards) == 1

@@ -487,8 +487,7 @@ class PodStatus:
     """Pod status; deleting means deletion was requested but the object still exists, independent of
     phase.
     started_at = when the workspace container first entered running (aware-UTC; None if never);
-    gpu_uuids = the shared cards the scheduler gave the Pod; failure = why a Pod in a terminal
-    phase ended, in the kubelet's words."""
+    failure = why a Pod in a terminal phase ended, in the kubelet's words."""
 
     exists: bool
     ready: bool = False
@@ -500,7 +499,6 @@ class PodStatus:
     labels: dict[str, str] = field(default_factory=dict)
     started_at: datetime | None = None
     pod_ip: str | None = None
-    gpu_uuids: tuple[str, ...] = ()
     failure: str | None = None
 
     @property
@@ -716,8 +714,6 @@ INSTANCE_SCRATCH_GI = 10
 HAMI_REGISTER_ANNOTATION = "hami.io/node-nvidia-register"
 #: Pod annotation naming the cards (comma-separated UUIDs) the shared-GPU scheduler may use.
 HAMI_USE_UUID_ANNOTATION = "nvidia.com/use-gpuuuid"
-#: Pod annotation in which the shared-GPU scheduler records the cards it gave each container.
-HAMI_ALLOCATED_ANNOTATION = "hami.io/vgpu-devices-allocated"
 
 
 @dataclass(frozen=True)

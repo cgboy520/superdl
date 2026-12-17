@@ -31,7 +31,6 @@ from app.core.k8s.base import (
     GATEWAY_NAMESPACE,
     GATEWAY_SVC_LISTENER,
     GPU_MODEL_NODE_LABEL,
-    HAMI_ALLOCATED_ANNOTATION,
     HAMI_REGISTER_ANNOTATION,
     INFRA_NODE_LABEL,
     INFRA_ROLE_LABELS,
@@ -383,18 +382,6 @@ def parse_hami_devices(raw: str | None) -> tuple[GpuCard, ...]:
                 GpuCard(uuid=parts[0], vram_mb=_label_int(parts[2]), slots=_label_int(parts[1]))
             )
     return tuple(cards)
-
-
-def parse_hami_allocation(raw: str | None) -> tuple[str, ...]:
-    """Card UUIDs of a Pod's shared-GPU allocation: "uuid,type,memory,cores:" per card, ";"
-    between containers."""
-    uuids: list[str] = []
-    for container in (raw or "").split(";"):
-        for record in container.split(":"):
-            uuid = record.split(",")[0].strip()
-            if uuid and uuid not in uuids:
-                uuids.append(uuid)
-    return tuple(uuids)
 
 
 def _node_is_infra(labels: dict[str, str]) -> bool:
@@ -1331,9 +1318,6 @@ class Orchestrator:
             labels=dict(pod.metadata.labels or {}),
             started_at=_container_started_at(pod),
             pod_ip=pod.status.pod_ip,
-            gpu_uuids=parse_hami_allocation(
-                (pod.metadata.annotations or {}).get(HAMI_ALLOCATED_ANNOTATION)
-            ),
             failure=_pod_failure(pod),
         )
 

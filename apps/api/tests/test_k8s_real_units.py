@@ -68,7 +68,6 @@ from app.core.k8s.orchestrator import (
     build_ceph_secret,
     build_instance_pod,
     cpu_millis,
-    parse_hami_allocation,
     parse_hami_devices,
     pod_requests,
     quantity_bytes,
@@ -792,11 +791,6 @@ class TestNodeCapacity:
     )
     def test_cpu_millis(self, quantity: str | None, millis: int):
         assert cpu_millis(quantity) == millis
-
-    def test_allocation_annotation_lists_each_card_once(self):
-        raw = "GPU-a,NVIDIA,8192,50:GPU-b,NVIDIA,8192,50:;GPU-a,NVIDIA,1024,10:;"
-        assert parse_hami_allocation(raw) == ("GPU-a", "GPU-b")
-        assert parse_hami_allocation(None) == ()
 
     def test_gfd_version_full_label(self):
         labels = {
