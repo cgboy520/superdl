@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.core.k8s.base import PodStatus
 from app.core.placement import (
@@ -25,7 +25,7 @@ from app.core.timeutil import now_utc
 from app.modules.billing.subscriptions import Subscription
 from app.modules.nodes import service as nodes_service
 from app.modules.nodes.models import NodeSpec
-from app.modules.orchestrator import placement
+from app.modules.orchestrator import placement, queries
 from app.modules.orchestrator.models import Instance, InstanceEvent, NodeAllocation
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
@@ -312,6 +312,12 @@ class TestRooms:
         ]
         assert [r.node for r in nodes_service.rooms(specs, side_vcpu_cap=16)] == ["ok"]
 
+    def test_node_asked_to_stop_selling_sells_nothing_before_the_cluster_follows(self):
+        """Fails when an instance can still be placed on a node between the operator's stop of
+        selling (or type switch) and the cordon reaching the cluster."""
+        specs = [self._spec(node_name="asked", desired_unschedulable=True)]
+        assert nodes_service.rooms(specs, side_vcpu_cap=16) == []
+
     def test_shared_node_offers_its_registered_cards_and_a_side_budget(self):
         [room] = nodes_service.rooms([self._spec()], side_vcpu_cap=16)
         assert room.cards == [
@@ -580,8 +586,44 @@ class TestSubscriptionPlace:
         assert await _status(sm, uuid) == "stopped"
         assert await _place(sm, uuid) is not None
 
+    async def test_replayed_renewal_asks_for_no_place(self, client, sm, fake):
+        """Fails when the retry of a renewal that was already paid is refused for capacity
+        instead of answering with the order it placed."""
+        headers, uuid, _user_id, _sku, _key = await provision_subscription(
+            client, sm, fake, "u13955500033@test.local"
+        )
+        await _stop(client, sm, headers, uuid)
+        body = {"period": "month", "period_count": 1}
+        keyed = {**headers, "Idempotency-Key": "renew-once"}
+        first = await client.post(f"/api/v1/instances/{uuid}/renew", json=body, headers=keyed)
+        assert first.status_code == 200, first.text
+        async with sm() as session:
+            await session.execute(update(NodeSpec).values(status="NotReady"))
+            await session.commit()
+        again = await client.post(f"/api/v1/instances/{uuid}/renew", json=body, headers=keyed)
+        assert again.status_code == 200, again.text
+        assert again.json()["quote"] == first.json()["quote"]
+        async with sm() as session:
+            renewals = await session.scalar(
+                select(func.count())
+                .select_from(Subscription)
+                .where(Subscription.renewed_from_id.is_not(None))
+            )
+        assert renewals == 1
+
 
 class TestNodeChanges:
+    async def test_pod_going_away_without_a_place_still_counts_on_its_node(self, sm, fake):
+        """Fails when a node counts as empty (type switch, removal, MIG layout) while the Pod of
+        an instance whose place went to another is still there."""
+        await seed_node_spec(sm, node_name="n-1")
+        leaving, _ = await seed_instance(sm, status="stopping", node_name="n-1")
+        async with sm() as session:
+            await placement.release(session, leaving)
+            await session.commit()
+        async with sm() as session:
+            assert await queries.count_active_instances_on_node(session, "n-1") == 1
+
     async def test_switching_a_node_drops_the_places_idle_instances_kept(self, sm, fake):
         """Fails when a node that changed type still carries the place of a stopped instance:
         its next Pod would be bound to cards the node no longer sells."""

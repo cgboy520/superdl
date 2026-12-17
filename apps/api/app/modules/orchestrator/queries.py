@@ -327,13 +327,17 @@ async def count_active_instances_on_node(session: AsyncSession, node_name: str) 
 
 
 async def count_active_instances_by_node(session: AsyncSession) -> dict[str, int]:
-    """Node name → instances with a Pod there; same definition as count_active_instances_on_node."""
+    """Node name → instances with a Pod there; same definition as count_active_instances_on_node.
+    The node is the one of the ledger row, or, for an instance whose place already went to
+    another while its Pod goes away, the node the Pod was seen on."""
+    node = func.coalesce(NodeAllocation.node_name, Instance.node_name)
     rows = (
         await session.execute(
-            select(NodeAllocation.node_name, func.count())
-            .join(Instance, Instance.id == NodeAllocation.instance_id)
-            .where(Instance.status.in_(sm_def.POD_STATUSES))
-            .group_by(NodeAllocation.node_name)
+            select(node, func.count())
+            .select_from(Instance)
+            .outerjoin(NodeAllocation, NodeAllocation.instance_id == Instance.id)
+            .where(Instance.status.in_(sm_def.POD_STATUSES), node.is_not(None))
+            .group_by(node)
         )
     ).all()
     return {str(name): int(n) for name, n in rows}
