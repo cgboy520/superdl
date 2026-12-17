@@ -25,7 +25,8 @@ from app.core.timeutil import now_utc
 from app.modules.billing.subscriptions import Subscription
 from app.modules.nodes import service as nodes_service
 from app.modules.nodes.models import NodeSpec
-from app.modules.orchestrator.models import Instance, NodeAllocation
+from app.modules.orchestrator import placement
+from app.modules.orchestrator.models import Instance, InstanceEvent, NodeAllocation
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
@@ -236,6 +237,16 @@ class TestChoose:
     def test_no_node_no_hold(self):
         assert choose([], _demand()) is None
 
+    def test_named_node_is_the_last_choice_and_still_a_choice(self):
+        """Fails when a node that just could not start a Pod keeps winning the packing order,
+        or is refused although nothing else has room."""
+        rooms = [_room(node="a", pool="kata", gpus=8), _room(node="b", pool="kata", gpus=2)]
+        demand = _demand(pools=("kata",))
+        hold = choose(rooms, demand, last={"b"})
+        assert hold is not None and hold.node == "a"
+        only = choose(rooms[1:], demand, last={"b"})
+        assert only is not None and only.node == "b"
+
 
 KATA_SPEC = {
     "vcpu": 8,
@@ -415,6 +426,49 @@ class TestLedger:
         resp = await client.post(f"/api/v1/instances/{data['uuid']}/start", headers=headers)
         assert (resp.status_code, resp.json()["code"]) == (409, "NO_CAPACITY")
         assert await _status(sm, data["uuid"]) == "stopped"
+
+    async def test_node_that_could_not_start_a_pod_is_taken_last_for_a_while(
+        self, client, sm, fake
+    ):
+        """Fails when the retry after a failed boot, or the next buyer, is packed onto the node
+        that just could not start a Pod, or when that node stays out of favour for good."""
+        sku_id = await _dedicated_sku(sm)
+        await seed_node_spec(sm, node_name="k-1", pool="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="k-2", pool="kata", gpu_count=4)
+
+        async def buy(email: str) -> tuple[dict, int, str]:
+            headers, user_id, key_id = await funded_user(client, sm, email, "500.00")
+            data = await create_instance_api(client, headers, sku_id, key_id)
+            return headers, user_id, data["uuid"]
+
+        async def node_of(uuid: str) -> str:
+            row = await _place(sm, uuid)
+            assert row is not None
+            return row.node_name
+
+        headers, user_id, uuid = await buy("u13955500030@test.local")
+        await drain(sm)
+        assert await node_of(uuid) == "k-1"
+        fake.end_pod(f"tenant-{user_id}", uuid, reason="StartError", message="nvml error")
+        await reconcile_once(sm)
+        assert await _status(sm, uuid) == "failed"
+        await drain(sm)
+
+        resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert await node_of(uuid) == "k-2"
+        _h, _u, next_uuid = await buy("u13955500031@test.local")
+        assert await node_of(next_uuid) == "k-2"
+
+        async with sm() as session:
+            await session.execute(
+                update(InstanceEvent)
+                .where(InstanceEvent.to_status == "failed")
+                .values(created_at=now_utc() - placement.SUSPECT_FOR - timedelta(minutes=1))
+            )
+            await session.commit()
+        _h, _u, late_uuid = await buy("u13955500032@test.local")
+        assert await node_of(late_uuid) == "k-1"
 
     async def test_restart_keeps_the_place(self, client, sm, fake):
         """Fails when a restart gives the card away between its stop and its start."""

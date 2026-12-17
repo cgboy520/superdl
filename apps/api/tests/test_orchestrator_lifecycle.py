@@ -14,6 +14,8 @@ from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
 from app.core.platform_config import env_layer
 from app.core.timeutil import ensure_utc, now_utc
+from app.modules.nodes.models import NodeSpec
+from app.modules.notify.models import AdminAlert
 from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
 from app.modules.orchestrator.reconciler import observe_pod, reconcile_once, tick
 from app.workers.watch import watch_instance_pods
@@ -347,7 +349,103 @@ class TestFailureModes:
         await reconcile_once(sm)
         assert (f"tenant-{user_id}", f"{uuid}-root") not in fake.ceph_volumes
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
-        assert any("resources were not ready in time" in n["title"] for n in notes)
+        assert any(n["title"] == "Instance creation failed" for n in notes)
+
+    async def test_pod_that_ended_fails_the_boot_at_once(self, client, sm, fake):
+        """Fails when a Pod that can no longer become ready is waited on until the timeout, when
+        the node that could not start it goes unreported, or when its name reaches the tenant."""
+        headers, user_id, key_id = await funded_user(client, sm, "u13900000023@test.local")
+        sku_id = await create_test_sku(sm)
+        uuid = (await create_instance_api(client, headers, sku_id, key_id))["uuid"]
+        await drain(sm)
+        ns = f"tenant-{user_id}"
+        node = fake.pods[(ns, uuid)].spec.node_name
+        fake.end_pod(ns, uuid, reason="StartError", message="nvml error: unknown error")
+
+        counts = await reconcile_once(sm)
+        assert counts["to_failed"] == 1
+        assert (ns, uuid) not in fake.pods
+        admin = await admin_headers(sm, client)
+        seen = (await client.get(f"/api/admin/v1/instances/{uuid}/events", headers=admin)).json()[
+            "items"
+        ][0]
+        assert (seen["from_status"], seen["reason"]) == ("creating", "pod_lost")
+        assert seen["event_metadata"] == {"node": node}
+        mine = (await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)).json()[
+            "items"
+        ][0]
+        assert (mine["reason"], mine["event_metadata"]) == ("pod_lost", None)
+        async with sm() as session:
+            notice = (
+                await session.execute(
+                    select(AdminAlert).where(AdminAlert.rule == "node.boot_failed")
+                )
+            ).scalar_one()
+        assert (notice.target_kind, notice.target_id) == ("node", node)
+        assert "StartError" in notice.summary and "nvml error" in notice.summary
+        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+        assert any(n["title"] == "Instance creation failed" for n in notes)
+
+    @pytest.mark.parametrize("how", ["ended", "timeout"])
+    async def test_failed_start_is_not_called_a_failed_creation(self, client, sm, fake, how: str):
+        """Fails when the owner of an instance that ran before is told its creation failed, or
+        when a container that ran and exited marks the node it ran on."""
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        ns = f"tenant-{user_id}"
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        await drain(sm)
+        if how == "ended":
+            fake.end_pod(ns, uuid, reason="Error", ran=True)
+        else:
+            async with sm() as session:
+                await session.execute(
+                    update(InstanceEvent)
+                    .where(InstanceEvent.to_status == "starting")
+                    .values(created_at=now_utc() - timedelta(minutes=6))
+                )
+                await session.commit()
+
+        counts = await reconcile_once(sm)
+        assert counts["to_failed"] == 1
+        last = (await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)).json()[
+            "items"
+        ][0]
+        assert (last["from_status"], last["to_status"]) == ("starting", "failed")
+        assert last["reason"] == ("pod_lost" if how == "ended" else "schedule_timeout")
+        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+        titles = [n["title"] for n in notes]
+        assert "Instance start failed" in titles
+        assert not any("creation" in title for title in titles)
+        async with sm() as session:
+            marked = (
+                await session.execute(
+                    select(InstanceEvent).where(
+                        InstanceEvent.event_metadata["node"].astext.is_not(None)
+                    )
+                )
+            ).first()
+            notices = (await session.execute(select(AdminAlert))).scalars().all()
+        assert marked is None and notices == []
+        await drain(sm)
+        assert (ns, f"{uuid}-root") in fake.ceph_volumes
+
+    async def test_ended_pod_that_is_going_away_is_not_judged(self, client, sm, fake):
+        """Fails when a Pod that is already being deleted fails the boot waiting behind it."""
+        headers, user_id, key_id = await funded_user(client, sm, "u13900000024@test.local")
+        sku_id = await create_test_sku(sm)
+        uuid = (await create_instance_api(client, headers, sku_id, key_id))["uuid"]
+        await drain(sm)
+        ns = f"tenant-{user_id}"
+        fake.graceful_delete = True
+        fake.end_pod(ns, uuid, reason="StartError")
+        await fake.delete_instance(ns, uuid)
+
+        counts = await reconcile_once(sm)
+        assert counts["to_failed"] == 0
+        assert (await get_instance(client, headers, uuid))["status"] == "creating"
 
     async def test_leaked_pod_reclaimed(self, client, sm, fake):
         """A leaked Pod without a DB owner is reclaimed."""
@@ -382,6 +480,13 @@ class TestUnreadyTimer:
             ).scalar_one()
 
     @staticmethod
+    async def _node_seen(sm, status: str) -> None:
+        """What the inventory says of the node: NotReady once its kubelet stops reporting."""
+        async with sm() as session:
+            await session.execute(update(NodeSpec).values(status=status))
+            await session.commit()
+
+    @staticmethod
     def _pin(monkeypatch, clock: _Clock) -> None:
         """Set a 600-second grace window and inject the given clock."""
         from app.core.config import get_settings
@@ -401,6 +506,7 @@ class TestUnreadyTimer:
         self._pin(monkeypatch, clock)
 
         fake.mark_unready(ns, uuid)
+        await self._node_seen(sm, "NotReady")
         assert (await reconcile_once(sm))["to_failed"] == 0
         first_seen = await self._unready_since(sm, uuid)
         assert first_seen is not None
@@ -429,10 +535,12 @@ class TestUnreadyTimer:
         self._pin(monkeypatch, clock)
         for run in (1, 2):
             fake.mark_unready(ns, uuid)
+            await self._node_seen(sm, "NotReady")
             await reconcile_once(sm)
             clock.offset += timedelta(seconds=601)
             assert (await reconcile_once(sm))["to_failed"] == 1
             if run == 1:
+                await self._node_seen(sm, "Ready")
                 resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
                 assert resp.status_code == 200, resp.text
                 await drain(sm)
@@ -463,6 +571,7 @@ class TestUnreadyTimer:
         assert await self._unready_since(sm, uuid) is None
 
         fake.mark_unready(ns, uuid)
+        await self._node_seen(sm, "NotReady")
         clock.offset = timedelta(seconds=660)
         assert (await reconcile_once(sm))["to_failed"] == 0
         restarted = await self._unready_since(sm, uuid)

@@ -254,7 +254,8 @@ def _ready_condition(obj: Any) -> bool:
 
 def _container_started_at(pod: Any) -> Any:
     """Earliest running / terminated startedAt of the workspace container (still the first one after
-    restarts); None if never started."""
+    restarts); None if never started. The Unix epoch is the zero time the runtime reports for a
+    container it could not start."""
     starts: list[Any] = []
     for cs in pod.status.container_statuses or []:
         if cs.name != WORKSPACE_CONTAINER:
@@ -266,7 +267,28 @@ def _container_started_at(pod: Any) -> Any:
                 starts.append(state.running.started_at)
             if state.terminated is not None and state.terminated.started_at is not None:
                 starts.append(state.terminated.started_at)
+    starts = [at for at in starts if at.timestamp() > 0]
     return min(starts) if starts else None
+
+
+_FAILURE_MAX_CHARS = 300
+
+
+def _pod_failure(pod: Any) -> str | None:
+    """Why a Pod in a terminal phase ended: the Pod's own reason (eviction, a refused device
+    request), else its first container that did not exit cleanly; None while it lives."""
+    status = pod.status
+    if status.phase not in ("Failed", "Succeeded"):
+        return None
+    text = ": ".join(part for part in (status.reason, status.message) if part)
+    if not status.reason:
+        for cs in [*(status.init_container_statuses or []), *(status.container_statuses or [])]:
+            ended = cs.state.terminated if cs.state is not None else None
+            if ended is not None and ended.exit_code != 0:
+                reason = f"{ended.reason or 'Error'} (exit {ended.exit_code})"
+                text = f"{cs.name}: {reason} {ended.message or ''}"
+                break
+    return " ".join(text.split())[:_FAILURE_MAX_CHARS] or None
 
 
 def _label_int(value: str | None) -> int:
@@ -1395,6 +1417,7 @@ class Orchestrator:
             gpu_uuids=parse_hami_allocation(
                 (pod.metadata.annotations or {}).get(HAMI_ALLOCATED_ANNOTATION)
             ),
+            failure=_pod_failure(pod),
         )
 
     async def list_instance_pods(self) -> list[PodStatus]:

@@ -335,6 +335,10 @@
     "legacy": {
       "title": "提醒"
     },
+    "node_boot_failed": {
+      "action": "检查该节点的显卡和容器运行时；持续失败就停售该节点。",
+      "title": "实例在某个节点上未能启动"
+    },
     "policy_large_move": {
       "action": "确认新的值是有意设置的。",
       "title": "计费参数大幅变动"
