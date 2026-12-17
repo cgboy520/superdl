@@ -968,7 +968,7 @@ class TestNeverReadyOccupancy:
 
     def test_startup_probe_threshold_below_platform_timeout(self):
         from app.core.k8s.base import STARTUP_PROBE_PERIOD_SECONDS
-        from app.modules.orchestrator.service import startup_failure_threshold
+        from app.modules.orchestrator.podspec import startup_failure_threshold
 
         assert startup_failure_threshold(300) * STARTUP_PROBE_PERIOD_SECONDS < 300
         assert startup_failure_threshold(10) == 3
@@ -979,7 +979,7 @@ class TestLifecycleRateLimit:
         """Start / stop share the per-user hourly bucket: once full, stop / start / restart and
         service start are all 429."""
         from app.core.ratelimit import check_rate_limit
-        from app.modules.orchestrator.service import LIFECYCLE_MAX_PER_HOUR
+        from app.modules.orchestrator.lifecycle import LIFECYCLE_MAX_PER_HOUR
 
         headers, uuid, user_id = await provision_running(
             client, sm, fake, "u13900000604@test.local"

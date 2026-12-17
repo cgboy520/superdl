@@ -149,6 +149,9 @@ type = "forbidden"
 source_modules = ["app.modules.billing"]
 forbidden_modules = [
     "app.modules.orchestrator.service",
+    "app.modules.orchestrator.creation",
+    "app.modules.orchestrator.lifecycle",
+    "app.modules.orchestrator.podspec",
     "app.modules.orchestrator.disks",
     "app.modules.orchestrator.preempt",
     "app.modules.orchestrator.handlers",

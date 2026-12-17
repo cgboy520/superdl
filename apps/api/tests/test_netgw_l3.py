@@ -19,7 +19,7 @@ from app.core.timeutil import now_utc
 from app.modules.netgw.models import NetGateway, NetGatewayAttachment
 from app.modules.netgw.patrol import netgw_patrol
 from app.modules.orchestrator.models import Instance, InstanceEvent
-from app.modules.orchestrator.service import build_pod_spec_with_cluster
+from app.modules.orchestrator.podspec import build_pod_spec_with_cluster
 from tests.helpers import drain, seed_instance, user_headers_with_id
 from tests.test_netgw import IMAGE, TUNNELS, enabled, wg_body  # noqa: F401
 

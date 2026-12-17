@@ -99,7 +99,7 @@ class TestCreateLifecycle:
         import hmac
         from urllib.parse import parse_qs, urlparse
 
-        from app.modules.orchestrator.service import _token_plain
+        from app.modules.orchestrator.access import token_plain
 
         qs = parse_qs(urlparse(access["jupyter_url"]).query)
         async with sm() as session:
@@ -108,7 +108,7 @@ class TestCreateLifecycle:
             ).scalar_one()
         assert inst.jupyter_token.startswith("enc:v2:")
         expected_sig = hmac.new(
-            _token_plain(inst).encode(),
+            token_plain(inst).encode(),
             f"{qs['code'][0]}.{qs['exp'][0]}".encode(),
             hashlib.sha256,
         ).hexdigest()

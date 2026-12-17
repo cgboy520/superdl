@@ -28,7 +28,7 @@ from app.core.k8s.base import (
 )
 from app.modules.fabric import service as fabric_service
 from app.modules.fabric.models import FabricAccount, FabricAddress
-from app.modules.orchestrator.service import build_pod_spec
+from app.modules.orchestrator.podspec import build_pod_spec
 from tests.helpers import gpu_spec, make_instance, provision_running
 
 _NET = FabricNetwork(

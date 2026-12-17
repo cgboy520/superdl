@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import not_found
+from app.core.errors import conflict, not_found
 from app.core.money import hourly_cost
 from app.core.pricing import MARKET_SPOT, MARKET_SUBSCRIPTION
 from app.modules.orchestrator import statemachine as sm_def
@@ -120,6 +120,24 @@ async def running_cost_by_user(
             burn += hourly_cost(price, count)
         out[user_id] = (burn, running + 1)
     return out
+
+
+async def admin_get_instance(session: AsyncSession, instance_uuid: str) -> Instance:
+    """Admin fetch by uuid (any tenant); missing → 404."""
+    instance = (
+        await session.execute(select(Instance).where(Instance.uuid == instance_uuid))
+    ).scalar_one_or_none()
+    if instance is None:
+        raise not_found(key="orchestrator.instanceNotFound")
+    return instance
+
+
+def reject_service_instance(instance: Instance) -> None:
+    """Revision instances of a service reject instance-level lifecycle operations (stop / start /
+    restart / release / token reset),
+    driven by /services instead; renewal / conversion and read-only endpoints work as usual."""
+    if instance.service_id is not None:
+        raise conflict(key="orchestrator.serviceInstanceLifecycle")
 
 
 async def lock_instance_for_billing(session: AsyncSession, instance_id: int) -> None:

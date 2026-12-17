@@ -15,8 +15,8 @@ from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
 from app.modules.fabric import service as fabric_service
 from app.modules.orchestrator import statemachine as sm_def
 from app.modules.orchestrator.models import DataDisk, Instance
+from app.modules.orchestrator.podspec import build_pod_spec_with_cluster, mounted_disks
 from app.modules.orchestrator.ports import block_port, ensure_port
-from app.modules.orchestrator.service import build_pod_spec_with_cluster, mounted_disks
 from app.modules.orchestrator.storage import (
     ensure_data_volume,
     ensure_system_volume,

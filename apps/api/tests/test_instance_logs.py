@@ -5,7 +5,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from app.modules.orchestrator import service as orch_service
+from app.modules.orchestrator.access import LOGS_PER_MINUTE_MAX
 from app.modules.orchestrator.models import Instance
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import drain, provision_running
@@ -102,7 +102,7 @@ class TestInstanceLogs:
     async def test_rate_limit_per_minute(self, client, sm, fake, log_store):
         """Per-user cap per minute: reads up to the cap are 200, the next is 429."""
         headers, uuid, _user_id = await provision_running(client, sm, fake)
-        for _ in range(orch_service.LOGS_PER_MINUTE_MAX):
+        for _ in range(LOGS_PER_MINUTE_MAX):
             resp = await _get_logs(client, headers, uuid)
             assert resp.status_code == 200, resp.text
         resp = await _get_logs(client, headers, uuid)

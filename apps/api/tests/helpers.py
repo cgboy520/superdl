@@ -30,9 +30,9 @@ from app.modules.account.models import VerificationCode
 from app.modules.adminapi.auth_service import create_admin
 from app.modules.billing import service as billing_service, wallet
 from app.modules.catalog.models import PlatformImage, Sku
+from app.modules.orchestrator.access import encode_token
 from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent
 from app.modules.orchestrator.reconciler import reconcile_once
-from app.modules.orchestrator.service import _encode_token
 
 IMAGE_PYTORCH = "registry.superdl.local/pytorch:2.9.0-cu128"
 
@@ -737,7 +737,7 @@ def make_instance(**overrides) -> Instance:
         "gpu_count": 1,
         "image_ref": "img:latest",
         "ssh_port": 30022,
-        "jupyter_token": _encode_token("tok", instance_uuid=uuid),
+        "jupyter_token": encode_token("tok", instance_uuid=uuid),
         "authorized_keys": [],
         "k8s_namespace": "tenant-1",
         "status": "creating",

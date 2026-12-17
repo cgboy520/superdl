@@ -781,12 +781,12 @@ class TestPatrolLockedRecheck:
         from unittest.mock import AsyncMock
 
         from app.modules.billing import subscriptions
-        from app.modules.orchestrator import queries, service, transitions
+        from app.modules.orchestrator import lifecycle, queries, service, transitions
         from app.modules.orchestrator.models import Instance, InstanceEvent
         from tests.helpers import create_test_sku
 
         at = H + timedelta(minutes=30)
-        for module in (patrol, subscriptions, service, transitions):
+        for module in (patrol, subscriptions, lifecycle, transitions):
             monkeypatch.setattr(module, "now_utc", lambda: at)
         sku_id = await create_test_sku(sm, price_hourly=Decimal("2.0000"))
         inst_id, uuid = await seed_instance(

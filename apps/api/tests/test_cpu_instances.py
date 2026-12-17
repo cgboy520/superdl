@@ -21,8 +21,8 @@ from app.modules.catalog import service as catalog_service
 from app.modules.catalog.models import Sku
 from app.modules.nodes.models import NodeSpec
 from app.modules.orchestrator.models import Instance
+from app.modules.orchestrator.podspec import build_pod_spec
 from app.modules.orchestrator.reconciler import reconcile_once
-from app.modules.orchestrator.service import build_pod_spec
 from tests.helpers import (
     IMAGE_PYTORCH,
     admin_headers,
@@ -105,7 +105,7 @@ class TestGpuRequest:
         shares its source with build_gpu_request)."""
         from app.core.errors import AppError, ErrorCode
         from app.modules.nodes import service as nodes_service
-        from app.modules.orchestrator.service import _require_cluster_for_pool
+        from app.modules.orchestrator.creation import require_cluster_for_pool
 
         fake.probe_hami_ready = False
         async with sm() as session:
@@ -113,9 +113,9 @@ class TestGpuRequest:
             await session.commit()
         async with sm() as session:
             with pytest.raises(AppError) as exc:
-                await _require_cluster_for_pool(session, "hami", 1)
+                await require_cluster_for_pool(session, "hami", 1)
             assert exc.value.code == ErrorCode.CLUSTER_NOT_READY
-            await _require_cluster_for_pool(session, "hami", 0)
+            await require_cluster_for_pool(session, "hami", 0)
 
     def test_cpu_on_hami_pool_still_requests_no_gpu(self):
         """gpu_count==0 is decided before the pool branch: a CPU tier on the hami pool requests no
