@@ -412,11 +412,12 @@ _COPY: dict[str, dict[str, str]] = {
     "publicip.low_balance.content": {
         "en-US": (
             'Public IP {address} of instance "{name}" renews on {date} for {amount}. The balance'
-            " does not cover it; without a top-up the address is released then."
+            " does not cover it; without a top-up the address is released then and the instance,"
+            " if it is running, restarts."
         ),
         "zh-CN": (
             "实例「{name}」的公网 IP {address} 将于 {date} 续费 {amount},"  # cjk-ok
-            "当前余额不足;届时仍不足将释放该地址。"  # cjk-ok
+            "当前余额不足;届时仍不足将释放该地址,运行中的实例会重启一次。"  # cjk-ok
         ),
     },
     "publicip.released_unpaid.title": {
@@ -426,10 +427,12 @@ _COPY: dict[str, dict[str, str]] = {
     "publicip.released_unpaid.content": {
         "en-US": (
             'Public IP {address} of instance "{name}" was released: the balance did not cover'
-            " the renewal of {amount}."
+            " the renewal of {amount}. The instance, if it is running, restarts without the"
+            " address."
         ),
         "zh-CN": (
             "实例「{name}」的公网 IP {address} 已释放:余额不足以支付续费 {amount}。"  # cjk-ok
+            "运行中的实例会重启一次,重启后不再使用该地址。"  # cjk-ok
         ),
     },
     "publicip.released_admin.title": {
@@ -437,8 +440,14 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "公网 IP 已被管理员释放",  # cjk-ok
     },
     "publicip.released_admin.content": {
-        "en-US": 'Public IP {address} of instance "{name}" was released by an administrator.',
-        "zh-CN": "实例「{name}」的公网 IP {address} 已被管理员释放。",  # cjk-ok
+        "en-US": (
+            'Public IP {address} of instance "{name}" was released by an administrator. The'
+            " instance, if it is running, restarts without the address."
+        ),
+        "zh-CN": (
+            "实例「{name}」的公网 IP {address} 已被管理员释放。"  # cjk-ok
+            "运行中的实例会重启一次,重启后不再使用该地址。"  # cjk-ok
+        ),
     },
     "netgw.org_attached.title": {
         "en-US": 'Instance "{name}" joined a tenant network',

@@ -6,20 +6,19 @@
  */
 import type { AdminPublicIpBindingOutState } from './adminPublicIpBindingOutState';
 import type { AdminPublicIpBindingOutStatus } from './adminPublicIpBindingOutStatus';
-import type { PublicIpPort } from './publicIpPort';
 
 /**
- * One binding, live or past: who held the address when, on which node it is in effect.
+ * One binding, live or past: who held the address when; node is the node of the running
+ * instance that has it.
  */
 export interface AdminPublicIpBindingOut {
   address: string;
-  applied_node: string | null;
   bind_address: string;
   created_at: string;
   instance_name: string;
   instance_uuid: string;
+  node: string | null;
   paid_through: string;
-  ports: PublicIpPort[];
   release_reason: string | null;
   released_at: string | null;
   state: AdminPublicIpBindingOutState;

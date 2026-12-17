@@ -71,8 +71,11 @@ data:
   # their public egress addresses (shown to tenants for their firewall allow-lists).
   SUPERDL_NETGW_IMAGE: ""
   SUPERDL_NETGW_EGRESS_IPS: ""
-  # Pod and Service ranges of the cluster (tunnelled networks must not overlap them).
+  # Pod and Service ranges of the cluster (tunnelled networks and the bind addresses of public IPs
+  # must not overlap them).
   SUPERDL_TENANT_POD_CIDR: "10.42.0.0/16"
+  # Ports of a bound public IP that stay closed to the Internet, TCP and UDP; empty closes none.
+  SUPERDL_PUBLIC_IP_BLOCKED_PORTS: "53,80,443,445,8080,8443"
   # Kata guest per GPU model ("MODEL=RuntimeClass[,...]", canonical model names); empty = every
   # kata instance on kata-qemu-nvidia-gpu. See deploy/cluster/runbooks/hardware-notes.md.
   SUPERDL_KATA_RUNTIME_CLASSES: ""

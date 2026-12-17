@@ -6,7 +6,7 @@ fail_next_volume and fail_next_netgw reset once consumed; fail_probe stays until
 explicitly.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -21,6 +21,7 @@ from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     GPU_MODEL_NODE_LABEL,
     INSTANCE_LABEL,
+    IP_POOL_ANNOTATION,
     MANAGED_LABEL,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
@@ -28,6 +29,7 @@ from app.core.k8s.base import (
     NETGW_NAMESPACE,
     POOL_NODE_LABEL,
     PREWARM_NAMESPACE,
+    PUBIP_DESIRED_CONFIGMAP,
     PUBIP_NAMESPACE,
     REMOVED_NODES_CONFIGMAP,
     WORKSPACE_CONTAINER,
@@ -41,9 +43,6 @@ from app.core.k8s.base import (
     InstancePodSpec,
     NetgwSpec,
     NodeInfo,
-    PublicIpNode,
-    PublicIpObserved,
-    PublicIpSpec,
     derive_distro,
     instance_env_secret_name,
     kata_runtime_classes,
@@ -58,6 +57,7 @@ from app.core.k8s.health import (
     WorkloadRow,
 )
 from app.core.k8s.kube import (
+    CILIUM_POD_IP_POOL,
     CONFIG_MAP,
     DEPLOYMENT,
     HTTP_ROUTE,
@@ -162,6 +162,14 @@ class FakeCluster(MemoryKube):
             CONFIG_MAP,
             client.V1ConfigMap(
                 metadata=client.V1ObjectMeta(
+                    name=PUBIP_DESIRED_CONFIGMAP, namespace=PUBIP_NAMESPACE
+                )
+            ),
+        )
+        self.put(
+            CONFIG_MAP,
+            client.V1ConfigMap(
+                metadata=client.V1ObjectMeta(
                     name=REMOVED_NODES_CONFIGMAP, namespace=settings.k8s_platform_namespace
                 )
             ),
@@ -178,8 +186,15 @@ class FakeCluster(MemoryKube):
                 phase="Running" if ready else "Pending",
                 started_at=now_utc() if ready else None,
             )
+            obj.status.pod_ip = self._pool_address(obj) or _FAKE_POD_IP
         elif kind == JOB and self.auto_complete_jobs:
             obj.status = client.V1JobStatus(succeeded=1)
+
+    def _pool_address(self, pod: Any) -> str | None:
+        """Cilium's part: a Pod that names an address pool gets that pool's address."""
+        name = (pod.metadata.annotations or {}).get(IP_POOL_ANNOTATION)
+        pool = self.peek(CILIUM_POD_IP_POOL, name) if name else None
+        return pool["spec"]["ipv4"]["cidrs"][0].removesuffix("/32") if pool else None
 
     def _terminating(self, kind: Kind, obj: Any) -> None:
         if kind == POD and obj.status is not None:
@@ -272,16 +287,6 @@ class FakeOrchestrator(Orchestrator):
         self.detail_events: dict[str, tuple[ComponentObject, ...]] = {}
         self.probe_k8s_version = _FAKE_K8S_VERSION
         self.fail_probe = False
-        # Public IPs: public_ips are the Service + NetworkPolicy pairs, public_ip_egress the egress
-        # policies as (spec, node, boot id), public_ip_table the `desired` table. The node agents
-        # confirm the table at once unless public_ip_agent is off; public_ip_boot overrides a
-        # node's boot id.
-        self.public_ips: dict[str, PublicIpSpec] = {}
-        self.public_ip_egress: dict[str, tuple[PublicIpSpec, str, str]] = {}
-        self.public_ip_table: dict[str, tuple[str, ...]] = {}
-        self.public_ip_boot: dict[str, str] = {}
-        self.public_ip_agent = True
-        self.public_ip_log: list[tuple[str, str]] = []
         self.node_arch = "amd64"
         # MIG: a written nvidia.com/mig.config is pending until mig-manager settles it. auto_mig
         # settles on the next node read (failed with fail_mig or a profile the model lacks);
@@ -883,51 +888,3 @@ class FakeOrchestrator(Orchestrator):
 
     async def cluster_dns_ip(self) -> str:
         return "10.43.0.10"
-
-    # --- public IPs (simulated state) ---------------------------------------------------------
-
-    async def apply_public_ip(self, spec: PublicIpSpec) -> None:
-        self.public_ips[spec.instance] = spec
-        self.public_ip_log.append(("apply", spec.instance))
-
-    async def apply_public_ip_egress(self, spec: PublicIpSpec, *, node: str, boot_id: str) -> None:
-        self.public_ip_egress[spec.instance] = (spec, node, boot_id)
-        self.public_ip_log.append(("egress", spec.instance))
-
-    async def delete_public_ip_egress(self, instance: str) -> None:
-        if self.public_ip_egress.pop(instance, None) is not None:
-            self.public_ip_log.append(("egress-delete", instance))
-
-    async def delete_public_ip(self, namespace: str, instance: str) -> None:
-        spec = self.public_ips.get(instance)
-        if spec is not None and spec.namespace == namespace:
-            del self.public_ips[instance]
-            self.public_ip_log.append(("delete", instance))
-
-    async def write_public_ip_addresses(self, table: Mapping[str, Sequence[str]]) -> None:
-        self.public_ip_table = {node: tuple(sorted(held)) for node, held in table.items() if held}
-
-    async def public_ip_nodes(self) -> dict[str, PublicIpNode]:
-        if not self.public_ip_agent:
-            return {}
-        return {
-            node: PublicIpNode(
-                boot_id=self.public_ip_boot.get(node, "boot-1"), addresses=frozenset(held)
-            )
-            for node, held in self.public_ip_table.items()
-        }
-
-    async def list_public_ips(self) -> list[PublicIpObserved]:
-        out: list[PublicIpObserved] = []
-        for instance in sorted(self.public_ips.keys() | self.public_ip_egress.keys()):
-            spec = self.public_ips.get(instance)
-            _spec, node, boot = self.public_ip_egress.get(instance, (None, None, None))
-            out.append(
-                PublicIpObserved(
-                    instance=instance,
-                    namespace=spec.namespace if spec is not None else None,
-                    egress_node=node,
-                    egress_boot=boot,
-                )
-            )
-        return out

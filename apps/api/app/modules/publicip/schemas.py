@@ -1,49 +1,26 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from app.core.money import MoneyOut
 
-MAX_PORTS = 32
-
-BindingState = Literal["applying", "in_effect", "standby", "releasing", "released"]
+BindingState = Literal["in_effect", "restart_required", "standby", "releasing", "released"]
 BindingStatus = Literal["active", "releasing", "released"]
 IpStatus = Literal["available", "disabled"]
 
 
-class PublicIpPort(BaseModel):
-    protocol: Literal["TCP", "UDP"] = "TCP"
-    port: int = Field(ge=1, le=65535)
-
-
-def _distinct(ports: list[PublicIpPort]) -> list[PublicIpPort]:
-    if len({(p.protocol, p.port) for p in ports}) != len(ports):
-        raise ValueError("ports must be distinct")
-    return ports
-
-
-class PublicIpPortsIn(BaseModel):
-    """Ports the address accepts connections on; everything else is closed. Default: SSH."""
-
-    ports: list[PublicIpPort] = Field(
-        default_factory=lambda: [PublicIpPort(port=22)], min_length=1, max_length=MAX_PORTS
-    )
-
-    _ports_distinct = field_validator("ports")(_distinct)
-
-
 class PublicIpOut(BaseModel):
-    """A public IP bound to an instance. state: `applying` until the address is in effect on the
-    running instance's node, `in_effect` from then on, `standby` while the instance is not running
-    (the address stays reserved), `releasing` after unbinding, `released` once it is back in the
-    pool."""
+    """A public IP bound to an instance; the instance takes it as its own address when it starts.
+    state: `in_effect` while the running instance has the address, `restart_required` while it
+    runs without it (bound after it started), `standby` while it is not running (the address
+    stays reserved), `releasing` after unbinding until the instance stopped or restarted,
+    `released` once the address is back in the pool."""
 
     uuid: str
     address: str
     instance_uuid: str
     instance_name: str
-    ports: list[PublicIpPort]
     state: BindingState
     paid_through: datetime = Field(
         description="End of the paid period; the next month is charged then"
@@ -54,13 +31,13 @@ class PublicIpOut(BaseModel):
 class PublicIpConfigOut(BaseModel):
     """What the console needs to offer public IPs: whether the deployment has a pool, how many
     addresses are free, the monthly price (charged at binding and at every renewal, no refund on
-    unbinding) and the limits."""
+    unbinding), the limit per account and the ports that stay closed on every address."""
 
     enabled: bool
     available: int
     price_month: MoneyOut
     max_per_user: int
-    max_ports: int = MAX_PORTS
+    blocked_ports: list[int]
 
 
 class AdminPublicIpIn(BaseModel):
@@ -81,7 +58,8 @@ class AdminPublicIpPatch(BaseModel):
 
 
 class AdminPublicIpBindingOut(BaseModel):
-    """One binding, live or past: who held the address when, on which node it is in effect."""
+    """One binding, live or past: who held the address when; node is the node of the running
+    instance that has it."""
 
     uuid: str
     address: str
@@ -89,10 +67,9 @@ class AdminPublicIpBindingOut(BaseModel):
     user_id: int
     instance_uuid: str
     instance_name: str
-    ports: list[PublicIpPort]
     status: BindingStatus
     state: BindingState
-    applied_node: str | None
+    node: str | None
     paid_through: datetime
     release_reason: str | None
     created_at: datetime

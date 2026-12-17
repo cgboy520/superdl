@@ -133,10 +133,10 @@
       "disconnected": "Not connected"
     },
     "publicIp": {
-      "applying": "Applying",
       "in_effect": "Active",
       "released": "Released",
       "releasing": "Releasing",
+      "restart_required": "Restart required",
       "standby": "Reserved"
     },
     "deletion": {

@@ -39,8 +39,10 @@ export function useEventText(): (e: InstanceEventOut, metered: boolean) => strin
         return status;
     }
   };
-  /** Reasons that only repeat the status (create, pod_ready, user_start…) and unknown ones have no cause. */
-  const cause = (reason: string): string | null => {
+  /** Reasons that only repeat the status (create, pod_ready, user_start…) and unknown ones have no cause. A restart the platform made names what it was for. */
+  const cause = (reason: string, metadata: InstanceEventOut["event_metadata"]): string | null => {
+    if (reason === "restart" && metadata?.cause === "public_ip_released")
+      return t("instances.event.cause.publicIpReleased");
     switch (reason) {
       case "arrears_stop":
       case "arrears_freeze":
@@ -82,7 +84,7 @@ export function useEventText(): (e: InstanceEventOut, metered: boolean) => strin
     }
   };
   return (e, metered) => {
-    const c = cause(e.reason);
+    const c = cause(e.reason, e.event_metadata);
     const line = c ? t("instances.event.withCause", { what: what(e.to_status), cause: c }) : what(e.to_status);
     const billing = eventBilling(e, metered);
     if (billing === "start")

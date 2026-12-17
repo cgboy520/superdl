@@ -20,6 +20,7 @@ from app.modules.orchestrator.storage import (
     tenant_namespace,
 )
 from app.modules.orchestrator.transitions import in_stop_grace
+from app.modules.publicip import service as publicip_service
 
 logger = get_logger(__name__)
 
@@ -33,8 +34,8 @@ async def _load(session: AsyncSession, task: OutboxTask) -> Instance | None:
 
 async def _provision(session: AsyncSession, instance: Instance) -> None:
     """Objects of the instance's next boot: namespace, mapped ports, pull credentials, instance
-    disk, data disks created together with it, the fabric network, then the Pod, its Service and
-    route."""
+    disk, data disks created together with it, the fabric network, the address pool of a bound
+    public IP, then the Pod, its Service and route."""
     orch = get_orchestrator()
     await orch.ensure_namespace(instance.k8s_namespace)
     await apply_ports(instance)
@@ -47,9 +48,11 @@ async def _provision(session: AsyncSession, instance: Instance) -> None:
     fabric = await fabric_service.instance_attach(session, instance)
     if fabric is not None:
         await orch.ensure_fabric_network(fabric.network)
+    address = await publicip_service.instance_address(session, instance)
+    ip_pool = await orch.apply_public_ip_pool(address) if address else None
     await orch.create_instance(
         await build_pod_spec_with_cluster(
-            session, instance, image_pull_secret=pull_secret, fabric=fabric
+            session, instance, image_pull_secret=pull_secret, fabric=fabric, ip_pool=ip_pool
         )
     )
 

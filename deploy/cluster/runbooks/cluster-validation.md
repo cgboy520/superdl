@@ -172,15 +172,18 @@ Two instances of one account and one of another account; commands run inside an 
 
 ## L. Public IPs (dedicated pool)
 
-One bind address mapped to a public address by the site, one dedicated instance with the address bound and TCP 22 plus one UDP port opened; `<node>` is the instance's node.
+One bind address mapped to a public address by the site, one dedicated instance with the address bound and restarted since; `<node>` is the instance's node.
 
-- [ ] Agent: `kubectl -n superdl-pubip get pods -o wide` shows one Running agent per dedicated-pool node; `kubectl -n superdl-pubip get configmap applied -o yaml` lists the bind address under `<node>`, prefixed with that node's `status.nodeInfo.bootID`; on the node `ip -br addr show dev sdl-pubip` holds it
-- [ ] Service: `kubectl -n <tenant ns> get service pubip-<instance>` shows the bind address as external IP; no `svclb-*` DaemonSet or Pod appeared for it (light tier: k3s ServiceLB ignores the class)
-- [ ] In, from the Internet: `ssh root@<public address>` logs in to the instance and `who` shows the client's own address; the UDP port answers; a TCP port that was not opened times out
+- [ ] Pool: `kubectl get ciliumpodippools` lists `default` and `pubip-<a-b-c-d>`; `kubectl get ciliumnode <node> -o jsonpath='{.spec.ipam.pools.allocated}'` names the `/32` under the pool of the address
+- [ ] Pod: `kubectl -n <tenant ns> get pod <instance> -o wide` shows the bind address as the Pod's address; inside the instance (a Kata guest) `ip -4 addr` shows the same address
+- [ ] Agent: `kubectl -n superdl-pubip get pods -o wide` shows one Running agent per dedicated-pool node; `kubectl -n superdl-pubip get configmap desired -o yaml` lists the bind address under `<node>`; on the node `ip neigh show proxy` holds it on the uplink
+- [ ] ARP: on the gateway or another host of the node network the neighbour entry of the bind address is `<node>`'s hardware address
+- [ ] In, from the Internet: `ssh root@<public address>` logs in to the instance and `who` shows the client's own address; a UDP service on a high port answers; a listener on each blocked port (53, 80, 443, 445, 8080, 8443 by default) times out
 - [ ] Out, inside the instance: `curl -s https://ifconfig.me` prints the public address; a UDP exchange with a public host (`dig @1.1.1.1 example.com`) answers
-- [ ] The node is not exposed: from the Internet `nc -zv <public address> 10250` and the node's sshd port time out while `ping <public address>` answers; `nft list table inet superdl_pubip` on the node counts the drops
-- [ ] Private destinations keep the node path: from the instance another instance of the account answers on its internal address
-- [ ] Stop and start the instance: after it runs again (on any node of the pool) both directions work without operator action and `applied` names the node it runs on
+- [ ] The node is not exposed: from the Internet `nc -zv <public address> 10250` and the node's sshd port time out (unless the instance listens there itself) while `ping <public address>` answers
+- [ ] The account's other instances reach the instance on the bind address; the instance's port mappings and its SSH node port still work
+- [ ] Stop and start the instance: after it runs again (on any node of the pool) both directions work without operator action, `desired` names the node it runs on and the old node's `ip neigh show proxy` no longer lists the address
+- [ ] Release by an operator: the instance restarts, comes back with an ordinary Pod address and leaves with its node's address; the address is `released` in the admin console and the policy `pubip-<instance>` is gone
 - [ ] Agent away: `kubectl -n superdl-pubip rollout restart daemonset/superdl-pubip-agent` interrupts neither an open SSH session on the public address nor a running download
 
 ## K. Release checklist (every release)

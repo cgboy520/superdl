@@ -48,8 +48,6 @@ from app.core.k8s.base import (
     POOL_NODE_LABEL,
     PREWARM_NAMESPACE,
     PRIVATE_CIDRS,
-    PUBIP_APPLIED_CONFIGMAP,
-    PUBIP_BOOT_ANNOTATION,
     PUBIP_DESIRED_CONFIGMAP,
     PUBIP_LABEL,
     PUBIP_NAMESPACE,
@@ -71,7 +69,6 @@ from app.core.k8s.base import (
     NodeInfo,
     PodStatus,
     PrewarmJobStatus,
-    PublicIpNode,
     PublicIpObserved,
     PublicIpSpec,
     derive_distro,
@@ -82,8 +79,8 @@ from app.core.k8s.base import (
     netgw_attach_secret_name,
     netgw_l3_service_name,
     netgw_object_name,
-    pubip_egress_policy_name,
     pubip_object_name,
+    pubip_pool_name,
     service_endpoint_service_name,
 )
 from app.core.k8s.health import (
@@ -99,11 +96,11 @@ from app.core.k8s.kube import (
     ADMISSION_POLICY,
     CERTIFICATE,
     CILIUM_NETWORK_POLICY,
+    CILIUM_POD_IP_POOL,
     CONFIG_MAP,
     CSI_DRIVER,
     DAEMON_SET,
     DEPLOYMENT,
-    EGRESS_GATEWAY_POLICY,
     EVENT,
     GATEWAY,
     HTTP_ROUTE,
@@ -147,12 +144,8 @@ from app.core.k8s.netgw import (
 )
 from app.core.k8s.policy import build_port_policy, build_tenant_policy
 from app.core.k8s.publicip import (
-    HOSTNAME_LABEL,
-    build_egress_policy,
-    build_public_ip_netpol,
-    build_public_ip_service,
-    parse_report,
-    public_ip_status,
+    build_address_pool,
+    build_public_ip_policy,
     render_addresses,
 )
 from app.core.logging import get_logger
@@ -1900,31 +1893,20 @@ class Orchestrator:
         await self._sync_netgw_services(NETGW_NAMESPACE, gateway_uuid, [])
         await self._sweep_netgw_tenant(gateway_uuid, name, keep=set())
 
-    async def apply_public_ip(self, spec: PublicIpSpec) -> None:
-        """The Service is applied, not recreated: opening a port keeps the connections on the
-        others. The bind address goes into its status."""
-        await self.kube.apply(SERVICE, build_public_ip_service(spec))
-        await self.kube.patch(
-            SERVICE,
-            pubip_object_name(spec.instance),
-            public_ip_status(spec),
-            spec.namespace,
-            subresource="status",
-        )
-        await self.kube.apply(NETWORK_POLICY, build_public_ip_netpol(spec))
+    async def apply_public_ip_pool(self, bind_address: str) -> str:
+        """The pool an instance Pod asks for to get the bind address; returns its name."""
+        await self.kube.apply(CILIUM_POD_IP_POOL, build_address_pool(bind_address))
+        return pubip_pool_name(bind_address)
 
-    async def apply_public_ip_egress(self, spec: PublicIpSpec, *, node: str, boot_id: str) -> None:
-        await self.kube.apply(
-            EGRESS_GATEWAY_POLICY, build_egress_policy(spec, node=node, boot_id=boot_id)
-        )
-
-    async def delete_public_ip_egress(self, instance: str) -> None:
-        await self.kube.delete(EGRESS_GATEWAY_POLICY, pubip_egress_policy_name(instance))
+    async def apply_public_ip(self, spec: PublicIpSpec, blocked_ports: Sequence[int]) -> None:
+        await self.apply_public_ip_pool(spec.bind_address)
+        await self.kube.apply(CILIUM_NETWORK_POLICY, build_public_ip_policy(spec, blocked_ports))
 
     async def delete_public_ip(self, namespace: str, instance: str) -> None:
-        name = pubip_object_name(instance)
-        await self.kube.delete(SERVICE, name, namespace)
-        await self.kube.delete(NETWORK_POLICY, name, namespace)
+        await self.kube.delete(CILIUM_NETWORK_POLICY, pubip_object_name(instance), namespace)
+
+    async def delete_public_ip_pool(self, bind_address: str) -> None:
+        await self.kube.delete(CILIUM_POD_IP_POOL, pubip_pool_name(bind_address))
 
     async def write_public_ip_addresses(self, table: Mapping[str, Sequence[str]]) -> None:
         """Needs get + patch on that ConfigMap only (deploy/pubip/agent.yaml); callers serialise
@@ -1939,32 +1921,13 @@ class Orchestrator:
                 CONFIG_MAP, PUBIP_DESIRED_CONFIGMAP, {"data": patch}, PUBIP_NAMESPACE
             )
 
-    async def public_ip_nodes(self) -> dict[str, PublicIpNode]:
-        cm = await self._config_map(PUBIP_APPLIED_CONFIGMAP, PUBIP_NAMESPACE)
-        reports = {node: parse_report(value) for node, value in (cm.data or {}).items()}
-        out: dict[str, PublicIpNode] = {}
-        for node in await self.kube.list(NODE, labels=POOL_NODE_LABEL):
-            report = reports.get(node.metadata.name)
-            info = node.status.node_info if node.status else None
-            if report is not None and info is not None and report[0] == info.boot_id:
-                out[node.metadata.name] = PublicIpNode(boot_id=report[0], addresses=report[1])
-        return out
-
-    async def list_public_ips(self) -> list[PublicIpObserved]:
-        found: dict[str, PublicIpObserved] = {}
-        for svc in await self.kube.list(SERVICE, labels=PUBIP_LABEL):
-            instance = svc.metadata.labels[PUBIP_LABEL]
-            found[instance] = PublicIpObserved(instance=instance, namespace=svc.metadata.namespace)
-        for policy in await self.kube.list(EGRESS_GATEWAY_POLICY, labels=PUBIP_LABEL):
-            instance = labels_of(policy).get(PUBIP_LABEL, "")
-            gateway = (policy.get("spec") or {}).get("egressGateway") or {}
-            selector = (gateway.get("nodeSelector") or {}).get("matchLabels") or {}
-            found[instance] = replace(
-                found.get(instance) or PublicIpObserved(instance=instance),
-                egress_node=selector.get(HOSTNAME_LABEL, ""),
-                egress_boot=annotations_of(policy).get(PUBIP_BOOT_ANNOTATION, ""),
-            )
-        return list(found.values())
+    async def list_public_ips(self) -> PublicIpObserved:
+        policies = await self.kube.list(CILIUM_NETWORK_POLICY, labels=PUBIP_LABEL)
+        pools = await self.kube.list(CILIUM_POD_IP_POOL, labels=PUBIP_LABEL)
+        return PublicIpObserved(
+            policies={labels_of(p)[PUBIP_LABEL]: namespace_of(p) or "" for p in policies},
+            pools=frozenset(labels_of(p)[PUBIP_LABEL] for p in pools),
+        )
 
     async def list_netgw(self) -> list[NetgwStatus]:
         deployments = await self.kube.list(

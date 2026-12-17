@@ -1,14 +1,7 @@
 /** Instance detail: connect (with storage usage), monitoring, logs, events and bills; the default tab follows the instance status. */
 
 import { type InstanceOut } from "@superdl/api-client";
-import {
-  formatDateTime,
-  isTransientInstanceStatus,
-  isTransientPublicIpState,
-  localToday,
-  POLL,
-  space,
-} from "@superdl/ui";
+import { formatDateTime, isTransientInstanceStatus, localToday, POLL, space } from "@superdl/ui";
 import { CopyField, DataErrorAlert, EntityHeader, moneyOr, PageContainer, useConfirm } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Alert, App, Breadcrumb, Button, Card, Skeleton, Space, Tabs, Typography } from "antd";
@@ -151,7 +144,7 @@ function InstanceDetail() {
         data &&
         (isTransientInstanceStatus(data.status) ||
           portsPending(data) ||
-          (data.public_ip != null && isTransientPublicIpState(data.public_ip.state)));
+          (data.public_ip?.state === "releasing" && data.status !== "running"));
       return moving ? POLL.transient : POLL.steady;
     },
   });

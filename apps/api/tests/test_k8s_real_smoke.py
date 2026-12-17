@@ -13,13 +13,11 @@ from kubernetes_asyncio import client as k8s_client
 from app.core.k8s.base import (
     GATEWAY_APP_LISTENER,
     GATEWAY_NAME,
+    IP_POOL_SKIP_MASQUERADE_ANNOTATION,
     NETGW_LABEL,
     NETGW_NAMESPACE,
-    POOL_NODE_LABEL,
     PREWARM_NAMESPACE,
-    PUBIP_APPLIED_CONFIGMAP,
     PUBIP_DESIRED_CONFIGMAP,
-    PUBIP_LB_CLASS,
     PUBIP_NAMESPACE,
     TENANT_CAPABILITIES,
     CephVolumeSpec,
@@ -27,8 +25,6 @@ from app.core.k8s.base import (
     NetgwInstanceForward,
     NetgwIntranetForward,
     NetgwSpec,
-    PublicIpNode,
-    PublicIpObserved,
     PublicIpSpec,
     ceph_pv_name,
     ceph_secret_name,
@@ -37,9 +33,11 @@ from app.core.k8s.base import (
     jupyter_service_name,
     netgw_object_name,
     pubip_object_name,
+    pubip_pool_name,
 )
 from app.core.k8s.kube import (
     CILIUM_NETWORK_POLICY,
+    CILIUM_POD_IP_POOL,
     CONFIG_MAP,
     DEPLOYMENT,
     HTTP_ROUTE,
@@ -592,82 +590,47 @@ async def test_netgw_org_converges_per_namespace_and_sweeps(
 async def test_public_ip_objects_under_the_cluster_worker_sa(
     orch: Orchestrator, orch_restricted: Orchestrator
 ) -> None:
-    """Fails when the tenant worker's identity cannot write, change, read back or remove what a
-    public IP binding needs on a real API server, when a port change replaces the Service (open
-    connections would drop), or when a node report from another boot counts. Needs
-    deploy/pubip/agent.yaml and the CiliumEgressGatewayPolicy CRD in the cluster."""
+    """Fails when the tenant worker's identity cannot write, read back or remove what a public
+    IP binding needs on a real API server: the address pool, the instance's policy and the node
+    address table. Needs deploy/pubip/agent.yaml and the Cilium CRDs in the cluster."""
     ns = f"tenant-pubip-{uuid.uuid4().hex[:8]}"
     instance = f"box-{uuid.uuid4().hex[:8]}"
     bind = "10.24.2.77"
-    spec = PublicIpSpec(namespace=ns, instance=instance, bind_address=bind, ports=(("TCP", 22),))
-    name = pubip_object_name(instance)
-    node: Any = (await orch.kube.list(NODE))[0]
-    node_name, boot_id = node.metadata.name, node.status.node_info.boot_id
-    pooled = POOL_NODE_LABEL in (node.metadata.labels or {})
-
-    async def report(value: str | None) -> None:
-        await orch.kube.patch(
-            CONFIG_MAP, PUBIP_APPLIED_CONFIGMAP, {"data": {node_name: value}}, PUBIP_NAMESPACE
-        )
-
-    async def label(value: str | None) -> None:
-        await orch.kube.patch(NODE, node_name, {"metadata": {"labels": {POOL_NODE_LABEL: value}}})
+    spec = PublicIpSpec(namespace=ns, instance=instance, bind_address=bind)
+    node_name = (await orch.kube.list(NODE))[0].metadata.name
 
     async def desired() -> dict[str, str]:
         cm: Any = await orch.kube.get(CONFIG_MAP, PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
         return cm.data or {}
 
-    async def observed() -> list[PublicIpObserved]:
-        return [o for o in await orch_restricted.list_public_ips() if o.instance == instance]
-
-    if not pooled:
-        await label("hami")
     await orch_restricted.ensure_namespace(ns)
     try:
-        await orch_restricted.apply_public_ip(spec)
-        svc: Any = await orch.kube.get(SERVICE, name, ns)
-        assert (svc.spec.type, svc.spec.load_balancer_class) == ("LoadBalancer", PUBIP_LB_CLASS)
-        assert [p.node_port for p in svc.spec.ports] == [None]
-        assert [i.ip for i in svc.status.load_balancer.ingress] == [bind]
-
-        both = (("TCP", 22), ("UDP", 5000))
-        await orch_restricted.apply_public_ip(replace(spec, ports=both))
-        changed: Any = await orch.kube.get(SERVICE, name, ns)
-        assert changed.metadata.uid == svc.metadata.uid
-        assert tuple((p.protocol, p.port) for p in changed.spec.ports) == both
-        assert [i.ip for i in changed.status.load_balancer.ingress] == [bind]
-        policy: Any = await orch.kube.get(NETWORK_POLICY, name, ns)
-        assert tuple((p.protocol, p.port) for p in policy.spec.ingress[0].ports) == both
+        for blocked in ((53,), (53, 443)):
+            await orch_restricted.apply_public_ip(spec, blocked)
+        pool: Any = await orch.kube.get(CILIUM_POD_IP_POOL, pubip_pool_name(bind))
+        assert pool["spec"]["ipv4"] == {"cidrs": [f"{bind}/32"], "maskSize": 32}
+        assert pool["metadata"]["annotations"][IP_POOL_SKIP_MASQUERADE_ANNOTATION] == "true"
+        policy: Any = await orch.kube.get(CILIUM_NETWORK_POLICY, pubip_object_name(instance), ns)
+        assert policy["spec"]["ingress"] == [{"fromEntities": ["world"]}]
+        denied = policy["spec"]["ingressDeny"][0]["toPorts"][0]["ports"]
+        assert {(p["port"], p["protocol"]) for p in denied} == {
+            (port, protocol) for port in ("53", "443") for protocol in ("TCP", "UDP")
+        }
+        seen = await orch_restricted.list_public_ips()
+        assert seen.policies[instance] == ns and bind in seen.pools
 
         await orch_restricted.write_public_ip_addresses({node_name: [bind], "gone": ["10.24.2.78"]})
         await orch_restricted.write_public_ip_addresses({node_name: [bind]})
         assert await desired() == {node_name: bind}
 
-        await report(f"another-boot={bind}")
-        assert node_name not in await orch_restricted.public_ip_nodes()
-        await report(f"{boot_id}={bind}")
-        assert (await orch_restricted.public_ip_nodes())[node_name] == PublicIpNode(
-            boot_id=boot_id, addresses=frozenset({bind})
-        )
-
-        await orch_restricted.apply_public_ip_egress(spec, node="elsewhere", boot_id="old")
-        await orch_restricted.apply_public_ip_egress(spec, node=node_name, boot_id=boot_id)
-        assert await observed() == [
-            PublicIpObserved(
-                instance=instance, namespace=ns, egress_node=node_name, egress_boot=boot_id
-            )
-        ]
-
         for _ in range(2):
-            await orch_restricted.delete_public_ip_egress(instance)
             await orch_restricted.delete_public_ip(ns, instance)
-        assert await observed() == []
+            await orch_restricted.delete_public_ip_pool(bind)
+        seen = await orch_restricted.list_public_ips()
+        assert instance not in seen.policies and bind not in seen.pools
         await orch_restricted.write_public_ip_addresses({})
         assert await desired() == {}
     finally:
-        await orch.delete_public_ip_egress(instance)
+        await orch.delete_public_ip_pool(bind)
         await orch.write_public_ip_addresses({})
-        await report(None)
-        if not pooled:
-            await label(None)
         await orch.kube.delete(NAMESPACE, ns)

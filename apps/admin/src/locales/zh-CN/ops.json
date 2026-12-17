@@ -507,8 +507,7 @@
     "update_image": "修改自己的镜像",
     "update_member": "修改成员",
     "update_mount": "修改共享存储",
-    "update_org_gateway": "修改组织网关",
-    "update_public_ip_ports": "修改公网 IP 端口"
+    "update_org_gateway": "修改组织网关"
   },
   "category": {
     "auth": "登录",
@@ -694,8 +693,8 @@
     "orgs_invite_notify": "发送组织邀请",
     "orgs_mount_check": "检查共享存储",
     "orgs_mount_sweep": "清理共享存储",
-    "publicip_apply": "配置公网 IP",
-    "publicip_release": "释放公网 IP",
+    "publicip_converge": "应用公网 IP 绑定",
+    "publicip_pool": "同步公网 IP 地址",
     "service_retire": "下线在线服务"
   }
 }

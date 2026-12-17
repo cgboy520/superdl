@@ -1,8 +1,8 @@
 """Export the instance Pod, the prewarm Job and its Pod template, the private-network gateway
-objects, the objects of a public IP binding (its egress policy needs the CiliumEgressGatewayPolicy
-CRD in the cluster) and a static CephFS PV as admission probe manifests, plus deny-*.yaml variants
-of an L3-attached instance Pod and of a privileged Kata instance Pod the tenant Pod baseline policy
-must refuse.
+objects, the objects of a public IP binding (they need the CiliumNetworkPolicy and CiliumPodIPPool
+CRDs in the cluster) and a static CephFS PV as admission probe manifests, plus deny-*.yaml
+variants of an L3-attached instance Pod and of a privileged Kata instance Pod the tenant Pod
+baseline policy must refuse.
 
 Usage: uv run python scripts/render_admission_probes.py <output dir>
 Output: <name>.yaml (object) and <name>.as (the --as identity for dry-run; empty = current
@@ -30,6 +30,7 @@ from app.core.gpu_adapter import (
     build_gpu_request,
 )
 from app.core.k8s.base import (
+    IP_POOL_ANNOTATION,
     NETGW_NAMESPACE,
     PREWARM_NAMESPACE,
     PRIVATE_CIDRS,
@@ -41,6 +42,7 @@ from app.core.k8s.base import (
     NetgwSpec,
     PodVolumeMount,
     PublicIpSpec,
+    pubip_pool_name,
 )
 from app.core.k8s.kube import to_dict
 from app.core.k8s.netgw import (
@@ -56,9 +58,8 @@ from app.core.k8s.orchestrator import (
     build_prewarm_job,
 )
 from app.core.k8s.publicip import (
-    build_egress_policy,
-    build_public_ip_netpol,
-    build_public_ip_service,
+    build_address_pool,
+    build_public_ip_policy,
 )
 
 TENANT_NS = "tenant-probe"
@@ -83,8 +84,8 @@ PUBIP_PROBE = PublicIpSpec(
     namespace=TENANT_NS,
     instance="probe",
     bind_address="10.24.2.5",
-    ports=(("TCP", 22), ("UDP", 5000)),
 )
+PUBIP_BLOCKED_PROBE = (53, 443)
 NETGW_ATTACH_PROBE = NetgwAttach(
     gateway_uuid="0" * 32, image=NETGW_PROBE.image, config_json='{"version": 1}'
 )
@@ -145,12 +146,12 @@ def _netgw_objects() -> list[tuple[str, object, str]]:
     return out
 
 
-def _pubip_objects() -> list[tuple[str, object, str]]:
-    """What a public IP binding puts into the tenant namespace."""
-    mgr = WORKER
+def _pubip_objects() -> list[tuple[str, dict[str, Any], str]]:
+    """What a public IP binding puts into the cluster: its policy in the tenant namespace and the
+    address pool its Pod takes the address from."""
     return [
-        ("pubip-service", build_public_ip_service(PUBIP_PROBE), mgr),
-        ("pubip-netpol", build_public_ip_netpol(PUBIP_PROBE), mgr),
+        ("pubip-policy", build_public_ip_policy(PUBIP_PROBE, PUBIP_BLOCKED_PROBE), WORKER),
+        ("pubip-pool", build_address_pool(PUBIP_PROBE.bind_address), WORKER),
     ]
 
 
@@ -232,6 +233,7 @@ def _deny_probes(attached: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
             "spec.containers.0.securityContext.seccompProfile", {"type": "Unconfined"}
         ),
         "source-check-off": _annotate("config.cilium.io/disable-source-ip-verification", "true"),
+        "shared-address-pool": _annotate(IP_POOL_ANNOTATION, pubip_pool_name("10.24.2.5")),
         "host-port": _set("spec.containers.0.ports", [{"containerPort": 8080, "hostPort": 8080}]),
         "proc-unmasked": _set("spec.containers.0.securityContext.procMount", "Unmasked"),
         "sysctl": _set(
@@ -291,6 +293,7 @@ def _kata_deny_probes(kata: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         "kata-hypervisor-annotation": _annotate(
             "io.katacontainers.config.hypervisor.kernel_params", "probe"
         ),
+        "kata-other-address-pool": _annotate(IP_POOL_ANNOTATION, "default"),
     }
     out: list[tuple[str, dict[str, Any]]] = []
     for name, mutate in cases.items():
@@ -393,7 +396,6 @@ def main(out_dir: pathlib.Path) -> None:
     )
 
     objects.extend(_netgw_objects())
-    objects.extend(_pubip_objects())
     objects.append(("ceph-pv", build_ceph_pv(CEPH_PV_PROBE), WORKER))
 
     kinds = {
@@ -409,12 +411,15 @@ def main(out_dir: pathlib.Path) -> None:
     for name, obj, as_user in objects:
         obj.api_version, obj.kind = kinds[type(obj)]  # type: ignore[attr-defined]
         rendered.append((name, to_dict(obj), as_user))
-    egress = build_egress_policy(PUBIP_PROBE, node="probe-node", boot_id="probe-boot")
-    rendered.append(("pubip-egress-policy", egress, WORKER))
+    rendered.extend(_pubip_objects())
     attached_dict = next(d for n, d, _ in rendered if n == "instance-l3")
     rendered.extend((name, pod, WORKER) for name, pod in _deny_probes(attached_dict))
     kata_dict = next(d for n, d, _ in rendered if n == "instance-kata")
     rendered.extend((name, pod, WORKER) for name, pod in _kata_deny_probes(kata_dict))
+    with_address = copy.deepcopy(kata_dict)
+    with_address["metadata"]["name"] = "instance-kata-public-ip"
+    _annotate(IP_POOL_ANNOTATION, pubip_pool_name(PUBIP_PROBE.bind_address))(with_address)
+    rendered.append(("instance-kata-public-ip", with_address, WORKER))
     for name, data, as_user in rendered:
         (out_dir / f"{name}.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
         (out_dir / f"{name}.as").write_text(as_user)

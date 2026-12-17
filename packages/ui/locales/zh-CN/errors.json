@@ -398,8 +398,7 @@
     "noneAvailable": "暂无可用的公网 IP",
     "notBound": "该实例未绑定公网 IP",
     "quota": "公网 IP 数量已达上限({{max}} 个)",
-    "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证",
-    "releasing": "该公网 IP 正在释放"
+    "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证"
   },
   "services": {
     "apiKeyInvalid": "访问密钥无效",

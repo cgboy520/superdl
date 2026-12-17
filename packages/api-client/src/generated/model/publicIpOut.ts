@@ -5,13 +5,13 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PublicIpOutState } from './publicIpOutState';
-import type { PublicIpPort } from './publicIpPort';
 
 /**
- * A public IP bound to an instance. state: `applying` until the address is in effect on the
- * running instance's node, `in_effect` from then on, `standby` while the instance is not running
- * (the address stays reserved), `releasing` after unbinding, `released` once it is back in the
- * pool.
+ * A public IP bound to an instance; the instance takes it as its own address when it starts.
+ * state: `in_effect` while the running instance has the address, `restart_required` while it
+ * runs without it (bound after it started), `standby` while it is not running (the address
+ * stays reserved), `releasing` after unbinding until the instance stopped or restarted,
+ * `released` once the address is back in the pool.
  */
 export interface PublicIpOut {
   address: string;
@@ -20,7 +20,6 @@ export interface PublicIpOut {
   instance_uuid: string;
   /** End of the paid period; the next month is charged then */
   paid_through: string;
-  ports: PublicIpPort[];
   state: PublicIpOutState;
   uuid: string;
 }

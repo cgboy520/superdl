@@ -18,20 +18,12 @@ metadata:
     pod-security.kubernetes.io/audit: baseline
     pod-security.kubernetes.io/audit-version: latest
 ---
-# Node name -> bind addresses the node should hold. Shipped without data: the tenant worker owns
+# Node name -> bind addresses the node answers for. Shipped without data: the cluster worker owns
 # the keys, an apply of this file leaves them alone.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: desired
-  namespace: superdl-pubip
----
-# Node name -> "<boot id>=<addresses>" the node holds. Shipped without data: the agents own the
-# keys.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: applied
   namespace: superdl-pubip
 ---
 apiVersion: v1
@@ -50,10 +42,6 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["desired"]
     verbs: ["get"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["applied"]
-    verbs: ["patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -69,7 +57,7 @@ subjects:
     name: superdl-pubip-agent
     namespace: superdl-pubip
 ---
-# The cluster worker writes the desired addresses and reads the applied ones; nothing else here.
+# The cluster worker writes the desired addresses; nothing else here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -80,10 +68,6 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["desired"]
     verbs: ["get", "patch"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["applied"]
-    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

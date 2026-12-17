@@ -864,7 +864,6 @@
     "colNode": "节点",
     "colNote": "备注",
     "colPaidThrough": "已付至",
-    "colPorts": "开放端口",
     "colReason": "释放原因",
     "colReleased": "释放时间",
     "colState": "状态",
@@ -886,7 +885,7 @@
       "user": "用户解绑"
     },
     "release": "收回",
-    "releaseConsequence": "地址立即从实例上撤下，用户会收到通知，已付费用不退。",
+    "releaseConsequence": "地址从实例上收回，运行中的实例会重启一次；用户会收到通知，已付费用不退。",
     "releasing": "地址正在释放",
     "status": {
       "active": "绑定中",

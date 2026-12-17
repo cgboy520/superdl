@@ -14,7 +14,7 @@ RELEASED = "released"
 FAILED = "failed"
 
 REASON_PREEMPTED = "preempted"
-#: A stop the user asked for in order to start again: reaching stopped continues into starting.
+#: A stop made in order to start again: reaching stopped continues into starting.
 REASON_RESTART = "restart"
 
 #: Statuses in which the instance's Pod lives (or is going away) on a node.

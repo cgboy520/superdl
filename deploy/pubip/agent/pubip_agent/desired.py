@@ -1,6 +1,5 @@
-"""Desired state: the bind addresses this node holds, read from one key of the `desired` ConfigMap
-(key = node name, value = comma-separated IPv4 addresses) written by the platform. The agent
-answers under the same key of the `applied` ConfigMap with `<boot id>=<addresses>`."""
+"""Desired state: the bind addresses this node answers for, read from one key of the `desired`
+ConfigMap (key = node name, value = comma-separated IPv4 addresses) written by the platform."""
 
 import ipaddress
 
@@ -40,9 +39,3 @@ def parse(value: str | None) -> frozenset[ipaddress.IPv4Address]:
 def render(addresses: frozenset[ipaddress.IPv4Address]) -> str:
     """Sorted, comma-separated; empty for none."""
     return ",".join(str(a) for a in sorted(addresses))
-
-
-def report(boot_id: str, addresses: frozenset[ipaddress.IPv4Address]) -> str:
-    """Value of the node's key in `applied`. The boot id dates the claim: addresses do not survive
-    a reboot, so a value from an earlier boot says nothing about the node now."""
-    return f"{boot_id}={render(addresses)}"

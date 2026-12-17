@@ -1969,22 +1969,11 @@
         "type": "object"
       },
       "AdminPublicIpBindingOut": {
-        "description": "One binding, live or past: who held the address when, on which node it is in effect.",
+        "description": "One binding, live or past: who held the address when; node is the node of the running\ninstance that has it.",
         "properties": {
           "address": {
             "title": "Address",
             "type": "string"
-          },
-          "applied_node": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Applied Node"
           },
           "bind_address": {
             "title": "Bind Address",
@@ -2003,17 +1992,21 @@
             "title": "Instance Uuid",
             "type": "string"
           },
+          "node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node"
+          },
           "paid_through": {
             "format": "date-time",
             "title": "Paid Through",
             "type": "string"
-          },
-          "ports": {
-            "items": {
-              "$ref": "#/components/schemas/PublicIpPort"
-            },
-            "title": "Ports",
-            "type": "array"
           },
           "release_reason": {
             "anyOf": [
@@ -2040,8 +2033,8 @@
           },
           "state": {
             "enum": [
-              "applying",
               "in_effect",
+              "restart_required",
               "standby",
               "releasing",
               "released"
@@ -2074,10 +2067,9 @@
           "user_id",
           "instance_uuid",
           "instance_name",
-          "ports",
           "status",
           "state",
-          "applied_node",
+          "node",
           "paid_through",
           "release_reason",
           "created_at",
@@ -6557,7 +6549,7 @@
                 "type": "null"
               }
             ],
-            "description": "SSH through the instance's public IP, while it is in effect with TCP 22 open",
+            "description": "SSH through the instance's public IP, while it is in effect",
             "title": "Public Ssh Command"
           },
           "ssh_command": {
@@ -12630,11 +12622,18 @@
         "type": "object"
       },
       "PublicIpConfigOut": {
-        "description": "What the console needs to offer public IPs: whether the deployment has a pool, how many\naddresses are free, the monthly price (charged at binding and at every renewal, no refund on\nunbinding) and the limits.",
+        "description": "What the console needs to offer public IPs: whether the deployment has a pool, how many\naddresses are free, the monthly price (charged at binding and at every renewal, no refund on\nunbinding), the limit per account and the ports that stay closed on every address.",
         "properties": {
           "available": {
             "title": "Available",
             "type": "integer"
+          },
+          "blocked_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Blocked Ports",
+            "type": "array"
           },
           "enabled": {
             "title": "Enabled",
@@ -12642,11 +12641,6 @@
           },
           "max_per_user": {
             "title": "Max Per User",
-            "type": "integer"
-          },
-          "max_ports": {
-            "default": 32,
-            "title": "Max Ports",
             "type": "integer"
           },
           "price_month": {
@@ -12658,13 +12652,14 @@
           "enabled",
           "available",
           "price_month",
-          "max_per_user"
+          "max_per_user",
+          "blocked_ports"
         ],
         "title": "PublicIpConfigOut",
         "type": "object"
       },
       "PublicIpOut": {
-        "description": "A public IP bound to an instance. state: `applying` until the address is in effect on the\nrunning instance's node, `in_effect` from then on, `standby` while the instance is not running\n(the address stays reserved), `releasing` after unbinding, `released` once it is back in the\npool.",
+        "description": "A public IP bound to an instance; the instance takes it as its own address when it starts.\nstate: `in_effect` while the running instance has the address, `restart_required` while it\nruns without it (bound after it started), `standby` while it is not running (the address\nstays reserved), `releasing` after unbinding until the instance stopped or restarted,\n`released` once the address is back in the pool.",
         "properties": {
           "address": {
             "title": "Address",
@@ -12689,17 +12684,10 @@
             "title": "Paid Through",
             "type": "string"
           },
-          "ports": {
-            "items": {
-              "$ref": "#/components/schemas/PublicIpPort"
-            },
-            "title": "Ports",
-            "type": "array"
-          },
           "state": {
             "enum": [
-              "applying",
               "in_effect",
+              "restart_required",
               "standby",
               "releasing",
               "released"
@@ -12717,52 +12705,11 @@
           "address",
           "instance_uuid",
           "instance_name",
-          "ports",
           "state",
           "paid_through",
           "created_at"
         ],
         "title": "PublicIpOut",
-        "type": "object"
-      },
-      "PublicIpPort": {
-        "properties": {
-          "port": {
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Port",
-            "type": "integer"
-          },
-          "protocol": {
-            "default": "TCP",
-            "enum": [
-              "TCP",
-              "UDP"
-            ],
-            "title": "Protocol",
-            "type": "string"
-          }
-        },
-        "required": [
-          "port"
-        ],
-        "title": "PublicIpPort",
-        "type": "object"
-      },
-      "PublicIpPortsIn": {
-        "description": "Ports the address accepts connections on; everything else is closed. Default: SSH.",
-        "properties": {
-          "ports": {
-            "items": {
-              "$ref": "#/components/schemas/PublicIpPort"
-            },
-            "maxItems": 32,
-            "minItems": 1,
-            "title": "Ports",
-            "type": "array"
-          }
-        },
-        "title": "PublicIpPortsIn",
         "type": "object"
       },
       "ReceivedInvitationOut": {
@@ -22815,7 +22762,7 @@
     },
     "/api/admin/v1/public-ips/bindings/{uuid}/release": {
       "post": {
-        "description": "Take an address back from its instance; the owner is notified, nothing is refunded.",
+        "description": "Take an address back from its instance; the owner is notified, nothing is refunded. A\nrunning instance that has the address is restarted.",
         "operationId": "admin_release_public_ip_api_admin_v1_public_ips_bindings__uuid__release_post",
         "parameters": [
           {
@@ -27313,7 +27260,7 @@
     },
     "/api/v1/instances/{uuid}/public-ip": {
       "delete": {
-        "description": "Release the address back to the pool (state `releasing` until the cluster let go of it).\nThe paid period is not refunded.",
+        "description": "Release the address back to the pool; the paid period is not refunded. An instance that\nruns with the address keeps it (state `releasing`) until it stops or restarts, and is\nrestarted when the paid period ends.",
         "operationId": "unbind_public_ip_api_v1_instances__uuid__public_ip_delete",
         "parameters": [
           {
@@ -27359,7 +27306,7 @@
         ]
       },
       "post": {
-        "description": "Bind a free public IP to a dedicated dev instance (one per instance) and charge the first\nmonth. Inbound connections reach the instance on the listed ports only (default: TCP 22); its\nown Internet traffic leaves with the same address. The address stays with the instance while\nit is stopped and takes effect seconds after it runs. An idempotency-key replay returns 200 +\nX-Idempotent-Replay.",
+        "description": "Bind a free public IP to a dedicated dev instance (one per instance) and charge the first\nmonth. The instance takes the address as its own when it next starts (state\n`restart_required` until then while it runs): connections from the Internet reach it on every\nport but the blocked ones, its own Internet traffic leaves with the same address. The address\nstays with the instance while it is stopped. An idempotency-key replay returns 200 +\nX-Idempotent-Replay.",
         "operationId": "bind_public_ip_api_v1_instances__uuid__public_ip_post",
         "parameters": [
           {
@@ -27389,23 +27336,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/PublicIpPortsIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
         "responses": {
           "201": {
             "content": {
@@ -27434,62 +27364,6 @@
           }
         ],
         "summary": "Bind Public Ip",
-        "tags": [
-          "public-ip"
-        ]
-      },
-      "put": {
-        "description": "Replace the opened ports; connections on ports that stay open are kept.",
-        "operationId": "update_public_ip_ports_api_v1_instances__uuid__public_ip_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "uuid",
-            "required": true,
-            "schema": {
-              "title": "Uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublicIpPortsIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PublicIpOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Update Public Ip Ports",
         "tags": [
           "public-ip"
         ]

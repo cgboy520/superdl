@@ -866,7 +866,6 @@ export default interface Resources {
       "colNode": "节点",
       "colNote": "备注",
       "colPaidThrough": "已付至",
-      "colPorts": "开放端口",
       "colReason": "释放原因",
       "colReleased": "释放时间",
       "colState": "状态",
@@ -888,7 +887,7 @@ export default interface Resources {
         "user": "用户解绑"
       },
       "release": "收回",
-      "releaseConsequence": "地址立即从实例上撤下，用户会收到通知，已付费用不退。",
+      "releaseConsequence": "地址从实例上收回，运行中的实例会重启一次；用户会收到通知，已付费用不退。",
       "releasing": "地址正在释放",
       "status": {
         "active": "绑定中",
@@ -2133,8 +2132,7 @@ export default interface Resources {
       "noneAvailable": "暂无可用的公网 IP",
       "notBound": "该实例未绑定公网 IP",
       "quota": "公网 IP 数量已达上限({{max}} 个)",
-      "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证",
-      "releasing": "该公网 IP 正在释放"
+      "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证"
     },
     "services": {
       "apiKeyInvalid": "访问密钥无效",
@@ -2666,8 +2664,7 @@ export default interface Resources {
       "update_image": "修改自己的镜像",
       "update_member": "修改成员",
       "update_mount": "修改共享存储",
-      "update_org_gateway": "修改组织网关",
-      "update_public_ip_ports": "修改公网 IP 端口"
+      "update_org_gateway": "修改组织网关"
     },
     "category": {
       "auth": "登录",
@@ -2853,8 +2850,8 @@ export default interface Resources {
       "orgs_invite_notify": "发送组织邀请",
       "orgs_mount_check": "检查共享存储",
       "orgs_mount_sweep": "清理共享存储",
-      "publicip_apply": "配置公网 IP",
-      "publicip_release": "释放公网 IP",
+      "publicip_converge": "应用公网 IP 绑定",
+      "publicip_pool": "同步公网 IP 地址",
       "service_retire": "下线在线服务"
     }
   },
@@ -3167,10 +3164,10 @@ export default interface Resources {
         "year": "包年"
       },
       "publicIp": {
-        "applying": "配置中",
         "in_effect": "已生效",
         "released": "已释放",
         "releasing": "释放中",
+        "restart_required": "待重启",
         "standby": "已保留"
       },
       "refund": {

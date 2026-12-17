@@ -90,8 +90,8 @@ rules:
     resources: ["clusterroles"]
     resourceNames: ["superdl-tenant"]
     verbs: ["bind"]
-  # Instance Pods and Nodes are each followed by one watch; node ports, gateway and public IP
-  # Services and the claims of organization storage are found by label across namespaces.
+  # Instance Pods and Nodes are each followed by one watch; node port and gateway Services and
+  # the claims of organization storage are found by label across namespaces.
   - apiGroups: [""]
     resources: ["pods", "nodes"]
     verbs: ["watch"]
@@ -106,10 +106,14 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["patch", "delete"]
-  # Public IPs: one egress gateway policy per binding.
+  # Public IPs: one address pool per bind address; the policies of bound instances are found by
+  # label across namespaces.
   - apiGroups: ["cilium.io"]
-    resources: ["ciliumegressgatewaypolicies"]
+    resources: ["ciliumpodippools"]
     verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -142,10 +146,6 @@ rules:
   - apiGroups: [""]
     resources: ["services", "resourcequotas", "limitranges"]
     verbs: ["get", "list", "create", "patch", "delete"]
-  # Public IPs: the platform writes the address of a binding's LoadBalancer Service itself.
-  - apiGroups: [""]
-    resources: ["services/status"]
-    verbs: ["get", "patch"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]

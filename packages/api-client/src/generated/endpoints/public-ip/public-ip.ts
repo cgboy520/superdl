@@ -7,8 +7,7 @@
 import type {
   BindPublicIpApiV1InstancesUuidPublicIpPostHeaders,
   PublicIpConfigOut,
-  PublicIpOut,
-  PublicIpPortsIn
+  PublicIpOut
 } from '../../model';
 
 import { customFetch } from '../../../mutator';
@@ -22,8 +21,9 @@ export const getUnbindPublicIpApiV1InstancesUuidPublicIpDeleteUrl = (uuid: strin
 }
 
 /**
- * Release the address back to the pool (state `releasing` until the cluster let go of it).
- * The paid period is not refunded.
+ * Release the address back to the pool; the paid period is not refunded. An instance that
+ * runs with the address keeps it (state `releasing`) until it stops or restarts, and is
+ * restarted when the paid period ends.
  * @summary Unbind Public Ip
  */
 export const unbindPublicIpApiV1InstancesUuidPublicIpDelete = async (uuid: string, options?: Parameters<typeof customFetch>[1]): Promise<PublicIpOut> => {
@@ -48,14 +48,14 @@ export const getBindPublicIpApiV1InstancesUuidPublicIpPostUrl = (uuid: string,) 
 
 /**
  * Bind a free public IP to a dedicated dev instance (one per instance) and charge the first
- * month. Inbound connections reach the instance on the listed ports only (default: TCP 22); its
- * own Internet traffic leaves with the same address. The address stays with the instance while
- * it is stopped and takes effect seconds after it runs. An idempotency-key replay returns 200 +
+ * month. The instance takes the address as its own when it next starts (state
+ * `restart_required` until then while it runs): connections from the Internet reach it on every
+ * port but the blocked ones, its own Internet traffic leaves with the same address. The address
+ * stays with the instance while it is stopped. An idempotency-key replay returns 200 +
  * X-Idempotent-Replay.
  * @summary Bind Public Ip
  */
 export const bindPublicIpApiV1InstancesUuidPublicIpPost = async (uuid: string,
-    publicIpPortsInNull?: PublicIpPortsIn | null,
     headers?: BindPublicIpApiV1InstancesUuidPublicIpPostHeaders, options?: Parameters<typeof customFetch>[1]): Promise<PublicIpOut> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
@@ -76,47 +76,8 @@ return customFetch<PublicIpOut>(getBindPublicIpApiV1InstancesUuidPublicIpPostUrl
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json',...headers, ...getHeaders(options?.headers) },
-    body: JSON.stringify(publicIpPortsInNull)
-  }
-);}
+    headers: { ...headers, ...getHeaders(options?.headers) }
 
-
-export const getUpdatePublicIpPortsApiV1InstancesUuidPublicIpPutUrl = (uuid: string,) => {
-
-
-
-
-  return `/api/v1/instances/${uuid}/public-ip`
-}
-
-/**
- * Replace the opened ports; connections on ports that stay open are kept.
- * @summary Update Public Ip Ports
- */
-export const updatePublicIpPortsApiV1InstancesUuidPublicIpPut = async (uuid: string,
-    publicIpPortsIn: PublicIpPortsIn, options?: Parameters<typeof customFetch>[1]): Promise<PublicIpOut> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<PublicIpOut>(getUpdatePublicIpPortsApiV1InstancesUuidPublicIpPutUrl(uuid),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(publicIpPortsIn)
   }
 );}
 

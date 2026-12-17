@@ -398,8 +398,7 @@
     "noneAvailable": "No public IP is available right now",
     "notBound": "This instance has no public IP",
     "quota": "You already have the maximum of {{max}} public IPs",
-    "realNameRequired": "Identity verification is required before binding a public IP",
-    "releasing": "This public IP is being released"
+    "realNameRequired": "Identity verification is required before binding a public IP"
   },
   "services": {
     "apiKeyInvalid": "Invalid API key",

@@ -11,7 +11,9 @@
 # netgw-attach exception; the workspace container of a Kata Pod may be privileged, which applies
 # inside its VM, and every control that reaches the host stays in force for it. A Kata Pod on the
 # R9 fabric also runs the platform's fabric-setup init container inside its VM (NET_ADMIN there,
-# digest-pinned superdl-netgw image, no mounts, address and MTU as its only environment).
+# digest-pinned superdl-netgw image, no mounts, address and MTU as its only environment), and may
+# name the address pool of its public IP (ipam.cilium.io/ip-pool: pubip-...), the one Cilium
+# annotation admitted.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -62,8 +64,9 @@ spec:
       message: "a Kata tenant Pod is the workspace container alone (plus the platform's fabric-setup init container), with PVC and emptyDir volumes only (its guest root reads everything shared into the VM)"
     - expression: >-
         !has(object.metadata.annotations) || object.metadata.annotations.all(k,
-          !k.startsWith('io.katacontainers.') && !k.startsWith('io.cilium') && !k.contains('cilium.io/'))
-      message: "tenant Pods may not carry Kata or Cilium annotations (per-Pod overrides of the hypervisor and of the datapath, such as source-address verification)"
+          (!k.startsWith('io.katacontainers.') && !k.startsWith('io.cilium') && !k.contains('cilium.io/')) ||
+          (variables.kata && k == 'ipam.cilium.io/ip-pool' && object.metadata.annotations[k].startsWith('pubip-')))
+      message: "tenant Pods may not carry Kata or Cilium annotations (per-Pod overrides of the hypervisor and of the datapath, such as source-address verification); only a Kata Pod may name the address pool of its public IP (ipam.cilium.io/ip-pool: pubip-...)"
     - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
       message: "tenant Pods may not use hostPath volumes"
     - expression: "!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default'"

@@ -2,7 +2,7 @@
 # RBAC and admission surface of public IPs, by `auth can-i` and server-side dry-run against the
 # current kubectl context: a cluster carrying deploy/app/k8s/01-rbac.yaml and the admission
 # policies. Installs what is missing: the agent manifest, the probe tenant namespace with the
-# cluster worker's binding, and on a cluster without Cilium the stand-in egress policy CRD.
+# cluster worker's binding, and on a cluster without Cilium the stand-in CRDs.
 #
 #   bash deploy/pubip/tests/admission.sh
 set -euo pipefail
@@ -12,16 +12,17 @@ WORKER=system:serviceaccount:superdl:superdl-cluster
 AGENT=system:serviceaccount:superdl-pubip:superdl-pubip-agent
 DAEMONSETS=system:serviceaccount:kube-system:daemon-set-controller
 PINNED="registry.invalid/superdl/superdl-pubip@sha256:$(printf '0%.0s' $(seq 64))"
-CRD=ciliumegressgatewaypolicies.cilium.io
+POOLS=ciliumpodippools.cilium.io
+POLICIES=ciliumnetworkpolicies.cilium.io
 
 fail() {
   echo "::error::$*" >&2
   exit 1
 }
 
-if ! kubectl get crd "$CRD" >/dev/null 2>&1; then
-  kubectl apply -f "$ROOT/deploy/pubip/tests/egress-policy-crd.yaml" >/dev/null
-  kubectl wait --for=condition=Established "crd/$CRD" --timeout=60s >/dev/null
+if ! kubectl get crd "$POOLS" "$POLICIES" >/dev/null 2>&1; then
+  kubectl apply -f "$ROOT/deploy/app/tests/cilium-crds.yaml" >/dev/null
+  kubectl wait --for=condition=Established "crd/$POOLS" "crd/$POLICIES" --timeout=60s >/dev/null
 fi
 kubectl get namespace superdl-pubip >/dev/null 2>&1 || kubectl apply -f "$ROOT/deploy/pubip/agent.yaml" >/dev/null
 kubectl get namespace tenant-probe >/dev/null 2>&1 || kubectl create namespace tenant-probe >/dev/null
@@ -38,12 +39,15 @@ deny() {
 
 need "$WORKER" get configmaps/desired -n superdl-pubip
 need "$WORKER" patch configmaps/desired -n superdl-pubip
-need "$WORKER" get configmaps/applied -n superdl-pubip
-need "$WORKER" patch services --subresource=status -n tenant-probe
 for verb in get list create patch delete; do
-  need "$WORKER" "$verb" "$CRD"
+  need "$WORKER" "$verb" "$POOLS"
 done
-deny "$WORKER" patch configmaps/applied -n superdl-pubip
+need "$WORKER" list "$POLICIES" --all-namespaces
+for verb in get create patch delete; do
+  need "$WORKER" "$verb" "$POLICIES" -n tenant-probe
+done
+deny "$WORKER" create "$POLICIES" -n superdl-pubip
+deny "$WORKER" patch services --subresource=status -n tenant-probe
 deny "$WORKER" create configmaps -n superdl-pubip
 deny "$WORKER" delete configmaps/desired -n superdl-pubip
 deny "$WORKER" get secrets -n superdl-pubip
@@ -52,18 +56,17 @@ for verb in create update patch delete; do
   deny "$WORKER" "$verb" daemonsets.apps -n superdl-pubip
 done
 for sa in superdl-api superdl-worker superdl-image-ops; do
-  deny "system:serviceaccount:superdl:$sa" create "$CRD"
+  deny "system:serviceaccount:superdl:$sa" create "$POOLS"
   deny "system:serviceaccount:superdl:$sa" patch configmaps/desired -n superdl-pubip
-  deny "system:serviceaccount:superdl:$sa" patch services --subresource=status -n tenant-probe
+  deny "system:serviceaccount:superdl:$sa" create "$POLICIES" -n tenant-probe
 done
 need "$AGENT" get configmaps/desired -n superdl-pubip
-need "$AGENT" patch configmaps/applied -n superdl-pubip
 deny "$AGENT" patch configmaps/desired -n superdl-pubip
 deny "$AGENT" list configmaps -n superdl-pubip
 deny "$AGENT" get secrets -n superdl-pubip
 deny "$AGENT" patch pods -n superdl-pubip
 deny "$AGENT" get nodes
-deny "$AGENT" get "$CRD"
+deny "$AGENT" get "$POOLS"
 echo "  ✓ RBAC surface"
 
 allowed() {
@@ -125,28 +128,47 @@ agent_pod 'p["spec"]["hostPID"] = True' |
 agent_pod 'p["spec"]["volumes"].append({"name": "host", "hostPath": {"path": "/"}})' |
   denied "an agent Pod mounting a host path" "$DAEMONSETS"
 
-# One binding's egress policy as the cluster worker writes it.
-egress_policy() {
+# One binding's objects as the cluster worker writes them.
+address_pool() {
+  cat <<'YAML'
+apiVersion: cilium.io/v2alpha1
+kind: CiliumPodIPPool
+metadata:
+  name: pubip-10-24-2-5
+  labels:
+    superdl.io/public-ip: 10.24.2.5
+  annotations:
+    ipam.cilium.io/skip-masquerade: "true"
+spec:
+  ipv4:
+    cidrs: ["10.24.2.5/32"]
+    maskSize: 32
+YAML
+}
+binding_policy() {
   cat <<'YAML'
 apiVersion: cilium.io/v2
-kind: CiliumEgressGatewayPolicy
+kind: CiliumNetworkPolicy
 metadata:
-  name: superdl-pubip-probe
+  name: pubip-probe
+  namespace: tenant-probe
+  labels:
+    superdl.io/public-ip: probe
 spec:
-  selectors:
-    - podSelector:
-        matchLabels:
-          superdl.io/instance: probe
-          io.kubernetes.pod.namespace: tenant-probe
-  destinationCIDRs: ["0.0.0.0/0"]
-  excludedCIDRs: ["10.0.0.0/8"]
-  egressGateway:
-    nodeSelector:
-      matchLabels:
-        kubernetes.io/hostname: probe-node
-    egressIP: 10.24.2.5
+  endpointSelector:
+    matchLabels:
+      superdl.io/instance: probe
+  ingress:
+    - fromEntities: ["world"]
+  ingressDeny:
+    - fromEntities: ["world"]
+      toPorts:
+        - ports:
+            - {port: "53", protocol: TCP}
+            - {port: "53", protocol: UDP}
 YAML
 }
 
-egress_policy | allowed "the egress policy of a binding" "$WORKER"
+address_pool | allowed "the address pool of a bind address" "$WORKER"
+binding_policy | allowed "the policy of a binding" "$WORKER"
 echo "PASS"

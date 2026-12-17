@@ -8,7 +8,7 @@ from app.core.ratelimit import check_rate_limit
 from app.modules.account import service as account_service
 from app.modules.account.deps import CurrentUser
 from app.modules.publicip import service
-from app.modules.publicip.schemas import PublicIpConfigOut, PublicIpOut, PublicIpPortsIn
+from app.modules.publicip.schemas import PublicIpConfigOut, PublicIpOut
 
 router = APIRouter(tags=["public-ip"])
 
@@ -36,34 +36,21 @@ async def bind_public_ip(
     session: DbSession,
     request: Request,
     response: Response,
-    body: PublicIpPortsIn | None = None,
     idempotency_key: IdempotencyKey = None,
 ) -> PublicIpOut:
     """Bind a free public IP to a dedicated dev instance (one per instance) and charge the first
-    month. Inbound connections reach the instance on the listed ports only (default: TCP 22); its
-    own Internet traffic leaves with the same address. The address stays with the instance while
-    it is stopped and takes effect seconds after it runs. An idempotency-key replay returns 200 +
+    month. The instance takes the address as its own when it next starts (state
+    `restart_required` until then while it runs): connections from the Internet reach it on every
+    port but the blocked ones, its own Internet traffic leaves with the same address. The address
+    stays with the instance while it is stopped. An idempotency-key replay returns 200 +
     X-Idempotent-Replay."""
     await account_service.require_real_name_if_required(
         session, user, key="publicip.realNameRequired"
     )
     await check_rate_limit(f"public-ip-bind:{user.id}", max_attempts=20, window_seconds=3600.0)
-    binding, created = await service.bind(
-        session, user.id, uuid, body or PublicIpPortsIn(), idempotency_key
-    )
+    binding, created = await service.bind(session, user.id, uuid, idempotency_key)
     if not created:
         mark_idempotent_replay(response)
-    set_audit_target(request, f"instance:{uuid}", detail={"address": binding.address})
-    return await service.binding_view(session, binding)
-
-
-@router.put("/instances/{uuid}/public-ip")
-async def update_public_ip_ports(
-    uuid: str, body: PublicIpPortsIn, user: CurrentUser, session: DbSession, request: Request
-) -> PublicIpOut:
-    """Replace the opened ports; connections on ports that stay open are kept."""
-    await _write_limit(user.id)
-    binding = await service.update_ports(session, user.id, uuid, body)
     set_audit_target(request, f"instance:{uuid}", detail={"address": binding.address})
     return await service.binding_view(session, binding)
 
@@ -72,8 +59,9 @@ async def update_public_ip_ports(
 async def unbind_public_ip(
     uuid: str, user: CurrentUser, session: DbSession, request: Request
 ) -> PublicIpOut:
-    """Release the address back to the pool (state `releasing` until the cluster let go of it).
-    The paid period is not refunded."""
+    """Release the address back to the pool; the paid period is not refunded. An instance that
+    runs with the address keeps it (state `releasing`) until it stops or restarts, and is
+    restarted when the paid period ends."""
     await _write_limit(user.id)
     binding = await service.unbind(session, user.id, uuid)
     set_audit_target(request, f"instance:{uuid}", detail={"address": binding.address})

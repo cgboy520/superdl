@@ -4,6 +4,7 @@ import the kubernetes client directly."""
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -89,18 +90,15 @@ NETGW_L3_LABEL = "superdl.io/netgw-l3"
 NETGW_ATTACH_CONTAINER = "netgw-attach"
 NETGW_HUB_PORT = 51820
 
-# Public IPs: objects carry PUBIP_LABEL=<instance name> (never MANAGED_LABEL, as for gateways).
+# Public IPs: the instance's policy carries PUBIP_LABEL=<instance name>, an address pool
+# PUBIP_LABEL=<bind address> (never MANAGED_LABEL, as for gateways).
 PUBIP_NAMESPACE = "superdl-pubip"
 PUBIP_LABEL = "superdl.io/public-ip"
-PUBIP_LB_CLASS = "superdl.io/public-ip"
 PUBIP_DESIRED_CONFIGMAP = "desired"
-PUBIP_APPLIED_CONFIGMAP = "applied"
-# Boot id of the node the egress policy was written for: a changed value makes Cilium resolve the
-# egress address again.
-PUBIP_BOOT_ANNOTATION = "superdl.io/node-boot"
-EGRESS_POLICY_GROUP = "cilium.io"
-EGRESS_POLICY_VERSION = "v2"
-EGRESS_POLICY_PLURAL = "ciliumegressgatewaypolicies"
+# Cilium multi-pool IPAM: the pool a Pod takes its address from, and the pool-side switch that
+# lets its traffic leave the cluster unmasqueraded.
+IP_POOL_ANNOTATION = "ipam.cilium.io/ip-pool"
+IP_POOL_SKIP_MASQUERADE_ANNOTATION = "ipam.cilium.io/skip-masquerade"
 CLUSTER_DOMAIN = "cluster.local"
 
 
@@ -116,13 +114,13 @@ def service_endpoint_service_name(instance_name: str) -> str:
 
 
 def pubip_object_name(instance_name: str) -> str:
-    """Service and NetworkPolicy of an instance's public IP (tenant namespace)."""
+    """CiliumNetworkPolicy of an instance's public IP (tenant namespace)."""
     return f"pubip-{instance_name}"
 
 
-def pubip_egress_policy_name(instance_name: str) -> str:
-    """Cluster-scoped CiliumEgressGatewayPolicy of an instance's public IP."""
-    return f"superdl-pubip-{instance_name}"
+def pubip_pool_name(bind_address: str) -> str:
+    """Cluster-scoped CiliumPodIPPool holding one bind address."""
+    return f"pubip-{bind_address.replace('.', '-')}"
 
 
 def instance_disk_pvc_name(instance_name: str) -> str:
@@ -462,33 +460,21 @@ class NetgwStatus:
 
 @dataclass(frozen=True)
 class PublicIpSpec:
-    """One public IP binding: the instance (Pod name = INSTANCE_LABEL value), the address the
-    cluster holds for it and the opened (protocol, port) pairs."""
+    """One public IP binding: the instance (Pod name = INSTANCE_LABEL value) and the address the
+    cluster holds for it, which the instance's Pod takes as its own."""
 
     namespace: str
     instance: str
     bind_address: str
-    ports: tuple[tuple[str, int], ...]
-
-
-@dataclass(frozen=True)
-class PublicIpNode:
-    """Bind addresses a node's agent confirmed during the node's current boot."""
-
-    boot_id: str
-    addresses: frozenset[str]
 
 
 @dataclass(frozen=True)
 class PublicIpObserved:
-    """Objects of one instance's public IP as found in the cluster. namespace is that of the
-    Service, None without one; egress_node / egress_boot are the node the egress policy is pinned
-    to and the boot id it was written for, None without a policy."""
+    """Public IP objects found in the cluster: instance → namespace of its policy, and the bind
+    addresses that have a pool."""
 
-    instance: str
-    namespace: str | None = None
-    egress_node: str | None = None
-    egress_boot: str | None = None
+    policies: Mapping[str, str]
+    pools: frozenset[str]
 
 
 @dataclass(frozen=True)

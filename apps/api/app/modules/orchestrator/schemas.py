@@ -224,7 +224,7 @@ class InstanceAccessOut(BaseModel):
     ssh_command: str | None = None
     public_ssh_command: str | None = Field(
         default=None,
-        description="SSH through the instance's public IP, while it is in effect with TCP 22 open",
+        description="SSH through the instance's public IP, while it is in effect",
     )
     jupyter_url: str | None = None
     endpoint_url: str | None = None

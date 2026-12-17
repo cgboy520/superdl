@@ -91,10 +91,6 @@ function InstanceCell({ binding }: { binding: AdminPublicIpBindingOut }) {
   );
 }
 
-function portsText(binding: AdminPublicIpBindingOut): string {
-  return binding.ports.map((p) => `${p.protocol ?? "TCP"} ${p.port}`).join(", ");
-}
-
 interface AddValues {
   address: string;
   bind_address?: string;
@@ -197,7 +193,6 @@ function AddressesTab({ q, writable }: { q: ReturnType<typeof useAdminPublicIps>
       width: 220,
       render: (_, ip) => (ip.binding ? <InstanceCell binding={ip.binding} /> : "—"),
     },
-    { title: t("publicIps.colPorts"), render: (_, ip) => (ip.binding ? portsText(ip.binding) : "—") },
     {
       title: t("publicIps.colPaidThrough"),
       width: 180,
@@ -358,7 +353,7 @@ function RecordsTab() {
           />
         }
         rowKey="uuid"
-        scroll={{ x: 1400 }}
+        scroll={{ x: 1220 }}
         columns={[
           { title: t("publicIps.colAddress"), width: 150, render: (_, b) => <Mono>{b.address}</Mono> },
           { title: t("publicIps.colInstance"), width: 220, render: (_, b) => <InstanceCell binding={b} /> },
@@ -367,11 +362,10 @@ function RecordsTab() {
             width: 120,
             render: (_, b) => <StatusTag map={publicIpStateMap} value={b.state} variant="badge" />,
           },
-          { title: t("publicIps.colPorts"), width: 180, render: (_, b) => portsText(b) },
           {
             title: t("publicIps.colNode"),
             width: 200,
-            render: (_, b) => (b.applied_node ? <Mono>{b.applied_node}</Mono> : "—"),
+            render: (_, b) => (b.node ? <Mono>{b.node}</Mono> : "—"),
           },
           { title: t("publicIps.colBound"), width: 200, dataIndex: "created_at", render: formatDateTime },
           {

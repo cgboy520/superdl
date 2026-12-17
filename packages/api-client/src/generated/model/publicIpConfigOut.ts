@@ -8,12 +8,12 @@
 /**
  * What the console needs to offer public IPs: whether the deployment has a pool, how many
  * addresses are free, the monthly price (charged at binding and at every renewal, no refund on
- * unbinding) and the limits.
+ * unbinding), the limit per account and the ports that stay closed on every address.
  */
 export interface PublicIpConfigOut {
   available: number;
+  blocked_ports: number[];
   enabled: boolean;
   max_per_user: number;
-  max_ports?: number;
   price_month: string;
 }

@@ -153,7 +153,7 @@ jobs:
         run: |
           (cd apps/api && uv sync --frozen)
           bash deploy/app/tests/access.sh
-      - name: "Public IPs: RBAC surface, the address agent Pod and egress policy shapes (dry-run)"
+      - name: "Public IPs: RBAC surface, the address agent Pod, address pool and policy shapes (dry-run)"
         run: bash deploy/pubip/tests/admission.sh
       - name: Delete the admission policies
         run: kubectl delete -f deploy/cluster/admission/tenant-restrictions.yaml

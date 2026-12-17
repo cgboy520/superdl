@@ -56,11 +56,12 @@ Open a service inside the instance to the outside, for example TensorBoard or a 
 
 A dedicated instance can have a public IP of its own. Others reach the instance at this address, and the instance uses it when it connects to the Internet.
 
-- Bind it under **Connect** on the instance page. Only port 22 (SSH) is open at first; add other TCP or UDP ports in the same place.
-- The address works within a minute after the instance is Running; you can then log in with `ssh root@<public IP>`. A stopped instance keeps its address and gets the same one back when it starts.
+- Bind it under **Connect** on the instance page. A running instance takes the address after a restart; a stopped one takes it when it next starts.
+- Once it is active, every TCP and UDP port is open except the few listed in the same place, and you can log in with `ssh root@<public IP>`. Protect your services with a login of their own.
+- A stopped instance keeps its address and gets the same one back when it starts.
 - It is billed by the month, also while the instance is stopped: the first month is charged when you bind it and it renews every month. The price is shown when you bind.
-- If your balance cannot cover a renewal, the address is taken back. You are notified before the month ends.
-- Releasing the address or the instance takes the address back at once. The paid month is not refunded.
+- If your balance cannot cover a renewal, the address is taken back and a running instance restarts once. You are notified before the month ends.
+- Releasing the address gives no refund. A running instance keeps it until it stops or restarts, at the latest until the paid month ends.
 
 ## When a key takes effect {#keys}
 

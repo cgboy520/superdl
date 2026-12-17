@@ -130,6 +130,8 @@ class Settings(BaseSettings):
     netgw_max_forwards: int = Field(default=16, ge=1, le=64)
     netgw_bandwidth_mbps: int = Field(default=100, ge=0, le=10000)
     netgw_egress_ips: str = ""
+    # Ports closed on every public IP, TCP and UDP (comma-separated; empty closes none).
+    public_ip_blocked_ports: str = "53,80,443,445,8080,8443"
 
     # R9 high-speed fabric: one SR-IOV VF per GPU instance on the storage NIC, in its account's
     # VLAN (one VLAN + one /24 of fabric_subnet_pool per account, the /24 index = vlan -
@@ -219,6 +221,7 @@ class Settings(BaseSettings):
                     f"tenant_pod_cidr is not a valid network: {self.tenant_pod_cidr}"
                 ) from exc
         self._validate_netgw()
+        self.parsed_public_ip_blocked_ports()
         self._validate_fabric()
         self.parsed_kata_runtime_classes()
         for name in ("config_encryption_key", "config_encryption_key_previous"):
@@ -327,6 +330,17 @@ class Settings(BaseSettings):
                 raise ValueError(f"kata_runtime_classes: {model} is listed twice")
             out[model] = runtime_class
         return out
+
+    def parsed_public_ip_blocked_ports(self) -> tuple[int, ...]:
+        """public_ip_blocked_ports as sorted, distinct port numbers."""
+        out: set[int] = set()
+        for item in (p.strip() for p in self.public_ip_blocked_ports.split(",")):
+            if not item:
+                continue
+            if not item.isdigit() or not 1 <= int(item) <= 65535:
+                raise ValueError(f"public_ip_blocked_ports: {item!r} is not a port")
+            out.add(int(item))
+        return tuple(sorted(out))
 
     def parsed_netgw_egress_ips(self) -> tuple[str, ...]:
         """Public egress addresses of the gateway nodes, shown to tenants for their allow-lists."""

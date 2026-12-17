@@ -400,8 +400,7 @@ export default interface Resources {
       "noneAvailable": "暂无可用的公网 IP",
       "notBound": "该实例未绑定公网 IP",
       "quota": "公网 IP 数量已达上限({{max}} 个)",
-      "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证",
-      "releasing": "该公网 IP 正在释放"
+      "realNameRequired": "按监管要求,绑定公网 IP 前需完成实名认证"
     },
     "services": {
       "apiKeyInvalid": "访问密钥无效",
@@ -733,10 +732,10 @@ export default interface Resources {
         "year": "包年"
       },
       "publicIp": {
-        "applying": "配置中",
         "in_effect": "已生效",
         "released": "已释放",
         "releasing": "释放中",
+        "restart_required": "待重启",
         "standby": "已保留"
       },
       "refund": {
@@ -1191,6 +1190,7 @@ export default interface Resources {
           "exited": "异常退出",
           "hostFailure": "主机故障",
           "prepareTimeout": "资源准备超时",
+          "publicIpReleased": "公网 IP 已收回",
           "recharged": "充值后解冻",
           "recovered": "从失败恢复",
           "renewed": "续费后解冻",
@@ -1945,28 +1945,24 @@ export default interface Resources {
       "title": "端口映射"
     },
     "publicIp": {
-      "addPort": "添加端口",
       "address": "地址",
       "bind": "绑定公网 IP",
       "bindConfirm": "确认绑定",
-      "bindNote": "现在扣除首月费用,之后每月自动续费;解绑不退款。",
+      "bindNote": "现在扣除首月费用,之后每月自动续费;解绑不退款。运行中的实例重启后生效。",
       "bindTitle": "为 {{name}} 绑定公网 IP",
       "bound": "已绑定 {{address}}",
       "copyCommand": "复制公网 SSH 命令",
-      "editPorts": "修改端口",
       "none": "暂无可用地址",
-      "port": "端口",
       "ports": "开放端口",
-      "portsInvalid": "端口需在 1–65535 之间且不重复",
-      "portsSaved": "端口已更新",
+      "portsAll": "全部",
+      "portsExcept": "全部,{{ports}} 除外",
       "price": "价格",
-      "protocol": "协议",
-      "removePort": "移除端口",
+      "releasingHint": "实例停止或重启后释放",
       "renewsAt": "下次续费",
-      "save": "保存",
+      "restartHint": "重启实例后生效",
       "title": "公网 IP",
       "unbind": "解绑",
-      "unbindBody": "地址立即收回,已付费用不退。",
+      "unbindBody": "已付费用不退。运行中的实例在停止或重启后释放地址。",
       "unbindTitle": "解绑公网 IP {{address}}?",
       "unbound": "已解绑"
     },

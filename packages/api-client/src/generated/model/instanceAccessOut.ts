@@ -17,7 +17,7 @@ export interface InstanceAccessOut {
   jupyter_url?: string | null;
   /** Host the instance's mapped ports are reached at */
   port_host?: string | null;
-  /** SSH through the instance's public IP, while it is in effect with TCP 22 open */
+  /** SSH through the instance's public IP, while it is in effect */
   public_ssh_command?: string | null;
   ssh_command?: string | null;
   ssh_host?: string | null;

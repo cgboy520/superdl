@@ -61,7 +61,8 @@ async def admin_list_public_ip_bindings(
 async def admin_release_public_ip(
     uuid: str, session: DbSession, request: Request
 ) -> AdminPublicIpBindingOut:
-    """Take an address back from its instance; the owner is notified, nothing is refunded."""
+    """Take an address back from its instance; the owner is notified, nothing is refunded. A
+    running instance that has the address is restarted."""
     binding = await publicip_service.admin_release(session, uuid)
     set_audit_target(request, f"public_ip:{binding.address}", detail={"binding": uuid})
     return (await publicip_service.admin_binding_views(session, [binding]))[0]

@@ -1,5 +1,5 @@
-"""Reconcile loop of one node: desired bind addresses -> dummy device, guard table, gratuitous ARP,
-and the applied set reported in the `applied` ConfigMap."""
+"""Reconcile loop of one node: desired bind addresses -> proxy neighbour entries on the uplink and
+gratuitous ARP."""
 
 import ipaddress
 import time
@@ -10,10 +10,7 @@ from pubip_agent.kube import Kube, KubeError
 from pubip_agent.net import Addresses, Net, NetError
 
 DESIRED = "desired"
-APPLIED = "applied"
 TICK_SECONDS = 2.0
-REPORT_REFRESH_SECONDS = 60.0
-GUARD_CHECK_SECONDS = 30.0
 ANNOUNCE_REFRESH_SECONDS = 60.0
 # A new address is announced on this many consecutive ticks.
 ANNOUNCE_BURST = 3
@@ -29,7 +26,6 @@ class Agent:
         *,
         node: str,
         namespace: str,
-        boot_id: str,
         kube: Kube,
         net: Net,
         clock: Callable[[], float] = time.monotonic,
@@ -37,18 +33,13 @@ class Agent:
     ) -> None:
         self._node = node
         self._namespace = namespace
-        self._boot_id = boot_id
         self._kube = kube
         self._net = net
         self._clock = clock
         self._emit = emit
         self._desired: Addresses | None = None
-        self._guard: Addresses | None = None
-        self._guard_checked = 0.0
         self._burst: dict[ipaddress.IPv4Address, int] = {}
         self._announced = 0.0
-        self._reported: str | None = None
-        self._reported_at = 0.0
         self._errors: dict[str, str] = {}
 
     def _problem(self, kind: str, message: str | None) -> None:
@@ -68,13 +59,13 @@ class Agent:
             # Nothing known yet: the node keeps what it has.
             return
         try:
-            applied = self._apply(self._desired)
+            device = self._net.uplink()
+            self._apply(device, self._desired)
         except (NetError, ValueError) as exc:
             self._problem("apply", str(exc))
             return
         self._problem("apply", None)
-        self._announce(applied)
-        self._report(applied)
+        self._announce(device, self._desired)
 
     def _read_desired(self) -> None:
         try:
@@ -91,47 +82,31 @@ class Agent:
             self._emit(f"desired: {desired_state.render(wanted) or 'none'}")
         self._desired = wanted
 
-    def _apply(self, wanted: Addresses) -> Addresses:
-        self._net.ensure_device()
-        current, elsewhere = self._net.addresses()
-        # Guarding an address the node itself lives on would cut the node off.
-        clash = wanted & elsewhere
-        self._problem(
-            "conflict",
-            f"already an address of this node: {desired_state.render(clash)}" if clash else None,
-        )
-        wanted -= clash
-        # The guard covers an address before the node holds it and until after it is gone.
-        self._ensure_guard(wanted | current)
-        for address in sorted(wanted - current):
-            self._net.add(address)
-            self._burst[address] = ANNOUNCE_BURST
-            self._emit(f"added {address}")
-        for address in sorted(current - wanted):
-            self._net.remove(address)
-            self._burst.pop(address, None)
-            self._emit(f"removed {address}")
-        return self._net.addresses()[0] if wanted != current else current
+    def _apply(self, device: str, wanted: Addresses) -> None:
+        current = self._net.proxied()
+        for address in sorted(wanted):
+            if (device, address) not in current:
+                self._net.add(device, address)
+                self._burst[address] = ANNOUNCE_BURST
+                self._emit(f"answering for {address} on {device}")
+        for held_on, address in sorted(current):
+            if held_on != device or address not in wanted:
+                self._net.remove(held_on, address)
+                self._emit(f"no longer answering for {address} on {held_on}")
+        for address in list(self._burst):
+            if address not in wanted:
+                del self._burst[address]
 
-    def _ensure_guard(self, target: Addresses) -> None:
-        now = self._clock()
-        if self._guard == target and now - self._guard_checked < GUARD_CHECK_SECONDS:
-            return
-        if self._guard != target or self._net.guarded() != target:
-            self._net.guard(target)
-            self._guard = target
-        self._guard_checked = now
-
-    def _announce(self, applied: Addresses) -> None:
+    def _announce(self, device: str, applied: Addresses) -> None:
         now = self._clock()
         if applied and now - self._announced >= ANNOUNCE_REFRESH_SECONDS:
             targets = set(applied)
         else:
-            targets = {a for a in self._burst if a in applied}
+            targets = set(self._burst)
         if not targets:
             return
         try:
-            self._net.announce(self._net.uplink(), targets)
+            self._net.announce(device, targets)
         except (NetError, ValueError) as exc:
             self._problem("announce", str(exc))
             return
@@ -140,19 +115,5 @@ class Agent:
             self._announced = now
         for address in list(self._burst):
             self._burst[address] -= 1
-            if self._burst[address] <= 0 or address not in applied:
+            if self._burst[address] <= 0:
                 del self._burst[address]
-
-    def _report(self, applied: Addresses) -> None:
-        value = desired_state.report(self._boot_id, applied)
-        now = self._clock()
-        if value == self._reported and now - self._reported_at < REPORT_REFRESH_SECONDS:
-            return
-        try:
-            self._kube.patch_configmap(self._namespace, APPLIED, {self._node: value})
-        except KubeError as exc:
-            self._problem("report", str(exc))
-            return
-        self._problem("report", None)
-        self._reported = value
-        self._reported_at = now

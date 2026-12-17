@@ -699,7 +699,6 @@ MESSAGES: dict[str, str] = {
     "publicip.notBound": "This instance has no public IP",
     "publicip.quota": "You already have the maximum of {max} public IPs",
     "publicip.realNameRequired": ("Identity verification is required before binding a public IP"),
-    "publicip.releasing": "This public IP is being released",
     "services.apiKeyInvalid": "Invalid API key",
     "services.apiKeyNotFound": "API key not found",
     "services.apiKeyQuota": (
