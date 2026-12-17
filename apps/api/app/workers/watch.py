@@ -53,8 +53,11 @@ async def _follow(
             async for event in orch.kube.watch(POD, labels=MANAGED_LABEL, resource_version=version):
                 version = version_of(event.obj) or version
                 namespace = namespace_of(event.obj) or ""
-                if namespace.startswith(prefix):
-                    await observe_pod(sm, namespace, name_of(event.obj))
+                if not namespace.startswith(prefix):
+                    continue
+                if not await leads():
+                    return
+                await observe_pod(sm, namespace, name_of(event.obj))
         except KubeError as exc:
             if exc.status == 410:
                 logger.info("pod_watch_version_expired")
@@ -109,8 +112,11 @@ async def _follow_nodes(
                 async for event in orch.kube.watch(NODE, resource_version=version):
                     version = version_of(event.obj) or version
                     facts = None if event.type == "DELETED" else orch.node_facts(event.obj)
-                    if view.changed(name_of(event.obj), facts):
-                        changed.set()
+                    if not view.changed(name_of(event.obj), facts):
+                        continue
+                    if not await leads():
+                        return
+                    changed.set()
             except KubeError as exc:
                 if exc.status == 410:
                     logger.info("node_watch_version_expired")
