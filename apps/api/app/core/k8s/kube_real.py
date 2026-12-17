@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 from collections.abc import AsyncGenerator, Mapping
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import aiohttp
 from kubernetes_asyncio import client, config
@@ -17,6 +17,7 @@ from app.core.k8s.kube import (
     KubeError,
     Propagation,
     WatchEvent,
+    from_dict,
 )
 
 _APPLY = "application/apply-patch+yaml"
@@ -33,13 +34,6 @@ def _error(exc: ApiException) -> KubeError:
     except (TypeError, ValueError):
         message = str(exc.body or "")[:500]
     return KubeError(exc.status or 0, exc.reason or "", message)
-
-
-class _Payload:
-    """What ApiClient.deserialize reads a model from."""
-
-    def __init__(self, obj: Any) -> None:
-        self.data = json.dumps(obj)
 
 
 class RealKube:
@@ -265,7 +259,7 @@ class RealKube:
                         continue
                     obj = event["object"]
                     if kind.model:
-                        obj = api.deserialize(cast(Any, _Payload(obj)), kind.model)
+                        obj = from_dict(kind, obj)
                     yield WatchEvent(event["type"], obj)
             except (aiohttp.ClientError, TimeoutError) as exc:
                 raise KubeError(0, type(exc).__name__, str(exc)) from exc

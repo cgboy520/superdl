@@ -214,29 +214,20 @@ class TestStopStartRestart:
 
     async def test_restart_waits_for_pod_to_actually_disappear(self, client, sm, fake):
         """Restart waits for the old Pod to vanish before recreating it under the same name."""
-        from app.core.outbox import OutboxTask
-
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         fake.graceful_delete = True
 
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopping"
-        async with sm() as session:
-            task = (
-                await session.execute(
-                    select(OutboxTask).where(OutboxTask.type == "instance.restart")
-                )
-            ).scalar_one()
-            assert task.status == "pending" and task.retries == 1
-            task.next_retry_at = now_utc()
-            await session.commit()
 
         fake.finish_delete(ns, uuid)
         fake.graceful_delete = False
-        await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "starting"
+        await drain(sm)
         assert (ns, uuid) in fake.pods
         fake.mark_ready(ns, uuid)
         await reconcile_once(sm)
@@ -244,29 +235,26 @@ class TestStopStartRestart:
         events = (await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)).json()[
             "items"
         ]
-        chain = [(e["from_status"], e["to_status"]) for e in events]
-        assert ("running", "stopping") in chain
-        assert ("stopping", "stopped") in chain
-        assert ("stopped", "starting") in chain
+        chain = [(e["from_status"], e["to_status"], e["reason"]) for e in events]
+        assert ("running", "stopping", "restart") in chain
+        assert ("stopping", "stopped", "restart") in chain
+        assert ("stopped", "starting", "restart") in chain
 
-    async def test_old_restart_replay_does_not_undo_later_user_stop(self, client, sm, fake):
-        """A retry after provisioning must not restart a later user-stopped instance."""
+    async def test_a_later_stop_is_not_restarted(self, client, sm, fake):
+        """A stop the user asks for after a restart must end in stopped: only the stop that a
+        restart asked for continues into starting, whatever task replays."""
         from app.core.outbox import enqueue
 
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
-        async with sm() as session:
-            task = (
-                await session.execute(
-                    select(OutboxTask).where(OutboxTask.type == "instance.restart")
-                )
-            ).scalar_one()
-            payload = dict(task.payload)
-        assert payload["restart_event_id"] > 0
+        await drain_strict(sm)
+        await reconcile_once(sm)
         await drain_strict(sm)
         fake.mark_ready(ns, uuid)
         await reconcile_once(sm)
+        assert (await get_instance(client, headers, uuid))["status"] == "running"
+
         await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
         await drain_strict(sm)
         await reconcile_once(sm)
@@ -274,25 +262,29 @@ class TestStopStartRestart:
             await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)
         ).json()
         async with sm() as session:
-            enqueue(session, "instance.restart", payload)
+            instance_id = (
+                await session.execute(select(Instance.id).where(Instance.uuid == uuid))
+            ).scalar_one()
+            enqueue(session, "instance.converge", {"instance_id": instance_id})
             await session.commit()
         assert await drain_strict(sm) == (1, 0)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         assert (ns, uuid) not in fake.pods
         assert (
             await client.get(f"/api/v1/instances/{uuid}/events", headers=headers)
         ).json() == events_before
 
-    async def test_restart_resumes_after_reconciler_completes_delete(self, client, sm, fake):
-        """The reconciler's stopped edge belongs to the same restart command."""
+    async def test_restart_continues_when_the_pod_vanished_by_itself(self, client, sm, fake):
+        """The stopped edge the reconciler writes belongs to the restart: the instance starts
+        again in the same transaction, whoever deleted the Pod."""
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         await fake.delete_instance(ns, uuid)
         await reconcile_once(sm)
-        assert (await get_instance(client, headers, uuid))["status"] == "stopped"
-        assert await drain_strict(sm) == (1, 0)
         assert (await get_instance(client, headers, uuid))["status"] == "starting"
+        assert await drain_strict(sm) == (2, 0)
         assert (ns, uuid) in fake.pods
 
     async def test_stop_requires_running(self, client, sm, fake):
@@ -512,6 +504,37 @@ class TestRelease:
             ).scalar_one()
             assert row.instance_id is None
 
+    async def test_stop_keeps_the_ssh_service_and_release_removes_it(self, client, sm, fake):
+        """A stop must take the Jupyter Service, the route and the Secret with the Pod and keep
+        the SSH Service (its port survives the stop); a release must leave nothing behind."""
+        from app.core.k8s.kube import HTTP_ROUTE, SECRET, SERVICE
+
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        ns = f"tenant-{user_id}"
+
+        def names(kind) -> set[str]:
+            return {
+                o["metadata"]["name"] if isinstance(o, dict) else o.metadata.name
+                for o in fake.cluster.objects(kind, ns)
+            }
+
+        assert names(SERVICE) == {uuid, f"{uuid}-jupyter"}
+        assert names(HTTP_ROUTE) == {uuid}
+        assert f"jupyter-{uuid}" in names(SECRET)
+
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        assert names(SERVICE) == {uuid}
+        assert names(HTTP_ROUTE) == set()
+        assert f"jupyter-{uuid}" not in names(SECRET)
+
+        await client.delete(f"/api/v1/instances/{uuid}", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+        await drain(sm)
+        assert names(SERVICE) == set()
+
     async def test_dead_disk_cleanup_is_redriven(self, client, sm, fake, ceph):
         """A released instance whose disk cleanup dead-lettered keeps tenant data and its key in
         Ceph unless the reconciler sends the task again."""
@@ -520,7 +543,7 @@ class TestRelease:
         await drain(sm)
         await reconcile_once(sm)
         await client.delete(f"/api/v1/instances/{uuid}", headers=headers)
-        await drain(sm, task_types=frozenset({"instance.release"}))
+        await drain(sm, task_types=frozenset({"instance.converge"}))
         assert (await reconcile_once(sm))["to_released"] == 1
         async with sm() as session:
             await session.execute(
@@ -710,7 +733,7 @@ class TestPortPool:
         async with sm() as session:
             await session.execute(
                 update(OutboxTask)
-                .where(OutboxTask.type == "instance.create")
+                .where(OutboxTask.type == "instance.converge")
                 .values(next_retry_at=now_utc())
             )
             await session.commit()

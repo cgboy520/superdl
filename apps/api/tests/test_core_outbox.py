@@ -165,7 +165,7 @@ class TestRetryPolicy:
         from app.core.outbox import DEFAULT_RETRY_POLICY, retry_policy_for
         from app.modules.orchestrator import handlers as _handlers  # noqa: F401
 
-        assert retry_policy_for("instance.create") is DEFAULT_RETRY_POLICY
+        assert retry_policy_for("no.such.task") is DEFAULT_RETRY_POLICY
         wipe = retry_policy_for("disk.deprovision")
         assert wipe.max_retries > DEFAULT_RETRY_POLICY.max_retries
         total = sum(

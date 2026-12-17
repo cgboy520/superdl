@@ -246,11 +246,7 @@ CHECKS: dict[str, str] = {
 TASKS: dict[str, str] = {
     "notify.sms": "Send text message",
     "orgs.invite_notify": "Send organization invitation",
-    "instance.create": "Create instance",
-    "instance.start": "Start instance",
-    "instance.stop": "Stop instance",
-    "instance.restart": "Restart instance",
-    "instance.release": "Release instance",
+    "instance.converge": "Apply instance state",
     "instance.disk_cleanup": "Clean instance disk",
     "disk.provision": "Create disk",
     "disk.deprovision": "Delete disk",

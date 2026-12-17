@@ -186,12 +186,13 @@ jobs:
             # shellcheck disable=SC2086
             deny superdl-tenant-mgr $pair
           done
-          for pair in "create deployments.apps" "update deployments.apps" "delete deployments.apps" \
+          for pair in "create deployments.apps" "patch deployments.apps" "delete deployments.apps" \
                       "create secrets" "patch secrets" "delete secrets"; do
             # shellcheck disable=SC2086
             need superdl-tenant-mgr $pair -n superdl-netgw
           done
           need superdl-tenant-mgr list services --all-namespaces
+          need superdl-tenant-mgr patch httproutes.gateway.networking.k8s.io -n tenant-probe
           need superdl-tenant-mgr delete networkpolicies -n tenant-probe
 
           need superdl-prewarm list nodes

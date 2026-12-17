@@ -42,7 +42,7 @@ pytestmark = pytest.mark.usefixtures("fake")
 async def _make_dead_task(sm) -> int:
     async with sm() as session:
         task = OutboxTask(
-            type="instance.create",
+            type="instance.converge",
             payload={"instance_id": 999},
             status="dead",
             retries=5,
@@ -615,7 +615,9 @@ class TestFreezeStopsInstances:
             tasks = (
                 (
                     await session.execute(
-                        select(OutboxTask).where(OutboxTask.type == "instance.stop")
+                        select(OutboxTask).where(
+                            OutboxTask.type == "instance.converge", OutboxTask.status == "pending"
+                        )
                     )
                 )
                 .scalars()

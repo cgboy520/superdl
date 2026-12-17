@@ -340,7 +340,7 @@ class TestPatrolUnsettledBurn:
 
             tasks = (await session.execute(select(OutboxTask))).scalars().all()
         assert any(t.type == "notify.sms" for t in tasks)
-        assert any(t.type == "instance.stop" for t in tasks)
+        assert any(t.type == "instance.converge" for t in tasks)
 
     async def test_tail_billed_segment_not_double_counted(self, sm, _freeze_now):
         """A stretch already tail-billed this hour is not estimated again as unsettled."""

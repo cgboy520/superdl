@@ -209,7 +209,7 @@ class TestTaskErrors:
         now = now_utc()
         task = OutboxTask(
             id=5,
-            type="instance.create",
+            type="instance.converge",
             payload={"instance_id": 42, "user_id": 7, "_request_id": "req-abc"},
             status="dead",
             retries=5,
@@ -282,8 +282,8 @@ class TestRoutes:
 
     async def test_queue_summary_per_type(self, client: AsyncClient, sm):
         async with sm() as session:
-            waiting = enqueue(session, "instance.create", {"instance_id": 1})
-            enqueue(session, "instance.create", {"instance_id": 2})
+            waiting = enqueue(session, "instance.converge", {"instance_id": 1})
+            enqueue(session, "instance.converge", {"instance_id": 2})
             session.add(OutboxTask(type="notify.sms", payload={}, status="dead", retries=5))
             await session.flush()
             await session.execute(
@@ -296,7 +296,7 @@ class TestRoutes:
         body = (await client.get("/api/admin/v1/outbox/summary", headers=ops)).json()
         assert body["totals"] == {"pending": 2, "running": 0, "dead": 1}
         by_type = {t["type"]: t for t in body["types"]}
-        create = by_type["instance.create"]
+        create = by_type["instance.converge"]
         assert (create["component"], create["pending"], create["state"]) == (
             "tenant-mgr",
             2,
@@ -304,5 +304,5 @@ class TestRoutes:
         )
         assert create["oldest_pending_age_seconds"] >= 1200
         assert (by_type["notify.sms"]["dead"], by_type["notify.sms"]["state"]) == (1, "dead")
-        idle = [t for t in body["types"] if t["type"] not in ("instance.create", "notify.sms")]
+        idle = [t for t in body["types"] if t["type"] not in ("instance.converge", "notify.sms")]
         assert idle and all(t["state"] == "ok" and t["pending"] == 0 for t in idle)

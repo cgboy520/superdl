@@ -7,6 +7,7 @@ Services carry suffixes.
 
 import asyncio
 import hashlib
+import json
 import math
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -125,6 +126,7 @@ from app.core.k8s.kube import (
     labels_of,
     name_of,
     namespace_of,
+    to_dict,
 )
 from app.core.k8s.netgw import (
     attach_init_container,
@@ -152,6 +154,8 @@ from app.core.logging import get_logger
 from app.core.registry import PULL_SECRET_FINGERPRINT_ANNOTATION, PULL_SECRET_NAME
 
 PREWARM_LABEL = "superdl.io/prewarm"
+#: Fingerprint of the tenant namespace baseline last applied.
+TENANT_BASELINE_ANNOTATION = "superdl.io/baseline"
 GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
 
@@ -836,36 +840,59 @@ class Orchestrator:
         self.settings = get_settings()
 
     async def ensure_namespace(self, namespace: str) -> None:
-        """Tenant namespace with its role binding, default policy, quota and limit range."""
+        """Tenant namespace with its role binding, default policy, quota and limit range. The set
+        is applied when its fingerprint differs from the one recorded on the namespace."""
+        baseline: list[tuple[Kind, Any]] = [
+            (ROLE_BINDING, self._tenant_role_binding(namespace)),
+            (NETWORK_POLICY, self._tenant_netpol(namespace)),
+            (
+                RESOURCE_QUOTA,
+                client.V1ResourceQuota(
+                    metadata=client.V1ObjectMeta(name="tenant-quota", namespace=namespace),
+                    spec=client.V1ResourceQuotaSpec(hard=dict(TENANT_QUOTA)),
+                ),
+            ),
+            (
+                LIMIT_RANGE,
+                client.V1LimitRange(
+                    metadata=client.V1ObjectMeta(
+                        name="tenant-defaults", namespace=namespace, labels={MANAGED_LABEL: "true"}
+                    ),
+                    spec=client.V1LimitRangeSpec(
+                        limits=[
+                            client.V1LimitRangeItem(
+                                type="Container",
+                                default=TENANT_LIMIT_DEFAULT,
+                                default_request=TENANT_LIMIT_DEFAULT_REQUEST,
+                            )
+                        ]
+                    ),
+                ),
+            ),
+        ]
         labels = {MANAGED_LABEL: "true", **TENANT_NS_PSA_LABELS}
+        wire = json.dumps([labels, *(to_dict(obj) for _kind, obj in baseline)], sort_keys=True)
+        fingerprint = hashlib.sha256(wire.encode()).hexdigest()[:32]
+        existing = await self.kube.get(NAMESPACE, namespace)
+        if (
+            existing is not None
+            and annotations_of(existing).get(TENANT_BASELINE_ANNOTATION) == fingerprint
+        ):
+            return
         await self.kube.apply(
             NAMESPACE,
             client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace, labels=labels)),
         )
-        await self.kube.apply(ROLE_BINDING, self._tenant_role_binding(namespace))
-        await self.kube.apply(NETWORK_POLICY, self._tenant_netpol(namespace))
+        for kind, obj in baseline:
+            await self.kube.apply(kind, obj)
         await self.kube.apply(
-            RESOURCE_QUOTA,
-            client.V1ResourceQuota(
-                metadata=client.V1ObjectMeta(name="tenant-quota", namespace=namespace),
-                spec=client.V1ResourceQuotaSpec(hard=dict(TENANT_QUOTA)),
-            ),
-        )
-        await self.kube.apply(
-            LIMIT_RANGE,
-            client.V1LimitRange(
+            NAMESPACE,
+            client.V1Namespace(
                 metadata=client.V1ObjectMeta(
-                    name="tenant-defaults", namespace=namespace, labels={MANAGED_LABEL: "true"}
-                ),
-                spec=client.V1LimitRangeSpec(
-                    limits=[
-                        client.V1LimitRangeItem(
-                            type="Container",
-                            default=TENANT_LIMIT_DEFAULT,
-                            default_request=TENANT_LIMIT_DEFAULT_REQUEST,
-                        )
-                    ]
-                ),
+                    name=namespace,
+                    labels=labels,
+                    annotations={TENANT_BASELINE_ANNOTATION: fingerprint},
+                )
             ),
         )
 
@@ -1006,68 +1033,100 @@ class Orchestrator:
         )
 
     async def create_instance(self, spec: InstancePodSpec) -> None:
-        """Secrets, Pod, Services and route of one instance. An existing Pod is kept; a
-        terminating one raises so the caller retries once it is gone."""
+        """Objects of one boot of an instance. The SSH Service belongs to the instance and stays
+        across boots; Secrets, the Jupyter / endpoint Service and the route are owned by the Pod
+        and go with it. An existing Pod is kept; a terminating one raises so the caller retries
+        once it is gone. Raises NodePortTaken when another object holds the SSH port."""
         if spec.with_ssh and spec.ssh_node_port is None:
             raise RuntimeError(f"instance {spec.name} wants ssh but has no allocated node port")
         if spec.service_port is not None and not spec.service_host:
             raise RuntimeError(f"instance {spec.name} has service_port but no service_host")
+        await self._apply_ssh_service(spec)
+        secrets = self._instance_secrets(spec)
+        for secret in secrets:
+            await self.kube.apply(SECRET, secret)
+        try:
+            pod = await self.kube.create(POD, build_instance_pod(spec))
+        except KubeError as exc:
+            if not exc.conflict:
+                raise
+            pod = await self.kube.get(POD, spec.name, spec.namespace)
+            if pod is None or deleting(pod):
+                raise RuntimeError(
+                    f"pod {spec.name} is terminating; create must wait for it to disappear"
+                ) from exc
+        owner = [
+            client.V1OwnerReference(
+                api_version="v1", kind="Pod", name=spec.name, uid=pod.metadata.uid
+            )
+        ]
+        for secret in secrets:
+            secret.metadata.owner_references = owner
+            await self.kube.apply(SECRET, secret)
+        backend = self._backend_service(spec)
+        backend.metadata.owner_references = owner
+        await self.kube.apply(SERVICE, backend)
+        route = self._httproute_body(spec)
+        route["metadata"]["ownerReferences"] = [
+            {"apiVersion": "v1", "kind": "Pod", "name": spec.name, "uid": pod.metadata.uid}
+        ]
+        await self.kube.apply(HTTP_ROUTE, route)
+
+    @staticmethod
+    def _instance_labels(spec: InstancePodSpec) -> dict[str, str]:
+        return {INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"}
+
+    def _instance_secrets(self, spec: InstancePodSpec) -> list["client.V1Secret"]:
+        """The sensitive environment and, on an L3 attachment, the netgw-attach configuration."""
+        out: list[client.V1Secret] = []
         if spec.secret_env:
-            await self.kube.apply(
-                SECRET,
+            out.append(
                 client.V1Secret(
                     metadata=client.V1ObjectMeta(
                         name=instance_env_secret_name(spec.name),
                         namespace=spec.namespace,
-                        labels={INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"},
+                        labels=self._instance_labels(spec),
                     ),
                     string_data=spec.secret_env,
-                ),
+                )
             )
         if spec.netgw is not None:
-            await self.kube.apply(SECRET, build_attach_secret(spec, spec.netgw))
-        try:
-            await self.kube.create(POD, build_instance_pod(spec))
-        except KubeError as exc:
-            if not exc.conflict:
-                raise
-            existing = await self.kube.get(POD, spec.name, spec.namespace)
-            if existing is not None and deleting(existing):
-                raise RuntimeError(
-                    f"pod {spec.name} is terminating; create must wait for it to disappear"
-                ) from exc
-        await self._apply_services(spec)
-        await self.kube.apply(HTTP_ROUTE, self._httproute_body(spec))
+            out.append(build_attach_secret(spec, spec.netgw))
+        return out
 
-    async def _apply_services(self, spec: InstancePodSpec) -> None:
-        """SSH is a NodePort Service on the allocated port, Jupyter and the service endpoint are
-        ClusterIP Services: dev = SSH + Jupyter, service = (optional SSH) + <name>-svc.
-        Raises NodePortTaken when another object holds the port."""
-        labels = {INSTANCE_LABEL: spec.name, MANAGED_LABEL: "true"}
-        selector = {INSTANCE_LABEL: spec.name}
-
-        def cluster_ip(name: str, port_name: str, port: int) -> "client.V1Service":
-            return client.V1Service(
-                metadata=client.V1ObjectMeta(name=name, namespace=spec.namespace, labels=labels),
-                spec=client.V1ServiceSpec(
-                    type="ClusterIP",
-                    selector=selector,
-                    ports=[client.V1ServicePort(name=port_name, port=port, target_port=port)],
-                ),
-            )
-
+    def _backend_service(self, spec: InstancePodSpec) -> "client.V1Service":
+        """ClusterIP Service the route points at: the user port of a service instance, Jupyter of
+        a dev instance."""
         if spec.service_port is not None:
-            await self.kube.apply(
-                SERVICE,
-                cluster_ip(service_endpoint_service_name(spec.name), "svc", spec.service_port),
+            name, port_name, port = (
+                service_endpoint_service_name(spec.name),
+                "svc",
+                spec.service_port,
             )
+        else:
+            name, port_name, port = jupyter_service_name(spec.name), "jupyter", 8888
+        return client.V1Service(
+            metadata=client.V1ObjectMeta(
+                name=name, namespace=spec.namespace, labels=self._instance_labels(spec)
+            ),
+            spec=client.V1ServiceSpec(
+                type="ClusterIP",
+                selector={INSTANCE_LABEL: spec.name},
+                ports=[client.V1ServicePort(name=port_name, port=port, target_port=port)],
+            ),
+        )
+
+    async def _apply_ssh_service(self, spec: InstancePodSpec) -> None:
+        """NodePort Service on the allocated port; NodePortTaken when another object holds it."""
         if not spec.with_ssh or spec.ssh_node_port is None:
             return
         ssh = client.V1Service(
-            metadata=client.V1ObjectMeta(name=spec.name, namespace=spec.namespace, labels=labels),
+            metadata=client.V1ObjectMeta(
+                name=spec.name, namespace=spec.namespace, labels=self._instance_labels(spec)
+            ),
             spec=client.V1ServiceSpec(
                 type="NodePort",
-                selector=selector,
+                selector={INSTANCE_LABEL: spec.name},
                 ports=[
                     client.V1ServicePort(
                         name="ssh", port=22, target_port=22, node_port=spec.ssh_node_port
@@ -1081,10 +1140,6 @@ class Orchestrator:
             if _node_port_taken(exc):
                 raise NodePortTaken(spec.ssh_node_port) from exc
             raise
-        if spec.service_port is None:
-            await self.kube.apply(
-                SERVICE, cluster_ip(jupyter_service_name(spec.name), "jupyter", 8888)
-            )
 
     def _httproute_body(self, spec: InstancePodSpec) -> dict[str, Any]:
         """Tenant instance HTTPRoute: dev points at Jupyter, service at the user container port.
@@ -1136,7 +1191,12 @@ class Orchestrator:
         }
 
     async def delete_instance(self, namespace: str, name: str, *, force: bool = False) -> None:
+        """Delete the instance Pod; the objects it owns go with it."""
         await self.kube.delete(POD, name, namespace, grace_seconds=0 if force else None)
+
+    async def delete_instance_objects(self, namespace: str, name: str) -> None:
+        """Remove what belongs to a released instance: its SSH Service, and whatever a Pod did not
+        take with it."""
         for service in (name, jupyter_service_name(name), service_endpoint_service_name(name)):
             await self.kube.delete(SERVICE, service, namespace)
         for secret in (instance_env_secret_name(name), netgw_attach_secret_name(name)):
@@ -1176,27 +1236,6 @@ class Orchestrator:
         prefix = self.settings.k8s_namespace_prefix
         pods = await self.kube.list(POD, labels=MANAGED_LABEL)
         return [self._pod_status(p) for p in pods if p.metadata.namespace.startswith(prefix)]
-
-    async def list_instance_endpoints(self) -> list[tuple[str, str]]:
-        """(namespace, instance name) of every managed Service and HTTPRoute in tenant
-        namespaces."""
-        prefix = self.settings.k8s_namespace_prefix
-        out: set[tuple[str, str]] = set()
-        for svc in await self.kube.list(SERVICE, labels=MANAGED_LABEL):
-            ns = svc.metadata.namespace
-            if not ns.startswith(prefix):
-                continue
-            name = svc.metadata.name
-            for suffix in ("-jupyter", "-svc"):
-                if name.endswith(suffix):
-                    name = name[: -len(suffix)]
-                    break
-            out.add((ns, name))
-        for route in await self.kube.list(HTTP_ROUTE, labels=MANAGED_LABEL):
-            ns = namespace_of(route) or ""
-            if ns.startswith(prefix):
-                out.add((ns, name_of(route)))
-        return sorted(out)
 
     async def used_node_ports(self) -> set[int]:
         ports: set[int] = set()

@@ -315,7 +315,7 @@ def _sale_blockers(f: Facts, sale: TierSale) -> list[Cause]:
         return [Cause("sell.no_ready_node", "down")]
     if not _alive(f, "tenant-mgr"):
         return [Cause("sell.worker_down", "down")]
-    stuck = _queue_stuck_seconds(f, frozenset({"instance.create"}))
+    stuck = _queue_stuck_seconds(f, frozenset({"instance.converge"}))
     if stuck is not None:
         minutes = round(stuck[1].oldest_pending_age_seconds / 60)
         return [Cause("sell.queue_stuck", "down", {"minutes": minutes})]

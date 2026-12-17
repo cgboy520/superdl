@@ -3,7 +3,7 @@ lacks capacity.
 Select only within the same pool and model; by `created_at DESC`; nothing moves unless one full
 instance can be freed.
 Same transaction as the caller's instance creation; the state machine moves to stopping at once,
-`instance.stop` runs after `spot_grace_seconds`.
+the Pod is deleted after `spot_grace_seconds`.
 """
 
 import math
@@ -15,19 +15,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.gpu_models import canonical_gpu_model
 from app.core.logging import get_logger
 from app.core.metrics import SPOT_PREEMPTED_TOTAL
-from app.core.outbox import enqueue
 from app.core.pricing import MARKET_SPOT
 from app.modules.notify import service as notify_service
 from app.modules.orchestrator import statemachine as sm_def
 from app.modules.orchestrator.models import Instance
-from app.modules.orchestrator.transitions import transition
+from app.modules.orchestrator.transitions import enqueue_converge, transition
 
 if TYPE_CHECKING:
     from app.modules.catalog.models import Sku
 
 logger = get_logger(__name__)
 
-REASON_PREEMPTED = "preempted"
+REASON_PREEMPTED = sm_def.REASON_PREEMPTED
 
 
 async def pick_victims(
@@ -98,12 +97,7 @@ async def preempt(
                 **({"admin_reason": admin_reason} if admin_reason else {}),
             },
         )
-        enqueue(
-            session,
-            "instance.stop",
-            {"instance_id": inst.id},
-            delay_seconds=grace_seconds,
-        )
+        enqueue_converge(session, inst, delay_seconds=grace_seconds)
         await notify_service.send_preemption_notice(
             session,
             inst.user_id,

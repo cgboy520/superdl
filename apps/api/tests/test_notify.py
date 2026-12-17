@@ -360,11 +360,11 @@ class TestAlertLifecycle:
                 labels={"job": "kube-state-metrics", "namespace": "tenant-7", "pod": "inst-1"},
             ),
             am_alert("fp-agg", "TenantEgressHigh", labels={"namespace": "tenant-7"}),
-            am_alert("fp-task", "OutboxTaskDead", labels={**own, "task_type": "instance.create"}),
+            am_alert("fp-task", "OutboxTaskDead", labels={**own, "task_type": "instance.converge"}),
         )
         rows = {r.rule: r for r in await alert_rows(sm)}
         assert (rows["SettlementFailed"].labels, rows["SettlementFailed"].target_kind) == ({}, None)
-        assert rows["OutboxTaskDead"].labels == {"task_type": "instance.create"}
+        assert rows["OutboxTaskDead"].labels == {"task_type": "instance.converge"}
         assert rows["KubePodCrashLooping"].labels == {"namespace": "tenant-7", "pod": "inst-1"}
         assert rows["KubePodCrashLooping"].target_id == "7"
         assert (rows["TenantEgressHigh"].target_kind, rows["TenantEgressHigh"].target_id) == (

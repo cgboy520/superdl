@@ -34,7 +34,7 @@ from app.core.k8s.base import (
     PodVolumeMount,
     PublicIpSpec,
 )
-from app.core.k8s.kube_memory import to_dict
+from app.core.k8s.kube import to_dict
 from app.core.k8s.netgw import (
     build_netgw_deployment,
     build_netgw_netpol,

@@ -223,7 +223,7 @@ class TestPreemptionFlow:
 
     async def test_grace_window_defers_the_actual_delete(self, client, sm, fake):
         """Inside the grace window the Pod still exists: notification sent, status changed, the
-        delete task is claimable only when due."""
+        delete task is claimable only when due and the reconciler leaves the Pod alone."""
         sku_id = await spot_sku(sm)
         await seed_node_spec(sm, node_name="node-p2", pool_label="kata", gpu_count=1)
         _, victim_uuid, victim_uid = await running_spot(
@@ -243,16 +243,17 @@ class TestPreemptionFlow:
                 (
                     await s.execute(
                         select(OutboxTask).where(
-                            OutboxTask.type == "instance.stop", OutboxTask.status == "pending"
+                            OutboxTask.type == "instance.converge", OutboxTask.status == "pending"
                         )
                     )
                 )
                 .scalars()
                 .all()
             )
-        assert len(stop_tasks) == 1
-        assert stop_tasks[0].next_retry_at > now_utc() + timedelta(seconds=30)
+        delayed = [t for t in stop_tasks if t.next_retry_at > now_utc() + timedelta(seconds=30)]
+        assert len(delayed) == 1
         await drain(sm)
+        assert (await reconcile_once(sm))["delete_repaired"] == 0
         assert (f"tenant-{victim_uid}", victim_uuid) in fake.pods
 
     async def test_victim_is_billed_for_actual_seconds_only(self, client, sm, fake):

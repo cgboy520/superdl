@@ -20,10 +20,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
+from app.core.errors import AppError, ErrorCode
 from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
 from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
@@ -36,8 +37,8 @@ from app.core.metrics import (
     SCHEDULE_TIMEOUT_OCCUPIED_TOTAL,
     SSH_PORT_POOL,
 )
-from app.core.money import money_label
-from app.core.outbox import RUNNING_TIMEOUT, OutboxTask, enqueue
+from app.core.money import hourly_cost, money_label
+from app.core.outbox import OutboxTask, enqueue
 from app.core.pricing import MARKET_SUBSCRIPTION
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import ensure_utc, now_utc
@@ -46,7 +47,12 @@ from app.modules.notify import service as notify_service
 from app.modules.orchestrator import statemachine as sm_def
 from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, PortAllocation
 from app.modules.orchestrator.ports import free_port, port_pool_stats
-from app.modules.orchestrator.transitions import transition
+from app.modules.orchestrator.transitions import (
+    enqueue_converge,
+    entered_event,
+    in_stop_grace,
+    transition,
+)
 
 logger = get_logger(__name__)
 
@@ -81,7 +87,7 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         "to_stopped": 0,
         "to_released": 0,
         "leaked": 0,
-        "delete_requeued": 0,
+        "delete_repaired": 0,
         "force_deleted": 0,
         "gc_warned": 0,
         "gc_released": 0,
@@ -93,13 +99,19 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     async with advisory_lock(sm, LockKey.RECONCILER) as got:
         if not got:
             return counts
-        await _reconcile_instances(sm, counts)
-        await _reclaim_leaked_pods(sm, counts)
-        await _recheck_blocked_ports(sm, counts)
-        await _redrive_dead_deprovisions(sm, counts)
-        await _redrive_dead_provisions(sm, counts)
-        await _redrive_dead_disk_cleanups(sm, counts)
-        await _gc_retention(sm, counts)
+        for stage in (
+            _reconcile_instances,
+            _reclaim_leaked_pods,
+            _recheck_blocked_ports,
+            _redrive_dead_deprovisions,
+            _redrive_dead_provisions,
+            _redrive_dead_disk_cleanups,
+            _gc_retention,
+        ):
+            try:
+                await stage(sm, counts)
+            except Exception:
+                logger.exception("reconcile_stage_failed", stage=stage.__name__)
         await _refresh_port_pool_gauge(sm)
     return counts
 
@@ -186,30 +198,37 @@ async def _running_pod_lost_reason(
     return None
 
 
-async def _reenqueue_delete(session: AsyncSession, task_type: str, instance_id: int) -> bool:
-    """Stuck recovery level one: re-send the delete task; skipped when a task of the same type is in
-    flight (pending, or running with a lease
-    within RUNNING_TIMEOUT)."""
-    pending = (
-        await session.execute(
-            select(func.count())
-            .select_from(OutboxTask)
-            .where(
-                OutboxTask.type == task_type,
-                OutboxTask.payload["instance_id"].as_string() == str(instance_id),
-                or_(
-                    OutboxTask.status == "pending",
-                    and_(
-                        OutboxTask.status == "running",
-                        OutboxTask.locked_at >= now_utc() - RUNNING_TIMEOUT,
-                    ),
-                ),
+async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool:
+    """Whether a restart may start the instance again; a refusal for lack of balance or an
+    expired subscription leaves it stopped and tells the owner."""
+    try:
+        if instance.market == MARKET_SUBSCRIPTION:
+            await billing_service.assert_subscription_active(session, instance.id)
+        else:
+            estimate = hourly_cost(instance.price_hourly, instance.gpu_count)
+            await billing_service.assert_can_afford(
+                session, instance.user_id, additional_hourly=estimate
             )
+    except AppError as exc:
+        notices = {
+            ErrorCode.INSUFFICIENT_BALANCE: "restart_no_balance",
+            ErrorCode.SUBSCRIPTION_EXPIRED: "restart_subscription_expired",
+        }
+        notice = notices.get(exc.code)
+        if notice is None:
+            raise
+        logger.warning(notice, instance_id=instance.id)
+        await notify_service.notify(
+            session,
+            instance.user_id,
+            type_="instance",
+            title=server_copy(f"orchestrator.{notice}.title"),
+            content=server_copy(f"orchestrator.{notice}.content", name=instance.name),
+            severity="warning",
+            dedup_key=f"{notice}:{instance.id}:{now_utc():%Y%m%d}",
+            target_id=instance.uuid,
         )
-    ).scalar_one()
-    if pending:
         return False
-    enqueue(session, task_type, {"instance_id": instance_id})
     return True
 
 
@@ -319,7 +338,6 @@ async def _reconcile_one(
                 reason="pod_deleted",
                 counter="to_stopped",
                 stuck_after=timedelta(seconds=ctx.settings.stopping_timeout_seconds),
-                task_type="instance.stop",
             )
         case sm_def.RELEASING:
             return await _reconcile_terminating(
@@ -331,7 +349,6 @@ async def _reconcile_one(
                 reason="released",
                 counter="to_released",
                 stuck_after=timedelta(seconds=ctx.settings.releasing_timeout_seconds),
-                task_type="instance.release",
             )
     return None
 
@@ -506,42 +523,53 @@ async def _reconcile_terminating(
     reason: str,
     counter: str,
     stuck_after: timedelta,
-    task_type: str,
 ) -> PostCommit:
-    """stopping / releasing: the Pod gone = terminal reached; still present → escalate by stuck
-    duration in two levels."""
+    """stopping / releasing: the Pod gone = terminal reached, and a stop asked for by a restart
+    continues into starting in the same transaction. A Pod still present is deleted again when
+    nothing is deleting it, and force-deleted once it is stuck for twice the timeout."""
     if st.exists:
-        return await _escalate_stuck(
-            session,
-            ctx,
-            instance,
-            age=now_utc() - ctx.entered_at[instance.id],
-            stuck_after=stuck_after,
-            task_type=task_type,
-        )
-    await transition(session, instance, target, reason=reason, actor="system")
+        return await _delete_lingering(session, ctx, instance, st, stuck_after=stuck_after)
+    entered = await entered_event(session, instance)
+    restart = (
+        target == sm_def.STOPPED and entered is not None and entered.reason == sm_def.REASON_RESTART
+    )
+    await transition(
+        session,
+        instance,
+        target,
+        reason=sm_def.REASON_RESTART if restart else reason,
+        actor="system",
+    )
     if target == sm_def.RELEASED:
         await free_port(session, instance.id)
         enqueue(session, "instance.disk_cleanup", {"instance_id": instance.id})
     ctx.counts[counter] += 1
+    if restart and await _restart_affordable(session, instance):
+        await transition(
+            session, instance, sm_def.STARTING, reason=sm_def.REASON_RESTART, actor="system"
+        )
+        instance.unready_since = None
+        enqueue_converge(session, instance)
     return None
 
 
-async def _escalate_stuck(
+async def _delete_lingering(
     session: AsyncSession,
     ctx: _Round,
     instance: Instance,
+    st: PodStatus,
     *,
-    age: timedelta,
     stuck_after: timedelta,
-    task_type: str,
 ) -> PostCommit:
-    """Two stuck levels for stopping/releasing: > stuck_after re-sends the delete via outbox;
-    > 2×stuck_after returns the out-of-transaction force-delete action."""
+    """The Pod of a stopping / releasing instance is still there: past twice the timeout it is
+    force-deleted; one nobody is deleting (outside a preemption grace window) is deleted again."""
     status = instance.status
+    age = now_utc() - ctx.entered_at[instance.id]
     age_s = int(age.total_seconds())
+    orch, ns, uuid, iid = ctx.orch, instance.k8s_namespace, instance.uuid, instance.id
+    if age > stuck_after:
+        ctx.stuck[status] += 1
     if age > stuck_after * 2:
-        orch, ns, uuid, iid = ctx.orch, instance.k8s_namespace, instance.uuid, instance.id
 
         async def force_delete() -> None:
             await orch.delete_instance(ns, uuid, force=True)
@@ -549,12 +577,15 @@ async def _escalate_stuck(
             logger.error(f"{status}_force_deleted", instance_id=iid, age_seconds=age_s)
 
         return force_delete
-    if age > stuck_after:
-        ctx.stuck[status] += 1
-        if await _reenqueue_delete(session, task_type, instance.id):
-            ctx.counts["delete_requeued"] += 1
-        logger.warning(f"{status}_stuck_requeued", instance_id=instance.id, age_seconds=age_s)
-    return None
+    if st.deleting or await in_stop_grace(session, instance):
+        return None
+
+    async def delete_again() -> None:
+        await orch.delete_instance(ns, uuid)
+        ctx.counts["delete_repaired"] += 1
+        logger.warning(f"{status}_delete_repaired", instance_id=iid, age_seconds=age_s)
+
+    return delete_again
 
 
 async def _reclaim_leaked_pods(
@@ -584,26 +615,6 @@ async def _reclaim_leaked_pods(
         if now - entered_at[instance.id] <= grace:
             continue
         await _reclaim(orch, e.namespace, e.name, "leaked_pod_reclaimed", instance.status, counts)
-
-    try:
-        endpoints = await orch.list_instance_endpoints()
-    except Exception:
-        logger.exception("reconcile_list_endpoints_failed")
-        return
-    if not endpoints:
-        return
-    ep_by_uuid, ep_entered = await _instances_by_object_name(sm, [n for _ns, n in endpoints])
-    unknown_ep = sum(1 for _ns, n in endpoints if n not in ep_by_uuid)
-    if _breaker_tripped(unknown_ep, len(endpoints), label="endpoint_reclaim_aborted"):
-        return
-    for ns, name in endpoints:
-        inst = ep_by_uuid.get(name)
-        if inst is None:
-            await _reclaim(orch, ns, name, "leaked_endpoint_reclaimed", None, counts)
-            continue
-        if inst.status in ACTIVE_STATUSES or now - ep_entered[inst.id] <= stop_grace:
-            continue
-        await _reclaim(orch, ns, name, "leaked_endpoint_reclaimed", inst.status, counts)
 
 
 async def _instances_by_object_name(
@@ -646,7 +657,7 @@ async def _reclaim(
     db_status: str | None,
     counts: dict[str, int],
 ) -> None:
-    """Force-delete leaked objects (404 tolerated, Pod/Service/Ingress cleared) and count."""
+    """Force-delete a leaked Pod (the objects it owns go with it) and count."""
     logger.error(label, namespace=ns, name=name, db_status=db_status)
     RECONCILE_LEAKED_TOTAL.inc()
     await orch.delete_instance(ns, name, force=True)
@@ -883,7 +894,7 @@ async def _gc_release(
         if fresh is None or fresh.status != instance.status:
             return 0
         await transition(session, fresh, sm_def.RELEASING, reason=reason, actor="system")
-        enqueue(session, "instance.release", {"instance_id": fresh.id})
+        enqueue_converge(session, fresh)
         await notify_service.notify(
             session,
             fresh.user_id,

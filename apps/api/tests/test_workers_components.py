@@ -79,7 +79,7 @@ class TestClaimFilter:
 
         wire_modules()
         async with sm() as session:
-            enqueue(session, "instance.create", {"instance_id": 99999999})
+            enqueue(session, "instance.converge", {"instance_id": 99999999})
             enqueue(session, "notify.sms", {"phone": "13800000096", "title": "x"})
             await session.commit()
 
@@ -93,7 +93,7 @@ class TestClaimFilter:
         assert await process_one(sm, "w-core", outbox_types_for(WorkerComponent.CORE)) is True
         async with sm() as session:
             rows = (await session.execute(select(OutboxTask))).scalars().all()
-            assert {r.type for r in rows} == {"instance.create", "notify.sms"}
+            assert {r.type for r in rows} == {"instance.converge", "notify.sms"}
             assert all(r.status == "done" for r in rows)
 
 

@@ -5,12 +5,9 @@ termination). Subclasses add the controllers a real cluster runs (app/core/k8s/f
 import asyncio
 import builtins
 import copy
-import json
 import re
 from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Any, Literal
-
-from kubernetes_asyncio import client
 
 from app.core.k8s.kube import (
     NAMESPACE,
@@ -24,6 +21,8 @@ from app.core.k8s.kube import (
     WatchEvent,
     WatchType,
     deleting,
+    from_dict,
+    to_dict,
 )
 from app.core.timeutil import now_utc
 
@@ -32,23 +31,8 @@ NODE_PORT_LAST = 32767
 
 Key = tuple[Kind, str | None, str]
 
-#: (De)serialises models without a transport.
-_codec: Any = object.__new__(client.ApiClient)
+
 _SNAKE = re.compile(r"(?<!^)(?=[A-Z])")
-
-
-class _Payload:
-    def __init__(self, obj: Any) -> None:
-        self.data = json.dumps(obj)
-
-
-def to_dict(obj: Any) -> dict[str, Any]:
-    """Wire form of a model (camelCase keys, unset fields left out); dicts pass through."""
-    return obj if isinstance(obj, dict) else _codec.sanitize_for_serialization(obj)
-
-
-def from_dict(kind: Kind, data: dict[str, Any]) -> Any:
-    return _codec.deserialize(_Payload(data), kind.model) if kind.model else data
 
 
 def _meta(obj: Any) -> Any:

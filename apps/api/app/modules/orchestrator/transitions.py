@@ -29,6 +29,41 @@ def register_transition_listener(listener: TransitionListener) -> None:
     _transition_listeners.append(listener)
 
 
+CONVERGE_TASK = "instance.converge"
+
+
+def enqueue_converge(session: AsyncSession, instance: Instance, *, delay_seconds: int = 0) -> None:
+    """Ask the worker to make the cluster match the instance's status (same transaction as the
+    transition that changed it)."""
+    enqueue(session, CONVERGE_TASK, {"instance_id": instance.id}, delay_seconds=delay_seconds)
+
+
+async def entered_event(session: AsyncSession, instance: Instance) -> InstanceEvent | None:
+    """The event that brought the instance into its current status."""
+    return (
+        await session.execute(
+            select(InstanceEvent)
+            .where(
+                InstanceEvent.instance_id == instance.id,
+                InstanceEvent.to_status == instance.status,
+            )
+            .order_by(InstanceEvent.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def in_stop_grace(session: AsyncSession, instance: Instance) -> bool:
+    """A preempted instance keeps its Pod until the grace window of its stopping event ends."""
+    if instance.status != sm_def.STOPPING:
+        return False
+    event = await entered_event(session, instance)
+    if event is None or event.reason != sm_def.REASON_PREEMPTED:
+        return False
+    grace = int((event.event_metadata or {}).get("grace_seconds") or 0)
+    return now_utc() < ensure_utc(event.created_at) + timedelta(seconds=grace)
+
+
 def _record_create_outcome(instance: Instance, to_status: str, at: datetime) -> None:
     """Count a creation that reached running or failed; the duration only for running."""
     tier = str((instance.spec or {}).get("tier") or "unknown")
@@ -83,7 +118,7 @@ async def transition(
 async def system_stop(session: AsyncSession, instance: Instance, *, reason: str) -> None:
     """Platform-side stop; the caller supplies reason (arrears_stop / subscription_expired ...)."""
     await transition(session, instance, sm_def.STOPPING, reason=reason, actor="system")
-    enqueue(session, "instance.stop", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
 
 
 async def freeze_instance(
@@ -108,7 +143,7 @@ async def unfreeze_instance(session: AsyncSession, instance: Instance) -> None:
 async def reclaim_frozen(session: AsyncSession, instance: Instance) -> None:
     await transition(session, instance, sm_def.RELEASING, reason="arrears_reclaim", actor="system")
     instance.frozen_deadline = None
-    enqueue(session, "instance.release", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
 
 
 async def stop_all_for_user(session: AsyncSession, user_id: int, *, reason: str) -> int:
@@ -125,7 +160,7 @@ async def stop_all_for_user(session: AsyncSession, user_id: int, *, reason: str)
     )
     for inst in rows:
         await transition(session, inst, sm_def.STOPPING, reason=reason, actor="admin")
-        enqueue(session, "instance.stop", {"instance_id": inst.id})
+        enqueue_converge(session, inst)
     if rows:
         logger.warning("tenant_frozen_instances_stopped", user_id=user_id, count=len(rows))
     return len(rows)

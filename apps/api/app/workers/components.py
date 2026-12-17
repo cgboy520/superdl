@@ -21,11 +21,7 @@ COMPONENT_OUTBOX_TYPES: dict[WorkerComponent, frozenset[str]] = {
     WorkerComponent.CORE: frozenset({"notify.sms", "orgs.invite_notify"}),
     WorkerComponent.TENANT_MGR: frozenset(
         {
-            "instance.create",
-            "instance.start",
-            "instance.stop",
-            "instance.restart",
-            "instance.release",
+            "instance.converge",
             "instance.disk_cleanup",
             "disk.provision",
             "disk.deprovision",

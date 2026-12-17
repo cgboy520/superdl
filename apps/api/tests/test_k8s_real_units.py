@@ -652,15 +652,29 @@ class TestSshServicePort:
 class TestTenantNamespace:
     """A tenant namespace is applied whole: quota, default limits, role binding, policy."""
 
-    async def test_quota_is_restored_into_shape(self):
+    async def test_baseline_is_applied_once_and_again_when_it_changes(self, monkeypatch):
+        """A namespace already at the current baseline costs one read; a changed baseline (new
+        quota, new policy) reaches every existing namespace on its next use."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
         orch, kube = await _tenant_orch()
-        await orch.ensure_namespace("tenant-1")
-        quota = kube.peek(RESOURCE_QUOTA, "tenant-quota", "tenant-1")
-        quota.spec.hard = {"pods": "1"}
         await orch.ensure_namespace("tenant-1")
         hard = (await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-1")).spec.hard
         assert "requests.cpu" in hard and "limits.ephemeral-storage" in hard
-        assert hard["pods"] != "1"
+        applied: list[str] = []
+        original = kube.apply
+
+        async def recording(kind: Any, obj: Any) -> Any:
+            applied.append(kind.kind)
+            return await original(kind, obj)
+
+        monkeypatch.setattr(kube, "apply", recording)
+        await orch.ensure_namespace("tenant-1")
+        assert applied == []
+        monkeypatch.setitem(orchestrator_mod.TENANT_QUOTA, "pods", "7")
+        await orch.ensure_namespace("tenant-1")
+        assert "ResourceQuota" in applied
+        assert (await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-1")).spec.hard["pods"] == "7"
 
     async def test_role_binding_points_at_the_cluster_role_only(self):
         """Secret permissions in tenant namespaces go only through RoleBinding → ClusterRole

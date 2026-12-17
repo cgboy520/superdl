@@ -870,7 +870,9 @@ class TestRestartGate:
         resp = await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         assert resp.status_code == 200, resp.text
         await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "starting"
+        await drain(sm)
         fake.mark_ready(f"tenant-{user_id}", uuid)
         await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "running"
@@ -890,6 +892,7 @@ class TestRestartGate:
         resp = await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         assert resp.status_code == 200, resp.text
         await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         async with sm() as s:
             notice = (
@@ -914,6 +917,7 @@ class TestRestartGate:
         resp = await client.post(f"/api/v1/instances/{uuid}/restart", headers=headers)
         assert resp.status_code == 200, resp.text
         await drain(sm)
+        await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         async with sm() as s:
             notice = (

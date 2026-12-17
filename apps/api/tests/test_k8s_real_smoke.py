@@ -52,6 +52,7 @@ from app.core.k8s.kube import (
     RESOURCE_QUOTA,
     SECRET,
     SERVICE,
+    Kind,
 )
 from app.core.k8s.kube_real import RealKube
 from app.core.k8s.orchestrator import MANAGED_LABEL, PRIVATE_CIDRS, Orchestrator
@@ -111,6 +112,15 @@ async def _wait_pod_gone(orch: Orchestrator, namespace: str, name: str) -> None:
             return
         if asyncio.get_running_loop().time() > deadline:
             raise TimeoutError(f"pod {name} deletion timed out")
+        await asyncio.sleep(0.5)
+
+
+async def _wait_gone(orch: Orchestrator, kind: Kind, name: str, namespace: str) -> None:
+    """Wait for the garbage collector to remove an object its Pod owned."""
+    deadline = asyncio.get_running_loop().time() + POD_GONE_TIMEOUT
+    while await orch.kube.get(kind, name, namespace) is not None:
+        if asyncio.get_running_loop().time() > deadline:
+            raise TimeoutError(f"{kind.kind} {name} outlived its Pod")
         await asyncio.sleep(0.5)
 
 
@@ -185,6 +195,62 @@ async def test_ensure_namespace_under_tenant_mgr_sa(orch_restricted: Orchestrato
             assert await orch_restricted.kube.get(kind, name, ns) is not None
     finally:
         await _orchestrator(os.environ["SUPERDL_TEST_KUBECONFIG"]).kube.delete(NAMESPACE, ns)
+
+
+async def test_instance_and_gateway_writes_under_tenant_mgr_sa(
+    orch: Orchestrator, orch_restricted: Orchestrator
+) -> None:
+    """Fails when the tenant worker's identity lacks a verb the orchestrator uses for an
+    instance, its disk or a private-network gateway: the first one of a deployment would fail at
+    runtime."""
+    ns = f"tenant-rbac-{uuid.uuid4().hex[:8]}"
+    name = f"smoke-{uuid.uuid4().hex[:12]}"
+    await _ensure_netgw_namespace(orch)
+    await orch_restricted.ensure_namespace(ns)
+    try:
+        system = _ceph_volume(ns, instance_disk_pvc_name(name), f"u1-sys-{name}")
+        await orch_restricted.ensure_ceph_volume(system)
+        spec = InstancePodSpec(
+            namespace=ns,
+            name=name,
+            image="registry.invalid/smoke:0",
+            gpu_resources={},
+            runtime_class=None,
+            host_users=True,
+            vcpu=1,
+            mem_gb=1,
+            system_disk_pvc=instance_disk_pvc_name(name),
+            ssh_node_port=31998,
+            jupyter_host=f"{name}.app.example.invalid",
+            secret_env={"JUPYTER_TOKEN": "smoke"},
+        )
+        await orch_restricted.create_instance(spec)
+        await orch_restricted.create_instance(spec)
+        assert (await orch_restricted.get_status(ns, name)).exists
+        assert [p.name for p in await orch_restricted.list_instance_pods() if p.name == name]
+        await orch_restricted.delete_instance(ns, name, force=True)
+        await _wait_pod_gone(orch_restricted, ns, name)
+        await orch_restricted.delete_instance_objects(ns, name)
+        await _delete_volume(orch_restricted, system)
+
+        gw = uuid.uuid4().hex
+        gateway = NetgwSpec(
+            uuid=gw,
+            tenant_namespace=ns,
+            socks_name="corp",
+            image="registry.invalid/superdl/superdl-netgw@sha256:" + "0" * 64,
+            spec_json='{"version": 1}',
+            egress_ports=(("udp", 51820),),
+            intranet=(
+                NetgwIntranetForward(forward_id=1, name="nas", port=2049, listen_port=20000),
+            ),
+        )
+        await orch_restricted.apply_netgw(gateway)
+        await orch_restricted.apply_netgw(replace(gateway, intranet=()))
+        assert [s.uuid for s in await orch_restricted.list_netgw() if s.uuid == gw] == [gw]
+        await orch_restricted.delete_netgw(gw)
+    finally:
+        await orch.kube.delete(NAMESPACE, ns)
 
 
 async def test_removed_node_bar_round_trip(orch: Orchestrator) -> None:
@@ -265,7 +331,15 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     await orch.delete_instance(namespace, name, force=True)
     await _wait_pod_gone(orch, namespace, name)
     assert await orch.kube.get(PERSISTENT_VOLUME_CLAIM, pvc_name, namespace) is not None
-    assert await orch.kube.get(SECRET, f"jupyter-{name}", namespace) is None
+    for kind, owned in (
+        (SECRET, f"jupyter-{name}"),
+        (SERVICE, jupyter_service_name(name)),
+        (HTTP_ROUTE, name),
+    ):
+        await _wait_gone(orch, kind, owned, namespace)
+    assert await orch.kube.get(SERVICE, name, namespace) is not None
+    await orch.delete_instance_objects(namespace, name)
+    assert await orch.kube.get(SERVICE, name, namespace) is None
 
     await _delete_volume(orch, system)
     await _wait_pvc_gone(orch, namespace, pvc_name)

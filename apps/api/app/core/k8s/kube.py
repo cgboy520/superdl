@@ -2,9 +2,12 @@
 watch) over typed models, with custom resources as plain dicts. RealKube talks to the API server,
 MemoryKube keeps the objects in process (dev and tests)."""
 
+import json
 from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
+
+from kubernetes_asyncio import client
 
 FIELD_MANAGER = "superdl"
 
@@ -217,3 +220,24 @@ def _meta(obj: Any, key: str) -> Any:
 def selector(labels: Mapping[str, str | None]) -> str:
     """Label selector string; a None value selects on the key's existence."""
     return ",".join(k if v is None else f"{k}={v}" for k, v in labels.items())
+
+
+class _Payload:
+    """What ApiClient.deserialize reads a model from."""
+
+    def __init__(self, obj: Any) -> None:
+        self.data = json.dumps(obj)
+
+
+#: (De)serialises models without a transport.
+_codec: Any = object.__new__(client.ApiClient)
+
+
+def to_dict(obj: Any) -> dict[str, Any]:
+    """Wire form of a model (camelCase keys, unset fields left out); dicts pass through."""
+    return obj if isinstance(obj, dict) else _codec.sanitize_for_serialization(obj)
+
+
+def from_dict(kind: Kind, data: dict[str, Any]) -> Any:
+    """The model of a wire-form dict; custom kinds stay dicts."""
+    return _codec.deserialize(_Payload(data), kind.model) if kind.model else data

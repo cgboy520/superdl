@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from app.core.k8s.base import PRIVATE_CIDRS, PublicIpSpec
-from app.core.k8s.kube_memory import to_dict
+from app.core.k8s.kube import to_dict
 from app.core.k8s.publicip import (
     build_egress_policy,
     build_public_ip_netpol,

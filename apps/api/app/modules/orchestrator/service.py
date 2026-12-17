@@ -52,7 +52,6 @@ from app.core.k8s.base import (
 )
 from app.core.logging import get_logger
 from app.core.money import hourly_cost, money_str
-from app.core.outbox import enqueue
 from app.core.pagination import Page, RawPage, paginate_by_id
 from app.core.platform_config import get_runtime_config
 from app.core.pricing import (
@@ -92,7 +91,7 @@ from app.modules.orchestrator.schemas import (
     InstanceSubscriptionOut,
 )
 from app.modules.orchestrator.storage import ensure_data_volume, org_storage_mounts
-from app.modules.orchestrator.transitions import transition
+from app.modules.orchestrator.transitions import enqueue_converge, transition
 from app.modules.publicip import service as publicip_service
 
 if TYPE_CHECKING:
@@ -727,7 +726,7 @@ async def _post_insert(
             created_at=now_utc(),
         )
     )
-    enqueue(session, "instance.create", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
 
 
 async def find_instance_replay(
@@ -960,7 +959,7 @@ async def stop_instance_row(
     if instance.status != sm_def.RUNNING:
         raise AppError(ErrorCode.INSTANCE_INVALID_TRANSITION, key="orchestrator.stopNeedsRunning")
     await transition(session, instance, sm_def.STOPPING, reason=reason, actor=actor)
-    enqueue(session, "instance.stop", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
     return instance
 
 
@@ -1001,7 +1000,7 @@ async def start_instance_row(session: AsyncSession, user_id: int, instance: Inst
         await billing_service.assert_can_afford(session, user_id, additional_hourly=estimate)
     await transition(session, instance, sm_def.STARTING, reason="user_start", actor="user")
     instance.unready_since = None
-    enqueue(session, "instance.start", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
     return instance
 
 
@@ -1021,9 +1020,9 @@ async def restart_instance(session: AsyncSession, user_id: int, uuid: str) -> In
             ErrorCode.INSTANCE_INVALID_TRANSITION, key="orchestrator.restartNeedsRunning"
         )
     await _require_cluster_for_pool(session, instance.spec.get("pool_label"), instance.gpu_count)
-    event = await transition(session, instance, sm_def.STOPPING, reason="restart", actor="user")
+    await transition(session, instance, sm_def.STOPPING, reason=sm_def.REASON_RESTART, actor="user")
     instance.data_disk_ids = await disks_service.mountable_disk_ids(session, instance.user_id)
-    enqueue(session, "instance.restart", {"instance_id": instance.id, "restart_event_id": event.id})
+    enqueue_converge(session, instance)
     await session.commit()
     return instance
 
@@ -1224,7 +1223,7 @@ async def release_instance_row(
     await transition(
         session, instance, sm_def.RELEASING, reason=reason or f"{actor}_release", actor=actor
     )
-    enqueue(session, "instance.release", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
     return instance
 
 
@@ -1473,10 +1472,10 @@ async def reset_jupyter_token(session: AsyncSession, user_id: int, uuid: str) ->
     _reject_service_instance(instance)
     instance.jupyter_token = _encode_token(secrets.token_urlsafe(24), instance_uuid=instance.uuid)
     if instance.status == sm_def.RUNNING:
-        event = await transition(session, instance, sm_def.STOPPING, reason="restart", actor="user")
-        enqueue(
-            session, "instance.restart", {"instance_id": instance.id, "restart_event_id": event.id}
+        await transition(
+            session, instance, sm_def.STOPPING, reason=sm_def.REASON_RESTART, actor="user"
         )
+        enqueue_converge(session, instance)
     await session.commit()
     return instance
 
@@ -1589,7 +1588,7 @@ async def admin_force_stop(
         actor="admin",
         metadata={"admin_reason": reason} if reason else None,
     )
-    enqueue(session, "instance.stop", {"instance_id": instance.id})
+    enqueue_converge(session, instance)
     await notify_service.notify(
         session,
         instance.user_id,

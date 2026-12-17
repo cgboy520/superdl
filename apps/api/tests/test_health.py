@@ -89,8 +89,8 @@ class TestSaleChecks:
                 {
                     "tiers": {"shared": _sale(("hami",))},
                     "queue": {
-                        "instance.create": TaskTypeStats(
-                            type="instance.create", pending=3, oldest_pending_age_seconds=1200
+                        "instance.converge": TaskTypeStats(
+                            type="instance.converge", pending=3, oldest_pending_age_seconds=1200
                         )
                     },
                 },
@@ -181,15 +181,15 @@ class TestOtherChecks:
 
     def test_dead_and_stuck_queue_name_the_task_type(self):
         queue = {
-            "instance.create": TaskTypeStats(
-                type="instance.create", pending=2, dead=1, oldest_pending_age_seconds=900
+            "instance.converge": TaskTypeStats(
+                type="instance.converge", pending=2, dead=1, oldest_pending_age_seconds=900
             )
         }
         by_key = {r.key: r for r in checks.worker_checks(_facts(queue=queue))}
         causes = by_key["queue.tenant-mgr"].causes
         assert [(c.code, c.params["task_type"]) for c in causes] == [
-            ("queue.stuck", "instance.create"),
-            ("queue.dead", "instance.create"),
+            ("queue.stuck", "instance.converge"),
+            ("queue.dead", "instance.converge"),
         ]
         assert by_key["queue.core"].state == "ok"
 
