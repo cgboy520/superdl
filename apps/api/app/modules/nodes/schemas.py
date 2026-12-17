@@ -264,10 +264,3 @@ class GpuModelAggregateOut(BaseModel):
     vram_gb: int
     vcpu_per_gpu: int
     mem_gb_per_gpu: int
-
-
-class OversellPoolOut(BaseModel):
-    pool: str
-    sold_share: float
-    oversell_ratio: float
-    util_avg_24h: float | None

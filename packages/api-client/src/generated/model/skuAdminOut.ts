@@ -8,11 +8,9 @@
 /**
  * Admin full view. pool_label is the computed mechanism (diagnostics only);
  * mig_slices_per_gpu is set for MIG SKUs; sold_units / capacity_units count in the SKU's own
- * unit (shares of a card, MIG slices, CPU instances) over Ready nodes.
+ * unit (cards, shares of a card, MIG slices, CPU instances) over Ready nodes.
  */
 export interface SkuAdminOut {
-  actual_oversell?: string | null;
-  capacity_gpus?: number;
   capacity_units?: number;
   created_at: string;
   cuda_max: string | null;
@@ -25,11 +23,9 @@ export interface SkuAdminOut {
   mem_gb: number;
   mig_profile: string | null;
   mig_slices_per_gpu?: number | null;
-  oversell_cores: string;
   period_enabled: boolean;
   pool_label: string;
   price_hourly: string;
-  sold_share?: string | null;
   sold_units?: number;
   spot_enabled: boolean;
   status: string;

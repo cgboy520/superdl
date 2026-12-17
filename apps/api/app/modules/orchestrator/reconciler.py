@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode
+from app.core.gpu_adapter import POOL_HAMI
 from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
 from app.core.logging import get_logger
 from app.core.metrics import (
@@ -43,8 +44,13 @@ from app.core.servercopy import copy as server_copy
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.billing import service as billing_service
 from app.modules.notify import service as notify_service
-from app.modules.orchestrator import statemachine as sm_def
-from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
+from app.modules.orchestrator import placement, statemachine as sm_def
+from app.modules.orchestrator.models import (
+    Instance,
+    InstanceEvent,
+    NodeAllocation,
+    PortAllocation,
+)
 from app.modules.orchestrator.ports import free_port, port_pool_stats
 from app.modules.orchestrator.transitions import (
     enqueue_converge,
@@ -83,6 +89,7 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     counts = _new_counts()
     for stage in (
         _reconcile_instances,
+        _adopt_cards,
         _reclaim_leaked_pods,
         _recheck_blocked_ports,
     ):
@@ -92,6 +99,48 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
             logger.exception("reconcile_stage_failed", stage=stage.__name__)
     await _refresh_port_pool_gauge(sm)
     return counts
+
+
+async def _adopt_cards(sm: async_sessionmaker[AsyncSession], counts: dict[str, int]) -> None:
+    """A shared-pool ledger row without cards gets them: the cards the scheduler gave its Pod,
+    or, once the cards of every Pod are known, free cards for an instance that has no Pod."""
+    async with sm() as session:
+        rows = (
+            await session.execute(
+                select(NodeAllocation, Instance)
+                .join(Instance, Instance.id == NodeAllocation.instance_id)
+                .where(
+                    NodeAllocation.pool == POOL_HAMI,
+                    NodeAllocation.gpus > 0,
+                    func.jsonb_array_length(NodeAllocation.cards) == 0,
+                )
+                .order_by(NodeAllocation.instance_id)
+            )
+        ).all()
+        idle: list[int] = []
+        unread = 0
+        for row, instance in rows:
+            if instance.status not in sm_def.POD_STATUSES:
+                idle.append(instance.id)
+                continue
+            status = await get_orchestrator().get_status(instance.k8s_namespace, instance.uuid)
+            if status.gpu_uuids:
+                row.cards = list(status.gpu_uuids)
+                counts["cards_adopted"] += 1
+            else:
+                unread += 1
+        await session.commit()
+    if unread:
+        return
+    for instance_id in idle:
+        async with sm() as session:
+            instance = await session.get_one(Instance, instance_id)
+            try:
+                await placement.ensure(session, instance, preempt=False)
+            except AppError:
+                continue
+            await session.commit()
+            counts["cards_adopted"] += 1
 
 
 async def _refresh_port_pool_gauge(sm: async_sessionmaker[AsyncSession]) -> None:
@@ -176,10 +225,12 @@ async def _running_pod_lost_reason(
     return None
 
 
-async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool:
-    """Whether a restart may start the instance again; a refusal for lack of balance or an
-    expired subscription leaves it stopped and tells the owner."""
+async def _restart_continues(session: AsyncSession, instance: Instance) -> bool:
+    """Whether a restart may start the instance again: it keeps its place (or finds another when
+    its node no longer sells, without reclaiming anyone's), then the balance or subscription
+    gate. A refusal leaves it stopped and tells the owner."""
     try:
+        await placement.ensure(session, instance, preempt=False)
         if instance.market == MARKET_SUBSCRIPTION:
             await billing_service.assert_subscription_active(session, instance.id)
         else:
@@ -191,6 +242,7 @@ async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool
         notices = {
             ErrorCode.INSUFFICIENT_BALANCE: "restart_no_balance",
             ErrorCode.SUBSCRIPTION_EXPIRED: "restart_subscription_expired",
+            ErrorCode.NO_CAPACITY: "restart_no_capacity",
         }
         notice = notices.get(exc.code)
         if notice is None:
@@ -206,6 +258,7 @@ async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool
             dedup_key=f"{notice}:{instance.id}:{now_utc():%Y%m%d}",
             target_id=instance.uuid,
         )
+        await placement.settle(session, instance)
         return False
     return True
 
@@ -331,6 +384,7 @@ def _new_counts() -> dict[str, int]:
             "to_stopped",
             "to_released",
             "leaked",
+            "cards_adopted",
             "delete_repaired",
             "force_deleted",
             "ports_unblocked",
@@ -615,7 +669,7 @@ async def _reconcile_terminating(
         await free_port(session, instance.id)
         enqueue(session, "instance.disk_cleanup", {"instance_id": instance.id})
     ctx.counts[counter] += 1
-    if restart and await _restart_affordable(session, instance):
+    if restart and await _restart_continues(session, instance):
         await transition(
             session, instance, sm_def.STARTING, reason=sm_def.REASON_RESTART, actor="system"
         )

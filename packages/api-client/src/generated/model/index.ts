@@ -425,7 +425,6 @@ export * from './outboxTaskStatusOut';
 export * from './outboxTotalsOut';
 export * from './outboxTypeOut';
 export * from './outboxTypeOutState';
-export * from './oversellPoolOut';
 export * from './overviewOut';
 export * from './overviewOutInstancesByStatus';
 export * from './overviewPoolOut';

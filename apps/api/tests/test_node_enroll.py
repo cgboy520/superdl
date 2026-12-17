@@ -544,7 +544,6 @@ class TestEnrollReconciler:
                     pool_label="",
                     gpu_model_label="RTX4090",
                     gpu_total=8,
-                    gpu_used=0,
                     status="Ready",
                 )
             )
@@ -592,7 +591,6 @@ class TestEnrollReconciler:
                     pool_label="hami",
                     gpu_model_label="RTX4090",
                     gpu_total=8,
-                    gpu_used=0,
                     status="Ready",
                 )
             )
@@ -839,7 +837,6 @@ class TestNodeDecommission:
                 pool_label=pool,
                 gpu_model_label="RTX4090",
                 gpu_total=8,
-                gpu_used=0,
                 status="Ready",
             )
         )
@@ -1170,7 +1167,6 @@ class TestNodeDecommission:
                     name="control-plane-1",
                     pool_label="",
                     gpu_total=0,
-                    gpu_used=0,
                     status="Ready",
                     infra=True,
                 )

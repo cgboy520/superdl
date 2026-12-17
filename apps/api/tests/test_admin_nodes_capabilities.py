@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy import update
 
 from app.modules.nodes.models import MigLayout, NodeSpec
-from tests.helpers import admin_headers, seed_node_spec
+from tests.helpers import admin_headers, seed_instance, seed_node_spec
 
 
 def _options(node: dict) -> dict[str, tuple[str, str | None]]:
@@ -44,9 +44,16 @@ async def test_node_list_reports_mig_layout_and_drift(client: AsyncClient, sm):
         await session.execute(
             update(NodeSpec)
             .where(NodeSpec.node_name == "mig-1")
-            .values(mig_profile="1g.10gb", mig_slices=28, mig_slices_used=3, mig_state="success")
+            .values(mig_profile="1g.10gb", mig_slices=28, mig_state="success")
         )
         await session.commit()
+    await seed_instance(
+        sm,
+        status="running",
+        gpu_count=3,
+        node_name="mig-1",
+        spec={"tier": "shared", "pool_label": "mig", "mig_profile": "1g.10gb", "vcpu": 4},
+    )
     ah = await admin_headers(sm, client, role="readonly")
     nodes = {n["name"]: n for n in (await client.get("/api/admin/v1/nodes", headers=ah)).json()}
 

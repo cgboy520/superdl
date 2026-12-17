@@ -835,11 +835,16 @@ class TestAdminOps:
 
 class TestInventoryProvider:
     async def test_market_inventory_reflects_fake_capacity(self, client, sm, fake):
-        """Market stock is estimated per (pool, canonical model) from the node inventory."""
-        await create_test_sku(sm)
+        """Market stock is what the nodes take of the SKU now: 32 shared cards at half a card
+        each, less what the ledger holds."""
+        sku_id = await create_test_sku(sm)
         await seed_node_spec(sm)
         skus = (await client.get("/api/v1/skus")).json()
-        assert skus[0]["available_count"] == 96
+        assert skus[0]["available_count"] == 64
+        headers, _uid, key_id = await funded_user(client, sm, "u13900000119@test.local")
+        await create_instance_api(client, headers, sku_id, key_id)
+        skus = (await client.get("/api/v1/skus")).json()
+        assert skus[0]["available_count"] == 63
 
     async def test_market_inventory_excludes_not_ready_nodes(self, client, sm, fake):
         """Cards of NotReady / Cordoned nodes do not count as sellable stock."""

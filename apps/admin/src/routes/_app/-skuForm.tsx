@@ -4,8 +4,8 @@ import type { GpuModelAggregate, MigOption, SkuAdminOut, SkuCreate, SkuUpdate, u
 
 /** Card select value of a CPU spec. */
 export const CPU_CARD = "cpu";
-/** Most shares the form cuts one card into. */
-export const MAX_SHARES = 100;
+/** Most shares one card sells: its device plugin shares a card among ten containers. */
+export const MAX_SHARES = 10;
 
 export type GpuTier = "dedicated" | "shared";
 
@@ -20,8 +20,6 @@ export interface SkuFormValues {
   share_vram_gb?: number | null;
   /** Shares per card of a shared spec on any other card. */
   shares_per_gpu?: number | null;
-  /** Compute per share (%); empty = the default of the share count. */
-  gpu_cores_pct?: number | null;
   vcpu: number;
   mem_gb: number;
   disk_gb: number;
@@ -82,23 +80,14 @@ export function vramOfModelName(model: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Range and default of the compute share (%) with which one card sells exactly `shares` shares. */
-export function sharePctBounds(shares: number): { min: number; max: number; fallback: number } {
-  const min = Math.floor(100 / (shares + 1)) + 1;
-  return { min, max: Math.min(100, Math.floor(999 / shares)), fallback: Math.max(min, Math.floor(100 / shares)) };
+/** Compute share (%) of each of `shares` equal shares of one card. */
+export function sharePct(shares: number): number {
+  return Math.floor(100 / Math.max(1, shares));
 }
 
-/** Compute share and oversell the API takes for `shares` shares per card; pct empty = the default. */
-export function shareCompute(shares: number, pct?: number | null): { gpu_cores_pct: number; oversell_cores: string } {
-  const { min, max, fallback } = sharePctBounds(shares);
-  const share = Math.min(max, Math.max(min, pct ?? fallback));
-  return { gpu_cores_pct: share, oversell_cores: (Math.max(100, shares * share) / 100).toFixed(2) };
-}
-
-/** Shares one card sells for a stored compute share and oversell (the server's stock rule). */
-export function sharesPerGpu(gpuCoresPct: number, oversellCores: string): number {
-  const hundredths = Math.round(Number(oversellCores) * 100);
-  return Math.max(1, Math.floor(hundredths / Math.max(1, gpuCoresPct)));
+/** Shares one card sells at a stored compute share (the server's stock rule). */
+export function sharesPerGpu(gpuCoresPct: number): number {
+  return Math.max(1, Math.floor(100 / Math.max(1, gpuCoresPct)));
 }
 
 /** Whether the shares of one card ask for more VRAM than the card has (unknown card VRAM never does). */
@@ -110,14 +99,12 @@ export function sharesExceedCard(values: Partial<SkuFormValues>, card: CardConte
 export function skuToFormValues(sku: SkuAdminOut): SkuFormValues {
   const cpu = sku.tier === "cpu";
   const split = sku.tier === "shared" && !sku.mig_profile;
-  const shares = sharesPerGpu(sku.gpu_cores_pct, sku.oversell_cores);
   return {
     card: cpu ? CPU_CARD : sku.gpu_model,
     tier: sku.tier === "shared" ? "shared" : "dedicated",
     slice: sku.mig_profile,
     share_vram_gb: split ? sku.vram_gb : null,
-    shares_per_gpu: split ? shares : null,
-    gpu_cores_pct: split && sku.gpu_cores_pct !== sharePctBounds(shares).fallback ? sku.gpu_cores_pct : null,
+    shares_per_gpu: split ? sharesPerGpu(sku.gpu_cores_pct) : null,
     vcpu: sku.vcpu,
     mem_gb: sku.mem_gb,
     disk_gb: sku.disk_gb,
@@ -149,7 +136,6 @@ function specFields(values: SkuFormValues, card: CardContext): SpecFields {
       gpu_cores_pct: 0,
       vram_gb: 0,
       max_gpus_per_instance: 0,
-      oversell_cores: "1.00",
     };
   }
   const gpu = {
@@ -158,14 +144,14 @@ function specFields(values: SkuFormValues, card: CardContext): SpecFields {
     max_gpus_per_instance: values.max_gpus_per_instance,
   };
   if (values.tier === "dedicated") {
-    return { ...gpu, mig_profile: null, gpu_cores_pct: 100, vram_gb: card.vramGb, oversell_cores: "1.00" };
+    return { ...gpu, mig_profile: null, gpu_cores_pct: 100, vram_gb: card.vramGb };
   }
   if (card.slices) return { ...gpu, mig_profile: values.slice ?? null };
   return {
     ...gpu,
     mig_profile: null,
     vram_gb: values.share_vram_gb ?? 0,
-    ...shareCompute(values.shares_per_gpu ?? 1, values.gpu_cores_pct),
+    gpu_cores_pct: sharePct(values.shares_per_gpu ?? 1),
   };
 }
 
@@ -174,13 +160,13 @@ export function buildSkuCreate(values: SkuFormValues, card: CardContext): SkuCre
   return { tier: cpu ? "cpu" : values.tier, gpu_model: cpu ? "" : values.card, ...specFields(values, card) };
 }
 
-const DECIMAL_FIELDS = new Set(["price_hourly", "oversell_cores"]);
+const DECIMAL_FIELDS = new Set(["price_hourly"]);
 const trimDecimal = (v: unknown) =>
   String(v)
     .replace(/(\.\d*?)0+$/, "$1")
     .replace(/\.$/, "");
 
-/** Fields the form changed against the stored spec; compute share and oversell travel together. */
+/** Fields the form changed against the stored spec. */
 export function buildSkuUpdate(values: SkuFormValues, sku: SkuAdminOut, card: CardContext): SkuUpdate {
   const before: Record<string, unknown> = specFields(skuToFormValues(sku), card);
   const after: Record<string, unknown> = specFields(values, card);
@@ -188,10 +174,6 @@ export function buildSkuUpdate(values: SkuFormValues, sku: SkuAdminOut, card: Ca
   for (const [key, value] of Object.entries(after)) {
     const same = DECIMAL_FIELDS.has(key) ? trimDecimal(before[key]) === trimDecimal(value) : before[key] === value;
     if (!same) out[key] = value;
-  }
-  if ("gpu_cores_pct" in out || "oversell_cores" in out) {
-    out.gpu_cores_pct = after.gpu_cores_pct;
-    out.oversell_cores = after.oversell_cores;
   }
   return out;
 }
@@ -210,6 +192,6 @@ export function previewParams(values: Partial<SkuFormValues>, card: CardContext 
   return {
     ...base,
     vram_gb: values.share_vram_gb ?? undefined,
-    ...shareCompute(values.shares_per_gpu, values.gpu_cores_pct),
+    gpu_cores_pct: sharePct(values.shares_per_gpu),
   };
 }

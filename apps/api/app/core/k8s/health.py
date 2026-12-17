@@ -65,6 +65,9 @@ class RuntimeClassRow:
     name: str
     handler: str = ""
     node_selector: str = ""
+    #: Fixed Pod overhead of the class.
+    cpu_m: int = 0
+    mem_mi: int = 0
 
 
 def _ratio(ready: int, desired: int) -> str:

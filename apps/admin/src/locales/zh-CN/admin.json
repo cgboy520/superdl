@@ -1143,7 +1143,7 @@
         "unit": "小时"
       },
       "gpu_node_cpu_instance_vcpu_cap": {
-        "label": "可用共享型节点的 CPU 规格上限",
+        "label": "共享型节点借给 CPU 规格的核数",
         "unit": "核"
       },
       "max_custom_image_gb_per_user": {
@@ -1337,8 +1337,6 @@
     "colRented": "已租",
     "colSpec": "规格",
     "colStatus": "状态",
-    "computePerShare": "每份算力",
-    "computeTotal": "合计 {{total}}%",
     "config": "配置",
     "created": "已创建，尚未上架",
     "delist": "下架",
@@ -1371,7 +1369,6 @@
     "new": "新建规格",
     "offSale": "已下架",
     "onSale": "在售",
-    "pctRange": "须在 {{min}}–{{max}} 之间",
     "perCardHour": "/ 卡·时",
     "perHour": "/ 时",
     "perShareHour": "/ 份·时",

@@ -46,7 +46,7 @@ export const PAGE_TOPICS = {
     "nodes.remove",
     "types.cards",
   ],
-  "/skus": ["skus.new", "skus.share", "skus.oversell", "skus.price", "skus.onoff", "types.auto", "types.cpu"],
+  "/skus": ["skus.new", "skus.share", "skus.price", "skus.onoff", "types.auto", "types.cpu"],
   "/images": ["images.add", "images.prewarm", "images.failed", "images.user"],
   "/users": ["users.kyc", "users.reveal", "users.freeze", "users.delete", "users.quota", "users.orgs"],
   "/instances": ["instances.check", "instances.stop", "instances.reclaim", "instances.logs"],

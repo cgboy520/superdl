@@ -10,7 +10,6 @@ cordon request.
 Removed nodes: the cluster's refusal list is converged to node_removals every round.
 """
 
-import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -120,7 +119,7 @@ async def node_spec_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, in
     counts["probe_ok"] = 1
     probe = await _merge_prometheus_facts(probe)
     _report_light_distro(probe)
-    nodes = await orch.list_nodes(include_unlabeled=True)
+    nodes = await orch.list_nodes(include_unlabeled=True, capacity=True)
     plan = await _converge_ledger(sm, probe, nodes, counts)
     await _quarantine_unenrolled(sm, nodes, counts)
     await _sync_model_labels(sm, orch, plan.labels, counts)
@@ -315,23 +314,16 @@ def _node_model(
     return None, raw or None, next((v for _, v in sources if v), 0)
 
 
-def _mig_observation(n: NodeInfo, canonical: str | None) -> tuple[str | None, int, int, int, int]:
-    """(profile, slices, slices used, cards, cards used) of a node: the single advertised MIG
-    profile with cards derived from the slice counts, or the whole-card counts when the node
-    advertises no (or more than one) profile."""
+def _mig_observation(n: NodeInfo, canonical: str | None) -> tuple[str | None, int, int]:
+    """(profile, slices, cards) of a node: the single advertised MIG profile with the cards
+    derived from its slice count, or the whole-card count when the node advertises no (or more
+    than one) profile."""
     profile = next(iter(n.mig_slices)) if len(n.mig_slices) == 1 else None
     found = mig_profile(canonical, profile) if profile else None
     if profile is None or found is None:
-        return profile, 0, 0, n.gpu_total, n.gpu_used
+        return profile, 0, n.gpu_total
     slices = n.mig_slices[profile]
-    used = min(slices, n.mig_slices_used.get(profile, 0))
-    return (
-        profile,
-        slices,
-        used,
-        slices // found.slices_per_gpu,
-        math.ceil(used / found.slices_per_gpu),
-    )
+    return profile, slices, slices // found.slices_per_gpu
 
 
 def _upsert_node_spec(
@@ -345,17 +337,20 @@ def _upsert_node_spec(
     row.unlabeled = unlabeled
     row.gpu_model_raw = raw
     row.gpu_model = canonical
-    profile, slices, slices_used, cards, cards_used = _mig_observation(n, canonical)
+    profile, slices, cards = _mig_observation(n, canonical)
     row.mig_profile = profile
     row.mig_slices = slices
-    row.mig_slices_used = slices_used
     row.mig_state = n.mig_state or None
     row.gpu_count = cards
-    row.gpu_used = cards_used
+    row.gpu_cards = [{"uuid": c.uuid, "vram_mb": c.vram_mb, "slots": c.slots} for c in n.gpu_cards]
     row.vram_gb = vram or default_vram_gb(canonical)
     row.vcpu = n.vcpu
     row.mem_gb = n.mem_gb
     row.disk_gb = n.disk_gb
+    row.tenant_cpu_m = n.tenant_cpu_m
+    row.tenant_mem_mi = n.tenant_mem_mi
+    row.tenant_disk_gi = n.tenant_disk_gi
+    row.fabric_vfs = n.fabric_vfs
     row.driver_version = (
         n.driver_version_label or enrolled.get("driver_version") or row.driver_version
     )

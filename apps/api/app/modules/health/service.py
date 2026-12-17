@@ -193,7 +193,10 @@ async def store_results(
 
 async def report_capacity_metrics(session: AsyncSession) -> None:
     """Set the per-type card gauges and the per-status instance gauges."""
-    inventory = nodes_service.tier_inventory(await nodes_service.list_node_specs(session))
+    inventory = nodes_service.tier_inventory(
+        await nodes_service.list_node_specs(session),
+        await orchestrator_queries.usage_by_node(session),
+    )
     for tier, inv in inventory.items():
         CAPACITY_SLOTS.labels(tier=tier, state="total").set(inv.gpu_total)
         CAPACITY_SLOTS.labels(tier=tier, state="ready").set(inv.gpu_ready)
@@ -367,7 +370,10 @@ async def tier_status(session: AsyncSession) -> list[TierStatusOut]:
 
 async def tier_overview(session: AsyncSession) -> list[TierOverviewOut]:
     """Inventory and sale state per type for the admin overview."""
-    inventory = nodes_service.tier_inventory(await nodes_service.list_node_specs(session))
+    inventory = nodes_service.tier_inventory(
+        await nodes_service.list_node_specs(session),
+        await orchestrator_queries.usage_by_node(session),
+    )
     return [
         TierOverviewOut(
             tier=status.tier,

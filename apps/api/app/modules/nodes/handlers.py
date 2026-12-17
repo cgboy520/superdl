@@ -42,7 +42,7 @@ async def _converge_labels(session: AsyncSession, node_names: frozenset[str]) ->
     """Write the next label step of the named nodes from the live node view; later steps (a
     two-step move out of the mig pool, a layout still being applied) are the patrol's."""
     orch = get_orchestrator()
-    nodes = await orch.list_nodes(include_unlabeled=True, gpu_usage=False)
+    nodes = await orch.list_nodes(include_unlabeled=True)
     written = 0
     for step in await plan_label_steps(session, nodes, only=node_names):
         written += await apply_label_step(orch, step)

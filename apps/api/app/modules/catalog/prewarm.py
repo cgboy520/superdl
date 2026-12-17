@@ -55,7 +55,7 @@ async def prewarm_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     """One patrol round, returns action counts."""
     counts = {"planned": 0, "cached": 0, "failed": 0, "requeued": 0, "removed": 0}
     orch = get_orchestrator()
-    nodes = await orch.list_nodes(gpu_usage=False)
+    nodes = await orch.list_nodes()
     known_nodes = {n.name for n in nodes}
     target_nodes = {
         n.name for n in nodes if n.status in TARGET_NODE_STATUSES and n.pool_label != POOL_CPU

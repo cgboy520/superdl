@@ -5,7 +5,7 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.gpu_adapter import cpu_placement_pools, spec_to_gpu_request
+from app.core.gpu_adapter import POOL_CPU, spec_to_gpu_request
 from app.core.k8s import InstancePodSpec
 from app.core.k8s.base import (
     FABRIC_INTERFACE,
@@ -21,7 +21,6 @@ from app.core.k8s.base import (
     instance_disk_pvc_name,
     kata_runtime_classes,
 )
-from app.core.platform_config import get_runtime_config
 from app.modules.netgw import service as netgw_service
 from app.modules.nodes import service as nodes_service
 from app.modules.orchestrator import disks as disks_service
@@ -32,7 +31,7 @@ from app.modules.orchestrator.access import (
     service_endpoint_host,
     token_plain,
 )
-from app.modules.orchestrator.models import DataDisk, Instance
+from app.modules.orchestrator.models import DataDisk, Instance, NodeAllocation
 from app.modules.orchestrator.schemas import WORKLOAD_SERVICE
 from app.modules.orchestrator.storage import org_storage_mounts
 
@@ -57,16 +56,16 @@ def build_pod_spec(
     mounts: tuple[PodVolumeMount, ...] = (),
     image_pull_secret: str | None = None,
     netgw: NetgwAttach | None = None,
-    gpu_node_vcpu_cap: int = 0,
     fabric: FabricAttach | None = None,
+    place: NodeAllocation | None = None,
 ) -> InstancePodSpec:
     """Build the Pod spec. mounts (data disks, organization storage) are resolved by the caller;
     image_pull_secret is the pull-credential Secret name in that ns; the service form reads the
     snapshot columns of the instance row only. netgw (an L3 attachment) only lands on
-    user-namespaced dev Pods. gpu_node_vcpu_cap decides whether a CPU instance may also land on
-    hami nodes (0 = GPU-less nodes only). fabric (R9) adds one VF of the account's fabric network
-    at its static address, pins the Pod to fabric nodes and sets the NCCL defaults (the user's own
-    environment wins); only on user-namespaced Pods.
+    user-namespaced dev Pods. place is the instance's row of the allocation ledger: the Pod is
+    bound to its node and, in the shared pool, its cards. fabric (R9) adds one VF of the
+    account's fabric network at its static address, pins the Pod to fabric nodes and sets the
+    NCCL defaults (the user's own environment wins); only on user-namespaced Pods.
     """
     settings = get_settings()
     gpu_req = spec_to_gpu_request(
@@ -74,7 +73,8 @@ def build_pod_spec(
         instance.gpu_count,
         hami_use_gputype=settings.hami_use_gputype,
         distro=distro,
-        cpu_pools=cpu_placement_pools(int(instance.spec["vcpu"]), gpu_node_vcpu_cap),
+        cpu_pool=place.pool if place is not None else POOL_CPU,
+        gpu_uuids=tuple(place.cards or ()) if place is not None else (),
     )
     is_service = instance.workload_type == WORKLOAD_SERVICE
     if is_service and (instance.service_slug is None or instance.service_port is None):
@@ -143,7 +143,7 @@ def build_pod_spec(
         secret_env=secrets_,
         authorized_keys=tuple(instance.authorized_keys),
         node_selector=node_selector,
-        node_pools=gpu_req.node_pools,
+        node_name=place.node_name if place is not None else None,
         extra_mounts=mounts,
         scheduler_name=gpu_req.scheduler_name,
         annotations=annotations,
@@ -206,10 +206,12 @@ async def build_pod_spec_with_cluster(
     fabric: FabricAttach | None = None,
 ) -> InstancePodSpec:
     """For the worker: the Pod spec with the cluster distribution, the data-disk and organization
-    mounts of the instance's snapshot and its L3 attachment. Reads only; fabric is what
-    fabric.instance_attach allocated for this boot."""
+    mounts of the instance's snapshot, its L3 attachment and its place on a node. Reads only;
+    fabric is what fabric.instance_attach allocated for this boot."""
     row = await nodes_service.get_cluster_status(session)
-    cfg = await get_runtime_config(session)
+    place = await session.get(NodeAllocation, instance.id)
+    if place is None:
+        raise RuntimeError(f"instance {instance.uuid} has no place on a node")
     return build_pod_spec(
         instance,
         distro=row.distro if row else None,
@@ -217,6 +219,6 @@ async def build_pod_spec_with_cluster(
         + await org_storage_mounts(session, instance),
         image_pull_secret=image_pull_secret,
         netgw=await netgw_service.instance_attach(session, instance),
-        gpu_node_vcpu_cap=cfg.gpu_node_cpu_instance_vcpu_cap,
         fabric=fabric,
+        place=place,
     )

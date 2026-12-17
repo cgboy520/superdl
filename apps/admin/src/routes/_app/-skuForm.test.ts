@@ -8,9 +8,9 @@ import {
   cardOptions,
   CPU_CARD,
   CPU_CONTEXT,
+  MAX_SHARES,
   previewParams,
-  shareCompute,
-  sharePctBounds,
+  sharePct,
   sharesExceedCard,
   sharesPerGpu,
   skuToFormValues,
@@ -45,7 +45,6 @@ const SKU: SkuAdminOut = {
   mig_profile: null,
   gpu_cores_pct: 100,
   vram_gb: 32,
-  oversell_cores: "1.00",
   pool_label: "kata",
   vcpu: 14,
   mem_gb: 20,
@@ -68,7 +67,6 @@ describe("buildSkuCreate", () => {
       mig_profile: null,
       gpu_cores_pct: 100,
       vram_gb: 32,
-      oversell_cores: "1.00",
       max_gpus_per_instance: 8,
       vcpu: 14,
       mem_gb: 20,
@@ -79,20 +77,14 @@ describe("buildSkuCreate", () => {
     });
   });
 
-  it("shared without slices: VRAM per share is sent, compute share and oversell come from the share count", () => {
+  it("shared without slices: VRAM per share is sent, the compute share comes from the share count", () => {
     const payload = buildSkuCreate({ ...VALUES, tier: "shared", share_vram_gb: 8, shares_per_gpu: 4 }, V100);
     expect(payload).toMatchObject({
       tier: "shared",
       mig_profile: null,
       vram_gb: 8,
       gpu_cores_pct: 25,
-      oversell_cores: "1.00",
     });
-    const custom = buildSkuCreate(
-      { ...VALUES, tier: "shared", share_vram_gb: 8, shares_per_gpu: 4, gpu_cores_pct: 50 },
-      V100,
-    );
-    expect(custom).toMatchObject({ gpu_cores_pct: 50, oversell_cores: "2.00" });
   });
 
   it("shared on a sliced card: only the slice is sent, VRAM and compute are left to the server", () => {
@@ -103,7 +95,6 @@ describe("buildSkuCreate", () => {
     expect(payload.mig_profile).toBe("1g.20gb");
     expect(payload).not.toHaveProperty("vram_gb");
     expect(payload).not.toHaveProperty("gpu_cores_pct");
-    expect(payload).not.toHaveProperty("oversell_cores");
   });
 
   it("CPU: tier cpu and every card field empty or zero, whatever the form still holds", () => {
@@ -116,7 +107,6 @@ describe("buildSkuCreate", () => {
       gpu_cores_pct: 0,
       vram_gb: 0,
       max_gpus_per_instance: 0,
-      oversell_cores: "1.00",
       vcpu: 14,
       mem_gb: 20,
     });
@@ -129,27 +119,15 @@ describe("buildSkuCreate", () => {
 });
 
 describe("share arithmetic", () => {
-  it("every share count from 1 to 100 lands on exactly that many shares under the server's stock rule", () => {
-    for (let shares = 1; shares <= 100; shares += 1) {
-      const { min, max, fallback } = sharePctBounds(shares);
-      expect(min).toBeLessThanOrEqual(max);
-      for (const pct of [undefined, min, fallback, max]) {
-        const derived = shareCompute(shares, pct);
-        expect(sharesPerGpu(derived.gpu_cores_pct, derived.oversell_cores)).toBe(shares);
-        expect(Number(derived.oversell_cores)).toBeGreaterThanOrEqual(1);
-        expect(Number(derived.oversell_cores)).toBeLessThanOrEqual(9.99);
-      }
+  it("every share count the form takes sells exactly that many shares under the server's stock rule", () => {
+    for (let shares = 1; shares <= MAX_SHARES; shares += 1) {
+      expect(sharesPerGpu(sharePct(shares))).toBe(shares);
+      expect(shares * sharePct(shares)).toBeLessThanOrEqual(100);
     }
   });
 
-  it("the default compute share is 100 ÷ shares rounded down wherever that sells the right count", () => {
-    expect(shareCompute(4)).toEqual({ gpu_cores_pct: 25, oversell_cores: "1.00" });
-    expect(shareCompute(3)).toEqual({ gpu_cores_pct: 33, oversell_cores: "1.00" });
-    expect(shareCompute(13)).toEqual({ gpu_cores_pct: 8, oversell_cores: "1.04" });
-  });
-
-  it("a compute share outside the range is pulled back into it", () => {
-    expect(shareCompute(4, 10).gpu_cores_pct).toBe(sharePctBounds(4).min);
+  it("the compute share is 100 ÷ shares rounded down", () => {
+    expect([1, 3, 4, 10].map(sharePct)).toEqual([100, 33, 25, 10]);
   });
 
   it("shares that ask for more VRAM than the card has are flagged, an unknown card is not", () => {
@@ -160,18 +138,10 @@ describe("share arithmetic", () => {
 });
 
 describe("skuToFormValues", () => {
-  it("a shared spec reads back as VRAM per share and shares per card; a non-default compute share is kept", () => {
-    const shared = { ...SKU, tier: "shared", vram_gb: 8, gpu_cores_pct: 25, oversell_cores: "1.00" };
-    expect(skuToFormValues(shared)).toMatchObject({
-      tier: "shared",
-      share_vram_gb: 8,
-      shares_per_gpu: 4,
-      gpu_cores_pct: null,
-    });
-    expect(skuToFormValues({ ...shared, gpu_cores_pct: 50, oversell_cores: "1.50" })).toMatchObject({
-      shares_per_gpu: 3,
-      gpu_cores_pct: 50,
-    });
+  it("a shared spec reads back as VRAM per share and the shares its compute share sells per card", () => {
+    const shared = { ...SKU, tier: "shared", vram_gb: 8, gpu_cores_pct: 25 };
+    expect(skuToFormValues(shared)).toMatchObject({ tier: "shared", share_vram_gb: 8, shares_per_gpu: 4 });
+    expect(skuToFormValues({ ...shared, gpu_cores_pct: 40 }).shares_per_gpu).toBe(2);
   });
 
   it("a CPU spec picks the CPU card, a sliced spec keeps its slice and no free share", () => {
@@ -196,14 +166,11 @@ describe("buildSkuUpdate", () => {
     });
   });
 
-  it("a new share count sends compute share and oversell together and leaves the stored pair alone otherwise", () => {
-    const stored = { ...SKU, tier: "shared", vram_gb: 8, gpu_cores_pct: 40, oversell_cores: "1.30" };
+  it("a new share count sends its compute share and leaves a stored uneven share alone otherwise", () => {
+    const stored = { ...SKU, tier: "shared", vram_gb: 8, gpu_cores_pct: 40 };
     const form = skuToFormValues(stored);
     expect(buildSkuUpdate({ ...form, vcpu: 16 }, stored, V100)).toEqual({ vcpu: 16 });
-    expect(buildSkuUpdate({ ...form, shares_per_gpu: 4 }, stored, V100)).toEqual({
-      gpu_cores_pct: 40,
-      oversell_cores: "1.60",
-    });
+    expect(buildSkuUpdate({ ...form, shares_per_gpu: 4 }, stored, V100)).toEqual({ gpu_cores_pct: 25 });
     expect(buildSkuUpdate({ ...form, share_vram_gb: 10 }, stored, V100)).toEqual({ vram_gb: 10 });
   });
 
@@ -260,7 +227,6 @@ describe("previewParams", () => {
       gpu_model: "V100-32G",
       vram_gb: 8,
       gpu_cores_pct: 25,
-      oversell_cores: "1.00",
     });
   });
 

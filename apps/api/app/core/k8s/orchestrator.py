@@ -7,7 +7,6 @@ Services carry suffixes.
 
 import hashlib
 import json
-import math
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -28,11 +27,13 @@ from app.core.k8s.base import (
     GATEWAY_NAME,
     GATEWAY_NAMESPACE,
     GATEWAY_SVC_LISTENER,
-    GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
+    HAMI_ALLOCATED_ANNOTATION,
+    HAMI_REGISTER_ANNOTATION,
     INFRA_NODE_LABEL,
     INFRA_ROLE_LABELS,
     INSTANCE_LABEL,
+    INSTANCE_SCRATCH_GI,
     KATA_GPU_RESOURCE,
     MANAGED_LABEL,
     MIG_CONFIG_LABEL,
@@ -62,6 +63,7 @@ from app.core.k8s.base import (
     ComponentObject,
     FabricNetwork,
     FabricSetup,
+    GpuCard,
     InstancePodSpec,
     NetgwSpec,
     NetgwStatus,
@@ -266,6 +268,114 @@ def _label_int(value: str | None) -> int:
     return int(value) if value and value.isdigit() else 0
 
 
+def quantity_bytes(q: str | None) -> int:
+    """K8s quantity (e.g. 49192080Ki / 200Gi / 500M) to bytes. Unparseable returns 0."""
+    if not q:
+        return 0
+    units = {
+        "Ki": 1024,
+        "Mi": 1024**2,
+        "Gi": 1024**3,
+        "Ti": 1024**4,
+        "G": 1000**3,
+        "M": 1000**2,
+    }
+    for suf in sorted(units, key=len, reverse=True):
+        if q.endswith(suf):
+            try:
+                return int(float(q[: -len(suf)]) * units[suf])
+            except ValueError:
+                return 0
+    try:
+        return int(float(q))
+    except ValueError:
+        return 0
+
+
+def cpu_millis(quantity: Any) -> int:
+    """CPU quantity ("4", "0.5", "3920m") in millicores; 0 when absent or unparseable."""
+    text = str(quantity or "")
+    try:
+        return int(text[:-1]) if text.endswith("m") else round(float(text) * 1000)
+    except ValueError:
+        return 0
+
+
+def _requests(container: Any) -> tuple[int, int, int]:
+    requests = (container.resources and container.resources.requests) or {}
+    return (
+        cpu_millis(requests.get("cpu")),
+        quantity_bytes(requests.get("memory")),
+        quantity_bytes(requests.get("ephemeral-storage")),
+    )
+
+
+def pod_requests(pod: Any) -> tuple[int, int, int]:
+    """(CPU millicores, memory bytes, scratch bytes) the scheduler counts for the Pod: the sum of
+    its containers or its largest init container, whichever is more, plus the RuntimeClass
+    overhead."""
+    running = [_requests(c) for c in pod.spec.containers or ()]
+    init = [_requests(c) for c in pod.spec.init_containers or ()]
+    overhead = getattr(pod.spec, "overhead", None) or {}
+    extra = (
+        cpu_millis(overhead.get("cpu")),
+        quantity_bytes(overhead.get("memory")),
+        0,
+    )
+
+    def total(i: int) -> int:
+        return max(sum(r[i] for r in running), max((r[i] for r in init), default=0)) + extra[i]
+
+    return total(0), total(1), total(2)
+
+
+def parse_hami_devices(raw: str | None) -> tuple[GpuCard, ...]:
+    """Healthy cards of a node's HAMi registration: a JSON list of devices (id, count, devmem in
+    MiB, health) or the older "id,count,devmem,devcore,type,numa,health:" records."""
+    text = (raw or "").strip()
+    if not text:
+        return ()
+    cards: list[GpuCard] = []
+    if text.startswith("["):
+        try:
+            items = json.loads(text)
+        except ValueError:
+            return ()
+        for item in items if isinstance(items, list) else ():
+            if not isinstance(item, dict):
+                continue
+            fields_ = {str(k).lower(): v for k, v in item.items()}
+            uuid = str(fields_.get("id") or "")
+            if uuid and fields_.get("health") is not False:
+                cards.append(
+                    GpuCard(
+                        uuid=uuid,
+                        vram_mb=_label_int(str(fields_.get("devmem"))),
+                        slots=_label_int(str(fields_.get("count"))),
+                    )
+                )
+        return tuple(cards)
+    for record in text.split(":"):
+        parts = [part.strip() for part in record.split(",")]
+        if len(parts) >= 7 and parts[0] and parts[6].lower() == "true":
+            cards.append(
+                GpuCard(uuid=parts[0], vram_mb=_label_int(parts[2]), slots=_label_int(parts[1]))
+            )
+    return tuple(cards)
+
+
+def parse_hami_allocation(raw: str | None) -> tuple[str, ...]:
+    """Card UUIDs of a Pod's shared-GPU allocation: "uuid,type,memory,cores:" per card, ";"
+    between containers."""
+    uuids: list[str] = []
+    for container in (raw or "").split(";"):
+        for record in container.split(":"):
+            uuid = record.split(",")[0].strip()
+            if uuid and uuid not in uuids:
+                uuids.append(uuid)
+    return tuple(uuids)
+
+
 def _node_is_infra(labels: dict[str, str]) -> bool:
     """infra node when the platform placement label or a control-plane role label is present."""
     return INFRA_NODE_LABEL in labels or any(k in labels for k in INFRA_ROLE_LABELS)
@@ -288,7 +398,7 @@ TENANT_MGR_ROLE_NAME = "superdl-tenant-mgr-secrets"
 TENANT_SECRETS_CLUSTER_ROLE = "superdl-tenant-secrets"
 TENANT_MGR_SA_NAME = "superdl-tenant-mgr"
 
-TENANT_EPHEMERAL_REQUEST = "10Gi"
+TENANT_EPHEMERAL_REQUEST = f"{INSTANCE_SCRATCH_GI}Gi"
 TENANT_EPHEMERAL_LIMIT = "64Gi"
 
 
@@ -442,24 +552,21 @@ def build_ceph_pvc(spec: CephVolumeSpec) -> "client.V1PersistentVolumeClaim":
     )
 
 
-def _pool_affinity(pools: tuple[str, ...]) -> "client.V1Affinity":
-    """Required: the node's pool is one of pools; preferred: the first of them."""
-
-    def term(values: list[str]) -> "client.V1NodeSelectorTerm":
-        return client.V1NodeSelectorTerm(
-            match_expressions=[
-                client.V1NodeSelectorRequirement(key=POOL_NODE_LABEL, operator="In", values=values)
-            ]
-        )
-
+def _node_affinity(node_name: str) -> "client.V1Affinity":
+    """Required: the node of this name (matched on the node's own name, not on a label)."""
     return client.V1Affinity(
         node_affinity=client.V1NodeAffinity(
             required_during_scheduling_ignored_during_execution=client.V1NodeSelector(
-                node_selector_terms=[term(list(pools))]
-            ),
-            preferred_during_scheduling_ignored_during_execution=[
-                client.V1PreferredSchedulingTerm(weight=100, preference=term([pools[0]]))
-            ],
+                node_selector_terms=[
+                    client.V1NodeSelectorTerm(
+                        match_fields=[
+                            client.V1NodeSelectorRequirement(
+                                key="metadata.name", operator="In", values=[node_name]
+                            )
+                        ]
+                    )
+                ]
+            )
         )
     )
 
@@ -513,7 +620,7 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
             host_users=False if spec.host_users is False else None,
             restart_policy=spec.restart_policy,
             node_selector=spec.node_selector or None,
-            affinity=_pool_affinity(spec.node_pools) if spec.node_pools else None,
+            affinity=_node_affinity(spec.node_name) if spec.node_name else None,
             termination_grace_period_seconds=30,
             automount_service_account_token=False,
             enable_service_links=False,
@@ -712,6 +819,11 @@ def _pod_ready(pod: Any) -> bool:
     return any(c.type == "Ready" and c.status == "True" for c in (pod.status.conditions or []))
 
 
+def _overhead(rc: Any) -> dict[str, Any]:
+    """The RuntimeClass's fixed Pod overhead."""
+    return getattr(getattr(rc, "overhead", None), "pod_fixed", None) or {}
+
+
 def _selector_text(rc: Any) -> str:
     selector = getattr(getattr(rc, "scheduling", None), "node_selector", None) or {}
     return ", ".join(f"{k}={v}" for k, v in sorted(selector.items()))
@@ -809,6 +921,9 @@ def _assemble_probe(
         gpu_operator_present=w.gpu_operator_present,
         kata_runtimeclass=health.kata_runtime_bound(rcs),
         nvidia_runtimeclass="nvidia" in rc_names,
+        runtime_overheads={
+            rc.name: {"cpu_m": rc.cpu_m, "mem_mi": rc.mem_mi} for rc in rcs if rc.cpu_m or rc.mem_mi
+        },
         gateway_ready=gw.programmed,
         cert_manager_ready=any(d.name == "cert-manager" and d.ready > 0 for d in w.cert_manager),
         nodes_ready=nodes_ready,
@@ -1215,6 +1330,9 @@ class Orchestrator:
             labels=dict(pod.metadata.labels or {}),
             started_at=_container_started_at(pod),
             pod_ip=pod.status.pod_ip,
+            gpu_uuids=parse_hami_allocation(
+                (pod.metadata.annotations or {}).get(HAMI_ALLOCATED_ANNOTATION)
+            ),
         )
 
     async def list_instance_pods(self) -> list[PodStatus]:
@@ -1328,98 +1446,51 @@ class Orchestrator:
         return out
 
     @staticmethod
-    def _physical_gpu_amount(node: Any) -> int:
-        """Take the GFD count when it is a positive integer below allocatable; otherwise a HAMi node
-        with quota logs an error and counts 0.
-
-        A HAMi node with deviceSplitCount 1 (one share per card) advertises exactly as many
-        shares as it has cards: the GFD count is taken there too when the NVIDIA device plugin is
-        switched off on the node (nvidia.com/gpu.deploy.device-plugin=false), so the shares can
-        only come from HAMi. With that plugin enabled, allocatable == cards is the plugin
-        advertising whole cards next to HAMi and the node stays at 0.
-
-        Every other case returns the allocatable whole-card count.
-        """
+    def _gpu_total(node: Any, cards: tuple[GpuCard, ...]) -> int:
+        """Cards the node's pool hands out: registered cards of a shared node, passthrough cards
+        of a dedicated node; anywhere else the discovery count, or the whole cards the node
+        advertises."""
         labels = node.metadata.labels or {}
-        gfd = labels.get("nvidia.com/gpu.count")
-        allocatable = Orchestrator._gpu_amount(node.status.allocatable)
-        if gfd and str(gfd).isdigit():
-            physical = int(gfd)
-            if 0 < physical < allocatable:
-                return physical
-            if (
-                0 < physical == allocatable
-                and labels.get(POOL_NODE_LABEL) == "hami"
-                and labels.get(GPU_DEPLOY_DEVICE_PLUGIN_LABEL) == "false"
-            ):
-                return physical
-        if labels.get(POOL_NODE_LABEL) == "hami" and allocatable > 0:
-            logger.error(
-                "hami_node_missing_gfd_label",
-                node=node.metadata.name,
-                allocatable=allocatable,
-                hint="hami node lacks a usable nvidia.com/gpu.count: managed as 0 against"
-                " overselling; check GFD, and with one share per card the node label"
-                " nvidia.com/gpu.deploy.device-plugin=false (the NVIDIA device plugin must not"
-                " advertise next to HAMi)",
-            )
-            return 0
-        return allocatable
+        allocatable = node.status.allocatable or {}
+        pool = labels.get(POOL_NODE_LABEL)
+        if pool == "hami":
+            return len(cards)
+        if pool == "kata":
+            return _label_int(str(allocatable.get(KATA_GPU_RESOURCE, "")))
+        return _label_int(labels.get("nvidia.com/gpu.count")) or Orchestrator._gpu_amount(
+            allocatable
+        )
+
+    async def _platform_requests_by_node(self) -> dict[str, list[int]]:
+        """Node → [CPU millicores, memory bytes, scratch bytes] requested by the Pods there that
+        are not instances (the allocation ledger accounts for those)."""
+        out: dict[str, list[int]] = {}
+        for pod in await self.kube.list(POD, fields="status.phase!=Succeeded,status.phase!=Failed"):
+            node = pod.spec.node_name
+            if not node or INSTANCE_LABEL in (pod.metadata.labels or {}):
+                continue
+            acc = out.setdefault(node, [0, 0, 0])
+            for index, amount in enumerate(pod_requests(pod)):
+                acc[index] += amount
+        return out
 
     @staticmethod
-    def _pod_gpu_occupancy(limits: dict[str, Any]) -> float:
-        """Physical card equivalent held by a Pod: HAMi converts by gpucores (N virtual cards × X% =
-        N·X/100); whole cards count 1 each; MIG slices are not cards."""
-        whole = Orchestrator._gpu_amount(limits)
-        cores = limits.get("nvidia.com/gpucores")
-        if cores is not None and str(cores).isdigit() and whole > 0:
-            return whole * int(cores) / 100.0
-        return float(whole)
-
-    async def _used_gpus_by_node(self) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
-        """Per node, over non-Failed managed Pods (unscheduled ones skipped): the GPU card
-        equivalents rounded up, and the MIG slices requested per profile."""
-        pods = await self.kube.list(POD, labels=MANAGED_LABEL, fields="status.phase!=Failed")
-        used: dict[str, float] = {}
-        mig: dict[str, dict[str, int]] = {}
-        for pod in pods:
-            node = pod.spec.node_name
-            if not node:
-                continue
-            for c in pod.spec.containers:
-                limits = (c.resources and c.resources.limits) or {}
-                used[node] = used.get(node, 0.0) + self._pod_gpu_occupancy(limits)
-                for profile, count in self._mig_amounts(limits).items():
-                    by_profile = mig.setdefault(node, {})
-                    by_profile[profile] = by_profile.get(profile, 0) + count
-        return {node: math.ceil(v) for node, v in used.items()}, mig
+    def _fabric_vfs(labels: dict[str, str], allocatable: dict[str, Any]) -> int:
+        """Fabric VFs the node advertises for its pool; 0 off the fabric."""
+        settings = get_settings()
+        if not settings.fabric_enabled:
+            return 0
+        vm = labels.get(POOL_NODE_LABEL) == "kata"
+        key, value = (
+            settings.parsed_fabric_vm_node_label() if vm else settings.parsed_fabric_node_label()
+        )
+        if labels.get(key) != value:
+            return 0
+        resource = settings.fabric_vm_vf_resource if vm else settings.fabric_vf_resource
+        return _label_int(str(allocatable.get(resource, "")))
 
     async def set_node_labels(self, node_name: str, labels: dict[str, str | None]) -> None:
         await self.kube.patch(NODE, node_name, {"metadata": {"labels": labels}})
-
-    @staticmethod
-    def _qty_to_bytes(q: str | None) -> int:
-        """K8s quantity (e.g. 49192080Ki / 200Gi / 500M) to bytes. Unparseable returns 0."""
-        if not q:
-            return 0
-        units = {
-            "Ki": 1024,
-            "Mi": 1024**2,
-            "Gi": 1024**3,
-            "Ti": 1024**4,
-            "G": 1000**3,
-            "M": 1000**2,
-        }
-        for suf in sorted(units, key=len, reverse=True):
-            if q.endswith(suf):
-                try:
-                    return int(float(q[: -len(suf)]) * units[suf])
-                except ValueError:
-                    return 0
-        try:
-            return int(float(q))
-        except ValueError:
-            return 0
 
     @staticmethod
     def _cpu_cores(q: str | None) -> int:
@@ -1445,27 +1516,39 @@ class Orchestrator:
         return ".".join(p for p in parts if p)
 
     async def list_nodes(
-        self, include_unlabeled: bool = False, *, gpu_usage: bool = True
+        self, include_unlabeled: bool = False, *, capacity: bool = False
     ) -> list[NodeInfo]:
         nodes = await self.kube.list(NODE, labels=None if include_unlabeled else POOL_NODE_LABEL)
-        used_by_node, mig_used_by_node = await self._used_gpus_by_node() if gpu_usage else ({}, {})
+        platform = await self._platform_requests_by_node() if capacity else {}
         out: list[NodeInfo] = []
         for node in nodes:
             labels = node.metadata.labels or {}
             ready = _ready_condition(node)
             cordoned = bool(node.spec.unschedulable)
-            total = self._physical_gpu_amount(node)
             cap = node.status.capacity or {}
+            allocatable = node.status.allocatable or {}
+            cards: tuple[GpuCard, ...] = ()
+            if labels.get(POOL_NODE_LABEL) == "hami":
+                cards = parse_hami_devices(
+                    (node.metadata.annotations or {}).get(HAMI_REGISTER_ANNOTATION)
+                )
+                if not cards and ready:
+                    logger.error(
+                        "hami_node_not_registered",
+                        node=node.metadata.name,
+                        hint=f"the shared node carries no cards in {HAMI_REGISTER_ANNOTATION}:"
+                        " it sells nothing until the HAMi device plugin registers them",
+                    )
+            cpu_m, mem_b, disk_b = platform.get(node.metadata.name, (0, 0, 0))
             out.append(
                 NodeInfo(
                     name=node.metadata.name,
                     pool_label=labels.get(POOL_NODE_LABEL, "unknown"),
-                    gpu_total=total,
-                    gpu_used=min(total, used_by_node.get(node.metadata.name, 0)),
+                    gpu_total=self._gpu_total(node, cards),
                     status="Cordoned" if cordoned else ("Ready" if ready else "NotReady"),
                     vcpu=self._cpu_cores(cap.get("cpu")),
-                    mem_gb=self._qty_to_bytes(cap.get("memory")) // 1024**3,
-                    disk_gb=self._qty_to_bytes(cap.get("ephemeral-storage")) // 1024**3,
+                    mem_gb=quantity_bytes(cap.get("memory")) // 1024**3,
+                    disk_gb=quantity_bytes(cap.get("ephemeral-storage")) // 1024**3,
                     gpu_model_label=labels.get("nvidia.com/gpu.product", ""),
                     model_label_current=labels.get(GPU_MODEL_NODE_LABEL, ""),
                     driver_version_label=self._gfd_version(labels, "driver")[:32],
@@ -1475,8 +1558,22 @@ class Orchestrator:
                     gpu_memory_mib=_label_int(labels.get("nvidia.com/gpu.memory")),
                     mig_config=labels.get(MIG_CONFIG_LABEL, ""),
                     mig_state=labels.get(MIG_CONFIG_STATE_LABEL, ""),
-                    mig_slices=self._mig_amounts(node.status.allocatable),
-                    mig_slices_used=mig_used_by_node.get(node.metadata.name, {}),
+                    mig_slices=self._mig_amounts(allocatable),
+                    gpu_cards=cards,
+                    tenant_cpu_m=max(0, cpu_millis(allocatable.get("cpu")) - cpu_m)
+                    if capacity
+                    else 0,
+                    tenant_mem_mi=max(0, quantity_bytes(allocatable.get("memory")) - mem_b)
+                    // 1024**2
+                    if capacity
+                    else 0,
+                    tenant_disk_gi=max(
+                        0, quantity_bytes(allocatable.get("ephemeral-storage")) - disk_b
+                    )
+                    // 1024**3
+                    if capacity
+                    else 0,
+                    fabric_vfs=self._fabric_vfs(labels, allocatable) if capacity else 0,
                 )
             )
         return out
@@ -1666,6 +1763,8 @@ class Orchestrator:
                 name=str(rc.metadata.name or ""),
                 handler=str(getattr(rc, "handler", "") or ""),
                 node_selector=_selector_text(rc),
+                cpu_m=cpu_millis(_overhead(rc).get("cpu")),
+                mem_mi=quantity_bytes(_overhead(rc).get("memory")) // 1024**2,
             )
             for rc in await self.kube.list(RUNTIME_CLASS)
         ]

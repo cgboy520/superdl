@@ -29,7 +29,7 @@ Alerts with a dedicated runbook carry a `runbook_url` annotation on the rule; th
 | GPUXidCriticalError | GPU hardware fatal error | `kubectl cordon <node>`, follow the SOP | [gpu-fault-sop.md](./gpu-fault-sop.md) |
 | GPUHighTemperature | GPU >85°C for 5 minutes | Check room cooling; cordon and observe if it persists | [gpu-fault-sop.md](./gpu-fault-sop.md) |
 | NodeGPUUnavailable | GPU node NotReady | Check the node; running instances are judged node_lost by the reconciler and billing stops | `docs/reference/orchestrator.md`, `docs/reference/nodes.md` |
-| SharedPoolUtilSaturated | Shared pool saturated continuously | Review the SKU's oversell parameters and capacity | `docs/reference/catalog.md` |
+| SharedPoolUtilSaturated | Shared pool saturated continuously | Review the shares per card of the shared SKUs and the pool's capacity | `docs/reference/catalog.md` |
 | CephUnreachable | The platform cannot reach the external Ceph cluster | Cluster › Storage `cephError`; `nc -zv <mon> 3300` from a node and from tenant-mgr | [ceph-storage.md](./ceph-storage.md#unreachable) |
 | CephGroupNearlyFull | Subvolume group above 85 % of its quota | Ask the Ceph administrators to raise the group quota | [ceph-storage.md](./ceph-storage.md#capacity) |
 | OutboxTaskStalled | A storage task that must complete (data disk create / resize / delete, instance disk cleanup) keeps failing | Check the tenant-mgr worker logs and Ceph reachability; the task retries without end | [ceph-storage.md](./ceph-storage.md#unreachable) |

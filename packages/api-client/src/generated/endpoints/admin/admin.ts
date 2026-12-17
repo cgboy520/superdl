@@ -127,7 +127,6 @@ import type {
   OrgUserNote,
   OutboxSummaryOut,
   OutboxTaskStatusOut,
-  OversellPoolOut,
   OverviewOut,
   PageAdjustmentOut,
   PageAdminAlertOut,
@@ -2542,7 +2541,8 @@ export const getAdminListNodesApiAdminV1NodesGetUrl = () => {
 }
 
 /**
- * Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included.
+ * Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included;
+ * gpu_used is the cards the allocation ledger holds on the node.
  * @summary Admin List Nodes
  */
 export const adminListNodesApiAdminV1NodesGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<NodeOut[]> => {
@@ -3589,31 +3589,6 @@ return customFetch<AdminRefundOut>(getAdminReviewRefundApiAdminV1RefundsRefundId
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(refundReview)
-  }
-);}
-
-
-export const getOversellReportApiAdminV1ReportsOversellGetUrl = () => {
-
-
-
-
-  return `/api/admin/v1/reports/oversell`
-}
-
-/**
- * Oversell report: sold share / actual oversell ratio (sold ÷ Ready physical cards) / real
- * utilisation over the last 24 h per pool.
- * @summary Oversell Report
- */
-export const oversellReportApiAdminV1ReportsOversellGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<OversellPoolOut[]> => {
-
-  return customFetch<OversellPoolOut[]>(getOversellReportApiAdminV1ReportsOversellGetUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
   }
 );}
 

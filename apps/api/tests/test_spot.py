@@ -11,8 +11,6 @@ from app.core.pricing import MARKET_ON_DEMAND, MARKET_SPOT, price_for
 from app.core.timeutil import hour_floor, now_utc
 from app.modules.billing import wallet
 from app.modules.billing.models import BillHourly
-from app.modules.nodes.models import NodeSpec
-from app.modules.orchestrator import preempt as preempt_mod
 from app.modules.orchestrator.models import Instance, InstanceEvent
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
@@ -33,51 +31,32 @@ pytestmark = pytest.mark.usefixtures("fake")
 IMAGE = IMAGE_PYTORCH
 
 
-def _victim(uuid: str, **kw) -> Instance:
-    """One running spot instance (differences via kw)."""
-    base: dict = {
-        "user_id": 1,
-        "name": "v",
-        "sku_id": 1,
-        "spec": {"pool_label": "kata", "gpu_model_selector": "RTX4090"},
-        "price_hourly": Decimal("1.0000"),
-        "gpu_count": 1,
-        "image_ref": IMAGE,
-        "market": MARKET_SPOT,
-        "status": "running",
-        "k8s_namespace": "t",
-        "jupyter_token": "x",
-    }
-    base.update(kw)
-    return Instance(uuid=uuid, **base)
-
-
 async def spot_sku(sm, **overrides) -> int:
     """An SKU with spot enabled (dedicated by default, 1 card = 1 slot)."""
     from app.modules.catalog.models import Sku
 
-    sku_id = await create_test_sku(
-        sm,
-        tier="dedicated",
-        gpu_model="RTX4090",
-        gpu_cores_pct=100,
-        vram_gb=24,
-        vcpu=16,
-        mem_gb=64,
+    spec = {
+        "tier": "dedicated",
+        "gpu_model": "RTX4090",
+        "gpu_cores_pct": 100,
+        "vram_gb": 24,
+        "vcpu": 16,
+        "mem_gb": 64,
         **overrides,
-    )
+    }
+    sku_id = await create_test_sku(sm, **spec)
     async with sm() as s:
         await s.execute(update(Sku).where(Sku.id == sku_id).values(spot_enabled=True))
         await s.commit()
     return sku_id
 
 
-async def create(client, headers, sku_id, key_id, *, market=MARKET_SPOT, expect=202):
+async def create(client, headers, sku_id, key_id, *, market=MARKET_SPOT, expect=202, cards=1):
     resp = await client.post(
         "/api/v1/instances",
         json={
             "sku_id": sku_id,
-            "gpu_count": 1,
+            "gpu_count": cards,
             "image_ref": IMAGE,
             "ssh_key_ids": [key_id],
             "market": market,
@@ -91,7 +70,7 @@ async def create(client, headers, sku_id, key_id, *, market=MARKET_SPOT, expect=
 async def running_spot(client, sm, fake, phone, sku_id, *, cards=1):
     """Bring up a running spot instance. Returns (headers, uuid, user_id)."""
     headers, user_id, key_id = await funded_user(client, sm, phone, "5000.00")
-    data = await create(client, headers, sku_id, key_id)
+    data = await create(client, headers, sku_id, key_id, cards=cards)
     await drain(sm)
     fake.mark_ready(f"tenant-{user_id}", data["uuid"])
     await reconcile_once(sm)
@@ -127,67 +106,81 @@ class TestSpotPricing:
 
 
 class TestVictimSelection:
-    async def test_newest_first(self, sm):
-        """Reclaimed by created_at, newest first."""
-        async with sm() as s:
-            for i in range(3):
-                s.add(_victim(f"vic{i}", created_at=now_utc() - timedelta(hours=3 - i)))
-            await s.commit()
-            picked = await preempt_mod.pick_victims(
-                s, pool_label="kata", gpu_model_selector="RTX4090", need_cards=2
-            )
-        assert [p.uuid for p in picked] == ["vic2", "vic1"]
+    """Which spot instances an on-demand request reclaims when its pool is full."""
 
-    async def test_all_or_nothing(self, sm):
-        """Nothing moves unless a full instance can be freed."""
+    async def _status(self, sm, uuid: str) -> str:
         async with sm() as s:
-            s.add(_victim("lonely"))
-            await s.commit()
-            assert (
-                await preempt_mod.pick_victims(
-                    s, pool_label="kata", gpu_model_selector="RTX4090", need_cards=4
-                )
-                == []
-            )
+            return (
+                await s.execute(select(Instance.status).where(Instance.uuid == uuid))
+            ).scalar_one()
 
-    async def test_never_crosses_pool_model_or_market(self, sm):
-        """Other pool / other model / non-spot / non-running instances are not candidates."""
-        async with sm() as s:
-            s.add_all(
-                [
-                    _victim(
-                        "other-pool",
-                        spec={"pool_label": "hami", "gpu_model_selector": "RTX4090"},
-                    ),
-                    _victim(
-                        "other-model",
-                        spec={"pool_label": "kata", "gpu_model_selector": "A100"},
-                    ),
-                    _victim("on-demand", market=MARKET_ON_DEMAND),
-                    _victim("stopped-spot", status="stopped"),
-                ]
-            )
-            await s.commit()
-            assert (
-                await preempt_mod.pick_victims(
-                    s, pool_label="kata", gpu_model_selector="RTX4090", need_cards=1
-                )
-                == []
-            )
+    async def test_newest_first(self, client, sm, fake):
+        """Fails when an older spot instance is reclaimed while a newer one could make the room."""
+        sku_id = await spot_sku(sm)
+        await seed_node_spec(sm, node_name="node-v1", pool_label="kata", gpu_count=2)
+        _, older, _ = await running_spot(client, sm, fake, "u13922200003@test.local", sku_id)
+        _, newer, _ = await running_spot(client, sm, fake, "u13922200004@test.local", sku_id)
+        headers, _uid, key_id = await funded_user(client, sm, "u13922200005@test.local", "5000.00")
+        await create(client, headers, sku_id, key_id, market=MARKET_ON_DEMAND)
+        assert (await self._status(sm, older), await self._status(sm, newer)) == (
+            "running",
+            "stopping",
+        )
 
-    def test_cards_needed_rounds_up(self):
-        """Slots to cards rounds up."""
-        assert preempt_mod.cards_needed(deficit_slots=1, slots_per_card=3) == 1
-        assert preempt_mod.cards_needed(deficit_slots=4, slots_per_card=3) == 2
-        assert preempt_mod.cards_needed(deficit_slots=0, slots_per_card=3) == 0
+    async def test_all_or_nothing(self, client, sm, fake):
+        """Fails when spot instances are reclaimed for a request that still does not fit."""
+        sku_id = await spot_sku(sm, max_gpus_per_instance=2)
+        await seed_node_spec(sm, node_name="node-v2", pool_label="kata", gpu_count=2)
+        _, spot, _ = await running_spot(client, sm, fake, "u13922200006@test.local", sku_id)
+        keeper, _uid, keeper_key = await funded_user(
+            client, sm, "u13922200007@test.local", "5000.00"
+        )
+        await create(client, keeper, sku_id, keeper_key, market=MARKET_ON_DEMAND)
+        headers, _uid, key_id = await funded_user(client, sm, "u13922200008@test.local", "5000.00")
+        body = await create(
+            client, headers, sku_id, key_id, market=MARKET_ON_DEMAND, cards=2, expect=409
+        )
+        assert body["code"] == "NO_CAPACITY"
+        assert await self._status(sm, spot) == "running"
+
+    async def test_never_crosses_pool_or_market(self, client, sm, fake):
+        """Fails when a spot instance of another pool, or an on-demand instance, is reclaimed."""
+        sku_id = await spot_sku(sm)
+        shared_sku = await spot_sku(sm, tier="shared", gpu_cores_pct=50, vram_gb=8)
+        await seed_node_spec(sm, node_name="node-v3", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-v4", pool_label="hami", gpu_count=1)
+        _, shared_spot, _ = await running_spot(
+            client, sm, fake, "u13922200030@test.local", shared_sku
+        )
+        keeper, _uid, keeper_key = await funded_user(
+            client, sm, "u13922200031@test.local", "5000.00"
+        )
+        on_demand = await create(client, keeper, sku_id, keeper_key, market=MARKET_ON_DEMAND)
+        headers, _uid, key_id = await funded_user(client, sm, "u13922200032@test.local", "5000.00")
+        body = await create(client, headers, sku_id, key_id, market=MARKET_ON_DEMAND, expect=409)
+        assert body["code"] == "NO_CAPACITY"
+        assert await self._status(sm, shared_spot) == "running"
+        assert await self._status(sm, on_demand["uuid"]) == "creating"
+
+    async def test_takes_the_node_that_costs_the_fewest_instances(self, client, sm, fake):
+        """Fails when two instances are reclaimed on one node while one on another would do."""
+        sku_id = await spot_sku(sm, max_gpus_per_instance=2)
+        await seed_node_spec(sm, node_name="node-v5", pool_label="kata", gpu_count=2)
+        small = [
+            (await running_spot(client, sm, fake, f"u1392220005{i}@test.local", sku_id))[1]
+            for i in range(2)
+        ]
+        await seed_node_spec(sm, node_name="node-v6", pool_label="kata", gpu_count=2)
+        _, large, _ = await running_spot(
+            client, sm, fake, "u13922200053@test.local", sku_id, cards=2
+        )
+        headers, _uid, key_id = await funded_user(client, sm, "u13922200054@test.local", "5000.00")
+        await create(client, headers, sku_id, key_id, market=MARKET_ON_DEMAND, cards=2)
+        assert await self._status(sm, large) == "stopping"
+        assert [await self._status(sm, uuid) for uuid in small] == ["running", "running"]
 
 
 class TestPreemptionFlow:
-    async def _fill_pool(self, sm, cards: int = 1) -> None:
-        async with sm() as s:
-            await s.execute(update(NodeSpec).values(gpu_count=cards, gpu_used=0))
-            await s.commit()
-
     async def test_on_demand_request_preempts_and_gets_capacity(self, client, sm, fake):
         """A full pool: an on-demand request triggers preemption and gets its capacity."""
         sku_id = await spot_sku(sm)
@@ -195,10 +188,6 @@ class TestPreemptionFlow:
         _, victim_uuid, _victim_uid = await running_spot(
             client, sm, fake, "u13922200010@test.local", sku_id
         )
-        await self._fill_pool(sm, cards=1)
-        async with sm() as s:
-            await s.execute(update(NodeSpec).values(gpu_used=1))
-            await s.commit()
 
         headers, buyer_uid, key_id = await funded_user(
             client, sm, "u13922200011@test.local", "5000.00"
@@ -229,10 +218,6 @@ class TestPreemptionFlow:
         _, victim_uuid, victim_uid = await running_spot(
             client, sm, fake, "u13922200012@test.local", sku_id
         )
-        async with sm() as s:
-            await s.execute(update(NodeSpec).values(gpu_count=1, gpu_used=1))
-            await s.commit()
-
         headers, _buyer_uid, key_id = await funded_user(
             client, sm, "u13922200013@test.local", "5000.00"
         )
@@ -273,7 +258,6 @@ class TestPreemptionFlow:
                 .where(InstanceEvent.instance_id == victim_id)
                 .values(created_at=hour_floor(now_utc()))
             )
-            await s.execute(update(NodeSpec).values(gpu_count=1, gpu_used=1))
             await s.commit()
 
         headers, _buyer_uid, key_id = await funded_user(
@@ -294,10 +278,6 @@ class TestPreemptionFlow:
         sku_id = await spot_sku(sm)
         await seed_node_spec(sm, node_name="node-p4", pool_label="kata", gpu_count=1)
         _, victim_uuid, _ = await running_spot(client, sm, fake, "u13922200016@test.local", sku_id)
-        async with sm() as s:
-            await s.execute(update(NodeSpec).values(gpu_count=1, gpu_used=1))
-            await s.commit()
-
         headers, _uid, key_id = await funded_user(client, sm, "u13922200017@test.local", "5000.00")
         body = await create(client, headers, sku_id, key_id, market=MARKET_SPOT, expect=409)
         assert body["code"] == "NO_CAPACITY"
@@ -312,10 +292,6 @@ class TestPreemptionFlow:
         sku_id = await spot_sku(sm)
         await seed_node_spec(sm, node_name="node-p5", pool_label="kata", gpu_count=1)
         _, victim_uuid, _ = await running_spot(client, sm, fake, "u13922200018@test.local", sku_id)
-        async with sm() as s:
-            await s.execute(update(NodeSpec).values(gpu_count=1, gpu_used=1))
-            await s.commit()
-
         headers, uid, key_id = await create_user_with_key(client, "u13922200019@test.local")
         await fund_wallet(sm, uid, "0.50")
         body = await create(client, headers, sku_id, key_id, market=MARKET_ON_DEMAND, expect=400)
@@ -507,7 +483,7 @@ class TestPreemptedBillingEqualsNormalStop:
         most
         one second."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-twin", pool_label="kata", gpu_count=8)
+        await seed_node_spec(sm, node_name="node-twin", pool_label="kata", gpu_count=2)
         _, victim_uuid, _victim_uid = await running_spot(
             client, sm, fake, "u13922200040@test.local", sku_id
         )
@@ -532,7 +508,6 @@ class TestPreemptedBillingEqualsNormalStop:
                 .where(InstanceEvent.instance_id.in_(list(ids.values())))
                 .values(created_at=start)
             )
-            await s.execute(update(NodeSpec).values(gpu_count=2, gpu_used=2))
             await s.commit()
 
         buyer_headers, _, buyer_key = await funded_user(

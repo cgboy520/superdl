@@ -16,17 +16,9 @@ Creating and changing specs is for super admins.
 
 Cards that support hardware slicing (such as A100 and H100): choose one under "Share size". One model can use only one size across the platform, and while a spec of it is on sale only that size can be chosen; to change it, first delist the Shared specs of that model and wait for their instances to be released.
 
-Other cards: enter "VRAM per share" and "Shares per GPU". VRAM per share × shares cannot exceed the card's VRAM.
+Other cards: enter "VRAM per share" and "Shares per GPU", up to 10 shares. VRAM per share × shares cannot exceed the card's VRAM. The card's compute is split evenly between the shares, for example 25% each with 4 shares per GPU; both are hard limits.
 
-More shares allow a lower unit price, but users on the same card affect each other's performance more.
-
-## Compute per share and share count {#oversell}
-
-VRAM per share is a hard limit. Compute per share defaults to an even split of the card, for example 25% each with 4 shares per GPU.
-
-"Compute per share" can be changed under "Advanced"; the total next to it is shares × compute per share. When the total exceeds 100%, users on the same card slow each other down when they are all busy.
-
-Raising the shares or the compute per share affects only instances created afterwards. Before raising, look at the GPU utilisation of the Shared type under [Monitoring]({{console}}/monitoring) and raise only when it stays below 60% over time.
+More shares allow a lower unit price. Changing the share count affects only instances created afterwards.
 
 ## Pricing and price changes {#price}
 

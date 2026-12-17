@@ -1,7 +1,5 @@
 """Listing hard check (SKU_NOT_SELLABLE/force), capacity preview, SKU list capacity columns."""
 
-from decimal import Decimal
-
 from httpx import AsyncClient
 
 from tests.helpers import (
@@ -23,6 +21,8 @@ async def seed_4090_node(
         label_synced=True,
         gpu_count=gpu_count,
         vram_gb=24,
+        vcpu=64,
+        mem_gb=256,
         disk_gb=2000,
         status=status,
     )
@@ -93,19 +93,14 @@ class TestCapacityPreview:
         headers = await admin_headers(sm, client, role="readonly")
         resp = await client.get(
             "/api/admin/v1/skus/capacity-preview",
-            params={
-                "gpu_model": "RTX4090",
-                "tier": "shared",
-                "gpu_cores_pct": 50,
-                "oversell_cores": "1.50",
-            },
+            params={"gpu_model": "RTX4090", "tier": "shared", "gpu_cores_pct": 50},
             headers=headers,
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["matching_nodes"] == 2
         assert body["ready_gpus"] == 4 and body["total_gpus"] == 6
-        assert body["est_instances"] == 4 * 3
+        assert body["est_instances"] == 4 * 2
         assert body["warnings"] == []
 
     async def test_vram_warning_and_no_node(self, client: AsyncClient, sm):
@@ -202,18 +197,14 @@ class TestSkuListAssembly:
         headers = await admin_headers(sm, client)
         resp = await client.get("/api/admin/v1/skus", headers=headers)
         row = next(r for r in resp.json() if r["id"] == sku_id)
-        assert row["capacity_gpus"] == 4
-        assert row["actual_oversell"] == "0.25"
-        assert Decimal(row["sold_share"]) == Decimal("0.17")
-        assert (row["sold_units"], row["capacity_units"]) == (2, 12)
+        assert (row["sold_units"], row["capacity_units"]) == (2, 8)
 
-    async def test_empty_ledger_defaults(self, client: AsyncClient, sm):
-        sku_id = await create_test_sku(sm)
+    async def test_model_without_a_node_has_no_capacity(self, client: AsyncClient, sm):
+        sku_id = await create_test_sku(sm, gpu_model="L40S")
         headers = await admin_headers(sm, client)
         resp = await client.get("/api/admin/v1/skus", headers=headers)
         row = next(r for r in resp.json() if r["id"] == sku_id)
-        assert row["capacity_gpus"] == 0
-        assert row["sold_share"] is None and row["actual_oversell"] is None
+        assert row["capacity_units"] == 0
 
 
 class TestGpuModelAggregates:

@@ -271,10 +271,20 @@ async def test_removed_node_bar_round_trip(orch: Orchestrator) -> None:
         await orch.set_node_barred(other, False)
 
 
+async def test_node_capacity_is_read_from_the_cluster(orch: Orchestrator) -> None:
+    """Fails when the node read behind the allocation ledger does not hold against a real API
+    server: allocatable minus the platform's own Pods leaves every node a budget."""
+    nodes = await orch.list_nodes(include_unlabeled=True, capacity=True)
+    assert nodes
+    for node in nodes:
+        assert node.tenant_cpu_m > 0 and node.tenant_mem_mi > 0 and node.tenant_disk_gi > 0
+
+
 async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace: str) -> None:
     """Full instance lifecycle: create (idempotent) → hardening assertions → delete the instance,
     keep the disk → reclaim the disk explicitly."""
     name = f"smoke-{uuid.uuid4().hex[:12]}"
+    node = (await orch.list_nodes(include_unlabeled=True))[0].name
     spec = InstancePodSpec(
         namespace=namespace,
         name=name,
@@ -284,6 +294,7 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
         host_users=True,
         vcpu=1,
         mem_gb=1,
+        node_name=node,
         system_disk_pvc=instance_disk_pvc_name(name),
         ssh_node_port=31999,
         jupyter_host=f"{name}.app.example.invalid",
@@ -314,6 +325,11 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     assert set(sc.capabilities.add or []) == set(TENANT_CAPABILITIES)
     assert sc.seccomp_profile is not None and sc.seccomp_profile.type == "RuntimeDefault"
     assert pod.spec.automount_service_account_token is False
+    [term] = (
+        pod.spec.affinity.node_affinity.required_during_scheduling_ignored_during_execution.node_selector_terms
+    )
+    [pin] = term.match_fields
+    assert (pin.key, pin.operator, pin.values) == ("metadata.name", "In", [node])
     res = pod.spec.containers[0].resources
     assert res is not None
     assert res.limits is not None and res.limits.get("ephemeral-storage")

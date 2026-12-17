@@ -71,7 +71,6 @@ const SKU: SkuAdminOut = {
   mig_profile: null,
   gpu_cores_pct: 100,
   vram_gb: 32,
-  oversell_cores: "1.00",
   pool_label: "kata",
   vcpu: 14,
   mem_gb: 20,
@@ -207,7 +206,7 @@ describe("editing a spec", () => {
     expect(field("shares_per_gpu").value).toBe("4");
     await type("shares_per_gpu", "2");
     await click(findButton("保存")); // cjk-ok
-    expect(api.update).toHaveBeenCalledWith({ skuId: 8, data: { gpu_cores_pct: 50, oversell_cores: "1.00" } });
+    expect(api.update).toHaveBeenCalledWith({ skuId: 8, data: { gpu_cores_pct: 50 } });
   });
 
   it("shares that outgrow the card are refused before anything is sent", async () => {
@@ -251,7 +250,6 @@ describe("creating a spec", () => {
         mig_profile: null,
         vram_gb: 16,
         gpu_cores_pct: 25,
-        oversell_cores: "1.00",
         max_gpus_per_instance: 1,
         vcpu: 8,
         mem_gb: 32,

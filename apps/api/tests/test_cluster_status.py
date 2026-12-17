@@ -9,7 +9,15 @@ from app.core.k8s import health
 from app.core.k8s.base import derive_distro
 from app.modules.nodes import service
 from app.modules.nodes.models import ClusterStatus
-from tests.helpers import admin_headers, create_user_with_key, fund_wallet, funded_user, seed_skus
+from tests.helpers import (
+    admin_headers,
+    clear_cluster_inventory,
+    create_user_with_key,
+    fund_wallet,
+    funded_user,
+    seed_instance,
+    seed_skus,
+)
 
 pytestmark = pytest.mark.usefixtures("fake_auto_ready")
 
@@ -54,6 +62,7 @@ async def test_patrol_unreachable_saves_error_skips_nodes(sm, fake_auto_ready):
     from app.modules.nodes.models import NodeSpec
     from app.modules.nodes.patrol import node_spec_patrol
 
+    await clear_cluster_inventory(sm)
     fake_auto_ready.fail_probe = True
     counts = await node_spec_patrol(sm)
     assert counts["probe_ok"] == 0 and counts["upserted"] == 0
@@ -240,10 +249,12 @@ class TestGateWiring:
         )
         assert kata.runtime_class == "kata-qemu-nvidia-gpu"
 
-    async def test_build_pod_spec_with_cluster_reads_distro(self, sm, fake_auto_ready):
+    async def test_build_pod_spec_with_cluster_reads_distro_and_place(self, sm, fake_auto_ready):
+        """Fails when the worker's Pod spec ignores the probed distribution, or is not bound to
+        the node and cards the ledger holds for the instance."""
         from app.core.k8s.base import ClusterProbe
         from app.modules.orchestrator.access import encode_token
-        from app.modules.orchestrator.models import Instance
+        from app.modules.orchestrator.models import Instance, NodeAllocation
         from app.modules.orchestrator.podspec import build_pod_spec_with_cluster
 
         async with sm() as session:
@@ -251,32 +262,17 @@ class TestGateWiring:
                 session, ClusterProbe(api_reachable=True, k8s_version="v1.33.4+k3s1", distro="k3s")
             )
             await session.commit()
-        instance = Instance(
-            user_id=1,
-            uuid="i-rt",
-            name="rt",
-            status="creating",
-            sku_id=1,
-            gpu_count=1,
-            image_ref="img:x",
-            jupyter_token=encode_token("t", instance_uuid="i-rt"),
-            ssh_port=30022,
-            authorized_keys=[],
-            k8s_namespace="tenant-1",
-            spec={
-                "tier": "shared",
-                "pool_label": "hami",
-                "vram_gb": 8,
-                "gpu_cores_pct": 50,
-                "vcpu": 8,
-                "mem_gb": 32,
-                "disk_gb": 100,
-                "mig_profile": None,
-            },
-        )
+        instance_id, uuid = await seed_instance(sm, status="creating", node_name="fake-hami-node-1")
         async with sm() as session:
+            instance = await session.get_one(Instance, instance_id)
+            instance.ssh_port = 30022
+            instance.jupyter_token = encode_token("t", instance_uuid=uuid)
+            place = await session.get_one(NodeAllocation, instance_id)
+            place.cards = ["GPU-fake-hami-node-1-00"]
             pod = await build_pod_spec_with_cluster(session, instance)
         assert pod.runtime_class == "nvidia"
+        assert pod.node_name == "fake-hami-node-1"
+        assert pod.annotations["nvidia.com/use-gpuuuid"] == "GPU-fake-hami-node-1-00"
 
 
 async def test_derive_node_distro_chain(sm, fake_auto_ready):
@@ -465,7 +461,6 @@ class TestClusterEndpoints:
                 name=f"kata-dead-{i}",
                 pool_label="kata",
                 gpu_total=8,
-                gpu_used=0,
                 status="NotReady",
             )
             for i in range(3)

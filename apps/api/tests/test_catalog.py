@@ -157,18 +157,6 @@ class TestMarket:
         assert len(resp.json()) == 2
 
 
-class TestSellablePerGpu:
-    def test_decimal_floor_division(self):
-        """Sellable per card uses Decimal integer division; market stock and the admin capacity
-        preview share the definition."""
-        from app.modules.catalog.service import sellable_per_gpu
-
-        assert sellable_per_gpu("hami", 5, Decimal("1.15")) == 23
-        assert sellable_per_gpu("hami", 50, Decimal("1.50")) == 3
-        assert sellable_per_gpu("kata", 100, Decimal("1.50")) == 1
-        assert sellable_per_gpu("mig", 100, Decimal("1.50")) == 1
-
-
 _MIG_BODY = {
     "gpu_model": "H100-80G",
     "tier": "shared",

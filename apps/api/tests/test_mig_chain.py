@@ -54,7 +54,6 @@ async def _join_shared_a100(client: AsyncClient, sm, fake, ah: dict, *, cards: i
             pool_label="",
             gpu_model_label="NVIDIA-A100-SXM4-80GB",
             gpu_total=cards,
-            gpu_used=0,
             status="Ready",
         )
     )

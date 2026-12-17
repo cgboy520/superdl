@@ -21,6 +21,7 @@ from app.core.k8s.base import (
     GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     GPU_MODEL_NODE_LABEL,
     GPU_WORKLOAD_CONFIG_LABEL,
+    HAMI_USE_UUID_ANNOTATION,
     KATA_GPU_RESOURCE,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
@@ -112,8 +113,8 @@ def mig_profile_of_config(config: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class GpuRequest:
-    """node_selector pins GPU Pods; node_pools (CPU Pods landing in more than one pool) becomes a
-    node affinity over the pool label, first pool preferred."""
+    """What a Pod asks of its node: resources, runtime, the labels the node must carry and, in
+    the shared pool, the scheduler and the cards it may use."""
 
     resources: dict[str, str]
     runtime_class: str | None
@@ -121,7 +122,6 @@ class GpuRequest:
     node_selector: dict[str, str]
     scheduler_name: str | None = None
     annotations: dict[str, str] = field(default_factory=dict)
-    node_pools: tuple[str, ...] = ()
 
 
 def build_gpu_request(
@@ -134,20 +134,19 @@ def build_gpu_request(
     gpu_model: str | None = None,
     hami_gputype: str | None = None,
     distro: str | None = None,
-    cpu_pools: tuple[str, ...] = (POOL_CPU,),
+    cpu_pool: str = POOL_CPU,
+    gpu_uuids: tuple[str, ...] = (),
 ) -> GpuRequest:
-    """gpu_count=0 means a CPU instance (no nvidia.com/* request, no model pin) placed in
-    cpu_pools, whatever pool_label says; a gpu_model pins the model;
-    hami_gputype is annotated only in the hami pool; with distro=k3s the hami and mig pools set
-    runtimeClassName=nvidia explicitly."""
+    """gpu_count=0 means a CPU instance (no nvidia.com/* request, no model pin) in cpu_pool, the
+    pool of the node it was placed on, whatever pool_label says; a gpu_model pins the model;
+    hami_gputype and gpu_uuids (the cards it was placed on) are annotated only in the hami pool;
+    with distro=k3s the hami and mig pools set runtimeClassName=nvidia explicitly."""
     if gpu_count == 0:
-        single = len(cpu_pools) == 1
         return GpuRequest(
             resources={},
             runtime_class=None,
             host_users=False,
-            node_selector={POOL_NODE_LABEL: cpu_pools[0]} if single else {},
-            node_pools=() if single else cpu_pools,
+            node_selector={POOL_NODE_LABEL: cpu_pool},
         )
     node_selector = {POOL_NODE_LABEL: pool_label}
     if gpu_model:
@@ -179,7 +178,10 @@ def build_gpu_request(
             host_users=False,
             node_selector=node_selector,
             scheduler_name="hami-scheduler",
-            annotations={HAMI_USE_GPUTYPE_ANNOTATION: hami_gputype} if hami_gputype else {},
+            annotations={
+                **({HAMI_USE_GPUTYPE_ANNOTATION: hami_gputype} if hami_gputype else {}),
+                **({HAMI_USE_UUID_ANNOTATION: ",".join(gpu_uuids)} if gpu_uuids else {}),
+            },
         )
     raise ValueError(f"unknown pool: {pool_label}")
 
@@ -256,7 +258,8 @@ def spec_to_gpu_request(
     *,
     hami_use_gputype: bool = False,
     distro: str | None = None,
-    cpu_pools: tuple[str, ...] = (POOL_CPU,),
+    cpu_pool: str = POOL_CPU,
+    gpu_uuids: tuple[str, ...] = (),
 ) -> GpuRequest:
     """Build from the instance's SKU snapshot (gpu_model_selector None = no model pin)."""
     return build_gpu_request(
@@ -268,5 +271,6 @@ def spec_to_gpu_request(
         gpu_model=spec.get("gpu_model_selector"),
         hami_gputype=spec.get("gpu_model") if hami_use_gputype else None,
         distro=distro,
-        cpu_pools=cpu_pools,
+        cpu_pool=cpu_pool,
+        gpu_uuids=gpu_uuids,
     )

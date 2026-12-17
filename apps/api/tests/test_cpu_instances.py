@@ -8,25 +8,22 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.gpu_adapter import POOL_NODE_LABEL, build_gpu_request
 from app.core.k8s.base import GPU_MODEL_NODE_LABEL
 from app.core.money import billing_units, hourly_cost
 from app.core.platform_config import set_platform_settings
-from app.core.timeutil import now_utc
 from app.modules.billing.models import BillHourly
 from app.modules.billing.settlement import bill_amount
-from app.modules.catalog import service as catalog_service
 from app.modules.catalog.models import Sku
-from app.modules.nodes.models import NodeSpec
-from app.modules.orchestrator.models import Instance
+from app.modules.orchestrator.models import Instance, NodeAllocation
 from app.modules.orchestrator.podspec import build_pod_spec
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
     admin_headers,
     backdate_running_event,
+    clear_cluster_inventory,
     create_test_sku,
     drain,
     funded_user,
@@ -39,7 +36,6 @@ CPU_SKU = {
     "tier": "cpu",
     "gpu_cores_pct": 0,
     "vram_gb": 0,
-    "oversell_cores": Decimal("1.00"),
     "vcpu": 8,
     "mem_gb": 16,
     "price_hourly": Decimal("0.4900"),
@@ -77,11 +73,11 @@ class TestGpuRequest:
         assert req.host_users is False
         assert req.scheduler_name is None and req.annotations == {}
         assert req.node_selector == {POOL_NODE_LABEL: "cpu"}
-        assert req.node_pools == ()
 
     def test_cpu_instance_may_land_on_either_pool_preferring_gpu_less_nodes(self):
         """A CPU spec within the per-node cap lands on GPU-less or shared GPU nodes, GPU-less
-        first; over the cap (or cap 0) it is pinned to GPU-less nodes."""
+        first; over the cap (or cap 0) only on GPU-less nodes. Its Pod selects the pool of the
+        node it was placed on and still asks for no GPU there."""
         from app.core.gpu_adapter import cpu_placement_pools
 
         assert cpu_placement_pools(8, 16) == ("cpu", "hami")
@@ -94,11 +90,11 @@ class TestGpuRequest:
             gpu_cores_pct=0,
             vram_gb=0,
             mig_profile=None,
-            cpu_pools=cpu_placement_pools(8, 16),
+            cpu_pool="hami",
+            gpu_uuids=("GPU-a",),
         )
-        assert req.node_pools == ("cpu", "hami")
-        assert req.node_selector == {}
-        assert req.resources == {} and req.scheduler_name is None
+        assert req.node_selector == {POOL_NODE_LABEL: "hami"}
+        assert req.resources == {} and req.scheduler_name is None and req.annotations == {}
 
     async def test_cpu_on_hami_pool_not_gated_on_hami(self, sm, fake):
         """With HAMi not ready, CPU instances on the hami pool can still be dispatched (the gate
@@ -145,12 +141,16 @@ class TestPodSpec:
         assert pod.gpu_resources == {}
         assert pod.system_disk_pvc == f"{inst.uuid}-root"
 
-    def test_pod_carries_the_placement_pools(self):
-        """The Pod spec carries both pools when the cap admits the spec, one otherwise."""
+    def test_pod_is_bound_to_its_place(self):
+        """Fails when a CPU Pod is not pinned to the node, and the pool of that node, the ledger
+        charged for it."""
         inst = make_instance(spec=_cpu_spec(), gpu_count=0)
-        assert build_pod_spec(inst, gpu_node_vcpu_cap=16).node_pools == ("cpu", "hami")
-        assert build_pod_spec(inst, gpu_node_vcpu_cap=4).node_pools == ()
-        assert build_pod_spec(inst, gpu_node_vcpu_cap=4).node_selector[POOL_NODE_LABEL] == "cpu"
+        place = NodeAllocation(
+            instance_id=1, node_name="gpu-1", pool="hami", cpu_m=8000, mem_mi=16384
+        )
+        pod = build_pod_spec(inst, place=place)
+        assert (pod.node_name, pod.node_selector[POOL_NODE_LABEL]) == ("gpu-1", "hami")
+        assert build_pod_spec(inst).node_name is None
 
 
 class TestBillingUnits:
@@ -242,8 +242,9 @@ class TestCapacity:
 
     async def test_cpu_pool_node_yields_slots(self, client: AsyncClient, sm):
         """GPU-less nodes compute sellable instances from the vCPU and memory budgets."""
-        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
-        await self._set_node_size(sm, "cpu-1", vcpu=32, mem_gb=64)
+        await seed_node_spec(
+            sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0, vcpu=32, mem_gb=64
+        )
         sku_id = await self._cpu_sku(sm)
         market = (await client.get("/api/v1/skus")).json()
         row = next(s for s in market if s["id"] == sku_id)
@@ -251,8 +252,7 @@ class TestCapacity:
 
     async def test_cpu_on_gpu_node_capped_by_policy(self, client: AsyncClient, sm):
         """A shared GPU node lends only gpu_node_cpu_instance_vcpu_cap cores; 0 = sells none."""
-        await seed_node_spec(sm, node_name="gpu-1", pool_label="hami")
-        await self._set_node_size(sm, "gpu-1", vcpu=64, mem_gb=256)
+        await seed_node_spec(sm, node_name="gpu-1", pool_label="hami", vcpu=64, mem_gb=256)
         sku_id = await self._cpu_sku(sm)
 
         async def free() -> int:
@@ -270,11 +270,11 @@ class TestCapacity:
     async def test_stock_sums_gpu_less_and_shared_nodes(self, client: AsyncClient, sm):
         """Stock is the GPU-less nodes plus the capped share of shared GPU nodes; dedicated and
         MIG nodes lend nothing, and a spec over the cap counts GPU-less nodes only."""
-        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
-        await self._set_node_size(sm, "cpu-1", vcpu=32, mem_gb=64)
+        await seed_node_spec(
+            sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0, vcpu=32, mem_gb=64
+        )
         for name, pool in (("gpu-1", "hami"), ("gpu-2", "kata"), ("gpu-3", "mig")):
-            await seed_node_spec(sm, node_name=name, pool_label=pool)
-            await self._set_node_size(sm, name, vcpu=64, mem_gb=256)
+            await seed_node_spec(sm, node_name=name, pool_label=pool, vcpu=64, mem_gb=256)
         small = await self._cpu_sku(sm)
         large = await self._cpu_sku(sm, vcpu=32, mem_gb=64)
 
@@ -305,23 +305,11 @@ class TestCapacity:
         assert resp.status_code == 409, resp.text
         assert resp.json()["message_key"] == "orchestrator.noCapacityCpu"
 
-    @staticmethod
-    async def _set_node_size(
-        sm: async_sessionmaker[AsyncSession], node_name: str, *, vcpu: int, mem_gb: int
-    ) -> None:
-        from app.modules.nodes.models import NodeSpec
-
-        async with sm() as session:
-            row = (
-                await session.execute(select(NodeSpec).where(NodeSpec.node_name == node_name))
-            ).scalar_one()
-            row.vcpu, row.mem_gb = vcpu, mem_gb
-            await session.commit()
-
 
 class TestSellableGate:
     async def test_cpu_sku_listing_checks_pool_only(self, client: AsyncClient, sm):
         """Listing a CPU SKU only checks that a Ready node can take it."""
+        await clear_cluster_inventory(sm)
         async with sm() as session:
             sku = Sku(**{**CPU_SKU, "status": "off"})
             session.add(sku)
@@ -375,7 +363,7 @@ class TestFullChain:
         pod = fake.pods[(f"tenant-{user_id}", uuid)].spec
         assert pod.gpu_resources == {}
         assert not any(k.startswith("nvidia.com/") for k in pod.gpu_resources)
-        assert (pod.node_selector, pod.node_pools) == ({}, ("cpu", "hami"))
+        assert (pod.node_selector, pod.node_name) == ({POOL_NODE_LABEL: "cpu"}, "cpu-1")
         assert pod.vcpu == 8 and pod.mem_gb == 16
 
         fake.mark_ready(f"tenant-{user_id}", uuid)
@@ -507,32 +495,3 @@ class TestVcpuQuota:
             headers=headers,
         )
         assert resp.status_code == 202, resp.text
-
-
-class TestSellableCpuSlots:
-    """Budgets differ by pool, the memory and vCPU dimensions take the minimum."""
-
-    @staticmethod
-    def _node(pool: str, vcpu: int, mem_gb: int, status: str = "Ready") -> NodeSpec:
-        return NodeSpec(
-            node_name=f"n-{pool}",
-            pool_label=pool,
-            vcpu=vcpu,
-            mem_gb=mem_gb,
-            status=status,
-            last_seen=now_utc(),
-        )
-
-    def test_memory_dimension_binds(self):
-        """Short on memory, memory decides: vCPUs for 8, memory for 2 → 2."""
-        nodes = [self._node("cpu", 64, 32)]
-        assert catalog_service.sellable_cpu_slots(8, 16, nodes, gpu_node_vcpu_cap=16) == 2
-
-    def test_gpu_node_capped_and_memory_prorated(self):
-        """GPU nodes convert by cap, memory in the same proportion."""
-        nodes = [self._node("hami", 64, 256)]
-        assert catalog_service.sellable_cpu_slots(8, 64, nodes, gpu_node_vcpu_cap=16) == 1
-
-    def test_non_ready_nodes_excluded(self):
-        nodes = [self._node("cpu", 32, 128, status="NotReady")]
-        assert catalog_service.sellable_cpu_slots(8, 16, nodes, gpu_node_vcpu_cap=16) == 0

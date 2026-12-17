@@ -1,4 +1,4 @@
-"""Admin routes (global instances / node enrollment / nodes and cluster / oversell report)."""
+"""Admin routes (global instances / node enrollment / nodes and cluster)."""
 
 import asyncio
 
@@ -32,7 +32,6 @@ from app.modules.nodes.schemas import (
     NodeDecommissionOut,
     NodeEnrollmentOut,
     NodeOut,
-    OversellPoolOut,
 )
 from app.modules.orchestrator import (
     ports as orchestrator_ports,
@@ -218,9 +217,11 @@ async def admin_node_metrics(
 
 @router.get("/nodes", dependencies=[require_roles("ops", "readonly")])
 async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
-    """Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included."""
+    """Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included;
+    gpu_used is the cards the allocation ledger holds on the node."""
     rows = await nodes_service.list_node_specs(session)
     active = await orchestrator_queries.count_active_instances_by_node(session)
+    used = await orchestrator_queries.usage_by_node(session)
     layouts = await nodes_service.mig_layouts(session)
     return [
         NodeOut(
@@ -228,7 +229,7 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
             pool_label=r.pool_label or "",
             gpu_model=r.gpu_model or "GPU",
             gpu_total=r.gpu_count,
-            gpu_used=r.gpu_used,
+            gpu_used=nodes_service.used_cards(r, used.get(r.node_name)),
             status=r.status,
             vcpu=r.vcpu,
             mem_gb=r.mem_gb,
@@ -246,7 +247,7 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
             tier=nodes_service.node_tier(r) or "",
             expected_pool=nodes_service.expected_pool(r) or "",
             type_options=nodes_service.node_type_options(r),
-            mig=nodes_service.node_mig_view(r, layouts),
+            mig=nodes_service.node_mig_view(r, layouts, used.get(r.node_name)),
         )
         for r in rows
     ]
@@ -423,38 +424,3 @@ async def admin_decommission_node(
         detail={"action": "decommission", "revoked_enrollments": revoked, "force": force},
     )
     return NodeDecommissionOut(node_name=node_name, revoked_enrollments=revoked)
-
-
-@router.get("/reports/oversell", dependencies=[require_roles("ops", "finance", "readonly")])
-async def oversell_report(session: DbSession) -> list[OversellPoolOut]:
-    """Oversell report: sold share / actual oversell ratio (sold ÷ Ready physical cards) / real
-    utilisation over the last 24 h per pool."""
-    nodes = await nodes_service.list_node_specs(session)
-    physical: dict[str, int] = {}
-    for n in nodes:
-        if n.status != "Ready" or not n.pool_label:
-            continue
-        physical[n.pool_label] = physical.get(n.pool_label, 0) + n.gpu_count
-    sold = await orchestrator_queries.running_gpu_share_by_pool(session)
-    util_by_instance = await metering_service.gpu_util_last_24h_by_instance(session)
-    pool_of = await orchestrator_queries.pool_by_instance(session, util_by_instance.keys())
-    util_sum: dict[str, float] = {}
-    util_hours: dict[str, int] = {}
-    for iid, (total_util, hours) in util_by_instance.items():
-        pool = pool_of.get(iid, "unknown")
-        util_sum[pool] = util_sum.get(pool, 0.0) + total_util
-        util_hours[pool] = util_hours.get(pool, 0) + hours
-
-    out = []
-    for pool, total in sorted(physical.items()):
-        sold_share = round(sold.get(pool, 0.0), 2)
-        hours = util_hours.get(pool, 0)
-        out.append(
-            OversellPoolOut(
-                pool=pool,
-                sold_share=sold_share,
-                oversell_ratio=round(sold_share / total, 3) if total else 0.0,
-                util_avg_24h=round(util_sum[pool] / hours, 1) if hours else None,
-            )
-        )
-    return out

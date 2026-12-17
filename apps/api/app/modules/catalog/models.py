@@ -39,7 +39,6 @@ class Sku(Base):
     mig_profile: Mapped[str | None] = mapped_column(String(32))
     gpu_cores_pct: Mapped[int] = mapped_column(default=100)
     vram_gb: Mapped[int]
-    oversell_cores: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("1.00"))
     vcpu: Mapped[int]
     mem_gb: Mapped[int]
     disk_gb: Mapped[int] = mapped_column(default=100)

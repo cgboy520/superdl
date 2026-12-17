@@ -366,9 +366,9 @@ class InstancePodSpec:
     secret_env: dict[str, str] = field(default_factory=dict)
     authorized_keys: tuple[str, ...] = ()
     node_selector: dict[str, str] = field(default_factory=dict)
-    #: Pools the Pod may land in when it is not pinned by node_selector: a node affinity over the
-    #: pool label, the first pool preferred.
-    node_pools: tuple[str, ...] = ()
+    #: The node the allocation ledger placed the instance on: a required node affinity binds the
+    #: Pod there.
+    node_name: str | None = None
     extra_mounts: tuple[PodVolumeMount, ...] = ()
     scheduler_name: str | None = None
     annotations: dict[str, str] = field(default_factory=dict)
@@ -493,7 +493,8 @@ class NodePortTaken(Exception):
 class PodStatus:
     """Pod status; deleting means deletion was requested but the object still exists, independent of
     phase.
-    started_at = when the workspace container first entered running (aware-UTC; None if never)."""
+    started_at = when the workspace container first entered running (aware-UTC; None if never);
+    gpu_uuids = the shared cards the scheduler gave the Pod."""
 
     exists: bool
     ready: bool = False
@@ -505,6 +506,7 @@ class PodStatus:
     labels: dict[str, str] = field(default_factory=dict)
     started_at: datetime | None = None
     pod_ip: str | None = None
+    gpu_uuids: tuple[str, ...] = ()
 
 
 ComponentState = Literal["ok", "degraded", "down", "disabled", "unknown"]
@@ -639,6 +641,8 @@ class ClusterProbe:
     pools: dict[str, int] = field(default_factory=dict)
     pools_ready: dict[str, int] = field(default_factory=dict)
     component_facts: dict[str, ComponentFacts] = field(default_factory=dict)
+    #: RuntimeClass name → the overhead the scheduler adds to its Pods ({"cpu_m", "mem_mi"}).
+    runtime_overheads: dict[str, dict[str, int]] = field(default_factory=dict)
     error: str | None = None
 
 
@@ -706,14 +710,37 @@ MANAGED_LABEL = "superdl.io/managed"
 INSTANCE_LABEL = "superdl.io/instance"
 
 
+#: Scratch disk every instance Pod requests (GiB).
+INSTANCE_SCRATCH_GI = 10
+#: Node annotation in which the shared-GPU scheduler's device plugin registers the node's cards.
+HAMI_REGISTER_ANNOTATION = "hami.io/node-nvidia-register"
+#: Pod annotation naming the cards (comma-separated UUIDs) the shared-GPU scheduler may use.
+HAMI_USE_UUID_ANNOTATION = "nvidia.com/use-gpuuuid"
+#: Pod annotation in which the shared-GPU scheduler records the cards it gave each container.
+HAMI_ALLOCATED_ANNOTATION = "hami.io/vgpu-devices-allocated"
+
+
+@dataclass(frozen=True)
+class GpuCard:
+    """One healthy card of a shared node as its device plugin registered it; slots is how many
+    containers may share the card."""
+
+    uuid: str
+    vram_mb: int = 0
+    slots: int = 0
+
+
 @dataclass(frozen=True)
 class NodeInfo:
-    """Admin node view."""
+    """A node as the cluster reports it. gpu_total counts the cards its pool hands out: the
+    passthrough cards of a dedicated node, the registered cards of a shared node (gpu_cards),
+    the discovery count anywhere else. tenant_* is what the kubelet offers Pods minus the
+    requests of the Pods that are not instances; fabric_vfs the fabric VFs the node advertises.
+    Both are filled only by list_nodes(capacity=True)."""
 
     name: str
     pool_label: str
     gpu_total: int
-    gpu_used: int
     status: str
     vcpu: int = 0
     mem_gb: int = 0
@@ -729,7 +756,10 @@ class NodeInfo:
     #: nvidia.com/mig.config and nvidia.com/mig.config.state as the node carries them.
     mig_config: str = ""
     mig_state: str = ""
-    #: MIG profile → slices the node advertises (allocatable nvidia.com/mig-<profile>) and
-    #: slices requested by managed Pods there.
+    #: MIG profile → slices the node advertises (allocatable nvidia.com/mig-<profile>).
     mig_slices: dict[str, int] = field(default_factory=dict)
-    mig_slices_used: dict[str, int] = field(default_factory=dict)
+    gpu_cards: tuple[GpuCard, ...] = ()
+    tenant_cpu_m: int = 0
+    tenant_mem_mi: int = 0
+    tenant_disk_gi: int = 0
+    fabric_vfs: int = 0

@@ -14,13 +14,12 @@ from typing import Any
 from kubernetes_asyncio import client
 
 from app.core.config import get_settings
-from app.core.gpu_models import canonical_gpu_model, mig_profile
+from app.core.gpu_models import canonical_gpu_model, default_vram_gb, mig_profile
 from app.core.k8s import health
 from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     GPU_MODEL_NODE_LABEL,
     INSTANCE_LABEL,
-    KATA_GPU_RESOURCE,
     MANAGED_LABEL,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
@@ -36,6 +35,7 @@ from app.core.k8s.base import (
     ComponentFact,
     ComponentObject,
     FabricNetwork,
+    GpuCard,
     InstancePodSpec,
     NetgwSpec,
     NodeInfo,
@@ -226,6 +226,12 @@ class _PodView:
         pod = self._pod
         pod.status.pod_ip = value
         self._cluster.touch(POD, pod)
+
+
+#: Size of a synthesised node: large enough that only its cards bound what it hosts.
+FAKE_NODE_VCPU = 1024
+FAKE_NODE_MEM_GB = 8192
+FAKE_NODE_DISK_GB = 4096
 
 
 class FakeOrchestrator(Orchestrator):
@@ -744,87 +750,67 @@ class FakeOrchestrator(Orchestrator):
     # --- nodes (simulated state) --------------------------------------------------------------
 
     async def list_nodes(
-        self, include_unlabeled: bool = False, *, gpu_usage: bool = True
+        self, include_unlabeled: bool = False, *, capacity: bool = False
     ) -> list[NodeInfo]:
-        """Node view (Fake: nodes synthesised per pool; include_unlabeled adds unlabeled nodes;
-        gpu_usage=False reports gpu_used 0 like Real). A pool label written through
-        set_node_labels replaces the node's own; a mig node with an applied layout advertises
-        slices instead of whole cards."""
+        """Node view (Fake: one large node synthesised per pool; include_unlabeled adds unlabeled
+        nodes). A pool label written through set_node_labels replaces the node's own; a mig node
+        with an applied layout advertises slices instead of whole cards; a shared node registers
+        one card per unit of its capacity."""
         models = {"kata": "RTX4090", "hami": "RTX4090", "mig": "H100-80G"}
-        nodes = []
-        for pool, cap in self.pool_capacity.items():
-            used = min(
-                cap,
-                sum(
-                    int(p.spec.gpu_resources.get("nvidia.com/gpu", "0"))
-                    + int(p.spec.gpu_resources.get(KATA_GPU_RESOURCE, "0"))
-                    for p in self.pods.values()
-                    if gpu_usage and p.spec.node_selector.get(POOL_NODE_LABEL) == pool
-                ),
+        nodes = [
+            NodeInfo(
+                name=f"fake-{pool}-node-1",
+                pool_label=pool,
+                gpu_total=cap,
+                status="Ready",
+                gpu_model_label=models.get(pool, ""),
+                arch=self.node_arch,
+                vcpu=FAKE_NODE_VCPU,
+                mem_gb=FAKE_NODE_MEM_GB,
+                disk_gb=FAKE_NODE_DISK_GB,
             )
-            nodes.append(
-                NodeInfo(
-                    name=f"fake-{pool}-node-1",
-                    pool_label=pool,
-                    gpu_total=cap,
-                    gpu_used=used,
-                    status="Ready",
-                    vcpu=64,
-                    mem_gb=512,
-                    disk_gb=2048,
-                    gpu_model_label=models.get(pool, ""),
-                    arch=self.node_arch,
-                )
-            )
+            for pool, cap in self.pool_capacity.items()
+        ]
         if include_unlabeled:
             nodes.extend(self.unlabeled_nodes)
         nodes.extend(self.extra_nodes)
-        demand = self._mig_demand() if gpu_usage else {}
-        return [self._observe(n, demand) for n in nodes if n.name not in self.deleted_nodes]
+        return [self._observe(n, capacity) for n in nodes if n.name not in self.deleted_nodes]
 
-    def _mig_demand(self) -> dict[tuple[str, str], int]:
-        """(pinned model or "", MIG profile) → slices requested by the Pods."""
-        demand: dict[tuple[str, str], int] = {}
-        for pod in self.pods.values():
-            model = pod.spec.node_selector.get(GPU_MODEL_NODE_LABEL, "")
-            for key, value in pod.spec.gpu_resources.items():
-                if key.startswith(MIG_RESOURCE_PREFIX):
-                    slot = (model, key.removeprefix(MIG_RESOURCE_PREFIX))
-                    demand[slot] = demand.get(slot, 0) + int(value)
-        return demand
-
-    def _observe(self, n: NodeInfo, demand: dict[tuple[str, str], int]) -> NodeInfo:
-        """The node as the cluster reports it: written labels, cordon and MIG layout applied;
-        demand is consumed by the slices this node serves (its own model, then unpinned Pods)."""
+    def _observe(self, n: NodeInfo, capacity: bool) -> NodeInfo:
+        """The node as the cluster reports it: written labels, cordon and MIG layout applied; the
+        whole machine is on offer to instances, a node injected without a size at the size of a
+        synthesised one."""
         labels = self.node_labels.get(n.name, {})
         pool = labels.get(POOL_NODE_LABEL) or n.pool_label
         self._settle_mig(n.name, n.gpu_model_label)
         model = canonical_gpu_model(n.gpu_model_label)
         profile = _config_profile(self.mig_applied.get(n.name)) if pool == "mig" else None
         found = mig_profile(model, profile) if profile else None
-        slices: dict[str, int] = {}
-        used: dict[str, int] = {}
-        if profile and found:
-            slices = {profile: n.gpu_total * found.slices_per_gpu}
-            taken = 0
-            for slot in dict.fromkeys(((model or "", profile), ("", profile))):
-                take = min(slices[profile] - taken, demand.get(slot, 0))
-                demand[slot] = demand.get(slot, 0) - take
-                taken += take
-            if taken:
-                used = {profile: taken}
+        slices = {profile: n.gpu_total * found.slices_per_gpu} if profile and found else {}
+        cards = n.gpu_cards
+        if pool == "hami" and not cards:
+            vram_mb = n.gpu_memory_mib or default_vram_gb(model) * 1024
+            cards = tuple(
+                GpuCard(uuid=f"GPU-{n.name}-{index:02d}", vram_mb=vram_mb, slots=10)
+                for index in range(n.gpu_total)
+            )
         return replace(
             n,
             pool_label=pool,
             gpu_total=0 if slices else n.gpu_total,
-            gpu_used=0 if slices else n.gpu_used,
             status="Cordoned" if n.name in self.cordoned_nodes else n.status,
             model_label_current=n.model_label_current or labels.get(GPU_MODEL_NODE_LABEL, ""),
             arch=n.arch or self.node_arch,
             mig_config=labels.get(MIG_CONFIG_LABEL) or self.mig_applied.get(n.name, ""),
             mig_state=self.mig_states.get(n.name, ""),
             mig_slices=slices,
-            mig_slices_used=used,
+            gpu_cards=cards if pool == "hami" else (),
+            tenant_cpu_m=(n.tenant_cpu_m or (n.vcpu or FAKE_NODE_VCPU) * 1000) if capacity else 0,
+            tenant_mem_mi=(n.tenant_mem_mi or (n.mem_gb or FAKE_NODE_MEM_GB) * 1024)
+            if capacity
+            else 0,
+            tenant_disk_gi=(n.tenant_disk_gi or n.disk_gb or FAKE_NODE_DISK_GB) if capacity else 0,
+            fabric_vfs=n.fabric_vfs if capacity else 0,
         )
 
     def _settle_mig(self, node_name: str, model_label: str) -> None:

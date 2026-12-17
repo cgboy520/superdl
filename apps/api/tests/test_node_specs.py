@@ -50,7 +50,6 @@ async def test_unenrolled_unlabeled_node_is_quarantined(sm, fake_auto_ready):
             name="rogue-node",
             pool_label="unknown",
             gpu_total=4,
-            gpu_used=0,
             status="Ready",
             gpu_model_label="NVIDIA-GeForce-RTX-4090",
         )
@@ -83,9 +82,7 @@ async def test_infra_node_without_enrollment_is_left_alone(sm, fake_auto_ready):
     """Control-plane / infra nodes are not isolated without an enrollment; a labeled node without an
     enrollment only warns, no cordon."""
     fake_auto_ready.unlabeled_nodes.append(
-        NodeInfo(
-            name="cp-1", pool_label="unknown", gpu_total=0, gpu_used=0, status="Ready", infra=True
-        )
+        NodeInfo(name="cp-1", pool_label="unknown", gpu_total=0, status="Ready", infra=True)
     )
     counts = await node_spec_patrol(sm)
     assert counts["unenrolled_cordoned"] == 0
@@ -122,7 +119,7 @@ async def test_node_mid_join_is_left_alone(sm, fake_auto_ready):
         )
         assert row.status == "installing"
     fake_auto_ready.inject_node(
-        NodeInfo(name="joining-1", pool_label="", gpu_total=8, gpu_used=0, status="Ready")
+        NodeInfo(name="joining-1", pool_label="", gpu_total=8, status="Ready")
     )
     counts = await node_spec_patrol(sm)
     assert counts["unenrolled_cordoned"] == 0
@@ -136,7 +133,6 @@ async def test_missing_then_removed(sm, fake_auto_ready):
             name="gone-node",
             pool_label="hami",
             gpu_total=1,
-            gpu_used=0,
             status="Ready",
         )
     )
@@ -166,7 +162,6 @@ async def test_gfd_version_labels_fill_and_follow_upgrade(sm, fake_auto_ready):
             name="gfd-node",
             pool_label="hami",
             gpu_total=8,
-            gpu_used=0,
             status="Ready",
             gpu_model_label="NVIDIA-Graphics-Device",
             driver_version_label="580.65",
@@ -245,9 +240,7 @@ async def _removed_node(sm, fake, name: str) -> None:
     """A node seen by the patrol, then removed by the operator; it is still in the cluster."""
     from app.modules.nodes import service
 
-    fake.unlabeled_nodes.append(
-        NodeInfo(name=name, pool_label="hami", gpu_total=1, gpu_used=0, status="Ready")
-    )
+    fake.unlabeled_nodes.append(NodeInfo(name=name, pool_label="hami", gpu_total=1, status="Ready"))
     await node_spec_patrol(sm)
     async with sm() as session:
         await service.decommission_node(session, name)
@@ -342,7 +335,7 @@ async def test_tampered_pool_label_is_corrected_and_cordoned(sm, fake_auto_ready
     from app.modules.nodes.models import NodeEnrollment
 
     fake_auto_ready.inject_node(
-        NodeInfo(name="tampered-1", pool_label="", gpu_total=0, gpu_used=0, status="Ready")
+        NodeInfo(name="tampered-1", pool_label="", gpu_total=0, status="Ready")
     )
     await _enroll_and_join_attempt(sm, hostname="tampered-1", tier="cpu")
     async with sm() as session:
@@ -387,7 +380,6 @@ async def test_switch_pool_converges_without_spoof_alarm(sm, fake_auto_ready):
             pool_label="hami",
             gpu_model_label="RTX4090",
             gpu_total=8,
-            gpu_used=0,
             status="Ready",
         )
     )
@@ -416,7 +408,6 @@ async def test_matching_pool_label_is_left_alone(sm, fake_auto_ready):
             pool_label="hami",
             gpu_model_label="RTX4090",
             gpu_total=8,
-            gpu_used=0,
             status="Ready",
         )
     )

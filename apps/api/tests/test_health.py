@@ -25,7 +25,13 @@ from app.modules.health.causes import CAUSES
 from app.modules.health.models import HealthCheck, HealthTransition
 from app.modules.nodes import service as nodes_service
 from app.modules.nodes.models import ClusterStatus
-from tests.helpers import admin_headers, prom_mock, seed_node_spec, set_platform_setting
+from tests.helpers import (
+    admin_headers,
+    prom_mock,
+    seed_instance,
+    seed_node_spec,
+    set_platform_setting,
+)
 
 APP = Path(__file__).resolve().parents[1] / "app"
 NOW = now_utc()
@@ -511,7 +517,14 @@ class TestSweepAndRoutes:
     async def test_overview_carries_inventory_and_sale_state_per_type(
         self, client: AsyncClient, sm, fake
     ):
-        await seed_node_spec(sm, node_name="d-1", pool_label="kata", gpu_count=8, gpu_used=2)
+        await seed_node_spec(sm, node_name="d-1", pool_label="kata", gpu_count=8)
+        await seed_instance(
+            sm,
+            status="running",
+            gpu_count=2,
+            node_name="d-1",
+            spec={"tier": "dedicated", "pool_label": "kata", "vcpu": 8, "mem_gb": 32},
+        )
         await seed_node_spec(sm, node_name="s-1", pool_label="hami", gpu_count=8)
         await seed_node_spec(sm, node_name="s-2", pool_label="hami", gpu_count=8, status="NotReady")
         ops = await admin_headers(sm, client, role="ops")

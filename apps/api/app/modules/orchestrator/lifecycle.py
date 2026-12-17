@@ -27,6 +27,7 @@ from app.modules.catalog import service as catalog_service
 from app.modules.notify import service as notify_service
 from app.modules.orchestrator import (
     disks as disks_service,
+    placement,
     preempt as preempt_mod,
     statemachine as sm_def,
 )
@@ -82,8 +83,9 @@ async def lock_instance_row(session: AsyncSession, instance: Instance) -> Instan
 
 
 async def start_instance_row(session: AsyncSession, user_id: int, instance: Instance) -> Instance:
-    """Row-level core of start: lock the instance → frozen / status / cluster / subscription /
-    data disk / balance gates in turn → starting + outbox, **no commit**. Disks live on the
+    """Row-level core of start: lock the instance → frozen / status / cluster / subscription
+    gates → its place on a node (the one it kept, else a new placement, 409 when no node takes
+    it) → data disk / balance gates → starting + outbox, **no commit**. Disks live on the
     storage cluster, so the instance starts on any node of its pool."""
     instance = await lock_instance_row(session, instance)
     if instance.status == sm_def.FROZEN:
@@ -96,6 +98,7 @@ async def start_instance_row(session: AsyncSession, user_id: int, instance: Inst
         await billing_service.assert_subscription_active(session, instance.id)
     if recovered:
         await transition(session, instance, sm_def.STOPPED, reason="failed_recover", actor="user")
+    await placement.ensure(session, instance)
     instance.data_disk_ids = await disks_service.mountable_disk_ids(session, instance.user_id)
     if instance.market != MARKET_SUBSCRIPTION:
         estimate = hourly_cost(instance.price_hourly, instance.gpu_count)
@@ -141,7 +144,8 @@ async def renew_instance(
     """Renew a subscription instance. Returns (instance, quote, created); created=False = idempotent
     replay.
     Renewing with a different period refreshes `instances.price_hourly`; renewing while frozen
-    unfreezes back to stopped.
+    unfreezes back to stopped. A stopped or frozen instance gets its place on a node back first
+    (409 when no node takes it), so the period it pays for can start.
     """
     instance = await get_instance(session, user_id, uuid)
     instance = await lock_instance_row(session, instance)
@@ -151,6 +155,8 @@ async def renew_instance(
         )
     if instance.status in (sm_def.RELEASING, sm_def.RELEASED):
         raise AppError(ErrorCode.SUBSCRIPTION_NOT_RENEWABLE, key="orchestrator.renewReleased")
+    if instance.status in (sm_def.STOPPED, sm_def.FROZEN):
+        await placement.ensure(session, instance)
     await billing_service.lock_wallet(session, user_id)
     row, quoted, created = await billing_service.renew_subscription(
         session,
@@ -218,6 +224,8 @@ async def subscribe_instance(
     sku = await catalog_service.get_sku(session, instance.sku_id)
     if not sku.period_enabled:
         raise AppError(ErrorCode.VALIDATION_ERROR, key="orchestrator.periodNotEnabled")
+    if instance.status == sm_def.STOPPED:
+        await placement.ensure(session, instance)
 
     await billing_service.settle_on_demand_up_to(
         session,

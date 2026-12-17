@@ -302,19 +302,16 @@ class TestCompanionFilters:
 
 class TestCapacityReservation:
     async def test_stopped_subscription_still_holds_capacity(self, client, sm, fake):
-        """An unexpired subscription instance keeps occupying stock even when stopped."""
+        """Fails when a stopped instance with an active subscription gives its card away: the
+        period it paid for could not start again."""
         headers, uuid, _user_id, sku_id, _key_id = await provision_subscription(
             client,
             sm,
             fake,
             "u13911100030@test.local",
             sku={"gpu_cores_pct": 100, "vcpu": 16, "mem_gb": 64},
+            cards=1,
         )
-        async with sm() as s:
-            from app.modules.nodes.models import NodeSpec
-
-            await s.execute(update(NodeSpec).values(gpu_count=1, gpu_used=0))
-            await s.commit()
         await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
         await drain(sm)
         await reconcile_once(sm)
@@ -336,6 +333,8 @@ class TestCapacityReservation:
         assert resp.json()["code"] == "NO_CAPACITY"
         market = (await client.get("/api/v1/skus")).json()
         assert next(s["available_count"] for s in market if s["id"] == sku_id) == 0
+        resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        assert resp.status_code == 200, resp.text
 
 
 class TestRenewal:

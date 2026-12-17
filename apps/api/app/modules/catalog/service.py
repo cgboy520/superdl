@@ -1,6 +1,6 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from fastapi import status
@@ -13,7 +13,6 @@ from app.core.errors import AppError, ErrorCode, conflict, not_found
 from app.core.gpu_adapter import (
     BLOCK_MODEL_UNKNOWN,
     POOL_CPU,
-    POOL_HAMI,
     POOL_MIG,
     TIER_CPU,
     TIER_SHARED,
@@ -25,6 +24,7 @@ from app.core.gpu_models import canonical_gpu_model, mig_family, mig_profile, mi
 from app.core.logging import get_logger
 from app.core.money import as_amount, as_price, price_label
 from app.core.outbox import enqueue
+from app.core.placement import Demand, Room, build_demand, units
 from app.core.platform_config import get_runtime_config
 from app.core.servercopy import copy as server_copy, sku_label as copy_sku_label
 from app.core.timeutil import now_utc
@@ -61,37 +61,36 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-def sellable_per_gpu(pool_label: str, gpu_cores_pct: int, oversell_cores: Decimal) -> int:
-    """Sellable instances per stock unit: in the hami pool max(1, ⌊100×oversell_cores/max(1,
-    gpu_cores_pct)⌋) per card, 1 per card or MIG slice in the other pools."""
-    if pool_label != POOL_HAMI:
-        return 1
-    return max(1, int(Decimal(100) * oversell_cores // max(1, gpu_cores_pct)))
+def unit_demand(
+    sku: Sku, *, side_vcpu_cap: int, overheads: Mapping[str, Mapping[str, int]]
+) -> Demand:
+    """What the SKU's smallest instance needs of a node: one card, or one CPU instance."""
+    return build_demand(
+        {
+            "vcpu": sku.vcpu,
+            "mem_gb": sku.mem_gb,
+            "pool_label": sku.pool_label,
+            "gpu_model_selector": canonical_gpu_model(sku.gpu_model),
+            "gpu_cores_pct": sku.gpu_cores_pct,
+            "vram_gb": sku.vram_gb,
+            "mig_profile": sku.mig_profile,
+        },
+        0 if sku.tier == TIER_CPU else 1,
+        side_vcpu_cap=side_vcpu_cap,
+        overheads=overheads,
+    )
 
 
-def sellable_cpu_slots(
-    vcpu: int, mem_gb: int, specs: Iterable["NodeSpec"], *, gpu_node_vcpu_cap: int
-) -> int:
-    """Approximate sellable CPU-SKU instances: per Ready node min(⌊budget vCPU ÷ vcpu⌋, ⌊budget
-    memory
-    ÷ mem_gb⌋), summed.
-    Budget: the whole machine in the cpu pool; other pools capped per node at
-    `gpu_node_cpu_instance_vcpu_cap` cores with memory scaled alike, cap=0 sells none.
-    Upper-bound estimate, usage is not subtracted.
-    """
-    if vcpu <= 0 or mem_gb <= 0:
-        return 0
-    total = 0
-    for node in specs:
-        if node.status != "Ready" or node.vcpu <= 0 or node.mem_gb <= 0:
-            continue
-        if node.pool_label == POOL_CPU:
-            vcpu_budget, mem_budget = node.vcpu, node.mem_gb
-        else:
-            vcpu_budget = min(gpu_node_vcpu_cap, node.vcpu)
-            mem_budget = node.mem_gb * vcpu_budget // node.vcpu
-        total += min(vcpu_budget // vcpu, mem_budget // mem_gb)
-    return total
+async def unit_demands(session: AsyncSession, skus: Iterable[Sku]) -> dict[int, Demand]:
+    """sku_id → unit_demand under the current platform settings and cluster."""
+    cap = (await get_runtime_config(session)).gpu_node_cpu_instance_vcpu_cap
+    overheads = await nodes_service.runtime_overheads(session)
+    return {sku.id: unit_demand(sku, side_vcpu_cap=cap, overheads=overheads) for sku in skus}
+
+
+def capacity_units(rooms: Iterable[Room], demand: Demand) -> int:
+    """Instances of the demand the rooms take at once."""
+    return sum(units(room, demand) for room in rooms)
 
 
 async def list_market_skus(
@@ -332,12 +331,7 @@ def _apply_sku_updates(sku: Sku, updates: dict[str, Any]) -> dict[str, Any]:
     before: dict[str, Any] = {}
     share = mig_share(sku.gpu_model, sku.tier, updates.get("mig_profile", sku.mig_profile))
     if share is not None:
-        updates = {
-            **updates,
-            "vram_gb": share[0],
-            "gpu_cores_pct": share[1],
-            "oversell_cores": Decimal("1.00"),
-        }
+        updates = {**updates, "vram_gb": share[0], "gpu_cores_pct": share[1]}
     for field, value in updates.items():
         old = getattr(sku, field)
         if old != value:
@@ -523,10 +517,9 @@ async def _ensure_sellable(session: AsyncSession, sku: Sku, *, force: bool) -> N
     check; an unrecognised GPU model is never listable (it would land on any card of the pool)."""
     if sku.tier == TIER_CPU:
         cap = (await get_runtime_config(session)).gpu_node_cpu_instance_vcpu_cap
-        placement = nodes_service.pool_specs(
-            await nodes_service.ready_specs(session), cpu_placement_pools(sku.vcpu, cap)
-        )
-        if force or sellable_cpu_slots(sku.vcpu, sku.mem_gb, placement, gpu_node_vcpu_cap=cap) > 0:
+        rooms = nodes_service.rooms(await nodes_service.ready_specs(session), side_vcpu_cap=cap)
+        demand = (await unit_demands(session, [sku]))[sku.id]
+        if force or capacity_units(rooms, demand) > 0:
             return
         raise AppError(
             ErrorCode.SKU_NOT_SELLABLE,
@@ -634,61 +627,26 @@ async def image_node_rows(session: AsyncSession, image_id: int) -> list[ImageNod
     ]
 
 
-def _sku_units(sku: Sku, specs: list["NodeSpec"], cap: int) -> int:
-    """Units the Ready nodes offer the SKU: CPU instances, MIG slices of its profile, or
-    sellable shares of the matching cards."""
-    if sku.tier == TIER_CPU:
-        return sellable_cpu_slots(
-            sku.vcpu,
-            sku.mem_gb,
-            nodes_service.pool_specs(specs, cpu_placement_pools(sku.vcpu, cap)),
-            gpu_node_vcpu_cap=cap,
-        )
-    matching = nodes_service.matching_specs(
-        specs, sku.pool_label, canonical_gpu_model(sku.gpu_model)
-    )
-    if sku.pool_label == POOL_MIG:
-        return sum(sp.mig_slices for sp in matching if sp.mig_profile == sku.mig_profile)
-    return sum(sp.gpu_count for sp in matching) * sellable_per_gpu(
-        sku.pool_label, sku.gpu_cores_pct, sku.oversell_cores
-    )
-
-
 async def admin_skus_out(session: AsyncSession) -> list[SkuAdminOut]:
-    """SKU list with inventory capacity and occupancy columns: sold_units / capacity_units in the
-    SKU's own unit; actual_oversell / sold_share are the sold nominal compute (cards × pct/100)
-    over physical and over sellable (× oversell), 2 dp."""
+    """SKU list with inventory capacity and occupancy columns: capacity_units is what the Ready
+    nodes take of the SKU when empty, sold_units what its unreleased instances hold, both in the
+    SKU's own unit (CPU instances, MIG slices, shares of a card, cards)."""
     skus = await admin_list_skus(session)
     specs = await nodes_service.ready_specs(session)
     sold = await orchestrator_ports.active_gpu_counts_by_sku(session)
     sold_instances = await orchestrator_ports.active_instance_counts_by_sku(session)
     cap = (await get_runtime_config(session)).gpu_node_cpu_instance_vcpu_cap
+    rooms = nodes_service.rooms(specs, side_vcpu_cap=cap)
+    demands = await unit_demands(session, skus)
     out: list[SkuAdminOut] = []
     for sku in skus:
         item = SkuAdminOut.model_validate(sku)
-        wanted = canonical_gpu_model(sku.gpu_model)
-        item.capacity_units = _sku_units(sku, specs, cap)
+        item.capacity_units = capacity_units(rooms, demands[sku.id])
         item.sold_units = (
             sold_instances.get(sku.id, 0) if sku.tier == TIER_CPU else sold.get(sku.id, 0)
         )
-        item.capacity_gpus = sum(
-            sp.gpu_count for sp in nodes_service.matching_specs(specs, sku.pool_label, wanted)
-        )
-        if item.capacity_gpus:
-            nominal = Decimal(sold.get(sku.id, 0)) * Decimal(sku.gpu_cores_pct) / Decimal(100)
-            cap_gpus = Decimal(item.capacity_gpus)
-            item.actual_oversell = str(_ratio(nominal / cap_gpus))
-            item.sold_share = str(_ratio(nominal / (cap_gpus * sku.oversell_cores)))
         out.append(item)
     return out
-
-
-RATIO_QUANT = Decimal("0.01")
-
-
-def _ratio(value: Decimal) -> Decimal:
-    """Two-decimal ratio for admin capacity output; currency-independent."""
-    return value.quantize(RATIO_QUANT, rounding=ROUND_HALF_EVEN)
 
 
 async def sku_placement(session: AsyncSession, *, tier: str, gpu_model: str) -> SkuPlacementOut:
@@ -750,9 +708,7 @@ async def _mig_preview_warnings(
     layout = await nodes_service.get_mig_layout(session, model)
     if layout and layout != profile and await _mig_layout_locked(session, model, layout):
         return [CapacityWarningOut(code="mig_layout_conflict", params={"profile": layout})]
-    if ready and any(
-        nodes_service.free_units(sp, profile) == 0 and sp.mig_profile != profile for sp in ready
-    ):
+    if any(sp.mig_profile != profile for sp in ready):
         return [CapacityWarningOut(code="mig_layout_pending", params={"profile": profile})]
     return []
 
@@ -768,7 +724,10 @@ async def _cpu_capacity_preview(
         if ready
         else [CapacityWarningOut(code="no_ready_node", params={"model": "", "tier": TIER_CPU})]
     )
-    est = sellable_cpu_slots(vcpu, mem_gb, ready, gpu_node_vcpu_cap=cap) if vcpu and mem_gb else 0
+    est = 0
+    if vcpu and mem_gb:
+        demand = build_demand({"vcpu": vcpu, "mem_gb": mem_gb}, 0, side_vcpu_cap=cap, overheads={})
+        est = capacity_units(nodes_service.rooms(ready, side_vcpu_cap=cap), demand)
     return CapacityPreviewOut(
         matching_nodes=len(specs), ready_gpus=0, total_gpus=0, est_instances=est, warnings=warnings
     )
@@ -781,14 +740,13 @@ async def capacity_preview(
     gpu_model: str,
     mig_profile_name: str | None,
     gpu_cores_pct: int,
-    oversell_cores: Decimal,
     vram_gb: int | None,
     vcpu: int | None,
     mem_gb: int | None,
 ) -> CapacityPreviewOut:
-    """Live capacity preview of the SKU form, by type. The CPU type counts instances over its
-    placement nodes; a MIG SKU counts slices from the profile table (cards × slices per card), so
-    the estimate holds before the layout is applied."""
+    """Live capacity preview of the SKU form, by type: what the Ready nodes take of the SKU when
+    empty. A MIG SKU counts slices from the profile table (cards × slices per card), so the
+    estimate holds before the layout is applied."""
     all_specs = await nodes_service.list_node_specs(session)
     if tier == TIER_CPU:
         return await _cpu_capacity_preview(session, all_specs, vcpu, mem_gb)
@@ -812,9 +770,22 @@ async def capacity_preview(
     found = mig_profile(wanted, mig_profile_name) if pool == POOL_MIG else None
     if pool == POOL_MIG and wanted:
         warnings.extend(await _mig_preview_warnings(session, wanted, mig_profile_name, ready))
-        per_gpu = found.slices_per_gpu if found else 0
+        est = ready_gpus * (found.slices_per_gpu if found else 0)
     else:
-        per_gpu = sellable_per_gpu(pool, gpu_cores_pct, oversell_cores)
+        demand = build_demand(
+            {
+                "vcpu": vcpu or 0,
+                "mem_gb": mem_gb or 0,
+                "pool_label": pool,
+                "gpu_model_selector": wanted,
+                "gpu_cores_pct": gpu_cores_pct,
+                "vram_gb": vram_gb,
+            },
+            1,
+            side_vcpu_cap=0,
+            overheads=await nodes_service.runtime_overheads(session),
+        )
+        est = capacity_units(nodes_service.rooms(ready, side_vcpu_cap=0), demand)
         max_vram = max((sp.vram_gb for sp in ready), default=0)
         if vram_gb is not None and ready and vram_gb > max_vram:
             warnings.append(
@@ -826,6 +797,6 @@ async def capacity_preview(
         matching_nodes=len(specs),
         ready_gpus=ready_gpus,
         total_gpus=sum(sp.gpu_count for sp in specs),
-        est_instances=ready_gpus * per_gpu,
+        est_instances=est,
         warnings=warnings,
     )

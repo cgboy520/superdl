@@ -10982,41 +10982,6 @@
         "title": "OutboxTypeOut",
         "type": "object"
       },
-      "OversellPoolOut": {
-        "properties": {
-          "oversell_ratio": {
-            "title": "Oversell Ratio",
-            "type": "number"
-          },
-          "pool": {
-            "title": "Pool",
-            "type": "string"
-          },
-          "sold_share": {
-            "title": "Sold Share",
-            "type": "number"
-          },
-          "util_avg_24h": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Util Avg 24H"
-          }
-        },
-        "required": [
-          "pool",
-          "sold_share",
-          "oversell_ratio",
-          "util_avg_24h"
-        ],
-        "title": "OversellPoolOut",
-        "type": "object"
-      },
       "OverviewOut": {
         "description": "Overview aggregate: all exact counts.",
         "properties": {
@@ -14450,24 +14415,8 @@
         "type": "object"
       },
       "SkuAdminOut": {
-        "description": "Admin full view. pool_label is the computed mechanism (diagnostics only);\nmig_slices_per_gpu is set for MIG SKUs; sold_units / capacity_units count in the SKU's own\nunit (shares of a card, MIG slices, CPU instances) over Ready nodes.",
+        "description": "Admin full view. pool_label is the computed mechanism (diagnostics only);\nmig_slices_per_gpu is set for MIG SKUs; sold_units / capacity_units count in the SKU's own\nunit (cards, shares of a card, MIG slices, CPU instances) over Ready nodes.",
         "properties": {
-          "actual_oversell": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actual Oversell"
-          },
-          "capacity_gpus": {
-            "default": 0,
-            "title": "Capacity Gpus",
-            "type": "integer"
-          },
           "capacity_units": {
             "default": 0,
             "title": "Capacity Units",
@@ -14546,10 +14495,6 @@
             ],
             "title": "Mig Slices Per Gpu"
           },
-          "oversell_cores": {
-            "title": "Oversell Cores",
-            "type": "string"
-          },
           "period_enabled": {
             "title": "Period Enabled",
             "type": "boolean"
@@ -14561,17 +14506,6 @@
           "price_hourly": {
             "title": "Price Hourly",
             "type": "string"
-          },
-          "sold_share": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sold Share"
           },
           "sold_units": {
             "default": 0,
@@ -14607,7 +14541,6 @@
           "mig_profile",
           "gpu_cores_pct",
           "vram_gb",
-          "oversell_cores",
           "pool_label",
           "vcpu",
           "mem_gb",
@@ -14689,20 +14622,6 @@
               }
             ],
             "title": "Mig Profile"
-          },
-          "oversell_cores": {
-            "anyOf": [
-              {
-                "maximum": 9.99,
-                "minimum": 1.0,
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "default": "1.00",
-            "title": "Oversell Cores"
           },
           "period_enabled": {
             "default": true,
@@ -15023,22 +14942,6 @@
               }
             ],
             "title": "Mig Profile"
-          },
-          "oversell_cores": {
-            "anyOf": [
-              {
-                "maximum": 9.99,
-                "minimum": 1.0,
-                "type": "number"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Oversell Cores"
           },
           "period_enabled": {
             "anyOf": [
@@ -21329,7 +21232,7 @@
     },
     "/api/admin/v1/nodes": {
       "get": {
-        "description": "Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included.",
+        "description": "Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included;\ngpu_used is the cards the allocation ledger holds on the node.",
         "operationId": "admin_list_nodes_api_admin_v1_nodes_get",
         "responses": {
           "200": {
@@ -23571,37 +23474,6 @@
         ]
       }
     },
-    "/api/admin/v1/reports/oversell": {
-      "get": {
-        "description": "Oversell report: sold share / actual oversell ratio (sold ÷ Ready physical cards) / real\nutilisation over the last 24 h per pool.",
-        "operationId": "oversell_report_api_admin_v1_reports_oversell_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/OversellPoolOut"
-                  },
-                  "title": "Response Oversell Report Api Admin V1 Reports Oversell Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Oversell Report",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/admin/v1/reports/revenue": {
       "get": {
         "description": "Today's / this month's consumption (absolute ledger consume) and new sign-ups. Local day\nboundary via tz_offset.",
@@ -23922,23 +23794,6 @@
               "default": 100,
               "title": "Gpu Cores Pct",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "oversell_cores",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string"
-                }
-              ],
-              "default": "1.00",
-              "title": "Oversell Cores"
             }
           },
           {

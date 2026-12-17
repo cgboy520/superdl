@@ -68,17 +68,17 @@ class TestPrewarmFullChain:
         )
         assert not any(n.startswith("fake-cpu-") for n in nodes), nodes
 
-    async def test_patrol_lists_nodes_without_gpu_usage(
+    async def test_patrol_lists_nodes_without_capacity(
         self, sm, fake: FakeOrchestrator, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The patrol asks for nodes without GPU usage: usage needs a cluster-wide Pod list the
+        """Fails when the patrol asks for node capacity: that needs a cluster-wide Pod list the
         prewarm SA cannot do."""
         seen: list[bool] = []
         original = fake.list_nodes
 
-        async def spy(include_unlabeled: bool = False, *, gpu_usage: bool = True):
-            seen.append(gpu_usage)
-            return await original(include_unlabeled, gpu_usage=gpu_usage)
+        async def spy(include_unlabeled: bool = False, *, capacity: bool = False):
+            seen.append(capacity)
+            return await original(include_unlabeled, capacity=capacity)
 
         monkeypatch.setattr(fake, "list_nodes", spy)
         await make_image(sm)
@@ -311,7 +311,6 @@ class TestPrewarmLifecycle:
                 pool_label="hami",
                 gpu_model_label="RTX4090",
                 gpu_total=8,
-                gpu_used=0,
                 status="NotReady",
             )
         )

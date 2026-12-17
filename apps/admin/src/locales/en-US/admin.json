@@ -1159,7 +1159,7 @@
         "unit": "hours"
       },
       "gpu_node_cpu_instance_vcpu_cap": {
-        "label": "Largest CPU spec on shared GPU nodes",
+        "label": "vCPUs a shared GPU node lends CPU specs",
         "unit": "vCPUs"
       },
       "max_custom_image_gb_per_user": {
@@ -1353,8 +1353,6 @@
     "colRented": "Rented",
     "colSpec": "Spec",
     "colStatus": "Status",
-    "computePerShare": "Compute per share",
-    "computeTotal": "{{total}}% in total",
     "config": "Configuration",
     "created": "Created, not listed yet",
     "delist": "Delist",
@@ -1387,7 +1385,6 @@
     "new": "New spec",
     "offSale": "Delisted",
     "onSale": "On sale",
-    "pctRange": "Must be between {{min}} and {{max}}",
     "perCardHour": "/ GPU·hr",
     "perHour": "/ hr",
     "perShareHour": "/ share·hr",

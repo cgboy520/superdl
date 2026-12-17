@@ -29,7 +29,6 @@ export interface SkuCreate {
   /** @minimum 1 */
   mem_gb: number;
   mig_profile?: string | null;
-  oversell_cores?: number | string;
   period_enabled?: boolean;
   price_hourly: number | string;
   spot_enabled?: boolean;

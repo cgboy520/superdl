@@ -32,6 +32,17 @@ _COPY: dict[str, dict[str, str]] = {
         ),
         "zh-CN": "实例「{name}」已关机;余额不足以支付 1 小时预估费用,充值后可自行开机。",  # cjk-ok
     },
+    "orchestrator.restart_no_capacity.title": {
+        "en-US": "Restart not completed: no capacity",
+        "zh-CN": "重启未完成:资源不足",  # cjk-ok
+    },
+    "orchestrator.restart_no_capacity.content": {
+        "en-US": (
+            'Instance "{name}" has been stopped; its node is no longer available and no other'
+            " has room. Start it yourself when capacity frees up."
+        ),
+        "zh-CN": "实例「{name}」已关机;原节点不可用且暂无空余资源,有空余后可自行开机。",  # cjk-ok
+    },
     "orchestrator.restart_subscription_expired.title": {
         "en-US": "Restart not completed: subscription expired",
         "zh-CN": "重启未完成:包周期已到期",  # cjk-ok

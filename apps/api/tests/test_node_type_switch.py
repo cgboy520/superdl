@@ -46,10 +46,14 @@ def _node(fake, name: str, pool: str, *, model: str = "RTX4090", gpus: int = 8) 
             pool_label=pool,
             gpu_model_label=model,
             gpu_total=gpus,
-            gpu_used=0,
             status="Ready",
         )
     )
+
+
+def _slices(spec: NodeSpec) -> int:
+    """MIG slices the node sells."""
+    return sum(room.gpus for room in service.rooms([spec], side_vcpu_cap=0))
 
 
 async def _switch(sm, node_name: str, tier: str):
@@ -318,12 +322,12 @@ async def test_entering_mig_writes_the_models_layout(sm, fake_auto_ready):
     await _probe(sm)
     spec = await _spec(sm, "mig-2")
     assert (spec.mig_profile, spec.mig_slices, spec.mig_state) == ("3g.40gb", 4, "success")
-    assert service.free_units(spec, "3g.40gb") == 0
+    assert _slices(spec) == 0
     async with sm() as session:
         await service.request_cordon(session, "mig-2", unschedulable=False)
     await drain(sm)
     await _probe(sm)
-    assert service.free_units(await _spec(sm, "mig-2"), "3g.40gb") == 4
+    assert _slices(await _spec(sm, "mig-2")) == 4
 
 
 async def test_failed_layout_sells_nothing_and_is_reported(sm, fake_auto_ready):
@@ -342,7 +346,7 @@ async def test_failed_layout_sells_nothing_and_is_reported(sm, fake_auto_ready):
 
     spec = await _spec(sm, "mig-3")
     assert spec.mig_state == "failed"
-    assert service.free_units(spec, "1g.10gb") == 0
+    assert _slices(spec) == 0
     assert counts["mig_failed"] == 1
     assert NODE_MIG_CONFIG_FAILED.labels(node="mig-3")._value.get() == 1
 
@@ -394,9 +398,7 @@ async def test_reconciler_label_failure_keeps_installing(sm, fake_auto_ready):
     from app.modules.nodes.reconciler import reconcile_enrollments_once
 
     await _cluster_configured(sm)
-    fake_auto_ready.inject_node(
-        NodeInfo(name="join-2", pool_label="", gpu_total=8, gpu_used=0, status="Ready")
-    )
+    fake_auto_ready.inject_node(NodeInfo(name="join-2", pool_label="", gpu_total=8, status="Ready"))
     enrollment_id = await _enroll(sm, "join-2", "shared")
 
     async def boom(*_a, **_kw):

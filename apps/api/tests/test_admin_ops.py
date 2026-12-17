@@ -365,51 +365,6 @@ class TestNodesAndReports:
         assert pool["blocked"] == 1
         assert pool["total"] >= 2
 
-    async def test_oversell_report(self, client, sm, fake):
-        _headers, _uuid, _user_id = await provision_running(client, sm, fake)
-        from app.modules.nodes.patrol import node_spec_patrol
-
-        await node_spec_patrol(sm)
-        ah = await admin_headers(sm, client, role="finance")
-        report = (await client.get("/api/admin/v1/reports/oversell", headers=ah)).json()
-        hami = next(r for r in report if r["pool"] == "hami")
-        assert hami["sold_share"] == 0.5
-        assert hami["oversell_ratio"] == round(0.5 / 32, 3)
-
-    async def test_oversell_report_pool_scoped_utilization(self, client, sm, fake):
-        """Utilisation aggregates weighted by pool; pools without data are null."""
-        from app.modules.metering.models import UsageHourly
-        from app.modules.nodes.patrol import node_spec_patrol
-        from app.modules.orchestrator.models import Instance
-
-        _headers, _uuid, _user_id = await provision_running(client, sm, fake)
-        await node_spec_patrol(sm)
-        hour = now_utc().replace(minute=0, second=0, microsecond=0)
-        async with sm() as session:
-            inst_id = (await session.execute(select(Instance.id))).scalar_one()
-            session.add_all(
-                [
-                    UsageHourly(
-                        instance_id=inst_id,
-                        hour_start=hour - timedelta(hours=2),
-                        gpu_util_avg=30.0,
-                    ),
-                    UsageHourly(
-                        instance_id=inst_id,
-                        hour_start=hour - timedelta(hours=1),
-                        gpu_util_avg=60.0,
-                    ),
-                ]
-            )
-            await session.commit()
-
-        ah = await admin_headers(sm, client, role="finance")
-        report = (await client.get("/api/admin/v1/reports/oversell", headers=ah)).json()
-        by_pool = {r["pool"]: r for r in report}
-        assert by_pool["hami"]["util_avg_24h"] == 45.0
-        assert by_pool["kata"]["util_avg_24h"] is None
-        assert by_pool["mig"]["util_avg_24h"] is None
-
     async def test_audit_search(self, client, sm, fake):
         _headers, _uuid, _user_id = await provision_running(client, sm, fake)
         ah = await admin_headers(sm, client, role="admin")
@@ -911,12 +866,12 @@ class TestOverview:
     async def test_exact_counts(self, client, sm, fake):
         """The overview aggregates by exact COUNT."""
         _headers, _uuid, user_id = await provision_running(client, sm, fake)
-        await seed_node_spec(sm, node_name="gpu-a1", pool_label="hami", gpu_count=8, gpu_used=3)
+        await seed_node_spec(sm, node_name="gpu-a1", pool_label="hami", gpu_count=8)
         await seed_node_spec(
-            sm, node_name="gpu-b1", pool_label="hami", gpu_count=8, gpu_used=0, status="NotReady"
+            sm, node_name="gpu-b1", pool_label="hami", gpu_count=8, status="NotReady"
         )
         await seed_node_spec(
-            sm, node_name="gpu-c1", pool_label="kata", gpu_count=4, gpu_used=0, status="Missing"
+            sm, node_name="gpu-c1", pool_label="kata", gpu_count=4, status="Missing"
         )
 
         ah = await admin_headers(sm, client, role="readonly")
