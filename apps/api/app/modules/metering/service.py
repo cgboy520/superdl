@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import AppError, ErrorCode, not_found
 from app.core.k8s.base import ComponentFact
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.money import as_amount, money_str
 from app.core.timeutil import now_utc, prev_hour_range
@@ -89,65 +88,62 @@ async def instances_gpu_summary(targets: list[tuple[str, str]]) -> InstanceMetri
 async def aggregate_previous_hour(
     sm: async_sessionmaker[AsyncSession], *, at: datetime | None = None
 ) -> int:
-    """Aggregate the previous hour under the advisory lock, committing per instance.
+    """Aggregate the previous hour, committing per instance.
 
     Empty or unavailable samples skip the instance. Valid samples may fill an existing NULL, but
     never overwrite a valid aggregate (including zero).
     """
     window_start, window_end = prev_hour_range(at or now_utc())
     written = 0
-    async with advisory_lock(sm, LockKey.USAGE_AGGREGATION) as got:
-        if not got:
-            return 0
-        async with sm() as session:
-            candidates = await orchestrator_queries.billing_candidates(session, window_start)
-            loc = await orchestrator_queries.instance_locations(session, [c[0] for c in candidates])
-        failed = 0
-        for inst_id, _user_id, _price, _gpus in candidates:
-            ns, pod, pool_label = loc[inst_id]
-            try:
-                values = await prom.query_instance_metric(
-                    "gpu_util",
-                    ns,
-                    pod,
-                    pool_label=pool_label,
-                    start=window_start.timestamp(),
-                    end=window_end.timestamp(),
-                    step="60s",
-                )
-            except prom.PrometheusUnavailable:
-                failed += 1
-                logger.warning("usage_aggregation_prom_down", instance_id=inst_id)
-                continue
-            if not values:
-                failed += 1
-                logger.warning("usage_aggregation_no_samples", instance_id=inst_id)
-                continue
-            utils = [v for _, v in values]
-            average = sum(utils) / len(utils)
-            async with sm() as session:
-                await session.execute(
-                    pg_insert(UsageHourly)
-                    .values(
-                        instance_id=inst_id,
-                        hour_start=window_start,
-                        gpu_util_avg=average,
-                    )
-                    .on_conflict_do_update(
-                        index_elements=["instance_id", "hour_start"],
-                        set_={"gpu_util_avg": average},
-                        where=UsageHourly.gpu_util_avg.is_(None),
-                    )
-                )
-                await session.commit()
-                written += 1
-        if failed:
-            logger.warning(
-                "usage_aggregation_partial",
-                hour_start=window_start.isoformat(),
-                written=written,
-                failed=failed,
+    async with sm() as session:
+        candidates = await orchestrator_queries.billing_candidates(session, window_start)
+        loc = await orchestrator_queries.instance_locations(session, [c[0] for c in candidates])
+    failed = 0
+    for inst_id, _user_id, _price, _gpus in candidates:
+        ns, pod, pool_label = loc[inst_id]
+        try:
+            values = await prom.query_instance_metric(
+                "gpu_util",
+                ns,
+                pod,
+                pool_label=pool_label,
+                start=window_start.timestamp(),
+                end=window_end.timestamp(),
+                step="60s",
             )
+        except prom.PrometheusUnavailable:
+            failed += 1
+            logger.warning("usage_aggregation_prom_down", instance_id=inst_id)
+            continue
+        if not values:
+            failed += 1
+            logger.warning("usage_aggregation_no_samples", instance_id=inst_id)
+            continue
+        utils = [v for _, v in values]
+        average = sum(utils) / len(utils)
+        async with sm() as session:
+            await session.execute(
+                pg_insert(UsageHourly)
+                .values(
+                    instance_id=inst_id,
+                    hour_start=window_start,
+                    gpu_util_avg=average,
+                )
+                .on_conflict_do_update(
+                    index_elements=["instance_id", "hour_start"],
+                    set_={"gpu_util_avg": average},
+                    where=UsageHourly.gpu_util_avg.is_(None),
+                )
+            )
+            await session.commit()
+            written += 1
+    if failed:
+        logger.warning(
+            "usage_aggregation_partial",
+            hour_start=window_start.isoformat(),
+            written=written,
+            failed=failed,
+        )
     return written
 
 

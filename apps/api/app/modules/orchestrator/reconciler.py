@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import (
     DISK_PROVISION_FAILED_TOTAL,
@@ -81,25 +80,22 @@ class _Round:
 
 
 async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """One reconciliation round (single instance via advisory lock), returns action counts."""
+    """One full reconciliation round, returns action counts."""
     counts = _new_counts()
-    async with advisory_lock(sm, LockKey.RECONCILER) as got:
-        if not got:
-            return counts
-        for stage in (
-            _reconcile_instances,
-            _reclaim_leaked_pods,
-            _recheck_blocked_ports,
-            _redrive_dead_deprovisions,
-            _redrive_dead_provisions,
-            _redrive_dead_disk_cleanups,
-            _gc_retention,
-        ):
-            try:
-                await stage(sm, counts)
-            except Exception:
-                logger.exception("reconcile_stage_failed", stage=stage.__name__)
-        await _refresh_port_pool_gauge(sm)
+    for stage in (
+        _reconcile_instances,
+        _reclaim_leaked_pods,
+        _recheck_blocked_ports,
+        _redrive_dead_deprovisions,
+        _redrive_dead_provisions,
+        _redrive_dead_disk_cleanups,
+        _gc_retention,
+    ):
+        try:
+            await stage(sm, counts)
+        except Exception:
+            logger.exception("reconcile_stage_failed", stage=stage.__name__)
+    await _refresh_port_pool_gauge(sm)
     return counts
 
 
@@ -358,31 +354,28 @@ async def tick(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
     or running with a Pod that is not ready), each against its own Pod. Covers the timeouts and a
     Pod event the watch missed."""
     counts = _new_counts()
-    async with advisory_lock(sm, LockKey.INSTANCE_TICK) as got:
-        if not got:
-            return counts
-        async with sm() as session:
-            rows: list[Any] = list(
-                (
-                    await session.execute(
-                        _active_rows().where(
-                            or_(
-                                Instance.status.in_(TRANSITIONAL_STATUSES),
-                                and_(
-                                    Instance.status == sm_def.RUNNING,
-                                    Instance.unready_since.is_not(None),
-                                ),
-                            )
+    async with sm() as session:
+        rows: list[Any] = list(
+            (
+                await session.execute(
+                    _active_rows().where(
+                        or_(
+                            Instance.status.in_(TRANSITIONAL_STATUSES),
+                            and_(
+                                Instance.status == sm_def.RUNNING,
+                                Instance.unready_since.is_not(None),
+                            ),
                         )
                     )
-                ).all()
-            )
-        if not rows:
-            _report_stuck({})
-            return counts
-        orch = get_orchestrator()
-        statuses = [await orch.get_status(row[2], row[3]) for row in rows]
-        _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness()))
+                )
+            ).all()
+        )
+    if not rows:
+        _report_stuck({})
+        return counts
+    orch = get_orchestrator()
+    statuses = [await orch.get_status(row[2], row[3]) for row in rows]
+    _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness()))
     return counts
 
 

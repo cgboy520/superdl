@@ -12,7 +12,6 @@ from sqlalchemy import ColumnElement, SQLColumnExpression, String, cast, func, s
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import FUND_RECONCILE_MISMATCH_TOTAL
 from app.core.servercopy import copy as server_copy
@@ -275,46 +274,43 @@ async def dangling_consume_refs(session: AsyncSession) -> int:
 async def reconcile_funds(
     sm: async_sessionmaker[AsyncSession], *, at: datetime | None = None
 ) -> dict[str, int]:
-    """Under the advisory lock verify the wallet chains, the previous billing day's bills and the
+    """Verify the wallet chains, the previous billing day's bills and the
     consume references; returns the wallet discrepancy count and the bill mismatch flag."""
     counts = {"wallet_mismatch": 0, "bill_mismatch": 0}
-    async with advisory_lock(sm, LockKey.FUND_RECONCILE) as got:
-        if not got:
-            return counts
-        until = billing_day_floor(at or now_utc())
-        since = billing_day_shift(until, -1)
-        mismatches = await wallet_ledger_chain_check(sm)
-        async with sm() as session:
-            billed, consumed = await bills_vs_consume(session, since, until)
-            dangling = await dangling_consume_refs(session)
+    until = billing_day_floor(at or now_utc())
+    since = billing_day_shift(until, -1)
+    mismatches = await wallet_ledger_chain_check(sm)
+    async with sm() as session:
+        billed, consumed = await bills_vs_consume(session, since, until)
+        dangling = await dangling_consume_refs(session)
 
-        for m in mismatches:
-            counts["wallet_mismatch"] += 1
-            FUND_RECONCILE_MISMATCH_TOTAL.labels(kind="wallet_ledger").inc()
-            logger.error(
-                "fund_reconcile_wallet_mismatch",
-                user_id=m.user_id,
-                kind=m.kind,
-                wallet_balance=str(m.wallet_balance),
-                expected=str(m.expected),
-                detail=m.detail,
-            )
-        if billed != consumed or dangling:
-            counts["bill_mismatch"] = 1
-            FUND_RECONCILE_MISMATCH_TOTAL.labels(kind="bill_consume").inc()
-            logger.error(
-                "fund_reconcile_bill_mismatch",
-                day=since.isoformat(),
-                billed=str(billed),
-                consumed=str(consumed),
-                diff=str(billed - consumed),
-                dangling_consume_refs=dangling,
-            )
+    for m in mismatches:
+        counts["wallet_mismatch"] += 1
+        FUND_RECONCILE_MISMATCH_TOTAL.labels(kind="wallet_ledger").inc()
+        logger.error(
+            "fund_reconcile_wallet_mismatch",
+            user_id=m.user_id,
+            kind=m.kind,
+            wallet_balance=str(m.wallet_balance),
+            expected=str(m.expected),
+            detail=m.detail,
+        )
+    if billed != consumed or dangling:
+        counts["bill_mismatch"] = 1
+        FUND_RECONCILE_MISMATCH_TOTAL.labels(kind="bill_consume").inc()
+        logger.error(
+            "fund_reconcile_bill_mismatch",
+            day=since.isoformat(),
+            billed=str(billed),
+            consumed=str(consumed),
+            diff=str(billed - consumed),
+            dangling_consume_refs=dangling,
+        )
 
-        if counts["wallet_mismatch"] or counts["bill_mismatch"]:
-            await _raise_admin_alert(sm, counts, since, billed, consumed)
-        else:
-            logger.info("fund_reconcile_ok", day=since.isoformat(), billed=str(billed))
+    if counts["wallet_mismatch"] or counts["bill_mismatch"]:
+        await _raise_admin_alert(sm, counts, since, billed, consumed)
+    else:
+        logger.info("fund_reconcile_ok", day=since.isoformat(), billed=str(billed))
     return counts
 
 

@@ -513,7 +513,11 @@ class TestEventDriven:
 
     async def test_the_watch_follows_pod_changes(self, client, sm, fake):
         """With the watch running, a Pod turning ready moves its instance without any pass."""
-        task = asyncio.create_task(watch_instance_pods(sm))
+
+        async def leading() -> bool:
+            return True
+
+        task = asyncio.create_task(watch_instance_pods(sm, leading))
         try:
             await asyncio.sleep(0.2)
             headers, uuid, ns = await self._creating(client, sm)

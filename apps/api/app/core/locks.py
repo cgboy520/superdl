@@ -1,151 +1,147 @@
-"""PostgreSQL advisory locks: single-instance execution of scheduled jobs (settlement / patrols /
-reconciler) across replicas."""
+"""PostgreSQL advisory locks: the transaction locks of a few serialised writes, and the leadership
+of a worker component (one process at a time runs its scheduled jobs and watches)."""
 
+import asyncio
 import contextlib
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from enum import IntEnum
 
 from prometheus_client import Gauge
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core import metrics
+from app.core.components import SPLIT_COMPONENTS, WorkerComponent
 from app.core.db import get_engine
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class LockKey(IntEnum):
-    HOURLY_SETTLEMENT = 1001
-    DAILY_DISK_SETTLEMENT = 1002
-    BALANCE_PATROL = 1003
-    RECONCILER = 1004
-    USAGE_AGGREGATION = 1006
-    PAYMENT_RECONCILE = 1007
-    PREWARM_PATROL = 1008
-    NODE_ENROLL_RECONCILER = 1009
-    NODE_SPEC_PATROL = 1010
-    FUND_RECONCILE = 1011
-    TICKET_STALE_PATROL = 1012
-    SUBSCRIPTION_PATROL = 1013
+    """Transaction-level locks (pg_advisory_xact_lock) of serialised writes."""
+
     PLATFORM_CONFIG_WRITE = 1014
-    NETGW_PATROL = 1015
-    STORAGE_PATROL = 1016
-    CUSTOM_IMAGE_PATROL = 1017
-    IMAGE_SIZE_PATROL = 1018
-    HEALTH_SWEEP = 1019
-    DELETION_PATROL = 1020
-    PUBLIC_IP_PATROL = 1021
-    PUBLIC_IP_RENEWAL = 1022
     PUBLIC_IP_ADDRESS_TABLE = 1023
     PUBLIC_IP_POOL = 1024
     PUBLIC_IP_BINDING = 1025
-    INSTANCE_TICK = 1026
-    POD_WATCH = 1027
 
 
-@asynccontextmanager
-async def try_advisory_lock(session: AsyncSession, key: LockKey) -> AsyncIterator[bool]:
-    """Try to take a PostgreSQL connection-level lock, yield whether it succeeded, unlock on exit.
-
-    While holding the lock the caller must not commit, roll back or switch the underlying
-    connection.
-    """
-    got = (
-        await session.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": int(key)})
-    ).scalar_one()
-    try:
-        yield bool(got)
-    finally:
-        if got:
-            await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": int(key)})
+#: Session-level lock of a component's leadership: LEADER_KEY_BASE + its position.
+LEADER_KEY_BASE = 2000
+LEADER_RETRY_SECONDS = 5.0
 
 
-#: Gauges each locked job refreshes: labelled ones (every series is dropped) and plain ones (set
-#: to NaN: no comparison matches it, and max / min pass over it while another replica reports).
-_LABELLED_GAUGES: dict[LockKey, tuple[Gauge, ...]] = {
-    LockKey.RECONCILER: (metrics.SSH_PORT_POOL,),
-    LockKey.INSTANCE_TICK: (metrics.RECONCILE_STUCK_INSTANCES,),
-    LockKey.HEALTH_SWEEP: (metrics.CAPACITY_SLOTS, metrics.INSTANCES),
-    LockKey.STORAGE_PATROL: (metrics.CEPH_GROUP_BYTES,),
-    LockKey.NODE_SPEC_PATROL: (metrics.NODE_MIG_CONFIG_FAILED,),
-    LockKey.BALANCE_PATROL: (metrics.SETTLEMENT_GAP_UNRESOLVED,),
+def leader_key(component: WorkerComponent) -> int:
+    return LEADER_KEY_BASE + SPLIT_COMPONENTS.index(component)
+
+
+#: Gauges a scheduled job refreshes with a labelled set (cleared when the replica does not run
+#: the job) and with a single value (set to NaN: no comparison matches it, and max / min pass
+#: over it while the leader reports).
+_LABELLED_GAUGES: dict[str, tuple[Gauge, ...]] = {
+    "reconciler": (metrics.SSH_PORT_POOL,),
+    "instance_tick": (metrics.RECONCILE_STUCK_INSTANCES,),
+    "health_sweep": (metrics.CAPACITY_SLOTS, metrics.INSTANCES),
+    "storage_patrol": (metrics.CEPH_GROUP_BYTES,),
+    "node_spec_patrol": (metrics.NODE_MIG_CONFIG_FAILED,),
+    "balance_patrol": (metrics.SETTLEMENT_GAP_UNRESOLVED,),
 }
-_PLAIN_GAUGES: dict[LockKey, tuple[Gauge, ...]] = {
-    LockKey.STORAGE_PATROL: (metrics.CEPH_REACHABLE,),
-    LockKey.NODE_SPEC_PATROL: (
+_PLAIN_GAUGES: dict[str, tuple[Gauge, ...]] = {
+    "storage_patrol": (metrics.CEPH_REACHABLE,),
+    "node_spec_patrol": (
         metrics.LIGHT_DISTRO_IN_PROD,
         metrics.NODE_POOL_DRIFT,
         metrics.NODE_UNENROLLED,
     ),
-    LockKey.BALANCE_PATROL: (metrics.WALLET_NEGATIVE_COUNT, metrics.WALLET_NEGATIVE_SUM),
-    LockKey.SUBSCRIPTION_PATROL: (metrics.SUBSCRIPTION_UNPAID_RUNNING,),
+    "balance_patrol": (metrics.WALLET_NEGATIVE_COUNT, metrics.WALLET_NEGATIVE_SUM),
+    "subscription_patrol": (metrics.SUBSCRIPTION_UNPAID_RUNNING,),
 }
-#: Settlement kinds share one lag gauge: a skipped round drops only its own series.
-_SETTLEMENT_KIND: dict[LockKey, str] = {
-    LockKey.HOURLY_SETTLEMENT: "hourly",
-    LockKey.DAILY_DISK_SETTLEMENT: "daily_disk",
+#: Settlement kinds share one lag gauge: a replica that does not settle drops only its own series.
+_SETTLEMENT_KIND: dict[str, str] = {
+    "hourly_settlement": "hourly",
+    "daily_disk_settlement": "daily_disk",
 }
 
 
-def drop_stale_gauges(key: LockKey) -> None:
-    """Stop exporting what the job behind key refreshes: this replica did not run the round, so
-    the values it holds are those of an earlier one. The replica that ran it exports the current
-    ones."""
-    for gauge in _LABELLED_GAUGES.get(key, ()):
+def drop_stale_gauges(job_id: str) -> None:
+    """Stop exporting what the job refreshes: this replica does not run it, so the values it holds
+    are those of an earlier round. The leader exports the current ones."""
+    for gauge in _LABELLED_GAUGES.get(job_id, ()):
         gauge.clear()
-    for gauge in _PLAIN_GAUGES.get(key, ()):
+    for gauge in _PLAIN_GAUGES.get(job_id, ()):
         gauge.set(float("nan"))
-    kind = _SETTLEMENT_KIND.get(key)
+    kind = _SETTLEMENT_KIND.get(job_id)
     if kind is not None:
         metrics.SETTLEMENT_LAG.remove(kind)
 
 
-@asynccontextmanager
-async def advisory_lock(sm: async_sessionmaker[AsyncSession], key: LockKey) -> AsyncIterator[bool]:
-    """Scheduled-job lock skeleton: try-lock on an independent session, yield whether it was
-    taken. A round that is skipped drops the gauges the job refreshes."""
-    async with sm() as lock_session, try_advisory_lock(lock_session, key) as got:
-        if not got:
-            drop_stale_gauges(key)
-        yield got
+class Leadership:
+    """Which of its components this process leads. One autocommit connection holds the session
+    lock of every component it won; when that connection is lost the locks are released by the
+    server and the leads are dropped here."""
 
+    def __init__(self, components: tuple[WorkerComponent, ...]) -> None:
+        self._components = components
+        self._connection: AsyncConnection | None = None
+        self._led: set[WorkerComponent] = set()
 
-class HeldLock:
-    """An advisory lock kept on its own connection for as long as a long-running holder lives."""
+    def leads(self, component: WorkerComponent) -> bool:
+        """As of the last check; confirm() asks the server."""
+        return component in self._led
 
-    def __init__(self, connection: AsyncConnection | None) -> None:
-        self._connection = connection
-
-    @property
-    def held(self) -> bool:
-        return self._connection is not None
-
-    async def still_held(self) -> bool:
-        """False once the connection that holds the lock is gone (the server released it)."""
-        if self._connection is None:
+    async def confirm(self, component: WorkerComponent) -> bool:
+        """True while this process still holds the component's lock: the connection that took it
+        answers."""
+        if component not in self._led or self._connection is None:
             return False
         try:
             await self._connection.execute(text("SELECT 1"))
         except Exception:
+            await self._drop()
             return False
         return True
 
-
-@asynccontextmanager
-async def hold_lock(key: LockKey) -> AsyncIterator[HeldLock]:
-    """Try to take the lock for a holder that keeps it for minutes or hours: a dedicated
-    autocommit connection, so nothing sits idle in a transaction. HeldLock.held says whether it
-    was taken; the lock is released on exit."""
-    async with get_engine().connect() as raw:
-        connection = await raw.execution_options(isolation_level="AUTOCOMMIT")
-        got = (
-            await connection.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": int(key)})
-        ).scalar_one()
+    async def campaign(self) -> None:
+        """One round: reconnect when needed and try the locks of the components not led yet."""
         try:
-            yield HeldLock(connection if got else None)
-        finally:
-            if got:
-                with contextlib.suppress(Exception):
-                    await connection.execute(
-                        text("SELECT pg_advisory_unlock(:key)"), {"key": int(key)}
+            if self._connection is None:
+                raw = await get_engine().connect()
+                self._connection = await raw.execution_options(isolation_level="AUTOCOMMIT")
+            for component in self._components:
+                if component in self._led:
+                    continue
+                got = (
+                    await self._connection.execute(
+                        text("SELECT pg_try_advisory_lock(:key)"), {"key": leader_key(component)}
                     )
+                ).scalar_one()
+                if got:
+                    self._led.add(component)
+                    logger.info("worker_leadership_acquired", led=component.value)
+        except Exception:
+            logger.warning("worker_leadership_connection_lost", exc_info=True)
+            await self._drop()
+
+    async def run(self) -> None:
+        """Campaign until cancelled; the locks are released on the way out."""
+        try:
+            while True:
+                await self.campaign()
+                await asyncio.sleep(LEADER_RETRY_SECONDS)
+        finally:
+            await self.resign()
+
+    async def resign(self) -> None:
+        """Release every lead: closing the connection releases its session locks."""
+        await self._drop()
+
+    async def _drop(self) -> None:
+        connection, self._connection = self._connection, None
+        if self._led:
+            logger.info("worker_leadership_released", led=sorted(c.value for c in self._led))
+        self._led.clear()
+        if connection is not None:
+            with contextlib.suppress(Exception):
+                await connection.invalidate()
+            with contextlib.suppress(Exception):
+                await connection.close()

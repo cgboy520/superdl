@@ -279,10 +279,6 @@ async def test_ticket_replay_adds_no_message(monkeypatch):
 
 def _aggregation_session(monkeypatch, values):
     session = _session()
-    lock = MagicMock()
-    lock.__aenter__ = AsyncMock(return_value=True)
-    lock.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(metering, "advisory_lock", Mock(return_value=lock))
     monkeypatch.setattr(
         metering.orchestrator_queries,
         "billing_candidates",

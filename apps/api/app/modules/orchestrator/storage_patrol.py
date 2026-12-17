@@ -1,4 +1,4 @@
-"""Storage patrol (tenant-mgr, 60 s, advisory lock): probe the Ceph cluster through the subvolume
+"""Storage patrol (tenant-mgr, 60 s): probe the Ceph cluster through the subvolume
 group (usage + quota → storage_status, the dispatch gate's source), then refresh the used bytes
 of the volumes checked longest ago, a bounded batch per round."""
 
@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.ceph import CephAdmin, CephError, GroupUsage, load_ceph
 from app.core.ceph.status import save_storage_status
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import CEPH_GROUP_BYTES, CEPH_REACHABLE
 from app.core.timeutil import now_utc
@@ -22,26 +21,23 @@ USAGE_BATCH = 100
 
 async def storage_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
     counts = {"probed": 0, "usage_refreshed": 0, "usage_failed": 0}
-    async with advisory_lock(sm, LockKey.STORAGE_PATROL) as got:
-        if not got:
-            return counts
-        async with sm() as session:
-            _settings, admin = await load_ceph(session)
-        usage: GroupUsage | None = None
-        error: str | None = None
-        try:
-            usage = await admin.group_usage()
-        except CephError as exc:
-            error = str(exc)
-            logger.warning("storage_probe_failed", error=error)
-        async with sm() as session:
-            await save_storage_status(session, usage=usage, error=error)
-            await session.commit()
-        _export(usage)
-        counts["probed"] = 1
-        if usage is not None:
-            await _refresh_disk_usage(sm, admin, counts)
-            await _refresh_system_usage(sm, admin, counts)
+    async with sm() as session:
+        _settings, admin = await load_ceph(session)
+    usage: GroupUsage | None = None
+    error: str | None = None
+    try:
+        usage = await admin.group_usage()
+    except CephError as exc:
+        error = str(exc)
+        logger.warning("storage_probe_failed", error=error)
+    async with sm() as session:
+        await save_storage_status(session, usage=usage, error=error)
+        await session.commit()
+    _export(usage)
+    counts["probed"] = 1
+    if usage is not None:
+        await _refresh_disk_usage(sm, admin, counts)
+        await _refresh_system_usage(sm, admin, counts)
     return counts
 
 

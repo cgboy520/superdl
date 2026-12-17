@@ -1,4 +1,4 @@
-"""Custom image patrol (image-ops, 10 min, advisory lock): drop expired uploads and old failed
+"""Custom image patrol (image-ops, 10 min): drop expired uploads and old failed
 rows, fail imports whose task is gone, delete the images of deleted accounts and sweep upload
 directories no live upload owns."""
 
@@ -8,7 +8,6 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, enqueue
 from app.core.timeutil import now_utc
@@ -112,27 +111,24 @@ async def _orphaned_owners(session: AsyncSession, counts: dict[str, int]) -> Non
 
 async def custom_image_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
     counts = {"dropped": 0, "interrupted": 0, "owner_deleted": 0, "stale_dirs": 0}
-    async with advisory_lock(sm, LockKey.CUSTOM_IMAGE_PATROL) as got:
-        if not got:
-            return counts
-        async with sm() as session:
-            await _expired_and_old(session, counts)
-            await _interrupted(session, counts)
-            await _orphaned_owners(session, counts)
-            await session.commit()
-            keep = set(
-                (
-                    await session.scalars(
-                        select(CustomImage.uuid).where(
-                            CustomImage.status.in_((STATUS_UPLOADING, STATUS_IMPORTING))
-                        )
+    async with sm() as session:
+        await _expired_and_old(session, counts)
+        await _interrupted(session, counts)
+        await _orphaned_owners(session, counts)
+        await session.commit()
+        keep = set(
+            (
+                await session.scalars(
+                    select(CustomImage.uuid).where(
+                        CustomImage.status.in_((STATUS_UPLOADING, STATUS_IMPORTING))
                     )
-                ).all()
-            )
-        stale = await asyncio.to_thread(staging.stale_dirs, keep, STALE_DIR_AGE)
-        for directory in stale:
-            await asyncio.to_thread(staging.remove_dir, directory)
-        counts["stale_dirs"] = len(stale)
+                )
+            ).all()
+        )
+    stale = await asyncio.to_thread(staging.stale_dirs, keep, STALE_DIR_AGE)
+    for directory in stale:
+        await asyncio.to_thread(staging.remove_dir, directory)
+    counts["stale_dirs"] = len(stale)
     if any(counts.values()):
         logger.info("custom_image_patrol", **counts)
     return counts

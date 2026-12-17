@@ -40,8 +40,8 @@ class ServiceHeartbeat(Base):
 
 
 class ScheduledJobRun(Base):
-    """Latest run of a scheduled job. A replica that skipped on the advisory lock records a
-    success; errors swallowed inside a patrol stay visible only through its metrics."""
+    """Latest run of a scheduled job, written by the process that leads the job's component;
+    errors swallowed inside a patrol stay visible only through its metrics."""
 
     __tablename__ = "scheduled_job_runs"
 

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.metrics import WALLET_NEGATIVE_COUNT, WALLET_NEGATIVE_SUM
 from app.core.money import as_amount, hourly_cost, money_label
@@ -51,16 +50,13 @@ async def balance_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         "unfrozen": 0,
         "disks": 0,
     }
-    async with advisory_lock(sm, LockKey.BALANCE_PATROL) as got:
-        if not got:
-            return counts
-        await _patrol_frozen_tenants(sm, counts)
-        await _patrol_running(sm, counts)
-        await _patrol_frozen_and_arrears_stopped(sm, counts)
-        await _patrol_disks(sm, counts)
-        await _refresh_negative_balance_gauges(sm)
-        async with sm() as session:
-            await refresh_gap_gauge(session)
+    await _patrol_frozen_tenants(sm, counts)
+    await _patrol_running(sm, counts)
+    await _patrol_frozen_and_arrears_stopped(sm, counts)
+    await _patrol_disks(sm, counts)
+    await _refresh_negative_balance_gauges(sm)
+    async with sm() as session:
+        await refresh_gap_gauge(session)
     logger.info("balance_patrol_done", **counts)
     return counts
 

@@ -10,6 +10,7 @@ import socketserver
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
@@ -26,6 +27,7 @@ from app.core.components import (
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.http import bearer_matches
+from app.core.locks import Leadership, drop_stale_gauges
 from app.core.logging import get_logger, setup_logging
 from app.core.metrics import WORKER_HEARTBEAT_TS
 from app.core.outbox import listen_for_tasks, process_one, task_types_for
@@ -190,14 +192,19 @@ def _timed_job(
     *,
     component: str = "",
     worker_id: str = "",
+    leads: Callable[[], Awaitable[bool]] | None = None,
 ) -> Callable[..., Awaitable[Any]]:
-    """Wrap with the job's component in the log context, duration observation and the run record:
-    one round above 80 % of the period logs a warning; the outcome is stored in
-    scheduled_job_runs and the exception re-raised."""
+    """Wrap with the leadership check, the job's component in the log context, duration
+    observation and the run record: a process that does not lead the component skips the round
+    and stops exporting the job's gauges; one round above 80 % of the period logs a warning; the
+    outcome is stored in scheduled_job_runs and the exception re-raised."""
 
     context = {"component": component} if component else {}
 
     async def wrapped(*args: Any) -> Any:
+        if leads is not None and not await leads():
+            drop_stale_gauges(job_id)
+            return None
         started = time.monotonic()
         started_at = now_utc()
         error: BaseException | None = None
@@ -244,8 +251,11 @@ def _timed_job(
     return wrapped
 
 
-def register_scheduled_jobs(scheduler: AsyncIOScheduler, worker_id: str = "") -> None:
-    """Register the current component's scheduled jobs and record runs above 80 % of the period."""
+def register_scheduled_jobs(
+    scheduler: AsyncIOScheduler, worker_id: str = "", leadership: Leadership | None = None
+) -> None:
+    """Register the current component's scheduled jobs; with a leadership each runs only while
+    this process leads the job's component."""
     sm = get_sessionmaker()
     for job in scheduled_jobs_for(current_component()):
         kwargs: dict[str, Any] = {
@@ -267,6 +277,7 @@ def register_scheduled_jobs(scheduler: AsyncIOScheduler, worker_id: str = "") ->
                 job.period_seconds,
                 component=job.component.value,
                 worker_id=worker_id,
+                leads=partial(leadership.confirm, job.component) if leadership else None,
             ),
             **kwargs,
         )
@@ -290,14 +301,20 @@ async def main() -> None:
         with contextlib.suppress(NotImplementedError):  # pragma: no cover
             loop.add_signal_handler(sig, _stop.set)
 
-    scheduler = AsyncIOScheduler(timezone="UTC")
-    register_scheduled_jobs(scheduler, worker_id)
-    scheduler.start()
     components = served_components(component)
+    leadership = Leadership(tuple(WorkerComponent(name) for name in components))
+    await leadership.campaign()
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    register_scheduled_jobs(scheduler, worker_id, leadership)
+    scheduler.start()
     _touch_heartbeat(components)
-    background = [asyncio.create_task(heartbeat_loop(worker_id, components))]
+    background = [
+        asyncio.create_task(heartbeat_loop(worker_id, components)),
+        asyncio.create_task(leadership.run()),
+    ]
     if WorkerComponent.TENANT_MGR.value in components:
-        background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker())))
+        leads = partial(leadership.confirm, WorkerComponent.TENANT_MGR)
+        background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker(), leads)))
     try:
         await outbox_loop(worker_id, task_types_for(component))
     finally:

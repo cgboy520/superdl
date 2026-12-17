@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.k8s import get_orchestrator
 from app.core.k8s.base import PublicIpNode, PublicIpObserved
-from app.core.locks import LockKey, advisory_lock
 from app.core.logging import get_logger
 from app.core.outbox import enqueue
 from app.modules.orchestrator import queries as orchestrator_queries, statemachine as sm_def
@@ -86,34 +85,28 @@ async def _converge(
 
 
 async def public_ip_patrol(sm: async_sessionmaker[AsyncSession]) -> None:
-    async with advisory_lock(sm, LockKey.PUBLIC_IP_PATROL) as got:
-        if not got:
+    async with sm() as session:
+        if not await service.in_use(session):
             return
-        async with sm() as session:
-            if not await service.in_use(session):
-                return
-        orch = get_orchestrator()
-        try:
-            observed = {o.instance: o for o in await orch.list_public_ips()}
-            nodes = await orch.public_ip_nodes()
-        except Exception:
-            logger.exception("public_ip_patrol_list_failed")
-            return
-        async with sm() as session:
-            orphans = await _converge(session, observed, nodes)
-        await sync_addresses()
-        for orphan in orphans:
-            logger.error("public_ip_orphan_reclaimed", instance=orphan.instance)
-            await orch.delete_public_ip_egress(orphan.instance)
-            if orphan.namespace is not None:
-                await orch.delete_public_ip(orphan.namespace, orphan.instance)
+    orch = get_orchestrator()
+    try:
+        observed = {o.instance: o for o in await orch.list_public_ips()}
+        nodes = await orch.public_ip_nodes()
+    except Exception:
+        logger.exception("public_ip_patrol_list_failed")
+        return
+    async with sm() as session:
+        orphans = await _converge(session, observed, nodes)
+    await sync_addresses()
+    for orphan in orphans:
+        logger.error("public_ip_orphan_reclaimed", instance=orphan.instance)
+        await orch.delete_public_ip_egress(orphan.instance)
+        if orphan.namespace is not None:
+            await orch.delete_public_ip(orphan.namespace, orphan.instance)
 
 
 async def public_ip_renewal_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
     counts = {"warned": 0, "renewed": 0, "released": 0}
-    async with advisory_lock(sm, LockKey.PUBLIC_IP_RENEWAL) as got:
-        if not got:
-            return counts
-        counts = await service.renew_due(sm)
+    counts = await service.renew_due(sm)
     logger.info("public_ip_renewal_done", **counts)
     return counts
