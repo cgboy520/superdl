@@ -70,7 +70,6 @@ from app.modules.account import service as account_service
 from app.modules.billing import service as billing_service
 from app.modules.catalog import service as catalog_service
 from app.modules.customimages import service as customimages_service
-from app.modules.fabric import service as fabric_service
 from app.modules.netgw import service as netgw_service
 from app.modules.nodes import service as nodes_service
 from app.modules.notify import service as notify_service
@@ -90,7 +89,7 @@ from app.modules.orchestrator.schemas import (
     InstanceOut,
     InstanceSubscriptionOut,
 )
-from app.modules.orchestrator.storage import ensure_data_volume, org_storage_mounts
+from app.modules.orchestrator.storage import org_storage_mounts
 from app.modules.orchestrator.transitions import enqueue_converge, transition
 from app.modules.publicip import service as publicip_service
 
@@ -1365,28 +1364,31 @@ def build_pod_spec(
     )
 
 
-async def data_disk_mounts(session: AsyncSession, instance: Instance) -> tuple[PodVolumeMount, ...]:
-    """Mounts of the instance's disk snapshot (worker side): deleted / deleting / frozen disks are
-    skipped, a grace disk mounts read-only, a disk whose subvolume is not provisioned yet (created
-    together with the instance) is provisioned here first."""
-    out: list[PodVolumeMount] = []
+async def mounted_disks(session: AsyncSession, instance: Instance) -> list[DataDisk]:
+    """Data disks of the instance's snapshot that its next Pod mounts: the owner's, in a mounted
+    status."""
+    out: list[DataDisk] = []
     for disk_id in instance.data_disk_ids or ():
         disk = await session.get(DataDisk, disk_id)
-        if disk is None or disk.user_id != instance.user_id:
-            continue
-        if disk.status not in disks_service.MOUNTED_STATUSES:
-            continue
-        if disk.ceph_path is None:
-            await ensure_data_volume(session, disk)
-            disk.provisioned = True
-        out.append(
-            PodVolumeMount(
-                pvc_name=data_disk_pvc_name(disk.uuid),
-                mount_path=disk.mount_path,
-                read_only=disk.status == "grace",
-            )
+        if (
+            disk is not None
+            and disk.user_id == instance.user_id
+            and disk.status in disks_service.MOUNTED_STATUSES
+        ):
+            out.append(disk)
+    return out
+
+
+async def data_disk_mounts(session: AsyncSession, instance: Instance) -> tuple[PodVolumeMount, ...]:
+    """Mounts of the instance's disk snapshot: a grace disk mounts read-only."""
+    return tuple(
+        PodVolumeMount(
+            pvc_name=data_disk_pvc_name(disk.uuid),
+            mount_path=disk.mount_path,
+            read_only=disk.status == "grace",
         )
-    return tuple(out)
+        for disk in await mounted_disks(session, instance)
+    )
 
 
 def startup_failure_threshold(creating_timeout_seconds: int) -> int:
@@ -1396,11 +1398,15 @@ def startup_failure_threshold(creating_timeout_seconds: int) -> int:
 
 
 async def build_pod_spec_with_cluster(
-    session: AsyncSession, instance: Instance, *, image_pull_secret: str | None = None
+    session: AsyncSession,
+    instance: Instance,
+    *,
+    image_pull_secret: str | None = None,
+    fabric: FabricAttach | None = None,
 ) -> InstancePodSpec:
-    """For outbox handlers: with the cluster distribution context, the data-disk mounts of the
-    instance's snapshot, the instance's L3 attachment and its fabric attachment (R9; allocates
-    the account slot / instance address and ensures the namespace's fabric network)."""
+    """For the worker: the Pod spec with the cluster distribution, the data-disk and organization
+    mounts of the instance's snapshot and its L3 attachment. Reads only; fabric is what
+    fabric.instance_attach allocated for this boot."""
     row = await nodes_service.get_cluster_status(session)
     cfg = await get_runtime_config(session)
     return build_pod_spec(
@@ -1411,7 +1417,7 @@ async def build_pod_spec_with_cluster(
         image_pull_secret=image_pull_secret,
         netgw=await netgw_service.instance_attach(session, instance),
         gpu_node_vcpu_cap=cfg.gpu_node_cpu_instance_vcpu_cap,
-        fabric=await fabric_service.instance_attach(session, instance),
+        fabric=fabric,
     )
 
 

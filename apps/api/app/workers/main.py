@@ -22,7 +22,7 @@ from app.core.db import get_sessionmaker
 from app.core.http import bearer_matches
 from app.core.logging import get_logger, setup_logging
 from app.core.metrics import WORKER_HEARTBEAT_TS
-from app.core.outbox import process_one
+from app.core.outbox import listen_for_tasks, process_one
 from app.core.timeutil import now_utc
 from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
@@ -38,7 +38,8 @@ from app.workers.watch import watch_instance_pods
 
 logger = get_logger(__name__)
 
-POLL_INTERVAL_SECONDS = 1.0
+#: Fallback when no notification arrives: delayed tasks and retries become due on the clock.
+POLL_INTERVAL_SECONDS = 5.0
 HEARTBEAT_INTERVAL_SECONDS = 10.0
 #: The database heartbeat row is written every Nth tick of the heartbeat loop.
 DB_HEARTBEAT_EVERY = 3
@@ -101,8 +102,22 @@ async def heartbeat_loop(worker_id: str = "", components: tuple[str, ...] = ()) 
             await asyncio.wait_for(_stop.wait(), timeout=HEARTBEAT_INTERVAL_SECONDS)
 
 
+async def _idle(wake: asyncio.Event) -> None:
+    """Wait for a task notification, the stop signal or the polling interval."""
+    waits = [asyncio.ensure_future(wake.wait()), asyncio.ensure_future(_stop.wait())]
+    try:
+        await asyncio.wait(
+            waits, timeout=POLL_INTERVAL_SECONDS, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        for wait in waits:
+            wait.cancel()
+    wake.clear()
+
+
 async def outbox_loop(worker_id: str, task_types: frozenset[str] | None = None) -> None:
-    """Process the outbox concurrently; task_types None = no filter, an empty set claims nothing."""
+    """Process the outbox concurrently; task_types None = no filter, an empty set claims nothing.
+    A committed task of a served type wakes the lanes at once."""
     sm = get_sessionmaker()
     logger.info(
         "outbox_worker_started",
@@ -110,6 +125,11 @@ async def outbox_loop(worker_id: str, task_types: frozenset[str] | None = None) 
         concurrency=OUTBOX_CONCURRENCY,
         task_types=sorted(task_types) if task_types is not None else "all",
     )
+    wake = asyncio.Event()
+
+    def on_task(task_type: str) -> None:
+        if task_types is None or task_type in task_types:
+            wake.set()
 
     async def claim_loop(lane: int) -> None:
         lane_id = f"{worker_id}-{lane}"
@@ -120,10 +140,15 @@ async def outbox_loop(worker_id: str, task_types: frozenset[str] | None = None) 
                 logger.exception("outbox_loop_error")
                 processed = False
             if not processed and not _stop.is_set():
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(_stop.wait(), timeout=POLL_INTERVAL_SECONDS)
+                await _idle(wake)
 
-    await asyncio.gather(*(claim_loop(i) for i in range(OUTBOX_CONCURRENCY)))
+    listener = asyncio.create_task(listen_for_tasks(on_task))
+    try:
+        await asyncio.gather(*(claim_loop(i) for i in range(OUTBOX_CONCURRENCY)))
+    finally:
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener
 
 
 def _metrics_wsgi_app(token: str | None) -> Callable[..., Any]:

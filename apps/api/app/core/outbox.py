@@ -13,12 +13,24 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
 import structlog
-from sqlalchemy import CheckConstraint, CursorResult, Index, String, Text, func, select, update
+from sqlalchemy import (
+    CheckConstraint,
+    Connection,
+    CursorResult,
+    Index,
+    String,
+    Text,
+    event,
+    func,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, get_engine
 from app.core.errors import current_request_id
 from app.core.logging import get_logger
 from app.core.metrics import (
@@ -85,6 +97,44 @@ class OutboxTask(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+#: Channel a commit that inserted a task notifies, with the task type as payload.
+NOTIFY_CHANNEL = "superdl_outbox"
+LISTEN_KEEPALIVE_SECONDS = 30.0
+LISTEN_RETRY_SECONDS = 5.0
+
+
+@event.listens_for(OutboxTask, "after_insert")
+def _notify_inserted(_mapper: Any, connection: Connection, task: OutboxTask) -> None:
+    """Same transaction as the insert: the notification is delivered when it commits."""
+    connection.execute(
+        text("SELECT pg_notify(:channel, :type)"), {"channel": NOTIFY_CHANNEL, "type": task.type}
+    )
+
+
+async def listen_for_tasks(on_task: Callable[[str], None]) -> None:
+    """Runs until cancelled: on_task(type) for every task a transaction committed, on a connection
+    of its own. A lost connection is re-established; callers keep polling as the fallback."""
+    while True:
+        try:
+            async with get_engine().connect() as connection:
+                raw = await connection.get_raw_connection()
+                driver: Any = raw.driver_connection
+
+                def notified(_conn: Any, _pid: int, _channel: str, payload: str) -> None:
+                    on_task(payload)
+
+                await driver.add_listener(NOTIFY_CHANNEL, notified)
+                try:
+                    while True:
+                        await asyncio.sleep(LISTEN_KEEPALIVE_SECONDS)
+                        await driver.fetchval("SELECT 1")
+                finally:
+                    await connection.invalidate()
+        except Exception:
+            logger.warning("outbox_listen_reconnecting", exc_info=True)
+            await asyncio.sleep(LISTEN_RETRY_SECONDS)
 
 
 Handler = Callable[[AsyncSession, "OutboxTask"], Awaitable[None]]

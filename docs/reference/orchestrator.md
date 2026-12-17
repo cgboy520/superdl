@@ -45,6 +45,7 @@ All online-service endpoints are in [services.md](./services.md). Instance-level
 - Ports are allocated from the `port_allocations` pool and returned on release / failure (not on stop); an exhausted pool fails creation with an explicit error; the level is refreshed by the reconciler's full pass into `superdl_ssh_port_pool_ports{state}`.
 - Per-user instance count, GPU count and CPU-instance vCPU count are three disjoint dimensions; values in [limits.md](./limits.md).
 - Every transition enqueues one task type, `instance.converge`, in its transaction: the worker gives the cluster what the status asks for (the instance's objects while creating / starting, the Pod deleted while stopping / releasing). The status moves when the reconciler sees the result. Reaching `released` enqueues `instance.disk_cleanup`, which removes the SSH Service, whatever a Pod left behind and the instance disk subvolume; data disks are independent, see [disks.md](./disks.md).
+- Provisioning writes in a fixed order (`handlers._provision`): SSH port, namespace baseline, pull credentials, instance disk, data disks created together with the instance, the fabric network of the namespace, then `create_instance`. `build_pod_spec_with_cluster` only reads: the fabric allocation is made by the handler and passed in.
 
 ### Storage
 

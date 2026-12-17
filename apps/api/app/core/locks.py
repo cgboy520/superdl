@@ -1,15 +1,17 @@
 """PostgreSQL advisory locks: single-instance execution of scheduled jobs (settlement / patrols /
 reconciler) across replicas."""
 
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from enum import IntEnum
 
 from prometheus_client import Gauge
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from app.core import metrics
+from app.core.db import get_engine
 
 
 class LockKey(IntEnum):
@@ -106,3 +108,44 @@ async def advisory_lock(sm: async_sessionmaker[AsyncSession], key: LockKey) -> A
         if not got:
             drop_stale_gauges(key)
         yield got
+
+
+class HeldLock:
+    """An advisory lock kept on its own connection for as long as a long-running holder lives."""
+
+    def __init__(self, connection: AsyncConnection | None) -> None:
+        self._connection = connection
+
+    @property
+    def held(self) -> bool:
+        return self._connection is not None
+
+    async def still_held(self) -> bool:
+        """False once the connection that holds the lock is gone (the server released it)."""
+        if self._connection is None:
+            return False
+        try:
+            await self._connection.execute(text("SELECT 1"))
+        except Exception:
+            return False
+        return True
+
+
+@asynccontextmanager
+async def hold_lock(key: LockKey) -> AsyncIterator[HeldLock]:
+    """Try to take the lock for a holder that keeps it for minutes or hours: a dedicated
+    autocommit connection, so nothing sits idle in a transaction. HeldLock.held says whether it
+    was taken; the lock is released on exit."""
+    async with get_engine().connect() as raw:
+        connection = await raw.execution_options(isolation_level="AUTOCOMMIT")
+        got = (
+            await connection.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": int(key)})
+        ).scalar_one()
+        try:
+            yield HeldLock(connection if got else None)
+        finally:
+            if got:
+                with contextlib.suppress(Exception):
+                    await connection.execute(
+                        text("SELECT pg_advisory_unlock(:key)"), {"key": int(key)}
+                    )

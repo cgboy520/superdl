@@ -11,10 +11,11 @@ from app.core.k8s import (
 )
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
+from app.modules.fabric import service as fabric_service
 from app.modules.orchestrator import statemachine as sm_def
 from app.modules.orchestrator.models import DataDisk, Instance
 from app.modules.orchestrator.ports import block_port, ensure_port
-from app.modules.orchestrator.service import build_pod_spec_with_cluster
+from app.modules.orchestrator.service import build_pod_spec_with_cluster, mounted_disks
 from app.modules.orchestrator.storage import (
     ensure_data_volume,
     ensure_system_volume,
@@ -36,17 +37,27 @@ async def _load(session: AsyncSession, task: OutboxTask) -> Instance | None:
 
 async def _provision(session: AsyncSession, instance: Instance) -> None:
     """Objects of the instance's next boot: SSH port, namespace, pull credentials, instance disk,
-    Pod, Services and route. When the NodePort is held by another cluster object the port is
-    marked blocked and the task retried with a new one."""
+    data disks created together with it, the fabric network, then the Pod, Services and route.
+    When the NodePort is held by another cluster object the port is marked blocked and the task
+    retried with a new one."""
     orch = get_orchestrator()
     if instance.with_ssh:
         instance.ssh_port = await ensure_port(session, instance)
     await orch.ensure_namespace(instance.k8s_namespace)
     pull_secret = await ensure_registry_pull_secret(session, instance.k8s_namespace)
     await ensure_system_volume(session, instance)
+    for disk in await mounted_disks(session, instance):
+        if disk.ceph_path is None:
+            await ensure_data_volume(session, disk)
+            disk.provisioned = True
+    fabric = await fabric_service.instance_attach(session, instance)
+    if fabric is not None:
+        await orch.ensure_fabric_network(fabric.network)
     try:
         await orch.create_instance(
-            await build_pod_spec_with_cluster(session, instance, image_pull_secret=pull_secret)
+            await build_pod_spec_with_cluster(
+                session, instance, image_pull_secret=pull_secret, fabric=fabric
+            )
         )
     except NodePortTaken as exc:
         instance_id = instance.id

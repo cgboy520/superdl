@@ -324,3 +324,33 @@ class TestPendingMetrics:
         await report_pending_metrics(sm)
         assert OUTBOX_PENDING_OLDEST_AGE.labels(task_type="t_drained")._value.get() == 0
         assert OUTBOX_TASKS.labels(task_type="t_drained", status="pending")._value.get() == 0
+
+
+class TestNotify:
+    async def test_a_committed_task_reaches_the_listener(self, sm):
+        """A worker waiting for work must hear of a task the moment its transaction commits, and
+        not before; a rolled-back enqueue stays silent."""
+        import asyncio
+        import contextlib
+
+        from app.core.outbox import enqueue, listen_for_tasks
+
+        heard: asyncio.Queue[str] = asyncio.Queue()
+        listener = asyncio.create_task(listen_for_tasks(heard.put_nowait))
+        try:
+            await asyncio.sleep(0.5)
+            async with sm() as session:
+                enqueue(session, "test.rolled_back", {})
+                await session.flush()
+                await session.rollback()
+            async with sm() as session:
+                enqueue(session, "test.committed", {})
+                await session.flush()
+                assert heard.empty()
+                await session.commit()
+            assert await asyncio.wait_for(heard.get(), timeout=5) == "test.committed"
+            assert heard.empty()
+        finally:
+            listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await listener
