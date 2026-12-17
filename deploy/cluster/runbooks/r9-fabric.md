@@ -47,16 +47,14 @@ settings (traffic class 106 = DSCP 26 = priority 3) put RDMA in the lossless cla
 
 ## Cluster side
 
-1. `nvidia-network-operator` is exempt from `superdl-global-pod-guard`
-   (`admission/tenant-restrictions.yaml`; apply it before the operator).
-2. NVIDIA Network Operator (helm chart `nvidia/network-operator`) with: the cluster's own NFD
+1. NVIDIA Network Operator (helm chart `nvidia/network-operator`) with: the cluster's own NFD
    (`nfd.enabled=false`), `sriovNetworkOperator.enabled=true`, controllers on the control plane,
    SR-IOV config daemon only on `superdl.io/fabric=roce`, `disableDrain: true`,
    `disablePlugins: [mellanox]` (the operator never writes NIC firmware or drains a node).
-3. `NicClusterPolicy`: node agents only on `superdl.io/fabric=roce`; Multus (thin) with
+2. `NicClusterPolicy`: node agents only on `superdl.io/fabric=roce`; Multus (thin) with
    `"namespaceIsolation": true` and a `globalNamespaces` value naming a namespace that never
    exists; the CNI plugins (static IPAM and tuning come from there).
-4. `SriovNetworkNodePolicy`: `externallyManaged: false`, `numVfs: 8`, `isRdma: true`,
+3. `SriovNetworkNodePolicy`: `externallyManaged: false`, `numVfs: 8`, `isRdma: true`,
    `deviceType: netdevice`, PF by name, `resourceName: roce_vf` (resource `nvidia.com/roce_vf`, the
    default of `SUPERDL_FABRIC_VF_RESOURCE`), node selector = the fabric node label.
 

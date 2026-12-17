@@ -10,13 +10,19 @@ shift
 
 cd "$(dirname "$0")"
 
-echo "==> admission policies admission/tenant-restrictions.yaml (eight VAPs, all Deny)"
+echo "==> admission policies admission/tenant-restrictions.yaml (all Deny)"
 kubectl apply -f admission/tenant-restrictions.yaml
-for _b in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-field-scope \
-  superdl-global-pod-guard superdl-platform-pod-secret-scope superdl-platform-job-secret-scope \
-  superdl-node-delete-scope superdl-node-registration; do
+_policies=" superdl-tenant-pod-baseline superdl-dataplane-pod-baseline superdl-node-registration "
+for _b in $_policies; do
   kubectl get validatingadmissionpolicy "$_b" > /dev/null
   kubectl get validatingadmissionpolicybinding "$_b" > /dev/null
+done
+# Policies under the platform's name prefix that the file does not ship are removed: one left
+# behind keeps denying what the platform now writes.
+for _kind in validatingadmissionpolicybinding validatingadmissionpolicy; do
+  for _b in $(kubectl get "$_kind" -o name | sed -n 's#^.*/\(superdl-.*\)$#\1#p'); do
+    [[ "$_policies" == *" $_b "* ]] || kubectl delete "$_kind" "$_b"
+  done
 done
 
 if kubectl get namespace cert-manager > /dev/null 2>&1; then

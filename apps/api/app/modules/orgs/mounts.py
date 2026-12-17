@@ -2,10 +2,10 @@
 organization's own cephx key, mounted at /mnt/org/<name> in every member's instances from their
 next start. Owners and admins manage them; members see name, mount point and access.
 
-The key is checked in user space (libcephfs) by tenant-mgr before any instance mounts it; only
-ready and enabled mounts reach a Pod. Volume objects are per (mount revision, member namespace)
-and labelled, so a change, a removed member, a deleted mount or a dissolved organization is a
-label sweep; claims still mounted finish deleting when their Pod is gone."""
+The key is checked in user space (libcephfs) by the cluster worker before any instance mounts it;
+only ready and enabled mounts reach a Pod. Volume objects are per (mount revision, member
+namespace) and labelled, so a change, a removed member, a deleted mount or a dissolved
+organization is a label sweep; claims still mounted finish deleting when their Pod is gone."""
 
 import re
 from dataclasses import dataclass
@@ -293,7 +293,7 @@ async def _mount_uuids(session: AsyncSession, org_id: int) -> list[str]:
 
 async def on_members_removed(session: AsyncSession, org_id: int, user_ids: set[int]) -> None:
     """Removed members' namespaces lose the organization's mount objects (same transaction as the
-    removal; the sweep runs on tenant-mgr)."""
+    removal; the sweep runs on the cluster worker)."""
     uuids = await _mount_uuids(session, org_id)
     if not uuids:
         return
@@ -344,7 +344,7 @@ async def ready_mounts_for_user(session: AsyncSession, user_id: int) -> list[Org
     ]
 
 
-@outbox_handler(MOUNT_CHECK_TASK, component=WorkerComponent.TENANT_MGR)
+@outbox_handler(MOUNT_CHECK_TASK, component=WorkerComponent.CLUSTER)
 async def handle_mount_check(session: AsyncSession, task: OutboxTask) -> None:
     """Mount the directory in user space with the organization's key and list it; the result
     lands only when the revision is still the one that was checked."""
@@ -367,7 +367,7 @@ async def handle_mount_check(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("org_mount_checked", mount_uuid=locked.uuid, ok=error is None)
 
 
-@outbox_handler(MOUNT_SWEEP_TASK, component=WorkerComponent.TENANT_MGR)
+@outbox_handler(MOUNT_SWEEP_TASK, component=WorkerComponent.CLUSTER)
 async def handle_mount_sweep(_session: AsyncSession, task: OutboxTask) -> None:
     """Delete organization mount objects: per mount (everywhere, or except keep_revision) and
     optionally only in one namespace."""

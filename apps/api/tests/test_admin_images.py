@@ -1,8 +1,6 @@
 """Admin image CRUD / prewarm contract: audit, coverage computation (overall and per pool),
 public is_prewarmed and download size semantics."""
 
-from decimal import Decimal
-
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -188,9 +186,7 @@ class TestPoolCoverageAndDownloadSize:
         ah = await admin_headers(sm, client, role="ops")
         image_id = await _cached_everywhere_but_kata(client, sm, ah)
         hami = await create_test_sku(sm)
-        kata = await create_test_sku(
-            sm, tier="dedicated", gpu_cores_pct=100, oversell_cores=Decimal("1")
-        )
+        kata = await create_test_sku(sm, tier="dedicated", gpu_cores_pct=100)
         cpu = await create_test_sku(sm, gpu_model="CPU", tier="cpu", gpu_cores_pct=0, vram_gb=0)
         assert await _image_field(client, image_id, "is_prewarmed", hami) is True
         assert await _image_field(client, image_id, "is_prewarmed", kata) is False

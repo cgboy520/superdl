@@ -47,6 +47,7 @@ async def _gateway(client, headers, **over: Any) -> dict[str, Any]:
 
 
 async def _instance(sm, user_id: int, *, status: str = "running", **kw: Any) -> str:
+    kw.setdefault("node_name", "fake-hami-node-1")
     instance_id, _ = await seed_instance(sm, user_id, status=status, wallet_credit=False, **kw)
     uuid = uuid4().hex
     async with sm() as session:

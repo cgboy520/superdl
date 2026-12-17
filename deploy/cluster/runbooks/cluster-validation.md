@@ -12,7 +12,7 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 - [ ] `kubectl -n kube-system exec ds/cilium -- cilium-dbg status` on every node: `BandwidthManager: EDT with BPF [BBR]`, `Routing: … Host: BPF`, `Masquerading: BPF`
 - [ ] Installer source reachable: `curl -fsSI https://get.rke2.io` / `https://get.k3s.io` (or the mirror matching the chosen `node_install_mirror`) returns 200; hardware-related limits in [hardware-notes.md](./hardware-notes.md)
 - [ ] The platform component placement label is only on control-plane nodes: `kubectl get nodes -l node-restriction.kubernetes.io/superdl-infra=true` at least one, and **none of them carries `node-restriction.kubernetes.io/superdl-pool`**; `preflight.sh` runs the same positive and negative checks. The 2 replicas of api / workers / frontends / Envoy spread by hostname with `DoNotSchedule`: **redundancy needs ≥2 infra nodes** (one node puts both replicas on the same machine); with two, `kubectl -n superdl get pods -o wide` shows every Deployment's two replicas on different nodes; after pulling one infra node the replacement replica stays Pending until the node returns, which is the expected signal
-- [ ] **The global Pod fallback policy is `Deny`** (`superdl-global-pod-guard`, `admission/tenant-restrictions.yaml`): `kubectl debug node/<node>` lands in the `default` ns by default and is refused; add `--namespace kube-system` (an exempt ns) when debugging
+- [ ] **The three admission policies are `Deny`** (`admission/tenant-restrictions.yaml`; the admin Cluster page shows them as "Admission policies"): `bash deploy/app/tests/access.sh` passes against the cluster (dry-run only; it leaves the namespace `tenant-probe` behind)
 
 ## B. Kata whole-card passthrough
 
@@ -46,7 +46,7 @@ Checks CI cannot cover; each item is "what to do + pass criterion".
 ## C. HAMi shared pool
 
 - [ ] 2 instances on the same card (50% compute / 8G VRAM each): `nvidia-smi` in each sees only the quota VRAM
-- [ ] Interference load test: one instance at full load, record the other's throughput drop (sets the oversell ratio)
+- [ ] Interference load test: one instance at full load, record the other's throughput drop (the compute limit of a share holds)
 - [ ] VRAM over-limit rejected: an allocation beyond gpumem OOMs inside the container without touching the neighbour
 - [ ] HAMi on k3s: `kubeScheduler.image.tag` in `values/light/hami-light.yaml` matches the cluster version, `devices.nvidia.runtimeClassName=nvidia` is effective, the RuntimeClass `nvidia` exists; the rendered hami-device-plugin DaemonSet nodeSelector is only `node-restriction.kubernetes.io/superdl-pool: hami` (the chart default `gpu: "on"` removed with null)
 - [ ] Ordering the shared tier on k3s without HAMi installed: the error names the missing component, not a timeout or 500

@@ -3,15 +3,17 @@
 # image change; clusters that offer no public IPs skip this file.
 #
 # Before applying, replace the image with the pushed digest of deploy/pubip
-# (<registry>/<project>/superdl-pubip@sha256:...). Admission policy 4 refuses any other image, any
-# capability beyond NET_ADMIN / NET_RAW and a writable root in this namespace.
+# (<registry>/<project>/superdl-pubip@sha256:...). The admission policy
+# superdl-dataplane-pod-baseline refuses any other image, any capability beyond NET_ADMIN / NET_RAW
+# and a writable root in this namespace.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: superdl-pubip
   labels:
     app.kubernetes.io/part-of: superdl
-    # The agent runs on the host network; the real limits are admission policy 4.
+    # The agent runs on the host network; the real limits are the admission policy
+    # superdl-dataplane-pod-baseline.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/audit: baseline
     pod-security.kubernetes.io/audit-version: latest
@@ -67,7 +69,7 @@ subjects:
     name: superdl-pubip-agent
     namespace: superdl-pubip
 ---
-# The tenant worker writes the desired addresses and reads the applied ones; nothing else here.
+# The cluster worker writes the desired addresses and reads the applied ones; nothing else here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -94,7 +96,7 @@ roleRef:
   name: superdl-pubip
 subjects:
   - kind: ServiceAccount
-    name: superdl-tenant-mgr
+    name: superdl-cluster
     namespace: superdl
 ---
 apiVersion: apps/v1

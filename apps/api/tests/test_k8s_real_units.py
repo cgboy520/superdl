@@ -2,8 +2,10 @@
 
 # pyright: reportPrivateUsage=false
 
+import json
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -11,18 +13,21 @@ from typing import Any, cast
 import pytest
 import yaml
 from kubernetes_asyncio import client as k8s_client
+from kubernetes_asyncio.client.exceptions import ApiException
 
 from app.core.k8s.base import (
-    GPU_DEPLOY_DEVICE_PLUGIN_LABEL,
     INFRA_NODE_LABEL,
     KATA_RUNTIME_CLASS,
     NETGW_NAMESPACE,
     NETGW_TENANT_LABEL,
     POOL_NODE_LABEL,
     TENANT_CAPABILITIES,
+    WORKSPACE_CONTAINER,
     CephVolumeSpec,
+    GpuCard,
     InstancePodSpec,
     NodePortTaken,
+    PodStatus,
     PodVolumeMount,
 )
 from app.core.k8s.health import (
@@ -48,16 +53,25 @@ from app.core.k8s.kube import (
 from app.core.k8s.kube_memory import MemoryKube
 from app.core.k8s.kube_real import RealKube
 from app.core.k8s.orchestrator import (
+    CLUSTER_WORKER_SA,
     EGRESS_BLOCKED_TCP_PORTS,
     GATEWAY_DATAPLANE_NAMESPACE,
     PRIVATE_CIDRS,
+    TENANT_CLUSTER_ROLE,
+    TENANT_ROLE_BINDING,
     Orchestrator,
     _node_is_infra,
     build_ceph_pv,
     build_ceph_pvc,
     build_ceph_secret,
     build_instance_pod,
+    cpu_millis,
+    parse_hami_allocation,
+    parse_hami_devices,
+    pod_requests,
+    quantity_bytes,
 )
+from app.core.timeutil import now_utc
 
 
 def _bare() -> Orchestrator:
@@ -86,7 +100,7 @@ class TestQtyToBytes:
         ],
     )
     def test_parse(self, q: str | None, expected: int):
-        assert Orchestrator._qty_to_bytes(q) == expected
+        assert quantity_bytes(q) == expected
 
 
 class TestEgressPortRanges:
@@ -231,6 +245,82 @@ class TestInstanceSecretHandling:
             await orch.create_instance(self._spec())
 
 
+class TestPodStatus:
+    """What the platform reads from a Pod the node could not run."""
+
+    @staticmethod
+    async def _status(pod_status: k8s_client.V1PodStatus) -> PodStatus:
+        orch, kube = await _tenant_orch()
+        kube.put(
+            POD,
+            k8s_client.V1Pod(
+                metadata=k8s_client.V1ObjectMeta(
+                    name="inst-1", namespace="tenant-1", creation_timestamp=now_utc()
+                ),
+                spec=k8s_client.V1PodSpec(containers=[], node_name="gpu-1"),
+                status=pod_status,
+            ),
+        )
+        return await orch.get_status("tenant-1", "inst-1")
+
+    @staticmethod
+    def _refused(name: str = WORKSPACE_CONTAINER) -> k8s_client.V1ContainerStatus:
+        """A container the runtime could not start: the start time it reports is zero."""
+        ended = k8s_client.V1ContainerStateTerminated(
+            exit_code=128,
+            reason="StartError",
+            message="failed to create task:\n nvml error: unknown error",
+            started_at=datetime.fromtimestamp(0, UTC),
+            finished_at=now_utc(),
+        )
+        return k8s_client.V1ContainerStatus(
+            name=name,
+            ready=False,
+            restart_count=3,
+            image="",
+            image_id="",
+            state=k8s_client.V1ContainerState(
+                waiting=k8s_client.V1ContainerStateWaiting(reason="CrashLoopBackOff")
+            ),
+            last_state=k8s_client.V1ContainerState(terminated=ended),
+        )
+
+    async def test_container_the_runtime_could_not_start_never_started(self):
+        """Fails when the runtime's zero start time counts as a start: a service that could
+        not start would be billed as occupied since 1970."""
+        st = await self._status(
+            k8s_client.V1PodStatus(phase="Running", container_statuses=[self._refused()])
+        )
+        assert st.started_at is None
+        assert (st.ended, st.failure) == (False, None)
+
+    async def test_ended_pod_says_which_container_failed_and_why(self):
+        """Fails when the operators' notice about a node cannot say what the kubelet reported."""
+        refused = self._refused()
+        refused.state = refused.last_state
+        st = await self._status(
+            k8s_client.V1PodStatus(phase="Failed", container_statuses=[refused])
+        )
+        assert st.ended and st.started_at is None
+        assert st.failure == (
+            "workspace: StartError (exit 128) failed to create task: nvml error: unknown error"
+        )
+
+    async def test_reason_of_the_pod_itself_comes_first(self):
+        """A Pod the kubelet refused (a device request it could not serve) has no container
+        status at all."""
+        st = await self._status(
+            k8s_client.V1PodStatus(
+                phase="Failed",
+                reason="UnexpectedAdmissionError",
+                message="Allocate failed due to no healthy devices present",
+            )
+        )
+        assert st.failure == (
+            "UnexpectedAdmissionError: Allocate failed due to no healthy devices present"
+        )
+
+
 def _ceph_spec(**over: Any) -> CephVolumeSpec:
     base: dict[str, Any] = {
         "namespace": "tenant-1",
@@ -337,6 +427,54 @@ class TestCephVolumeObjects:
             await orch.ensure_ceph_volume(spec)
 
 
+class _RefusingApi:
+    """An API client that answers 403 inside a namespace, as the API server does for an account
+    bound per namespace, and 404 or 200 for the namespace itself."""
+
+    def __init__(self, *, namespace_exists: bool) -> None:
+        self.namespace_exists = namespace_exists
+
+    async def call_api(self, path: str, _method: str, **_kwargs: Any) -> Any:
+        if re.fullmatch(r"/api/v1/namespaces/[^/]+", path):
+            if self.namespace_exists:
+                return {}
+            raise ApiException(status=404, reason="Not Found")
+        raise ApiException(status=403, reason="Forbidden")
+
+
+class TestNamespaceThatDoesNotExist:
+    """Sweeps reach accounts that never had an instance: their namespace was never created."""
+
+    @staticmethod
+    def _kube(monkeypatch: pytest.MonkeyPatch, *, namespace_exists: bool) -> RealKube:
+        kube = RealKube(connect_timeout=1, read_timeout=1)
+        api = _RefusingApi(namespace_exists=namespace_exists)
+
+        async def client() -> Any:
+            return api
+
+        monkeypatch.setattr(kube, "_client", client)
+        return kube
+
+    async def test_reads_as_empty_and_absent(self, monkeypatch):
+        """Fails when a refusal inside a missing namespace is reported as an error: clean-up
+        tasks of an account without a namespace retry without end."""
+        kube = self._kube(monkeypatch, namespace_exists=False)
+        assert await kube.list(POD, namespace="tenant-none") == []
+        assert await kube.get(SECRET, "x", "tenant-none") is None
+        await kube.delete(SECRET, "x", "tenant-none")
+
+    async def test_a_refusal_in_a_namespace_that_exists_stays_a_refusal(self, monkeypatch):
+        """Fails when missing access is reported as "nothing there": a namespace without its
+        binding would look empty and its instances would be judged gone."""
+        kube = self._kube(monkeypatch, namespace_exists=True)
+        with pytest.raises(KubeError) as raised:
+            await kube.list(POD, namespace="tenant-1")
+        assert raised.value.status == 403
+        with pytest.raises(KubeError):
+            await kube.get(SECRET, "x", "tenant-1")
+
+
 async def test_list_follows_continue_tokens(monkeypatch):
     """A list longer than one page must return every item, not the first page."""
     kube = RealKube(connect_timeout=1, read_timeout=1)
@@ -357,32 +495,31 @@ async def test_list_follows_continue_tokens(monkeypatch):
 
 
 def _pod(
-    *,
-    pool: str | None,
+    name: str,
     node_name: str | None,
-    gpu: int,
-    cores: int | None = None,
-    extra: dict[str, str] | None = None,
-    name: str = "",
+    *,
+    requests: dict[str, str],
+    init: dict[str, str] | None = None,
+    overhead: dict[str, str] | None = None,
+    labels: dict[str, str] | None = None,
+    phase: str = "Running",
 ) -> Any:
-    limits = {"nvidia.com/gpu": str(gpu), **(extra or {})}
-    if cores is not None:
-        limits["nvidia.com/gpucores"] = str(cores)
+    """A scheduled Pod with one container (and optionally one init container) of the requests."""
+
+    def container(kind: str, amounts: dict[str, str]) -> Any:
+        return k8s_client.V1Container(
+            name=kind, resources=k8s_client.V1ResourceRequirements(requests=amounts)
+        )
+
     return k8s_client.V1Pod(
-        metadata=k8s_client.V1ObjectMeta(
-            name=name, namespace="tenant-1", labels={"superdl.io/managed": "true"}
-        ),
+        metadata=k8s_client.V1ObjectMeta(name=name, namespace="kube-system", labels=labels),
         spec=k8s_client.V1PodSpec(
-            node_selector=({POOL_NODE_LABEL: pool} if pool else None),
             node_name=node_name,
-            containers=[
-                k8s_client.V1Container(
-                    name="workspace",
-                    resources=k8s_client.V1ResourceRequirements(limits=limits),
-                )
-            ],
+            containers=[container("main", requests)],
+            init_containers=[container("init", init)] if init else None,
+            overhead=overhead,
         ),
-        status=k8s_client.V1PodStatus(phase="Running"),
+        status=k8s_client.V1PodStatus(phase=phase),
     )
 
 
@@ -418,29 +555,26 @@ async def test_node_bar_is_one_key_of_the_refusal_list() -> None:
     assert await orch.barred_nodes() == set()
 
 
-def _orch_with(pods: list[Any]) -> Orchestrator:
-    """An Orchestrator whose store holds the Pods."""
-    orch = _bare()
-    for index, pod in enumerate(pods):
-        pod.metadata.name = pod.metadata.name or f"pod-{index}"
-        cast(MemoryKube, orch.kube).put(POD, pod)
-    return orch
-
-
-def _k8s_node(name: str, labels: dict[str, str]) -> Any:
+def _k8s_node(
+    name: str,
+    labels: dict[str, str],
+    *,
+    allocatable: dict[str, str] | None = None,
+    annotations: dict[str, str] | None = None,
+) -> Any:
     return k8s_client.V1Node(
-        metadata=k8s_client.V1ObjectMeta(name=name, labels=labels),
+        metadata=k8s_client.V1ObjectMeta(name=name, labels=labels, annotations=annotations),
         spec=k8s_client.V1NodeSpec(unschedulable=False),
         status=k8s_client.V1NodeStatus(
             conditions=[k8s_client.V1NodeCondition(type="Ready", status="True")],
-            allocatable={"nvidia.com/gpu": "0"},
+            allocatable=allocatable or {"nvidia.com/gpu": "0"},
             capacity={"cpu": "8", "memory": "16Gi", "ephemeral-storage": "100Gi"},
         ),
     )
 
 
 class TestListNodesInfra:
-    """infra flag and pool-label selector of the node view."""
+    """infra flag and pool label of the node view."""
 
     @pytest.mark.parametrize(
         ("labels", "expected"),
@@ -456,9 +590,9 @@ class TestListNodesInfra:
     def test_node_is_infra(self, labels, expected):
         assert _node_is_infra(labels) is expected
 
-    async def test_list_nodes_marks_infra_and_selects_by_pool_label(self):
-        """Only the pool label key selects nodes by default; the infra flag follows the
-        control-plane role / placement labels."""
+    async def test_list_nodes_reads_every_node_and_only_the_protected_pool_label(self):
+        """Every node is listed; only the pool label key in the protected prefix names a pool;
+        the infra flag follows the control-plane role / placement labels."""
         orch = _bare()
         for node in (
             _k8s_node("cp-1", {"node-role.kubernetes.io/control-plane": "true"}),
@@ -466,77 +600,152 @@ class TestListNodesInfra:
             _k8s_node("rogue-1", {"superdl.io/pool": "hami"}),
         ):
             cast(MemoryKube, orch.kube).put(NODE, node)
-        out = {n.name: n for n in await orch.list_nodes(include_unlabeled=True)}
-        assert out["cp-1"].infra is True and out["cp-1"].pool_label == "unknown"
+        out = {n.name: n for n in await orch.list_nodes()}
+        assert out["cp-1"].infra is True and out["cp-1"].pool_label == ""
         assert out["gpu-1"].infra is False and out["gpu-1"].pool_label == "hami"
-        assert out["rogue-1"].infra is False and out["rogue-1"].pool_label == "unknown"
-        assert [n.name for n in await orch.list_nodes()] == ["gpu-1"]
+        assert out["rogue-1"].infra is False and out["rogue-1"].pool_label == ""
 
-    async def test_list_nodes_without_gpu_usage_reads_no_pods(self):
-        """gpu_usage=False never lists Pods: the prewarm SA has no cluster-wide pods RBAC (403
-        every round)."""
+    async def test_one_node_reads_the_same_alone_as_in_the_list(self):
+        """The watch reduces each Node event with node_facts and compares it with the listed
+        view: a difference would run the node pass on every heartbeat."""
+        orch = _bare()
+        node = _k8s_node(
+            "gpu-1",
+            {POOL_NODE_LABEL: "hami", "nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090"},
+            annotations={
+                "hami.io/node-nvidia-register": "GPU-a,10,24564,100,NVIDIA-NVIDIA GeForce RTX"
+                " 4090,0,true:"
+            },
+        )
+        cast(MemoryKube, orch.kube).put(NODE, node)
+        [listed] = await orch.list_nodes()
+        assert orch.node_facts(node) == listed
+        assert listed.gpu_cards
+
+    async def test_list_nodes_reads_pods_only_for_capacity(self):
+        """Fails when the plain node view lists Pods: only what a node offers instances needs
+        the cluster-wide Pod list."""
 
         class NoPods(MemoryKube):
             async def list(self, kind: Any, **kwargs: Any) -> Any:
-                assert kind != POD, "pods listed with gpu_usage=False"
+                assert kind != POD, "pods listed without capacity=True"
                 return await super().list(kind, **kwargs)
 
         kube = NoPods()
         kube.put(NODE, _k8s_node("gpu-1", {POOL_NODE_LABEL: "hami"}))
-        out = await Orchestrator(kube).list_nodes(gpu_usage=False)
-        assert [(n.name, n.gpu_used) for n in out] == [("gpu-1", 0)]
+        out = await Orchestrator(kube).list_nodes()
+        assert [(n.name, n.tenant_cpu_m) for n in out] == [("gpu-1", 0)]
 
 
-class TestHamiCapacityAccounting:
-    """HAMi pool capacity: physical cards from the GFD label, used share converted by gpucores."""
+class TestNodeCapacity:
+    """What a node offers instances: its cards by pool, and the kubelet's allocatable minus what
+    the platform's own Pods request there."""
 
-    def _node(self, *, allocatable_gpu: int, gfd_count: str | None) -> Any:
-        labels = {POOL_NODE_LABEL: "hami"}
-        if gfd_count is not None:
-            labels["nvidia.com/gpu.count"] = gfd_count
-        return SimpleNamespace(
-            metadata=SimpleNamespace(name="hami-n1", labels=labels),
-            status=SimpleNamespace(allocatable={"nvidia.com/gpu": str(allocatable_gpu)}),
+    _REGISTER = "hami.io/node-nvidia-register"
+
+    async def _node(self, node: Any, *pods: Any) -> Any:
+        orch = _bare()
+        kube = cast(MemoryKube, orch.kube)
+        kube.put(NODE, node)
+        for pod in pods:
+            kube.put(POD, pod)
+        [out] = await orch.list_nodes(capacity=True)
+        return out
+
+    def test_registration_as_json_keeps_healthy_cards(self):
+        raw = json.dumps(
+            [
+                {"id": "GPU-a", "count": 10, "devmem": 24564, "devcore": 100, "health": True},
+                {"id": "GPU-b", "count": 10, "devmem": 24564, "devcore": 100, "health": False},
+            ]
         )
+        assert parse_hami_devices(raw) == (GpuCard("GPU-a", 24564, 10),)
 
-    def test_physical_count_prefers_gfd_label(self):
-        node = self._node(allocatable_gpu=20, gfd_count="2")
-        assert Orchestrator._physical_gpu_amount(node) == 2
-
-    def test_no_gfd_label_falls_back_to_allocatable(self):
-        """A non-partitioned pool (kata) without the GFD label: allocatable is the physical
-        count; vfio-bound cards are advertised as nvidia.com/pgpu by the sandbox device plugin
-        (no host driver, so no GFD label either)."""
-        node = SimpleNamespace(
-            metadata=SimpleNamespace(name="kata-n1", labels={POOL_NODE_LABEL: "kata"}),
-            status=SimpleNamespace(allocatable={"nvidia.com/pgpu": "8"}),
+    def test_registration_as_records_keeps_healthy_cards(self):
+        raw = (
+            "GPU-a,10,24564,100,NVIDIA-RTX 4090,0,true:GPU-b,10,24564,100,NVIDIA-RTX 4090,0,false:"
         )
-        assert Orchestrator._physical_gpu_amount(node) == 8
+        assert parse_hami_devices(raw) == (GpuCard("GPU-a", 24564, 10),)
 
-    def test_kata_passthrough_card_counts_as_one(self):
-        """A kata Pod holding nvidia.com/pgpu occupies whole cards."""
-        assert Orchestrator._pod_gpu_occupancy({"nvidia.com/pgpu": "2"}) == 2.0
+    @pytest.mark.parametrize("raw", [None, "", "not json", "[1, 2]", "{}"])
+    def test_unreadable_registration_is_no_cards(self, raw: str | None):
+        assert parse_hami_devices(raw) == ()
 
-    def test_hami_pool_missing_gfd_label_refused(self):
-        """A hami node without the GFD label: refused, counted as 0."""
-        node = self._node(allocatable_gpu=80, gfd_count=None)
-        assert Orchestrator._physical_gpu_amount(node) == 0
+    async def test_shared_node_sells_its_registered_cards(self):
+        """Fails when a shared node counts cards from anything but the HAMi registration: the
+        ledger would pin Pods to cards the scheduler does not know."""
+        registered = _k8s_node(
+            "hami-1",
+            {POOL_NODE_LABEL: "hami", "nvidia.com/gpu.count": "8"},
+            allocatable={"nvidia.com/gpu": "80"},
+            annotations={self._REGISTER: "GPU-a,10,24564,100,NVIDIA,0,true:"},
+        )
+        out = await self._node(registered)
+        assert (out.gpu_total, out.gpu_cards) == (1, (GpuCard("GPU-a", 24564, 10),))
+        bare = _k8s_node("hami-2", {POOL_NODE_LABEL: "hami", "nvidia.com/gpu.count": "8"})
+        assert (await self._node(bare)).gpu_total == 0
 
-    def test_one_share_per_card_counts_cards(self):
-        """deviceSplitCount 1: HAMi advertises one share per card, so allocatable equals the GFD
-        count; with the NVIDIA device plugin switched off the node counts its cards."""
-        node = self._node(allocatable_gpu=8, gfd_count="8")
-        node.metadata.labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] = "false"
-        assert Orchestrator._physical_gpu_amount(node) == 8
+    async def test_dedicated_node_sells_its_passthrough_cards(self):
+        node = _k8s_node("kata-1", {POOL_NODE_LABEL: "kata"}, allocatable={"nvidia.com/pgpu": "8"})
+        assert (await self._node(node)).gpu_total == 8
 
-    def test_one_share_per_card_with_device_plugin_refused(self):
-        """allocatable == cards while the NVIDIA device plugin may run (label true or missing):
-        the whole-card plugin advertising next to HAMi, refused as before."""
-        for value in ("true", None):
-            node = self._node(allocatable_gpu=8, gfd_count="8")
-            if value is not None:
-                node.metadata.labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] = value
-            assert Orchestrator._physical_gpu_amount(node) == 0
+    async def test_other_pools_count_discovered_or_advertised_cards(self):
+        discovered = _k8s_node(
+            "mig-1",
+            {POOL_NODE_LABEL: "mig", "nvidia.com/gpu.count": "2"},
+            allocatable={"nvidia.com/mig-1g.10gb": "14"},
+        )
+        out = await self._node(discovered)
+        assert (out.gpu_total, out.mig_slices) == (2, {"1g.10gb": 14})
+        advertised = _k8s_node("cpu-1", {POOL_NODE_LABEL: "cpu"})
+        assert (await self._node(advertised)).gpu_total == 0
+
+    async def test_tenant_budget_is_allocatable_minus_platform_requests(self):
+        """Fails when the node's own Pods are sold to instances, or instances are subtracted
+        twice (the ledger already counts them)."""
+        node = _k8s_node(
+            "n1",
+            {POOL_NODE_LABEL: "cpu"},
+            allocatable={"cpu": "7800m", "memory": "15Gi", "ephemeral-storage": "90Gi"},
+        )
+        pods = (
+            _pod("agent", "n1", requests={"cpu": "300m", "memory": "512Mi"}),
+            _pod(
+                "csi",
+                "n1",
+                requests={"cpu": "100m", "memory": "256Mi", "ephemeral-storage": "2Gi"},
+                init={"cpu": "1", "memory": "128Mi"},
+            ),
+            _pod("vm", "n1", requests={"cpu": "200m"}, overhead={"cpu": "250m", "memory": "1Gi"}),
+            _pod(
+                "tenant",
+                "n1",
+                requests={"cpu": "4", "memory": "8Gi"},
+                labels={"superdl.io/instance": "abc"},
+            ),
+            _pod("done", "n1", requests={"cpu": "2"}, phase="Succeeded"),
+            _pod("elsewhere", "n2", requests={"cpu": "2"}),
+            _pod("pending", None, requests={"cpu": "2"}),
+        )
+        out = await self._node(node, *pods)
+        assert out.tenant_cpu_m == 7800 - 300 - 1000 - 450
+        assert out.tenant_mem_mi == 15 * 1024 - 512 - 256 - 1024
+        assert out.tenant_disk_gi == 88
+
+    def test_pod_requests_take_the_larger_of_containers_and_init(self):
+        pod = _pod("p", "n1", requests={"cpu": "500m", "memory": "1Gi"}, init={"cpu": "2"})
+        assert pod_requests(pod) == (2000, 1024**3, 0)
+
+    @pytest.mark.parametrize(
+        ("quantity", "millis"), [("4", 4000), ("0.5", 500), ("3920m", 3920), (None, 0), ("x", 0)]
+    )
+    def test_cpu_millis(self, quantity: str | None, millis: int):
+        assert cpu_millis(quantity) == millis
+
+    def test_allocation_annotation_lists_each_card_once(self):
+        raw = "GPU-a,NVIDIA,8192,50:GPU-b,NVIDIA,8192,50:;GPU-a,NVIDIA,1024,10:;"
+        assert parse_hami_allocation(raw) == ("GPU-a", "GPU-b")
+        assert parse_hami_allocation(None) == ()
 
     def test_gfd_version_full_label(self):
         labels = {
@@ -559,43 +768,10 @@ class TestHamiCapacityAccounting:
         assert Orchestrator._gfd_version(labels, "runtime") == "13.3"
         assert Orchestrator._gfd_version({}, "driver") == ""
 
-    def test_occupancy_by_gpucores(self):
-        assert (
-            Orchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "1", "nvidia.com/gpucores": "50"})
-            == 0.5
-        )
-        assert (
-            Orchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "2", "nvidia.com/gpucores": "30"})
-            == 0.6
-        )
-        assert Orchestrator._pod_gpu_occupancy({"nvidia.com/gpu": "1"}) == 1.0
-
-    def test_mig_slices_are_counted_apart_from_whole_cards(self):
-        """A MIG request occupies slices of its profile, not whole cards."""
+    def test_mig_slices_are_read_per_profile(self):
         limits = {"nvidia.com/mig-1g.10gb": "2", "nvidia.com/mig-3g.40gb": "0", "cpu": "8"}
-        assert Orchestrator._pod_gpu_occupancy(limits) == 0.0
         assert Orchestrator._mig_amounts(limits) == {"1g.10gb": 2}
         assert Orchestrator._mig_amounts(None) == {}
-
-    async def test_used_by_node_ceils_after_share_sum(self):
-        """Shares are summed before rounding up (0.5 + 0.3 → 1); unscheduled Pods belong to no
-        node."""
-        pods = [
-            _pod(pool="hami", node_name="n1", gpu=1, cores=50),
-            _pod(pool="hami", node_name="n1", gpu=1, cores=30),
-            _pod(pool=None, node_name=None, gpu=9),
-        ]
-        assert await _orch_with(pods)._used_gpus_by_node() == ({"n1": 1}, {})
-
-    async def test_mig_slices_used_summed_per_node_and_profile(self):
-        pods = [
-            _pod(pool="mig", node_name="m1", gpu=0, extra={"nvidia.com/mig-1g.10gb": "2"}),
-            _pod(pool="mig", node_name="m1", gpu=0, extra={"nvidia.com/mig-1g.10gb": "1"}),
-            _pod(pool="mig", node_name=None, gpu=0, extra={"nvidia.com/mig-1g.10gb": "4"}),
-        ]
-        cards, slices = await _orch_with(pods)._used_gpus_by_node()
-        assert cards == {"m1": 0}
-        assert slices == {"m1": {"1g.10gb": 3}}
 
 
 def _spec(node_port: int = 31001) -> InstancePodSpec:
@@ -677,22 +853,105 @@ class TestTenantNamespace:
         assert (await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-1")).spec.hard["pods"] == "7"
 
     async def test_role_binding_points_at_the_cluster_role_only(self):
-        """Secret permissions in tenant namespaces go only through RoleBinding → ClusterRole
-        superdl-tenant-secrets; no Role is written."""
-        from app.core.k8s.orchestrator import TENANT_MGR_ROLE_NAME, TENANT_SECRETS_CLUSTER_ROLE
-
+        """The worker's access to a tenant namespace is one RoleBinding → ClusterRole
+        superdl-tenant; no Role is written."""
         orch, kube = await _tenant_orch("tenant-a")
         await orch.ensure_namespace("tenant-a")
-        binding = await kube.get(ROLE_BINDING, TENANT_MGR_ROLE_NAME, "tenant-a")
+        binding = await kube.get(ROLE_BINDING, TENANT_ROLE_BINDING, "tenant-a")
         assert (binding.role_ref.kind, binding.role_ref.name) == (
             "ClusterRole",
-            TENANT_SECRETS_CLUSTER_ROLE,
+            TENANT_CLUSTER_ROLE,
         )
-        assert (binding.subjects[0].name, binding.subjects[0].namespace) == (
-            "superdl-tenant-mgr",
-            orch.settings.k8s_platform_namespace,
-        )
+        assert [(s.name, s.namespace) for s in binding.subjects] == [
+            (CLUSTER_WORKER_SA, orch.settings.k8s_platform_namespace)
+        ]
         assert kube.objects(ROLE) == []
+
+    async def test_a_new_namespace_is_bound_before_anything_is_written_inside(self, monkeypatch):
+        """The worker holds no verb inside a namespace until its binding exists: writing the
+        policy or the quota first fails the first instance of every account with 403."""
+        orch = Orchestrator(MemoryKube())
+        kube = cast(MemoryKube, orch.kube)
+        writes: list[tuple[str, str]] = []
+        for verb in ("create", "apply"):
+            original = getattr(kube, verb)
+
+            def recording(original: Any = original, verb: str = verb) -> Any:
+                async def call(kind: Any, obj: Any) -> Any:
+                    writes.append((verb, kind.kind))
+                    return await original(kind, obj)
+
+                return call
+
+            monkeypatch.setattr(kube, verb, recording())
+        await orch.ensure_namespace("tenant-new")
+        assert writes[:2] == [("create", "Namespace"), ("create", "RoleBinding")]
+        assert writes[-1] == ("apply", "Namespace")
+        assert {kind for _verb, kind in writes[2:-1]} == {
+            "NetworkPolicy",
+            "ResourceQuota",
+            "LimitRange",
+        }
+
+    async def test_writes_wait_until_the_new_binding_is_in_force(self, monkeypatch):
+        """The API server refuses for a moment after the binding is written; that refusal is
+        waited out, any other error is raised."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
+        monkeypatch.setattr(orchestrator_mod, "BINDING_SETTLE_SECONDS", (0, 0))
+        orch = Orchestrator(MemoryKube())
+        kube = cast(MemoryKube, orch.kube)
+        original = kube.apply
+        refusals = {"left": 2}
+
+        async def settling(kind: Any, obj: Any) -> Any:
+            if refusals["left"]:
+                refusals["left"] -= 1
+                raise KubeError(403, "Forbidden", "not yet")
+            return await original(kind, obj)
+
+        monkeypatch.setattr(kube, "apply", settling)
+        await orch.ensure_namespace("tenant-new")
+        assert await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-new") is not None
+
+        async def broken(_kind: Any, _obj: Any) -> Any:
+            raise KubeError(500, "InternalError", "boom")
+
+        monkeypatch.setattr(kube, "apply", broken)
+        with pytest.raises(KubeError, match="boom"):
+            await orch.ensure_namespace("tenant-other")
+
+    async def test_existing_namespaces_take_a_changed_baseline(self, monkeypatch):
+        """Fails when a new binding, policy or quota only reaches namespaces created afterwards:
+        after an upgrade the worker has no access inside the namespaces that already exist."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
+        orch = Orchestrator(MemoryKube())
+        kube = cast(MemoryKube, orch.kube)
+        await orch.ensure_namespace("tenant-1")
+        managed = {"superdl.io/managed": "true"}
+        kube.put(
+            NAMESPACE,
+            k8s_client.V1Namespace(
+                metadata=k8s_client.V1ObjectMeta(name="tenant-old", labels=managed)
+            ),
+        )
+        kube.put(
+            NAMESPACE,
+            k8s_client.V1Namespace(
+                metadata=k8s_client.V1ObjectMeta(name="other-team", labels=managed)
+            ),
+        )
+        assert await orch.converge_tenant_namespaces() == 1
+        assert await kube.get(ROLE_BINDING, TENANT_ROLE_BINDING, "tenant-old") is not None
+        assert await kube.get(ROLE_BINDING, TENANT_ROLE_BINDING, "other-team") is None
+        assert await orch.converge_tenant_namespaces() == 0
+
+        monkeypatch.setitem(orchestrator_mod.TENANT_QUOTA, "pods", "7")
+        assert await orch.converge_tenant_namespaces() == 2
+        for namespace in ("tenant-1", "tenant-old"):
+            quota = await kube.get(RESOURCE_QUOTA, "tenant-quota", namespace)
+            assert quota.spec.hard["pods"] == "7"
 
 
 class TestServiceWorkloadObjects:
@@ -981,24 +1240,22 @@ class TestKataRuntimeBinding:
 
 
 class TestInstancePodPlacement:
-    """A Pod with several placement pools carries node affinity instead of a pool selector."""
+    """A placed Pod is bound to its node by a required node affinity on the node's name."""
 
-    def test_two_pools_become_required_in_and_a_preference_for_the_first(self):
+    def test_placed_pod_requires_its_node(self):
+        """Fails when the Pod may be scheduled anywhere but the node the ledger charged."""
         from app.core.k8s.orchestrator import build_instance_pod
 
-        spec = InstancePodSpec(
-            **{**_spec().__dict__, "node_selector": {}, "node_pools": ("cpu", "hami")}
-        )
-        affinity = cast(Any, build_instance_pod(spec)).spec.affinity.node_affinity
-        [required] = (
-            affinity.required_during_scheduling_ignored_during_execution.node_selector_terms
-        )
-        [req] = required.match_expressions
-        assert (req.key, req.operator, req.values) == (POOL_NODE_LABEL, "In", ["cpu", "hami"])
-        [preferred] = affinity.preferred_during_scheduling_ignored_during_execution
-        assert preferred.preference.match_expressions[0].values == ["cpu"]
+        spec = InstancePodSpec(**{**_spec().__dict__, "node_name": "gpu-7"})
+        pod_spec = cast(Any, build_instance_pod(spec)).spec
+        affinity = pod_spec.affinity.node_affinity
+        [term] = affinity.required_during_scheduling_ignored_during_execution.node_selector_terms
+        [field] = term.match_fields
+        assert (field.key, field.operator, field.values) == ("metadata.name", "In", ["gpu-7"])
+        assert pod_spec.node_name is None
+        assert pod_spec.node_selector == (_spec().node_selector or None)
 
-    def test_single_pool_keeps_the_plain_selector(self):
+    def test_unplaced_spec_carries_no_affinity(self):
         from app.core.k8s.orchestrator import build_instance_pod
 
         assert cast(Any, build_instance_pod(_spec())).spec.affinity is None

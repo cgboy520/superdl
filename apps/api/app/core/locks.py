@@ -21,6 +21,7 @@ class LockKey(IntEnum):
     """Transaction-level locks (pg_advisory_xact_lock) of serialised writes."""
 
     PLATFORM_CONFIG_WRITE = 1014
+    PLACEMENT = 1020
     PUBLIC_IP_ADDRESS_TABLE = 1023
     PUBLIC_IP_POOL = 1024
     PUBLIC_IP_BINDING = 1025

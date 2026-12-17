@@ -10,7 +10,6 @@ import type { NodeTypeOptionOut } from './nodeTypeOptionOut';
 export interface NodeOut {
   active_instances?: number;
   cuda_version?: string;
-  desired_pool?: string;
   disk_gb: number;
   driver_version?: string;
   expected_pool?: string;
@@ -19,16 +18,15 @@ export interface NodeOut {
   gpu_total: number;
   gpu_used: number;
   infra?: boolean;
-  label_synced?: boolean;
+  labels_applied?: boolean;
   last_seen?: string;
   mem_gb: number;
   mig?: NodeMigOut | null;
   name: string;
-  pool_label: string;
+  pool: string;
   status: string;
   tier?: string;
   type_options?: NodeTypeOptionOut[];
-  unlabeled?: boolean;
   vcpu: number;
   vram_gb?: number;
 }

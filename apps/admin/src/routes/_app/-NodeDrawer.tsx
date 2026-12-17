@@ -160,14 +160,11 @@ function NodeDiagnostics({ node, metrics }: { node: NodeRow; metrics: NodeMetric
   const mechanism = (pool: string | undefined) =>
     isMechanism(pool) ? t(MECHANISM_KEY[pool]) : t("nodes.diag.mech.unset");
   const mig = node.mig;
-  const modelKnown = !!node.gpu_model && node.gpu_model !== "GPU";
   const grafanaUrl = metrics?.grafana_url;
   const items: KeyValueItem[] = [
     {
       label: t("nodes.diag.mechanism"),
-      value: isSwitching(node)
-        ? `${mechanism(node.pool_label)} → ${mechanism(node.desired_pool)}`
-        : mechanism(node.pool_label),
+      value: isSwitching(node) ? `${mechanism(node.pool)} · ${t("nodes.switching")}` : mechanism(node.pool),
     },
     { label: t("nodes.diag.driver"), value: node.driver_version || null, mono: true },
     { label: "CUDA", value: node.cuda_version || null, mono: true },
@@ -193,11 +190,11 @@ function NodeDiagnostics({ node, metrics }: { node: NodeRow; metrics: NodeMetric
     },
     {
       label: t("nodes.diag.labelSync"),
-      value: !modelKnown
+      value: !node.pool
         ? t("nodes.diag.notApplicable")
-        : node.label_synced === false
-          ? t("nodes.diag.labelPending")
-          : t("nodes.diag.labelSynced"),
+        : node.labels_applied
+          ? t("nodes.diag.labelSynced")
+          : t("nodes.diag.labelPending"),
     },
     { label: t("nodes.diag.xid"), value: metrics ? String(metrics.xid_count_24h) : null },
   ];

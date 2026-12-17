@@ -1,4 +1,4 @@
-"""Storage patrol (tenant-mgr, 60 s): probe the Ceph cluster through the subvolume
+"""Storage patrol (cluster worker, 60 s): probe the Ceph cluster through the subvolume
 group (usage + quota → storage_status, the dispatch gate's source), then refresh the used bytes
 of the volumes checked longest ago, a bounded batch per round."""
 

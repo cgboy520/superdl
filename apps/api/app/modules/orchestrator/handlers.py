@@ -90,7 +90,7 @@ async def act(session: AsyncSession, instance: Instance) -> None:
 
 @outbox_handler(
     "instance.converge",
-    component=WorkerComponent.TENANT_MGR,
+    component=WorkerComponent.CLUSTER,
     retry=RetryPolicy(max_retries=8, timeout_seconds=300),
 )
 async def handle_converge(session: AsyncSession, task: OutboxTask) -> None:
@@ -101,7 +101,7 @@ async def handle_converge(session: AsyncSession, task: OutboxTask) -> None:
 
 @outbox_handler(
     "instance.disk_cleanup",
-    component=WorkerComponent.TENANT_MGR,
+    component=WorkerComponent.CLUSTER,
     retry=RetryPolicy(max_retries=None, backoff_base_seconds=30),
 )
 async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) -> None:
@@ -122,7 +122,7 @@ async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) 
 
 @outbox_handler(
     "disk.provision",
-    component=WorkerComponent.TENANT_MGR,
+    component=WorkerComponent.CLUSTER,
     retry=RetryPolicy(max_retries=None, backoff_base_seconds=30, backoff_max_seconds=1800),
 )
 async def handle_disk_provision(session: AsyncSession, task: OutboxTask) -> None:
@@ -140,7 +140,7 @@ async def handle_disk_provision(session: AsyncSession, task: OutboxTask) -> None
 
 @outbox_handler(
     "disk.deprovision",
-    component=WorkerComponent.TENANT_MGR,
+    component=WorkerComponent.CLUSTER,
     retry=RetryPolicy(max_retries=None, backoff_base_seconds=30, timeout_seconds=180),
 )
 async def handle_disk_deprovision(session: AsyncSession, task: OutboxTask) -> None:

@@ -191,9 +191,8 @@ else
 fi
 
 say "== Admission policies (ValidatingAdmissionPolicy must be effective as Deny) =="
-for binding in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-field-scope \
-  superdl-global-pod-guard superdl-platform-pod-secret-scope superdl-platform-job-secret-scope \
-  superdl-node-delete-scope superdl-node-registration; do
+for binding in superdl-tenant-pod-baseline superdl-dataplane-pod-baseline \
+  superdl-node-registration; do
   actions=$(kubectl get validatingadmissionpolicybinding "$binding" \
     -o jsonpath='{.spec.validationActions[*]}' 2>/dev/null || true)
   if [[ -z "$actions" ]]; then
@@ -201,7 +200,7 @@ for binding in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-nod
   elif [[ " $actions " == *" Deny "* ]]; then
     ok "ValidatingAdmissionPolicyBinding $binding validationActions=[$actions]"
   else
-    miss "ValidatingAdmissionPolicyBinding $binding validationActions=[$actions] lacks Deny (all eight are Deny in the repository: changed to Audit in the cluster?)"
+    miss "ValidatingAdmissionPolicyBinding $binding validationActions=[$actions] lacks Deny (every policy is Deny in the repository: changed to Audit in the cluster?)"
   fi
   if ! kubectl get validatingadmissionpolicy "$binding" >/dev/null 2>&1; then
     miss "ValidatingAdmissionPolicy $binding missing while its Binding exists: the policy was rejected by the apiserver (usually a CEL error), which currently means everything is allowed"

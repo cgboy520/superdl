@@ -80,6 +80,20 @@ EGRESS_GATEWAY_POLICY = Kind(
     "cilium.io", "v2", "CiliumEgressGatewayPolicy", "ciliumegressgatewaypolicies", namespaced=False
 )
 CERTIFICATE = Kind("cert-manager.io", "v1", "Certificate", "certificates")
+ADMISSION_POLICY = Kind(
+    "admissionregistration.k8s.io",
+    "v1",
+    "ValidatingAdmissionPolicy",
+    "validatingadmissionpolicies",
+    namespaced=False,
+)
+ADMISSION_BINDING = Kind(
+    "admissionregistration.k8s.io",
+    "v1",
+    "ValidatingAdmissionPolicyBinding",
+    "validatingadmissionpolicybindings",
+    namespaced=False,
+)
 
 
 class KubeError(Exception):

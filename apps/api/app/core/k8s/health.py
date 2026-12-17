@@ -55,6 +55,15 @@ class ListenerRow:
 
 
 @dataclass(frozen=True)
+class AdmissionRow:
+    """One admission policy of the platform: the policy object and a binding that denies."""
+
+    name: str
+    present: bool = False
+    bound: bool = False
+
+
+@dataclass(frozen=True)
 class CsiDriverRow:
     name: str
     attach_required: bool = False
@@ -65,6 +74,9 @@ class RuntimeClassRow:
     name: str
     handler: str = ""
     node_selector: str = ""
+    #: Fixed Pod overhead of the class.
+    cpu_m: int = 0
+    mem_mi: int = 0
 
 
 def _ratio(ready: int, desired: int) -> str:
@@ -123,7 +135,7 @@ def nodes_facts(rows: Sequence[NodeRow], pools_ready: dict[str, int]) -> Compone
     cordoned = sum(1 for r in rows if r.schedulable is False)
     not_ready = total - ready
     state: ComponentState = "down" if ready == 0 else ("ok" if ready == total else "degraded")
-    pools = " · ".join(f"{k} {v}" for k, v in sorted(pools_ready.items()) if k != "unlabeled")
+    pools = " · ".join(f"{k} {v}" for k, v in sorted(pools_ready.items()) if k)
     problems = [r for r in rows if not (r.ready and r.schedulable)]
     return ComponentFacts(
         state=state,
@@ -394,6 +406,22 @@ def cert_manager_facts(deploys: Sequence[WorkloadRow]) -> ComponentFacts:
     )
 
 
+def admission_facts(rows: Sequence[AdmissionRow]) -> ComponentFacts:
+    """down unless every policy exists and is bound as Deny (a binding without its policy, or a
+    policy without a binding, admits everything); unknown when the policies were not read."""
+    missing = [r.name for r in rows if not (r.present and r.bound)]
+    state: ComponentState = "unknown" if not rows else "down" if missing else "ok"
+    return ComponentFacts(
+        state=state,
+        headline=ComponentFact(key="policies", value=_ratio(len(rows) - len(missing), len(rows))),
+        facts=(
+            ComponentFact(
+                key="policiesMissing", value=", ".join(missing), tone="bad" if missing else "normal"
+            ),
+        ),
+    )
+
+
 def monitoring_facts(prometheus: WorkloadRow, alertmanager: WorkloadRow) -> ComponentFacts:
     """Judged by the Prometheus readiness ratio; when ok, the Alertmanager state is adopted."""
     prom_state = rollout_state(prometheus.ready, prometheus.desired)
@@ -450,6 +478,7 @@ class ProbeRows:
     gateway_reason: str = "NotFound"
     allocatable_gpu: int = 0
     driver_version: str = ""
+    admission: Sequence[AdmissionRow] = ()
 
 
 def pool_counts(nodes: Sequence[NodeRow]) -> tuple[dict[str, int], dict[str, int]]:
@@ -465,7 +494,7 @@ def pool_counts(nodes: Sequence[NodeRow]) -> tuple[dict[str, int], dict[str, int
 
 
 def build_facts(rows: ProbeRows, *, csi_driver: str) -> dict[str, ComponentFacts]:
-    """Facts of the ten health-check items. Keys map one to one to the nodes module's
+    """Facts of the health-check items. Keys map one to one to the nodes module's
     ComponentKey."""
     pools, pools_ready = pool_counts(rows.nodes)
     nodes_ready = sum(pools_ready.values())
@@ -489,6 +518,7 @@ def build_facts(rows: ProbeRows, *, csi_driver: str) -> dict[str, ComponentFacts
         ),
         "cert_manager": cert_manager_facts(rows.cert_manager),
         "monitoring": monitoring_facts(rows.prometheus, rows.alertmanager),
+        "admission": admission_facts(rows.admission),
     }
 
 

@@ -62,9 +62,7 @@ BILLING_JOBS = (
 
 COMPONENT_JOURNEY: dict[str, str] = {
     "core": BILLING,
-    "tenant-mgr": CREATE,
-    "node-mgr": CREATE,
-    "prewarm": CREATE,
+    "cluster": CREATE,
     "image-ops": CREATE,
 }
 CLUSTER_COMPONENT_JOURNEY: dict[str, str] = {"monitoring": OBSERVABILITY, "cert_manager": CERTS}
@@ -312,7 +310,7 @@ def _sale_blockers(f: Facts, sale: TierSale) -> list[Cause]:
         return [Cause(f"gate.{storage}", "down")]
     if sale.nodes_ready == 0 and (sale.nodes_offline or not sale.nodes_total):
         return [Cause("sell.no_ready_node", "down")]
-    if not _alive(f, "tenant-mgr"):
+    if not _alive(f, "cluster"):
         return [Cause("sell.worker_down", "down")]
     stuck = _queue_stuck_seconds(f, frozenset({"instance.converge"}))
     if stuck is not None:

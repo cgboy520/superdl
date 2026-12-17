@@ -85,7 +85,7 @@ class SkuMarketOut(BaseModel):
 class SkuAdminOut(BaseModel):
     """Admin full view. pool_label is the computed mechanism (diagnostics only);
     mig_slices_per_gpu is set for MIG SKUs; sold_units / capacity_units count in the SKU's own
-    unit (shares of a card, MIG slices, CPU instances) over Ready nodes."""
+    unit (cards, shares of a card, MIG slices, CPU instances) over Ready nodes."""
 
     id: int
     gpu_model: str
@@ -94,7 +94,6 @@ class SkuAdminOut(BaseModel):
     mig_profile: str | None
     gpu_cores_pct: int
     vram_gb: int
-    oversell_cores: MoneyOut
     pool_label: str
     vcpu: int
     mem_gb: int
@@ -106,9 +105,6 @@ class SkuAdminOut(BaseModel):
     spot_enabled: bool
     status: str
     created_at: datetime
-    capacity_gpus: int = 0
-    sold_share: str | None = None
-    actual_oversell: str | None = None
     mig_slices_per_gpu: int | None = None
     sold_units: int = 0
     capacity_units: int = 0
@@ -239,7 +235,6 @@ class SkuCreate(BaseModel):
     mig_profile: str | None = None
     gpu_cores_pct: int = Field(default=100, ge=0, le=100)
     vram_gb: int = Field(default=0, ge=0)
-    oversell_cores: Decimal = Field(default=Decimal("1.00"), ge=Decimal("1.00"), le=Decimal("9.99"))
     vcpu: int = Field(ge=1)
     mem_gb: int = Field(ge=1)
     disk_gb: int = Field(default=100, ge=10)
@@ -254,7 +249,6 @@ class SkuCreate(BaseModel):
         share = mig_share(self.gpu_model, self.tier, self.mig_profile)
         if share is not None:
             self.vram_gb, self.gpu_cores_pct = share
-            self.oversell_cores = Decimal("1.00")
         error = sku_spec_error(
             tier=self.tier,
             gpu_model=self.gpu_model,
@@ -279,7 +273,6 @@ class SkuUpdate(BaseModel):
     mig_profile: str | None = None
     gpu_cores_pct: int | None = Field(default=None, ge=0, le=100)
     vram_gb: int | None = Field(default=None, ge=0)
-    oversell_cores: Decimal | None = Field(default=None, ge=Decimal("1.00"), le=Decimal("9.99"))
     vcpu: int | None = Field(default=None, ge=1)
     mem_gb: int | None = Field(default=None, ge=1)
     disk_gb: int | None = Field(default=None, ge=10)

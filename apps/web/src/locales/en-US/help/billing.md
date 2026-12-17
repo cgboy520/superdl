@@ -21,7 +21,7 @@ A subscription is paid in full when you order and costs less than pay-as-you-go:
 
 A spot instance costs {{spotPct}}% of the pay-as-you-go price. In exchange, the platform may reclaim it when capacity runs short.
 
-- **When.** If a pay-as-you-go or subscription user needs capacity and there is not enough free, spot instances of the same GPU model are reclaimed, newest first.
+- **When.** If a pay-as-you-go or subscription user needs capacity and there is not enough free, spot instances of the same GPU model are reclaimed: as few as possible, and on one machine the newest first.
 - **You are warned first.** An in-app notice goes out {{spotGraceSeconds}} seconds ahead. The instance keeps running during that window, so save your work.
 - **A reclaim is a stop.** The instance disk is kept and the time already run is billed per second as usual. You can start it again once capacity is free.
 - **You can switch to pay-as-you-go.** After that the instance is no longer reclaimed and the job is not interrupted; the hour in which you switch is billed entirely at the pay-as-you-go price.

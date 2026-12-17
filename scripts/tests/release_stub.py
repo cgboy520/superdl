@@ -6,10 +6,8 @@ from pathlib import Path
 import re
 import sys
 
-WRITERS = (
-    "superdl-api", "superdl-worker", "superdl-worker-tenant-mgr",
-    "superdl-worker-node-mgr", "superdl-worker-prewarm", "superdl-worker-image-ops",
-)
+WRITERS = ("superdl-api", "superdl-worker", "superdl-worker-cluster", "superdl-worker-image-ops")
+POLICIES = ("superdl-tenant-pod-baseline", "superdl-dataplane-pod-baseline", "superdl-node-registration")
 DIGESTS = dict(zip(("api", "web", "admin"), ("sha256:" + c * 64 for c in "abc")))
 state_path = Path(os.environ["RELEASE_TEST_STATE"])
 state = json.loads(state_path.read_text())
@@ -80,6 +78,11 @@ if verb == "get":
     kind = args[1]
     name = args[2] if len(args) > 2 else ""
     fmt = option("-o") if "-o" in args else ""
+    if kind == "validatingadmissionpolicy,validatingadmissionpolicybinding":
+        finish("\n".join(
+            f"{k}.admissionregistration.k8s.io/{n}"
+            for k in kind.split(",") for n in (*POLICIES, *state.get("stale_policies", []))
+        ))
     if kind in ("validatingadmissionpolicybinding", "validatingadmissionpolicy"):
         finish("Deny" if kind.endswith("binding") else name, int(state.get("admission_fail", False)))
     if kind in ("namespace", "secret"):
@@ -109,6 +112,10 @@ if verb == "get":
             finish("configmap/" + name if checkpoint is not None else "")
         key = re.search(r"\.data\.([^}]+)", fmt)[1]
         finish(str(checkpoint.get(key, "")))
+    if kind == "deployments":
+        if option("-l") != "app in (superdl-api,superdl-worker)":
+            finish("wrong writer selector", 96)
+        finish("\n".join(state["deployments"]))
     if kind == "deployment":
         if name not in state["deployments"]:
             finish("")
@@ -150,6 +157,12 @@ if verb == "create" and args[1] == "configmap":
         a.split("=", 2)[1]: int(a.split("=", 2)[2])
         for a in args if a.startswith("--from-literal=")
     }
+    finish()
+if verb == "delete" and args[1] == "deployment":
+    record["mutation"] = True
+    if state.get("checkpoint") is None:
+        finish("BUG: writer deleted before maintenance", 92)
+    state["deployments"].pop(args[2], None)
     finish()
 if verb == "delete" and args[1] == "configmap":
     record["mutation"] = True

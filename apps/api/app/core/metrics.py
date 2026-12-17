@@ -75,11 +75,6 @@ LIGHT_DISTRO_IN_PROD = Gauge(
     "prod running on k3s (light tier) = 1: tenants share the host with the control plane, not for"
     " public production",
 )
-NODE_POOL_LABEL_MISMATCH_TOTAL = Counter(
-    "superdl_node_pool_label_mismatch_total",
-    "corrections of a node pool label that disagreed with the enrollment (node_enrollments.pool);"
-    " non-zero is abnormal",
-)
 NODE_MIG_CONFIG_FAILED = Gauge(
     "superdl_node_mig_config_failed",
     "mig nodes whose MIG layout mig-manager failed to apply (nvidia.com/mig.config.state=failed);"
@@ -93,8 +88,8 @@ NODE_POOL_DRIFT = Gauge(
 )
 NODE_UNENROLLED = Gauge(
     "superdl_node_unenrolled",
-    "non-infra nodes without an enrollment row, desired pool or pool label; non-zero = an unknown"
-    " node joined and the patrol cordoned it",
+    "non-infra nodes without an enrollment row and without a pool; non-zero = an unknown node"
+    " joined and the node pass cordoned it",
 )
 RECONCILE_LEAK_ABORTED_TOTAL = Counter(
     "superdl_reconcile_leak_aborted_total",

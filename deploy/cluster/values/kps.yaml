@@ -365,7 +365,7 @@ additionalPrometheusRulesMap:
             expr: avg by (node) (hami_host_gpu_utilization_ratio) > 95
             for: 30m
             labels: {severity: warning}
-            annotations: {summary: "Shared pool node saturated continuously (oversell lower-threshold reference 85%)"}
+            annotations: {summary: "Shared pool node saturated continuously"}
           - alert: CephUnreachable
             expr: max(superdl_ceph_reachable) == 0
             for: 5m
@@ -459,9 +459,7 @@ additionalPrometheusRulesMap:
             expr: >-
               (time() - max by (component) (superdl_worker_heartbeat_timestamp_seconds)) > 120
               or absent(superdl_worker_heartbeat_timestamp_seconds{component="core"})
-              or absent(superdl_worker_heartbeat_timestamp_seconds{component="tenant-mgr"})
-              or absent(superdl_worker_heartbeat_timestamp_seconds{component="node-mgr"})
-              or absent(superdl_worker_heartbeat_timestamp_seconds{component="prewarm"})
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="cluster"})
               or absent(superdl_worker_heartbeat_timestamp_seconds{component="image-ops"})
             for: 5m
             labels: {severity: critical}
@@ -565,7 +563,7 @@ additionalPrometheusRulesMap:
           - alert: OutboxTaskStalled
             expr: increase(superdl_outbox_stalled_total[30m]) > 0
             labels: {severity: warning}
-            annotations: {summary: "A storage task that must complete keeps failing ({{ $labels.task_type }}; retried without end): unready disks cannot be mounted and released data stays in Ceph, check the tenant-mgr worker logs and the Ceph cluster", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/ceph-storage.md#unreachable"}
+            annotations: {summary: "A storage task that must complete keeps failing ({{ $labels.task_type }}; retried without end): unready disks cannot be mounted and released data stays in Ceph, check the cluster worker logs and the Ceph cluster", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/ceph-storage.md#unreachable"}
           - alert: ReconcileStuckInstances
             expr: max(superdl_reconcile_stuck_instances) > 0
             for: 15m
@@ -620,10 +618,6 @@ additionalPrometheusRulesMap:
             expr: increase(superdl_admin_privilege_change_total[5m]) > 0
             labels: {severity: critical}
             annotations: {summary: "Admin permissions changed ({{ $value }} times): check each against the change ticket, treat unplanned changes as a compromise", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/loki-logging.md#querying"}
-          - alert: NodePoolLabelMismatch
-            expr: increase(superdl_node_pool_label_mismatch_total[10m]) > 0
-            labels: {severity: critical}
-            annotations: {summary: "Node pool label disagrees with the registration ({{ $value }} times): the platform corrected it and stopped scheduling, check who installed the machine and who changed config.yaml", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/gpu-fault-sop.md"}
           - alert: PiiRevealVolumeHigh
             expr: sum by (kind) (increase(superdl_pii_reveal_rows_total[1h])) > 200
             labels: {severity: warning}

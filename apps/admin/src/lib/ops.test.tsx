@@ -52,7 +52,7 @@ function readOps(): Ops {
 }
 
 /** Worker processes the backend names in `worker.<process>` and `queue.<process>`. */
-const PROCESSES = ["core", "tenant-mgr", "node-mgr", "prewarm", "image-ops"] as const;
+const PROCESSES = ["core", "cluster", "image-ops"] as const;
 
 describe("check names", () => {
   it("a queue check shows its process in words, told apart from the worker check of the same process", () => {

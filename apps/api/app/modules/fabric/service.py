@@ -20,15 +20,21 @@ logger = get_logger(__name__)
 VM_POOL = "kata"
 
 
-def eligible(instance: Any) -> bool:
+def eligible_for(user_id: int, pool_label: str | None, gpu_count: int) -> bool:
     """A GPU instance of an enabled pool whose account may use the fabric."""
     s = get_settings()
-    if not s.fabric_enabled or instance.gpu_count <= 0:
+    if not s.fabric_enabled or gpu_count <= 0:
         return False
-    if (instance.spec or {}).get("pool_label") not in s.parsed_fabric_pools():
+    if pool_label not in s.parsed_fabric_pools():
         return False
     users = s.parsed_fabric_user_ids()
-    return not users or instance.user_id in users
+    return not users or user_id in users
+
+
+def eligible(instance: Any) -> bool:
+    return eligible_for(
+        instance.user_id, (instance.spec or {}).get("pool_label"), instance.gpu_count
+    )
 
 
 def account_subnet(vlan: int) -> ipaddress.IPv4Network:

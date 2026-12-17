@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict
@@ -15,7 +15,7 @@ from app.core.outbox import enqueue
 from app.core.platform_config import get_runtime_config
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.orchestrator import statemachine as sm_def
-from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent
+from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, NodeAllocation
 from app.modules.orchestrator.queries import DISK_ARREARS_CHAIN_STATUSES
 from app.modules.orchestrator.statemachine import validate_transition
 
@@ -26,7 +26,9 @@ _transition_listeners: list[TransitionListener] = []
 
 
 def register_transition_listener(listener: TransitionListener) -> None:
-    _transition_listeners.append(listener)
+    """Run the listener in the transaction of every transition; registering twice is one."""
+    if listener not in _transition_listeners:
+        _transition_listeners.append(listener)
 
 
 CONVERGE_TASK = "instance.converge"
@@ -164,6 +166,26 @@ async def stop_all_for_user(session: AsyncSession, user_id: int, *, reason: str)
     if rows:
         logger.warning("tenant_frozen_instances_stopped", user_id=user_id, count=len(rows))
     return len(rows)
+
+
+async def drop_idle_allocations(session: AsyncSession, node_name: str) -> int:
+    """Delete the places instances without a Pod keep on the node (it changes type or leaves the
+    cluster); they are placed again when they start. Returns the count, no commit."""
+    idle = list(
+        (
+            await session.execute(
+                select(NodeAllocation.instance_id)
+                .join(Instance, Instance.id == NodeAllocation.instance_id)
+                .where(
+                    NodeAllocation.node_name == node_name,
+                    Instance.status.notin_(sm_def.POD_STATUSES),
+                )
+            )
+        ).scalars()
+    )
+    if idle:
+        await session.execute(delete(NodeAllocation).where(NodeAllocation.instance_id.in_(idle)))
+    return len(idle)
 
 
 SettleDiskPending = Callable[[AsyncSession, DataDisk], Awaitable[object]]

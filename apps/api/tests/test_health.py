@@ -25,11 +25,17 @@ from app.modules.health.causes import CAUSES
 from app.modules.health.models import HealthCheck, HealthTransition
 from app.modules.nodes import service as nodes_service
 from app.modules.nodes.models import ClusterStatus
-from tests.helpers import admin_headers, prom_mock, seed_node_spec, set_platform_setting
+from tests.helpers import (
+    admin_headers,
+    prom_mock,
+    seed_instance,
+    seed_node_spec,
+    set_platform_setting,
+)
 
 APP = Path(__file__).resolve().parents[1] / "app"
 NOW = now_utc()
-ALIVE = {"tenant-mgr": ComponentLiveness(alive=1, last_seen_at=NOW)}
+ALIVE = {"cluster": ComponentLiveness(alive=1, last_seen_at=NOW)}
 ALL_CLEAR: dict[str, str | None] = dict.fromkeys(("kata", "hami", "mig", "cpu", "storage"))
 
 
@@ -186,7 +192,7 @@ class TestOtherChecks:
             )
         }
         by_key = {r.key: r for r in checks.worker_checks(_facts(queue=queue))}
-        causes = by_key["queue.tenant-mgr"].causes
+        causes = by_key["queue.cluster"].causes
         assert [(c.code, c.params["task_type"]) for c in causes] == [
             ("queue.stuck", "instance.converge"),
             ("queue.dead", "instance.converge"),
@@ -200,7 +206,7 @@ class TestOtherChecks:
             "down",
             "worker.down",
         )
-        assert by_key["worker.prewarm"].state == "unknown"
+        assert by_key["worker.image-ops"].state == "unknown"
         assert by_key["api"].causes[0].code == "api.never_seen"
 
 
@@ -453,7 +459,7 @@ class TestSweepAndRoutes:
         from app.modules.metering import prom
 
         prom.set_client(prom_mock(fail=True))
-        await seed_node_spec(sm, node_name="shared-1", pool_label="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="shared-1", pool="hami", gpu_count=8)
         await write_heartbeats(
             sm, instance_id="api-1", role="api", components=("api",), started_at=now_utc()
         )
@@ -511,9 +517,16 @@ class TestSweepAndRoutes:
     async def test_overview_carries_inventory_and_sale_state_per_type(
         self, client: AsyncClient, sm, fake
     ):
-        await seed_node_spec(sm, node_name="d-1", pool_label="kata", gpu_count=8, gpu_used=2)
-        await seed_node_spec(sm, node_name="s-1", pool_label="hami", gpu_count=8)
-        await seed_node_spec(sm, node_name="s-2", pool_label="hami", gpu_count=8, status="NotReady")
+        await seed_node_spec(sm, node_name="d-1", pool="kata", gpu_count=8)
+        await seed_instance(
+            sm,
+            status="running",
+            gpu_count=2,
+            node_name="d-1",
+            spec={"tier": "dedicated", "pool_label": "kata", "vcpu": 8, "mem_gb": 32},
+        )
+        await seed_node_spec(sm, node_name="s-1", pool="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="s-2", pool="hami", gpu_count=8, status="NotReady")
         ops = await admin_headers(sm, client, role="ops")
         tiers = (await client.get("/api/admin/v1/overview", headers=ops)).json()["tiers"]
         by_tier = {t["tier"]: t for t in tiers}

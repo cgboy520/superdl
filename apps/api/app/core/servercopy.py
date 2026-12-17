@@ -32,6 +32,17 @@ _COPY: dict[str, dict[str, str]] = {
         ),
         "zh-CN": "实例「{name}」已关机;余额不足以支付 1 小时预估费用,充值后可自行开机。",  # cjk-ok
     },
+    "orchestrator.restart_no_capacity.title": {
+        "en-US": "Restart not completed: no capacity",
+        "zh-CN": "重启未完成:资源不足",  # cjk-ok
+    },
+    "orchestrator.restart_no_capacity.content": {
+        "en-US": (
+            'Instance "{name}" has been stopped; its node is no longer available and no other'
+            " has room. Start it yourself when capacity frees up."
+        ),
+        "zh-CN": "实例「{name}」已关机;原节点不可用且暂无空余资源,有空余后可自行开机。",  # cjk-ok
+    },
     "orchestrator.restart_subscription_expired.title": {
         "en-US": "Restart not completed: subscription expired",
         "zh-CN": "重启未完成:包周期已到期",  # cjk-ok
@@ -58,27 +69,59 @@ _COPY: dict[str, dict[str, str]] = {
             "容器实际运行时段已按量计费,包周期预付不退。修复健康检查后可重新启动。"  # cjk-ok
         ),
     },
-    "orchestrator.schedule_timeout.title": {
-        "en-US": "Instance creation failed: resources were not ready in time",
-        "zh-CN": "实例创建失败:资源准备超时",  # cjk-ok
+    "orchestrator.create_failed.title": {
+        "en-US": "Instance creation failed",
+        "zh-CN": "实例创建失败",  # cjk-ok
     },
-    "orchestrator.schedule_timeout.content": {
+    "orchestrator.create_failed.content": {
         "en-US": (
-            'Instance "{name}" could not get its resources ready in time and was terminated;'
-            " {charge} Try another spec or try again later; contact support if it keeps failing."
+            'Instance "{name}" could not be started and was terminated; {charge}'
+            " Try again later or with another spec; contact support if it keeps failing."
         ),
         "zh-CN": (
-            "实例「{name}」未能在限定时间内准备好资源,已自动终止,{charge}"  # cjk-ok
-            "可换个规格重试,或稍后再试;多次失败请联系客服。"  # cjk-ok
+            "实例「{name}」未能启动,已自动终止,{charge}"  # cjk-ok
+            "可稍后重试或换个规格;多次失败请联系客服。"  # cjk-ok
         ),
     },
-    "orchestrator.schedule_timeout.refunded": {
+    "orchestrator.create_failed.refunded": {
         "en-US": "the subscription prepayment of {amount} was returned to your balance in full.",
         "zh-CN": "包周期预付 {amount} 已原额退回余额。",  # cjk-ok
     },
-    "orchestrator.schedule_timeout.no_charge": {
+    "orchestrator.create_failed.no_charge": {
         "en-US": "nothing was charged.",
         "zh-CN": "未产生任何费用。",  # cjk-ok
+    },
+    "orchestrator.start_failed.title": {
+        "en-US": "Instance start failed",
+        "zh-CN": "实例开机失败",  # cjk-ok
+    },
+    "orchestrator.start_failed.content": {
+        "en-US": (
+            'Instance "{name}" could not be started; its data is kept.'
+            " Start it again later; contact support if it keeps failing."
+        ),
+        "zh-CN": (
+            "实例「{name}」未能开机,数据已保留。"  # cjk-ok
+            "可稍后再次开机;多次失败请联系客服。"  # cjk-ok
+        ),
+    },
+    "orchestrator.node_boot_failed.title": {
+        "en-US": "Instance could not start on node {node}",
+        "zh-CN": "实例在节点 {node} 上未能启动",  # cjk-ok
+    },
+    "orchestrator.node_boot_failed.content": {
+        "en-US": (
+            "Instance {instance} ended before its container started: {cause}."
+            " New instances take this node last for an hour."
+        ),
+        "zh-CN": (
+            "实例 {instance} 在容器启动前已结束:{cause}。"  # cjk-ok
+            "一小时内新实例最后才选该节点。"  # cjk-ok
+        ),
+    },
+    "orchestrator.node_boot_failed.no_cause": {
+        "en-US": "the cluster gave no reason",
+        "zh-CN": "集群未给出原因",  # cjk-ok
     },
     "orchestrator.node_lost.title": {
         "en-US": "Instance stopped: its node lost contact",

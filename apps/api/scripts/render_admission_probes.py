@@ -2,7 +2,7 @@
 objects, the objects of a public IP binding (its egress policy needs the CiliumEgressGatewayPolicy
 CRD in the cluster) and a static CephFS PV as admission probe manifests, plus deny-*.yaml variants
 of an L3-attached instance Pod and of a privileged Kata instance Pod the tenant Pod baseline policy
-must refuse, and of the PV and the namespace the platform SA write scope must refuse.
+must refuse.
 
 Usage: uv run python scripts/render_admission_probes.py <output dir>
 Output: <name>.yaml (object) and <name>.as (the --as identity for dry-run; empty = current
@@ -21,9 +21,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import yaml
 from kubernetes_asyncio import client
 
-from app.core.gpu_adapter import POOL_CPU, POOL_HAMI, POOL_KATA, POOL_MIG, build_gpu_request
+from app.core.gpu_adapter import (
+    POOL_CPU,
+    POOL_HAMI,
+    POOL_KATA,
+    POOL_MIG,
+    GpuRequest,
+    build_gpu_request,
+)
 from app.core.k8s.base import (
     NETGW_NAMESPACE,
+    PREWARM_NAMESPACE,
     PRIVATE_CIDRS,
     CephVolumeSpec,
     InstancePodSpec,
@@ -54,8 +62,8 @@ from app.core.k8s.publicip import (
 )
 
 TENANT_NS = "tenant-probe"
-PLATFORM_NS = "superdl"
-SA = "system:serviceaccount:superdl:"
+#: The cluster worker: every object of the platform is written under this identity.
+WORKER = "system:serviceaccount:superdl:superdl-cluster"
 JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
 REPLICASET_CONTROLLER = "system:serviceaccount:kube-system:replicaset-controller"
 NETGW_PROBE = NetgwSpec(
@@ -82,25 +90,24 @@ NETGW_ATTACH_PROBE = NetgwAttach(
 )
 
 
-def _instance_spec(name: str, gpu_req: object) -> InstancePodSpec:
-    req = gpu_req
+def _instance_spec(name: str, req: GpuRequest) -> InstancePodSpec:
     return InstancePodSpec(
         namespace=TENANT_NS,
         name=name,
         image="registry.invalid/probe:0",
-        gpu_resources=req.resources,  # type: ignore[attr-defined]
-        runtime_class=req.runtime_class,  # type: ignore[attr-defined]
-        host_users=req.host_users,  # type: ignore[attr-defined]
+        gpu_resources=req.resources,
+        runtime_class=req.runtime_class,
+        host_users=req.host_users,
         vcpu=1,
         mem_gb=1,
         system_disk_pvc=f"{name}-root",
         ssh_node_port=31999,
         jupyter_host=f"{name}.app.example.invalid",
         secret_env={"JUPYTER_TOKEN": "probe"},
-        node_selector=req.node_selector,  # type: ignore[attr-defined]
-        node_pools=req.node_pools,  # type: ignore[attr-defined]
-        scheduler_name=req.scheduler_name,  # type: ignore[attr-defined]
-        annotations=dict(req.annotations),  # type: ignore[attr-defined]
+        node_selector=req.node_selector,
+        node_name="probe-node",
+        scheduler_name=req.scheduler_name,
+        annotations=dict(req.annotations),
         image_pull_secret="superdl-registry-pull",
     )
 
@@ -117,11 +124,11 @@ def _pod_from_job(job: client.V1Job, name: str, namespace: str) -> client.V1Pod:
 
 
 def _netgw_objects() -> list[tuple[str, object, str]]:
-    """Gateway objects as tenant-mgr writes them, plus the Pod the ReplicaSet controller creates
-    from the Deployment template (admission policy 4 judges that Pod)."""
-    mgr = SA + "superdl-tenant-mgr"
+    """Gateway objects as the cluster worker writes them, plus the Pod the ReplicaSet controller
+    creates from the Deployment template (superdl-dataplane-pod-baseline judges that Pod)."""
+    mgr = WORKER
     deployment = build_netgw_deployment(NETGW_PROBE)
-    tpl = deployment.spec.template  # type: ignore[union-attr]
+    tpl = deployment.spec.template
     pod = client.V1Pod(
         metadata=client.V1ObjectMeta(
             name="netgw-probe", namespace=NETGW_NAMESPACE, labels=tpl.metadata.labels
@@ -141,7 +148,7 @@ def _netgw_objects() -> list[tuple[str, object, str]]:
 
 def _pubip_objects() -> list[tuple[str, object, str]]:
     """What a public IP binding puts into the tenant namespace."""
-    mgr = SA + "superdl-tenant-mgr"
+    mgr = WORKER
     return [
         ("pubip-service", build_public_ip_service(PUBIP_PROBE), mgr),
         ("pubip-netpol", build_public_ip_netpol(PUBIP_PROBE), mgr),
@@ -246,18 +253,6 @@ def _deny_probes(attached: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     return out
 
 
-#: A tenant namespace that would let its Pods switch off source-address verification.
-NAMESPACE_DENY: dict[str, Any] = {
-    "apiVersion": "v1",
-    "kind": "Namespace",
-    "metadata": {
-        "name": "tenant-deny-datapath-delegation",
-        "labels": {"superdl.io/managed": "true"},
-        "annotations": {"config.cilium.io/delegate-source-ip-verification": "true"},
-    },
-}
-
-
 def _kata_deny_probes(kata: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """Variants of the privileged Kata instance Pod: the workspace is privileged inside its VM,
     everything that reaches the host or widens the VM's contents stays refused."""
@@ -322,44 +317,21 @@ CEPH_PV_PROBE = CephVolumeSpec(
 )
 
 
-def _pv_deny_probes(pv: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """Variants of the static CephFS PV, each breaking one rule of the platform SA PV scope."""
-    csi = "spec.csi"
-    cases: dict[str, Callable[[dict[str, Any]], None]] = {
-        "pv-hostpath": lambda d: (
-            d["spec"].pop("csi"),
-            d["spec"].__setitem__("hostPath", {"path": "/"}),
-        ),
-        "pv-other-driver": _set(f"{csi}.driver", "rbd.csi.ceph.com"),
-        "pv-dynamic": _drop(f"{csi}.volumeAttributes.staticVolume"),
-        "pv-secret-elsewhere": _set(f"{csi}.nodeStageSecretRef.namespace", "kube-system"),
-        "pv-claim-elsewhere": _set("spec.claimRef.namespace", "superdl"),
-        "pv-delete-policy": _set("spec.persistentVolumeReclaimPolicy", "Delete"),
-        "pv-publish-secret": _set(
-            f"{csi}.nodePublishSecretRef", {"name": "x", "namespace": TENANT_NS}
-        ),
-    }
-    out: list[tuple[str, dict[str, Any]]] = []
-    for name, mutate in cases.items():
-        obj = copy.deepcopy(pv)
-        obj["metadata"]["name"] = f"deny-{name}"
-        mutate(obj)
-        out.append((f"deny-{name}", obj))
-    return out
-
-
 def main(out_dir: pathlib.Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     objects: list[tuple[str, object, str]] = []
 
     shapes = {
         "instance-cpu": build_gpu_request(
+            pool_label=POOL_CPU, gpu_count=0, gpu_cores_pct=0, vram_gb=0, mig_profile=None
+        ),
+        "instance-cpu-on-shared-node": build_gpu_request(
             pool_label=POOL_CPU,
             gpu_count=0,
             gpu_cores_pct=0,
             vram_gb=0,
             mig_profile=None,
-            cpu_pools=(POOL_CPU, POOL_HAMI),
+            cpu_pool=POOL_HAMI,
         ),
         "instance-hami-k3s": build_gpu_request(
             pool_label=POOL_HAMI,
@@ -369,6 +341,7 @@ def main(out_dir: pathlib.Path) -> None:
             mig_profile=None,
             gpu_model="GB10",
             distro="k3s",
+            gpu_uuids=("GPU-00000000-0000-0000-0000-000000000000",),
         ),
         "instance-hami-rke2": build_gpu_request(
             pool_label=POOL_HAMI,
@@ -386,9 +359,7 @@ def main(out_dir: pathlib.Path) -> None:
         ),
     }
     for name, req in shapes.items():
-        objects.append(
-            (name, build_instance_pod(_instance_spec(name, req)), SA + "superdl-tenant-mgr")
-        )
+        objects.append((name, build_instance_pod(_instance_spec(name, req)), WORKER))
 
     disk_spec = _instance_spec("instance-with-disk", shapes["instance-hami-k3s"])
     disk_spec = replace(
@@ -398,35 +369,33 @@ def main(out_dir: pathlib.Path) -> None:
             PodVolumeMount("orgmount-probe", "/mnt/org/probe", read_only=True),
         ),
     )
-    objects.append(
-        (
-            "instance-with-disk",
-            build_instance_pod(disk_spec),
-            SA + "superdl-tenant-mgr",
-        )
-    )
+    objects.append(("instance-with-disk", build_instance_pod(disk_spec), WORKER))
 
     attached_spec = replace(
         _instance_spec("instance-l3", shapes["instance-hami-k3s"]), netgw=NETGW_ATTACH_PROBE
     )
     attached = build_instance_pod(attached_spec)
-    objects.append(("instance-l3", attached, SA + "superdl-tenant-mgr"))
+    objects.append(("instance-l3", attached, WORKER))
 
     prewarm_job = build_prewarm_job(
-        PLATFORM_NS,
+        PREWARM_NAMESPACE,
         "prewarm-probe",
         "probe-node",
         "registry.invalid/probe:0",
         "superdl-registry-pull",
     )
-    objects.append(("prewarm-job", prewarm_job, SA + "superdl-prewarm"))
+    objects.append(("prewarm-job", prewarm_job, WORKER))
     objects.append(
-        ("prewarm-pod", _pod_from_job(prewarm_job, "prewarm-probe", PLATFORM_NS), JOB_CONTROLLER)
+        (
+            "prewarm-pod",
+            _pod_from_job(prewarm_job, "prewarm-probe", PREWARM_NAMESPACE),
+            JOB_CONTROLLER,
+        )
     )
 
     objects.extend(_netgw_objects())
     objects.extend(_pubip_objects())
-    objects.append(("ceph-pv", build_ceph_pv(CEPH_PV_PROBE), SA + "superdl-tenant-mgr"))
+    objects.append(("ceph-pv", build_ceph_pv(CEPH_PV_PROBE), WORKER))
 
     kinds = {
         client.V1Pod: ("v1", "Pod"),
@@ -442,23 +411,11 @@ def main(out_dir: pathlib.Path) -> None:
         obj.api_version, obj.kind = kinds[type(obj)]  # type: ignore[attr-defined]
         rendered.append((name, to_dict(obj), as_user))
     egress = build_egress_policy(PUBIP_PROBE, node="probe-node", boot_id="probe-boot")
-    rendered.append(("pubip-egress-policy", egress, SA + "superdl-tenant-mgr"))
+    rendered.append(("pubip-egress-policy", egress, WORKER))
     attached_dict = next(d for n, d, _ in rendered if n == "instance-l3")
-    rendered.extend(
-        (name, pod, SA + "superdl-tenant-mgr") for name, pod in _deny_probes(attached_dict)
-    )
+    rendered.extend((name, pod, WORKER) for name, pod in _deny_probes(attached_dict))
     kata_dict = next(d for n, d, _ in rendered if n == "instance-kata")
-    rendered.extend(
-        (name, pod, SA + "superdl-tenant-mgr") for name, pod in _kata_deny_probes(kata_dict)
-    )
-    rendered.append(
-        ("deny-namespace-datapath-delegation", NAMESPACE_DENY, SA + "superdl-tenant-mgr")
-    )
-    elsewhere = copy.deepcopy(kata_dict)
-    elsewhere["metadata"].update(name="deny-kata-privileged-elsewhere", namespace="default")
-    rendered.append(("deny-kata-privileged-elsewhere", elsewhere, REPLICASET_CONTROLLER))
-    pv_dict = next(d for n, d, _ in rendered if n == "ceph-pv")
-    rendered.extend((name, pv, SA + "superdl-tenant-mgr") for name, pv in _pv_deny_probes(pv_dict))
+    rendered.extend((name, pod, WORKER) for name, pod in _kata_deny_probes(kata_dict))
     for name, data, as_user in rendered:
         (out_dir / f"{name}.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
         (out_dir / f"{name}.as").write_text(as_user)

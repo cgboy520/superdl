@@ -9,11 +9,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-WRITERS = (
-    "superdl-api", "superdl-worker", "superdl-worker-tenant-mgr",
-    "superdl-worker-node-mgr", "superdl-worker-prewarm", "superdl-worker-image-ops",
-)
-COUNTS = dict(zip(WRITERS, (3, 4, 2, 1, 0, 2)))
+WRITERS = ("superdl-api", "superdl-worker", "superdl-worker-cluster", "superdl-worker-image-ops")
+COUNTS = dict(zip(WRITERS, (3, 4, 0, 2)))
 PREFIX = "registry.invalid/superdl"
 
 
@@ -158,6 +155,14 @@ class ReleaseTests(unittest.TestCase):
                 self.run_release(False)
                 self.assert_no_writes()
 
+    def test_a_policy_the_release_does_not_ship_blocks_before_any_write(self):
+        """Fails when a release starts workers under an admission policy of an older release,
+        which denies what they write."""
+        self.configure(stale_policies=["superdl-retired-scope"])
+        result = self.run_release(False)
+        self.assertIn("superdl-retired-scope is not part of this release", result.stderr)
+        self.assert_no_writes()
+
     def test_unpinned_third_party_image_is_rejected_before_stop(self):
         self.configure(bad_manifest=True)
         self.run_release(False)
@@ -231,10 +236,31 @@ class ReleaseTests(unittest.TestCase):
                 self.run_release(False)
                 self.assert_no_writes()
 
+    def test_a_writer_the_release_no_longer_ships_is_deleted_with_the_stop(self):
+        """Fails when a Deployment of an older release keeps running its code across the
+        migration."""
+        retired = "superdl-worker-retired"
+        self.configure(
+            deployments={**COUNTS, retired: 1}, old_pods=[*WRITERS, retired],
+        )
+        self.run_release()
+        calls = self.calls()
+        deletes = [
+            (i, c["args"]) for i, c in enumerate(calls)
+            if "delete" in c["args"] and "deployment" in c["args"]
+        ]
+        self.assertEqual(
+            [args for _, args in deletes],
+            [["-n", "superdl", "delete", "deployment", retired, "--ignore-not-found"]],
+        )
+        migrated = next(i for i, c in enumerate(calls) if "--for=condition=complete" in c["args"])
+        self.assertLess(deletes[0][0], migrated)
+        self.assertEqual(self.state()["deployments"], COUNTS)
+
     def test_first_install_uses_declared_default_replicas(self):
         self.configure(deployments={}, old_pods=[])
         self.run_release()
-        self.assertEqual(self.state()["deployments"], dict(zip(WRITERS, (2, 2, 2, 1, 1, 1))))
+        self.assertEqual(self.state()["deployments"], dict(zip(WRITERS, (2, 2, 2, 1))))
         self.assertFalse(any("--for=delete" in c["args"] for c in self.calls()))
 
     def test_same_tag_can_run_again_with_a_fresh_migration_attempt(self):

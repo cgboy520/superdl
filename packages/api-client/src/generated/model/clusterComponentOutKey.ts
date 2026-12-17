@@ -19,4 +19,5 @@ export const ClusterComponentOutKey = {
   gateway: 'gateway',
   cert_manager: 'cert_manager',
   monitoring: 'monitoring',
+  admission: 'admission',
 } as const;

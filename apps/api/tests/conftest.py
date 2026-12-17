@@ -92,11 +92,13 @@ def _audit_log_prune_ddl() -> str:
 
 
 async def _seed_baseline(smaker: async_sessionmaker[AsyncSession]) -> None:
-    """Write the cluster capability cache and the preset legal documents."""
+    """Write the cluster capability cache, the preset legal documents and the node inventory of
+    the fake cluster."""
     from app.core.ceph import GroupUsage
     from app.core.ceph.status import save_storage_status
     from app.core.k8s.base import ClusterProbe
     from app.modules.nodes.service import save_cluster_probe
+    from tests.helpers import seed_cluster_inventory
     from tests.legal_preset import seed_preset_docs
 
     async with smaker() as session:
@@ -116,6 +118,7 @@ async def _seed_baseline(smaker: async_sessionmaker[AsyncSession]) -> None:
         )
         await seed_preset_docs(session)
         await session.commit()
+    await seed_cluster_inventory(smaker)
 
 
 def _reset_process_state() -> None:
@@ -220,9 +223,12 @@ def ceph() -> Iterator["FakeCephAdmin"]:
 
 
 @pytest.fixture(autouse=True)
-def _reset_prom_client() -> Iterator[None]:
-    """Reset the Prometheus client on cleanup."""
-    yield
+def _prom_client() -> Iterator[None]:
+    """Prometheus is down unless the test installs a client: no test waits on whatever answers
+    at the default address."""
     from app.modules.metering import prom
+    from tests.helpers import prom_mock
 
+    prom.set_client(prom_mock(fail=True))
+    yield
     prom.set_client(None)

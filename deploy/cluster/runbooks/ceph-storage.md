@@ -5,7 +5,7 @@ Tenant instance disks, data disks, tenant storage mounts and the platform's uplo
 ## 1. Prerequisites (once per cluster)
 
 1. **Ceph side** (done by the Ceph administrators): a CephFS file system, a subvolume group for this platform with a quota, a data pool (pool layout) and a restricted key that may manage subvolumes in that group and authorize ids under one prefix (for example `client.cloud-admin` with prefix `cloud.`). Ask for: fsid, `mon_host`, file system name, group, pool layout, whether subvolumes must use an isolated RADOS namespace, the key id, its secret and the id prefix.
-2. **Network**: every node (the kernel mounts tenant volumes) and the `tenant-mgr` worker Pods (the `ceph` CLI) reach the Ceph public network: monitors TCP 3300 (msgr2) / 6789, OSDs and MDS TCP 6800-7300. Replace `CHANGE_ME_CEPH_PUBLIC_CIDR` in `deploy/app/k8s/09-networkpolicy.yaml`. Check from a node: `nc -zv <mon> 3300`.
+2. **Network**: every node (the kernel mounts tenant volumes) and the cluster worker Pods (`superdl-worker-cluster`, the `ceph` CLI) reach the Ceph public network: monitors TCP 3300 (msgr2) / 6789, OSDs and MDS TCP 6800-7300. Replace `CHANGE_ME_CEPH_PUBLIC_CIDR` in `deploy/app/k8s/09-networkpolicy.yaml`. Check from a node: `nc -zv <mon> 3300`.
 3. **Nodes**: the `ceph` kernel module must exist (`modinfo ceph`; node-join refuses a node without it). Ubuntu ships it in `linux-modules-extra-$(uname -r)` on some kernels.
 4. **Platform component volumes (TopoLVM)**: on the host that carries Prometheus / Loki / acme-dns (the server in the light tier), create the volume group and label the node:
 
@@ -43,7 +43,7 @@ The platform does not migrate instance disks or data disks from TopoLVM / Rook. 
 Alert `CephUnreachable` (the storage patrol failed for 5 minutes) or `OutboxTaskStalled`; instance create / start / restart answer `nodes.storageNotReady`.
 
 1. Admin console › Cluster › Storage: the `cephError` fact carries the last CLI error.
-2. From a `tenant-mgr` Pod's node and from a GPU node: `nc -zv <mon> 3300`; then the NetworkPolicy `tenant-mgr-ceph-egress` and the node routes.
+2. From a cluster worker Pod's node and from a GPU node: `nc -zv <mon> 3300`; then the NetworkPolicy `cluster-worker-ceph-egress` and the node routes.
 3. Authentication errors (`EACCES`, `-13`): the admin key or id in the platform configuration changed, or its caps on the Ceph side did.
 4. Running instances keep working as long as their nodes reach Ceph; only new Pods and disk changes wait for the platform's probe. Volume tasks never go dead: they keep retrying (at most 30 minutes apart) and complete once Ceph answers.
 

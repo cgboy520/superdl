@@ -200,21 +200,6 @@ async def reconciliation_report(session: AsyncSession, day: datetime) -> Reconci
     )
 
 
-async def gpu_util_last_24h_by_instance(session: AsyncSession) -> dict[int, tuple[float, int]]:
-    """GPU utilisation aggregate per instance over the last 24 h: instance_id → (sum of hourly
-    means,
-    hours); empty dict without data."""
-    since = now_utc() - timedelta(hours=24)
-    rows = (
-        await session.execute(
-            select(UsageHourly.instance_id, func.sum(UsageHourly.gpu_util_avg), func.count())
-            .where(UsageHourly.hour_start >= since, UsageHourly.gpu_util_avg.is_not(None))
-            .group_by(UsageHourly.instance_id)
-        )
-    ).all()
-    return {int(iid): (float(total or 0), int(n)) for iid, total, n in rows}
-
-
 NODE_METRIC_KEYS: tuple[Literal["util", "mem_used_mb", "temp"], ...] = (
     "util",
     "mem_used_mb",

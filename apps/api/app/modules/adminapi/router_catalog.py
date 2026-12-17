@@ -1,6 +1,5 @@
 """Admin routes (SKUs and images / prewarming, uploaded custom images)."""
 
-from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
@@ -51,7 +50,6 @@ async def sku_capacity_preview(
     gpu_model: str = "",
     mig_profile: str | None = None,
     gpu_cores_pct: int = 100,
-    oversell_cores: Decimal = Decimal("1.00"),
     vram_gb: int | None = None,
     vcpu: int | None = None,
     mem_gb: int | None = None,
@@ -63,7 +61,6 @@ async def sku_capacity_preview(
         gpu_model=gpu_model,
         mig_profile_name=mig_profile,
         gpu_cores_pct=gpu_cores_pct,
-        oversell_cores=oversell_cores,
         vram_gb=vram_gb,
         vcpu=vcpu,
         mem_gb=mem_gb,

@@ -168,10 +168,6 @@
       "action": "The node sells nothing. See the help page for shared nodes.",
       "title": "Card could not be split"
     },
-    "NodePoolLabelMismatch": {
-      "action": "It stopped selling. Check who changed it.",
-      "title": "Node changed outside the console"
-    },
     "NodeUnenrolledJoined": {
       "action": "It was blocked. Check whether the join token leaked.",
       "title": "Unknown node joined"
@@ -338,6 +334,10 @@
     },
     "legacy": {
       "title": "Notice"
+    },
+    "node_boot_failed": {
+      "action": "Check the node's GPUs and container runtime; stop selling it if it keeps failing.",
+      "title": "Instance could not start on a node"
     },
     "policy_large_move": {
       "action": "Confirm the new value is intended.",
@@ -622,6 +622,7 @@
     "signup_requests": "Sign-in requests"
   },
   "component": {
+    "admission": "Admission policies",
     "cert_manager": "Certificates",
     "dcgm": "GPU metrics",
     "gateway": "Instance entry",
@@ -654,7 +655,7 @@
     "instance_retention": "Release instances past retention",
     "instance_tick": "Check instances in transition",
     "netgw_patrol": "Check private network gateways",
-    "node_enroll_reconciler": "Follow node joins",
+    "node_enroll_reconciler": "Time out stalled node installs",
     "node_spec_patrol": "Refresh node inventory",
     "outbox_metrics": "Report queue levels",
     "outbox_reaper": "Recover interrupted tasks",
@@ -678,11 +679,9 @@
   },
   "process": {
     "api": "API",
+    "cluster": "Instances and nodes",
     "core": "Billing and notifications",
-    "image-ops": "Images",
-    "node-mgr": "Nodes",
-    "prewarm": "Image prewarm",
-    "tenant-mgr": "Instances"
+    "image-ops": "Images"
   },
   "pull": {
     "denied": "The registry refused the pull",

@@ -8,9 +8,9 @@ export function tierOf(node: Pick<NodeRow, "tier">): Tier | undefined {
   return isTier(node.tier) ? node.tier : undefined;
 }
 
-/** A type switch is under way: the mechanism pinned for the node is not the one it reports yet. */
-export function isSwitching(node: Pick<NodeRow, "desired_pool" | "pool_label">): boolean {
-  return !!node.desired_pool && node.desired_pool !== node.pool_label;
+/** A join or a type switch is under way: the node does not carry its mechanism's labels yet. */
+export function isSwitching(node: Pick<NodeRow, "pool" | "labels_applied">): boolean {
+  return !!node.pool && !node.labels_applied;
 }
 
 /** Instances that hold a place on the node (stopped ones do not). */
@@ -58,8 +58,7 @@ export function offlineSince(
   return Number.isFinite(at) && now - at > STALE_MS ? node.last_seen : undefined;
 }
 
-/** The mechanism the node's type resolves to today differs from the pinned one; re-applying the type adopts it. */
-export function mechanismDrift(node: Pick<NodeRow, "expected_pool" | "desired_pool" | "pool_label">): boolean {
-  const pinned = node.desired_pool || node.pool_label;
-  return !!node.expected_pool && !!pinned && node.expected_pool !== pinned;
+/** The mechanism the node's type resolves to today differs from the node's; re-applying the type adopts it. */
+export function mechanismDrift(node: Pick<NodeRow, "expected_pool" | "pool">): boolean {
+  return !!node.expected_pool && !!node.pool && node.expected_pool !== node.pool;
 }

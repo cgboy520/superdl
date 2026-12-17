@@ -144,6 +144,19 @@ class TestBlockedPortRecheck:
             assert row.blocked is False
 
 
+class TestNamespaceBaseline:
+    async def test_full_pass_rewrites_namespaces_on_an_older_baseline(self, sm, fake, monkeypatch):
+        """Fails when a changed role binding, policy or quota waits for the account's next
+        instance: after an upgrade the worker cannot reach the instances that already run."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
+        await fake.ensure_namespace("tenant-7")
+        assert (await reconcile_once(sm))["namespaces_converged"] == 0
+        monkeypatch.setitem(orchestrator_mod.TENANT_QUOTA, "pods", "7")
+        assert (await reconcile_once(sm))["namespaces_converged"] == 1
+        assert (await reconcile_once(sm))["namespaces_converged"] == 0
+
+
 class TestStartingTimeout:
     async def test_starting_timeout_fails_and_keeps_disk(self, client, sm, fake, ceph):
         """starting timeout takes the starting→failed edge: Pod cleared, port returned, instance
@@ -439,14 +452,24 @@ class TestCreateCriticalSection:
             ).scalar_one()
         assert old.idempotency_key is None
 
-    async def test_soft_admission_no_capacity(self, client, sm, fake):
-        """Soft admission: (pool, model) allocatable 0 → 409 NO_CAPACITY."""
-        headers, _user_id, key_id = await funded_user(client, sm, "u13900000114@test.local")
+    async def test_full_card_refuses_the_next_instance(self, client, sm, fake):
+        """Fails when a shared card sells more than its 100% of compute: two halves fill the
+        only card, the third request is 409 NO_CAPACITY."""
+        headers, user_id, key_id = await funded_user(client, sm, "u13900000114@test.local")
         sku_id = await create_test_sku(sm)
-        await seed_node_spec(sm, gpu_count=1, gpu_used=1)
+        await seed_node_spec(sm, gpu_count=1)
+        for _ in range(2):
+            assert (await _raw_create(client, headers, sku_id, key_id)).status_code == 202
         resp = await _raw_create(client, headers, sku_id, key_id)
         assert resp.status_code == 409
         assert resp.json()["code"] == "NO_CAPACITY"
+        await drain(sm)
+        cards = {
+            pod.spec.annotations["nvidia.com/use-gpuuuid"]
+            for (ns, _name), pod in fake.pods.items()
+            if ns == f"tenant-{user_id}"
+        }
+        assert cards == {"GPU-node-1-00"}
 
 
 class TestBillingCandidatesCompleteness:

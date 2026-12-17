@@ -49,7 +49,7 @@ class TestMakeWorkerId:
         assert make_worker_id() == "pod-abc-42"
 
     def test_long_hostname_truncated_with_digest(self, monkeypatch):
-        long_name = "superdl-worker-tenant-mgr-" + "x" * 100
+        long_name = "superdl-worker-cluster-" + "x" * 100
         monkeypatch.setattr("app.workers.main.socket.gethostname", lambda: long_name)
         monkeypatch.setattr("app.workers.main.os.getpid", lambda: 7)
         wid = make_worker_id()
@@ -60,7 +60,7 @@ class TestMakeWorkerId:
     def test_truncated_ids_stay_unique_across_same_prefix_hosts(self, monkeypatch):
         """Long Pod names with the same prefix + the same pid do not collide on worker_id."""
         monkeypatch.setattr("app.workers.main.os.getpid", lambda: 1)
-        prefix = "superdl-worker-tenant-mgr-7f9c8d4b5"
+        prefix = "superdl-worker-cluster-7f9c8d4b5"
         monkeypatch.setattr("app.workers.main.socket.gethostname", lambda: prefix + "a" * 100)
         wid_a = make_worker_id()
         monkeypatch.setattr("app.workers.main.socket.gethostname", lambda: prefix + "b" * 100)

@@ -37,7 +37,7 @@ from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
 from app.wiring import wire_modules
 from app.workers.jobs import scheduled_jobs_for
-from app.workers.watch import watch_instance_pods
+from app.workers.watch import watch_instance_pods, watch_nodes
 
 logger = get_logger(__name__)
 
@@ -316,9 +316,10 @@ async def main() -> None:
         asyncio.create_task(heartbeat_loop(worker_id, components)),
         asyncio.create_task(leadership.run()),
     ]
-    if WorkerComponent.TENANT_MGR.value in components:
-        leads = partial(leadership.confirm, WorkerComponent.TENANT_MGR)
+    if WorkerComponent.CLUSTER.value in components:
+        leads = partial(leadership.confirm, WorkerComponent.CLUSTER)
         background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker(), leads)))
+        background.append(asyncio.create_task(watch_nodes(get_sessionmaker(), leads)))
     try:
         await outbox_loop(worker_id, task_types_for(component))
     finally:

@@ -8,13 +8,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from fastapi import status as http_status
 from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode, conflict
-from app.core.gpu_adapter import CPU_HOST_POOLS, TIER_CPU, cpu_placement_pools
+from app.core.gpu_adapter import TIER_CPU, cpu_placement_pools
 from app.core.gpu_models import canonical_gpu_model
 from app.core.idempotency import (
     IDEMPOTENCY_WINDOW,
@@ -24,6 +23,7 @@ from app.core.idempotency import (
 )
 from app.core.logging import get_logger
 from app.core.money import hourly_cost, money_str
+from app.core.placement import Hold
 from app.core.platform_config import get_runtime_config
 from app.core.pricing import MARKET_ON_DEMAND, MARKET_SPOT, MARKET_SUBSCRIPTION, price_for
 from app.core.registry import is_pinned_image_ref, is_valid_image_ref
@@ -35,7 +35,7 @@ from app.modules.customimages import service as customimages_service
 from app.modules.nodes import service as nodes_service
 from app.modules.orchestrator import (
     disks as disks_service,
-    preempt as preempt_mod,
+    placement,
     statemachine as sm_def,
 )
 from app.modules.orchestrator.access import encode_env, encode_token
@@ -45,7 +45,6 @@ from app.modules.orchestrator.transitions import enqueue_converge
 
 if TYPE_CHECKING:
     from app.modules.catalog.models import Sku
-    from app.modules.nodes.models import NodeSpec
 
 logger = get_logger(__name__)
 
@@ -143,6 +142,11 @@ def _snapshot_spec(sku: "Sku") -> dict[str, Any]:
     }
 
 
+def _instance_spec(sku: "Sku", image_arch: str | None) -> dict[str, Any]:
+    """Instance.spec: the SKU snapshot plus the architecture an uploaded image pins."""
+    return {**_snapshot_spec(sku), **({"image_arch": image_arch} if image_arch else {})}
+
+
 async def require_cluster_for_pool(
     session: AsyncSession, pool_label: str | None, gpu_count: int
 ) -> None:
@@ -237,111 +241,6 @@ async def _check_user_quota(
         )
 
 
-def _sku_free_capacity(
-    sku: "Sku", specs: list["NodeSpec"], *, gpu_node_vcpu_cap: int
-) -> tuple[int | None, int]:
-    """Approximate allocatable capacity of the SKU: (inventory sentinel, sellable instances);
-    sentinel None = no inventory data, let the scheduler decide.
-    GPU tiers match Ready idle units (cards, or MIG slices of the SKU's profile) by (pool,
-    canonical model); the CPU tier counts the nodes of its placement pools, and has inventory data
-    as soon as any node could host CPU instances.
-    """
-    if sku.tier == TIER_CPU:
-        hosts = nodes_service.pool_specs(specs, CPU_HOST_POOLS)
-        if not hosts:
-            return None, 0
-        matching = nodes_service.pool_specs(hosts, cpu_placement_pools(sku.vcpu, gpu_node_vcpu_cap))
-        return len(hosts), catalog_service.sellable_cpu_slots(
-            sku.vcpu, sku.mem_gb, matching, gpu_node_vcpu_cap=gpu_node_vcpu_cap
-        )
-    matching = nodes_service.matching_specs(
-        specs, sku.pool_label, canonical_gpu_model(sku.gpu_model)
-    )
-    if not matching:
-        return None, 0
-    free = sum(nodes_service.free_units(s, sku.mig_profile) for s in matching)
-    return free, free * catalog_service.sellable_per_gpu(
-        sku.pool_label, sku.gpu_cores_pct, sku.oversell_cores
-    )
-
-
-async def _soft_admit_capacity(
-    session: AsyncSession,
-    sku: "Sku",
-    gpu_count: int,
-    *,
-    market: str = MARKET_ON_DEMAND,
-    user_id: int | None = None,
-    freeing_slots: int = 0,
-) -> None:
-    """Creation soft admission: insufficient allocatable capacity in the inventory → preempt spot
-    instances first, still short → 409; no data always passes.
-    Preemption applies only to non-spot GPU-tier requests; freeing_slots = slots the same request
-    is about to free, added back to the sellable count first.
-    """
-    policies = await get_runtime_config(session)
-    specs = await nodes_service.list_node_specs(session)
-    matching_free, sellable = _sku_free_capacity(
-        sku, specs, gpu_node_vcpu_cap=policies.gpu_node_cpu_instance_vcpu_cap
-    )
-    if matching_free is None:
-        return
-    sellable -= (await _reserved_slots_by_sku(session, [sku.id])).get(sku.id, 0)
-    sellable += freeing_slots
-    needed = gpu_count if gpu_count > 0 else 1
-    if (
-        sellable < needed
-        and market != MARKET_SPOT
-        and sku.tier != TIER_CPU
-        and await preempt_mod.try_free_capacity(
-            session,
-            sku=sku,
-            deficit_slots=needed - sellable,
-            slots_per_card=catalog_service.sellable_per_gpu(
-                sku.pool_label, sku.gpu_cores_pct, sku.oversell_cores
-            ),
-            grace_seconds=policies.spot_grace_seconds,
-            requested_by=user_id or 0,
-        )
-    ):
-        return
-    if sellable < needed:
-        raise AppError(
-            ErrorCode.NO_CAPACITY,
-            key="orchestrator.noCapacityCpu" if sku.tier == TIER_CPU else "orchestrator.noCapacity",
-            params=None if sku.tier == TIER_CPU else {"model": sku.display_model or sku.gpu_model},
-            http_status=http_status.HTTP_409_CONFLICT,
-        )
-
-
-async def _reserved_slots_by_sku(session: AsyncSession, sku_ids: list[int]) -> dict[int, int]:
-    """sku_id → slots held by unexpired subscription instances (stopped / frozen included), same SKU
-    only.
-    Reserved at the platform level, not physically.
-    """
-    if not sku_ids:
-        return {}
-    rows = (
-        await session.execute(
-            select(Instance.id, Instance.sku_id, Instance.gpu_count).where(
-                Instance.sku_id.in_(sku_ids),
-                Instance.market == MARKET_SUBSCRIPTION,
-                Instance.status.in_((sm_def.STOPPED, sm_def.FROZEN)),
-            )
-        )
-    ).all()
-    if not rows:
-        return {}
-    reserved_ids = await billing_service.reserved_subscription_instance_ids(
-        session, [iid for iid, _, _ in rows]
-    )
-    out: dict[int, int] = {}
-    for instance_id, sku_id, gpus in rows:
-        if instance_id in reserved_ids:
-            out[sku_id] = out.get(sku_id, 0) + (gpus if gpus > 0 else 1)
-    return out
-
-
 async def create_instance_row(
     session: AsyncSession,
     user_id: int,
@@ -352,14 +251,13 @@ async def create_instance_row(
     exclude_instance_id: int | None = None,
     fingerprint: str | None = None,
 ) -> tuple[Instance, bool]:
-    """Row-level core of instance creation: validation → soft admission → quotas and balance under
-    the wallet row lock → write instances / event / outbox,
+    """Row-level core of instance creation: validation → cluster gate and place on a node →
+    quotas and balance under the wallet row lock → write instances / allocation / event / outbox,
     **no commit**. Returns (instance, created), created=False = idempotent replay.
     service set = one revision of an online service (req.service_port must be set too);
     market='subscription' writes subscriptions and charges once in the same transaction (no
     overdraft), then passes the in-flight burn-rate check;
-    exclude_instance_id's share goes to the new instance (quotas and soft admission), the balance
-    does not;
+    exclude_instance_id's quota share and place go to the new instance, the balance does not;
     a caller-supplied fingerprint must be req.fingerprint(...) of the same req.
     """
     if (service is not None) != req.is_service:
@@ -375,7 +273,7 @@ async def create_instance_row(
 
     sku = await catalog_service.get_on_sale_sku(session, req.sku_id)
     image_arch = await _validate_request(session, user_id, req, sku)
-    await _admit(session, user_id, req, sku, exclude_instance_id=exclude_instance_id)
+    hold = await _admit(session, user_id, req, sku, image_arch, replacing=exclude_instance_id)
     policies = await get_runtime_config(session)
     unit_price = price_for(
         sku.price_hourly, market=req.market, policies=policies, period=req.period
@@ -406,6 +304,7 @@ async def create_instance_row(
     )
     if result is not instance:
         return result, False
+    await placement.record(session, instance, hold, replacing=exclude_instance_id)
     await _post_insert(session, user_id, req, sku, instance, service=service)
     return instance, True
 
@@ -453,20 +352,21 @@ async def _admit(
     user_id: int,
     req: InstanceRequest,
     sku: "Sku",
+    image_arch: str | None,
     *,
-    exclude_instance_id: int | None,
-) -> None:
-    """Dispatch gate (cluster capability) + capacity soft admission (preempt spot instances first
-    when
-    short, same transaction as the creation)."""
+    replacing: int | None,
+) -> Hold:
+    """Dispatch gate (cluster capability), then the instance's place on a node: 409 when no node
+    takes it, spot instances reclaimed first when short (same transaction as the creation). The
+    place of the instance it replaces is free for it."""
     await require_cluster_for_pool(session, sku.pool_label, req.gpu_count)
-    await _soft_admit_capacity(
+    return await placement.reserve(
         session,
-        sku,
-        req.gpu_count,
-        market=req.market,
+        spec=_instance_spec(sku, image_arch),
+        gpu_count=req.gpu_count,
         user_id=user_id,
-        freeing_slots=await _freeing_slots_of(session, exclude_instance_id, sku),
+        market=req.market,
+        freeing=() if replacing is None else (replacing,),
     )
 
 
@@ -526,7 +426,7 @@ def _build_row(
         user_id=user_id,
         name=req.name or f"instance-{uuid4().hex[:6]}",
         sku_id=sku.id,
-        spec={**_snapshot_spec(sku), **({"image_arch": image_arch} if image_arch else {})},
+        spec=_instance_spec(sku, image_arch),
         price_hourly=unit_price,
         gpu_count=req.gpu_count,
         market=req.market,
@@ -564,8 +464,8 @@ async def _post_insert(
     *,
     service: ServiceBinding | None,
 ) -> None:
-    """Same-transaction wrap-up after the row insert: subscription prepayment, data-disk occupation,
-    creation event, outbox."""
+    """Same-transaction wrap-up after the row insert: subscription prepayment, creation event,
+    outbox."""
     if req.market == MARKET_SUBSCRIPTION:
         assert req.period is not None
         await billing_service.charge_new_subscription(
@@ -621,23 +521,6 @@ async def find_instance_replay(
     )
 
 
-async def _freeing_slots_of(session: AsyncSession, instance_id: int | None, sku: "Sku") -> int:
-    """Sellable share held by the old instance about to be replaced: only when running in the same
-    pool with the same canonical model."""
-    if instance_id is None:
-        return 0
-    old = await session.get(Instance, instance_id)
-    if old is None or old.status != sm_def.RUNNING or old.gpu_count == 0:
-        return 0
-    if old.spec.get("pool_label") != sku.pool_label or canonical_gpu_model(
-        str(old.spec.get("gpu_model") or "")
-    ) != canonical_gpu_model(sku.gpu_model):
-        return 0
-    return old.gpu_count * catalog_service.sellable_per_gpu(
-        sku.pool_label, sku.gpu_cores_pct, sku.oversell_cores
-    )
-
-
 async def create_instance(
     session: AsyncSession, user_id: int, req: InstanceRequest, *, idempotency_key: str | None
 ) -> tuple[Instance, bool]:
@@ -653,15 +536,8 @@ async def create_instance(
 
 
 async def estimate_available_many(session: AsyncSession, skus: list["Sku"]) -> dict[int, int]:
-    """Approximate market stock (batch): sku_id → sellable instances. Source is the node inventory,
-    no data → 0;
-    subscription reservations subtracted (same source as soft admission)."""
-    specs = await nodes_service.list_node_specs(session)
-    cap = (await get_runtime_config(session)).gpu_node_cpu_instance_vcpu_cap
-    reserved = await _reserved_slots_by_sku(session, [s.id for s in skus])
-    return {
-        sku.id: max(
-            0, _sku_free_capacity(sku, specs, gpu_node_vcpu_cap=cap)[1] - reserved.get(sku.id, 0)
-        )
-        for sku in skus
-    }
+    """Market stock (batch): sku_id → instances of the SKU (one card, or one CPU instance) the
+    nodes take now, from the node inventory minus the allocation ledger."""
+    return await placement.available_units(
+        session, await catalog_service.unit_demands(session, skus)
+    )

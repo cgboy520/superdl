@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -204,6 +204,14 @@ class InstanceEventOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+    def for_tenant(self) -> Self:
+        """The event without the metadata only operators read."""
+        meta = self.event_metadata
+        if not meta or not sm_def.OPERATOR_EVENT_KEYS & meta.keys():
+            return self
+        kept = {k: v for k, v in meta.items() if k not in sm_def.OPERATOR_EVENT_KEYS}
+        return self.model_copy(update={"event_metadata": kept or None})
 
 
 class InstanceAccessOut(BaseModel):

@@ -25,7 +25,7 @@ async def _lock(session: AsyncSession, gateway_id: int) -> NetGateway | None:
     )
 
 
-@outbox_handler(service.APPLY_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
+@outbox_handler(service.APPLY_TASK, component=WorkerComponent.CLUSTER, retry=_RETRY)
 async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     """Render the current row (not the one at enqueue time) and converge it; a later generation
     is applied by its own task, so recording max(applied, rendered) is enough. The tenant side
@@ -47,7 +47,7 @@ async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("netgw_applied", gateway_uuid=gw.uuid, generation=generation)
 
 
-@outbox_handler(service.DELETE_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
+@outbox_handler(service.DELETE_TASK, component=WorkerComponent.CLUSTER, retry=_RETRY)
 async def handle_delete(session: AsyncSession, task: OutboxTask) -> None:
     gw = await _lock(session, task.payload["gateway_id"])
     if gw is None:

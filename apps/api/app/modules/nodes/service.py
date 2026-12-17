@@ -10,8 +10,9 @@ a new install command is run on the machine.
 """
 
 import asyncio
+import math
 import secrets
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
@@ -37,6 +38,7 @@ from app.core.gpu_adapter import (
     POOL_HAMI,
     POOL_KATA,
     POOL_MIG,
+    POOLS,
     TIER_CPU,
     TIERS,
     resolve_pool,
@@ -63,6 +65,7 @@ from app.core.k8s.base import (
 )
 from app.core.logging import get_logger
 from app.core.outbox import enqueue
+from app.core.placement import CARD_POINTS, Card, Room
 from app.core.platform_config import RuntimeConfig, get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.registry import parse_proxy_projects
@@ -85,7 +88,11 @@ from app.modules.nodes.schemas import (
     NodeMigOut,
     NodeTypeOptionOut,
 )
-from app.modules.orchestrator import queries as orchestrator_queries
+from app.modules.orchestrator import (
+    queries as orchestrator_queries,
+    transitions as orchestrator_transitions,
+)
+from app.modules.orchestrator.queries import NodeUse
 
 logger = get_logger(__name__)
 
@@ -292,21 +299,39 @@ async def revoke_enrollment(session: AsyncSession, enrollment_id: int) -> NodeEn
 
 
 async def _assert_node_empty(session: AsyncSession, node_name: str) -> None:
-    """409 while instances run on the node (stopped ones do not count: they start anywhere)."""
+    """409 while instances run on the node (stopped ones do not count: one that kept its place
+    there is placed again when it starts)."""
     active = await orchestrator_queries.count_active_instances_on_node(session, node_name)
     if active:
         raise conflict(key="nodes.nodeHasInstances", params={"count": active})
+
+
+#: The inventory stops answering for node readiness once the node pass is this far behind.
+NODE_VIEW_MAX_AGE = timedelta(minutes=3)
+
+
+def assign_pool(row: NodeSpec, pool: str) -> bool:
+    """The one place a node's pool is set; its labels follow on the next label step. Returns
+    whether the pool changed; unknown pools raise ValueError."""
+    if pool not in POOLS:
+        raise ValueError(f"unknown pool: {pool}")
+    if row.pool == pool:
+        return False
+    logger.info("node_pool_assigned", node=row.node_name, pool=pool, previous=row.pool)
+    row.pool = pool
+    row.labels_applied = False
+    return True
 
 
 async def switch_node_tier(
     session: AsyncSession, node_name: str, *, tier: str
 ) -> tuple[NodeSpec, str, str]:
     """Under the inventory row lock, check the node is empty and the type's pool and runtime are
-    valid, write cordon and desired pool in one transaction, enqueue the switch and commit.
+    valid, write cordon and the pool in one transaction, enqueue the switch and commit.
 
-    Returns (inventory row, previous pinned pool, target pool). The target pool is resolved from
-    the type and the node's model; re-applying the node's own type applies a pool the resolver
-    now gives (nodes.typeUnchanged only when the pool would not change).
+    Returns (inventory row, previous pool, target pool). The target pool is resolved from the
+    type and the node's model; re-applying the node's own type applies a pool the resolver now
+    gives (nodes.typeUnchanged only when the pool would not change).
     """
     row = (
         await session.execute(
@@ -315,7 +340,7 @@ async def switch_node_tier(
     ).scalar_one_or_none()
     if row is None:
         raise not_found(key="nodes.nodeNotFound")
-    current = row.desired_pool or row.pool_label
+    current = row.pool
     # the observed card count drops to 0 when the target pool's components fail to start, so a node
     # already in a GPU pool must keep a way back
     if (
@@ -337,9 +362,10 @@ async def switch_node_tier(
         raise conflict(key="nodes.typeUnchanged")
     await _assert_node_empty(session, node_name)
     await require_pool_runtime(session, pool)
+    await orchestrator_transitions.drop_idle_allocations(session, node_name)
 
     row.desired_unschedulable = True
-    row.desired_pool = pool
+    assign_pool(row, pool)
     enqueue(
         session,
         "node.switch_pool",
@@ -369,6 +395,7 @@ async def decommission_node(session: AsyncSession, node_name: str, *, force: boo
         raise conflict(key="nodes.infraNode")
     if not force:
         await _assert_node_empty(session, node_name)
+    await orchestrator_transitions.drop_idle_allocations(session, node_name)
     now = now_utc()
     row.desired_unschedulable = True
     row.removed_at = now
@@ -541,8 +568,9 @@ async def bootstrap(
     client_ip: str | None,
 ) -> tuple[NodeEnrollment, RuntimeConfig, str, str]:
     """Check the pending enrollment and hostname, derive the pool from the type and the reported
-    cards, move to installing, admit the hostname again if it was removed, and commit; return the
-    enrollment, runtime configuration, progress token and guard token.
+    cards (a node already in the inventory takes it at once, a new one when it appears), move to
+    installing, admit the hostname again if it was removed, and commit; return the enrollment,
+    runtime configuration, progress token and guard token.
 
     A hostname mismatch, or cards that cannot serve the type, commit failed and return 409; the
     caller must restrict the configuration fields handed out.
@@ -566,11 +594,17 @@ async def bootstrap(
     row.gpu_info = gpu_details
     row.last_report_at = now_utc()
     try:
-        row.pool = enrollment_pool(row.tier, gpu_details)
+        pool = enrollment_pool(row.tier, gpu_details)
     except AppError as exc:
         transition_enrollment(row, "failed", error=exc.message, error_code="type_unsupported")
         await session.commit()
         raise
+    row.pool = pool
+    spec = (
+        await session.execute(select(NodeSpec).where(NodeSpec.node_name == hostname))
+    ).scalar_one_or_none()
+    if spec is not None:
+        assign_pool(spec, pool)
     progress_token, row.progress_token_hash = _new_token(PROGRESS_TOKEN_PREFIX)
     guard_token, row.guard_token_hash = _new_token(GUARD_TOKEN_PREFIX)
     transition_enrollment(row, "installing", phase="bootstrap")
@@ -621,8 +655,8 @@ async def report_progress(
 
 
 async def list_node_specs(session: AsyncSession) -> list[NodeSpec]:
-    """The inventory (Missing / unlabeled included, nodes the operator removed left out), data
-    source of the admin nodes page."""
+    """The inventory (Missing nodes and nodes without a pool included, nodes the operator removed
+    left out), data source of the admin nodes page."""
     rows = (
         await session.execute(
             select(NodeSpec).where(NodeSpec.removed_at.is_(None)).order_by(NodeSpec.node_name)
@@ -636,6 +670,32 @@ async def get_node_spec(session: AsyncSession, node_name: str) -> NodeSpec | Non
         await session.execute(select(NodeSpec).where(NodeSpec.node_name == node_name))
     ).scalars()
     return next(iter(rows), None)
+
+
+async def pool_nodes(session: AsyncSession) -> list[NodeSpec]:
+    """Nodes in the cluster that have a pool (any status but Missing); removed ones left out."""
+    rows = (
+        await session.execute(
+            select(NodeSpec).where(
+                NodeSpec.pool.is_not(None),
+                NodeSpec.status != "Missing",
+                NodeSpec.removed_at.is_(None),
+            )
+        )
+    ).scalars()
+    return list(rows)
+
+
+async def nodes_not_ready(session: AsyncSession) -> dict[str, bool]:
+    """Node → whether it is not Ready, as the node pass last saw the cluster. Empty (every node
+    unknown) when no pass has seen it for NODE_VIEW_MAX_AGE."""
+    rows = (
+        await session.execute(select(NodeSpec.node_name, NodeSpec.status, NodeSpec.last_seen))
+    ).all()
+    newest = max((seen for _name, _status, seen in rows), default=None)
+    if newest is None or now_utc() - newest > NODE_VIEW_MAX_AGE:
+        return {}
+    return {name: status != "Ready" for name, status, _seen in rows}
 
 
 async def ready_specs(session: AsyncSession) -> list[NodeSpec]:
@@ -654,20 +714,80 @@ def matching_specs(
     """Inventory rows matching "pool × canonical model" regardless of status (the single place
     deciding "same physical pool");
     wanted_model None never matches."""
-    return [
-        s for s in specs if s.pool_label == pool_label and model_matches(wanted_model, s.gpu_model)
-    ]
+    return [s for s in specs if s.pool == pool_label and model_matches(wanted_model, s.gpu_model)]
 
 
 def pool_specs(specs: Iterable[NodeSpec], pools: Iterable[str]) -> list[NodeSpec]:
     """Inventory rows in any of the pools, not filtered by model or status."""
     wanted = frozenset(pools)
-    return [s for s in specs if s.pool_label in wanted]
+    return [s for s in specs if s.pool in wanted]
 
 
 def node_tier(spec: NodeSpec) -> str | None:
-    """The node's type: from the pinned pool (desired, else observed); None when unlabeled."""
-    return tier_of_pool(spec.desired_pool or spec.pool_label)
+    """The node's type, from its pool; None without one."""
+    return tier_of_pool(spec.pool)
+
+
+async def runtime_overheads(session: AsyncSession) -> dict[str, dict[str, int]]:
+    """RuntimeClass → {"cpu_m", "mem_mi"} a Pod of the class adds to its requests, as last
+    probed."""
+    row = await get_cluster_status(session)
+    return dict((row.runtime_overheads if row else None) or {})
+
+
+def used_cards(spec: NodeSpec, use: NodeUse | None) -> int:
+    """Cards of the node the allocation ledger holds, in whole cards: MIG slices by the cards
+    they are cut from, shared cards by their compute share."""
+    if use is None or spec.gpu_count <= 0:
+        return 0
+    if spec.pool == POOL_MIG:
+        per_card = spec.mig_slices // spec.gpu_count
+        return min(spec.gpu_count, math.ceil(use.gpus / per_card)) if per_card else 0
+    return min(spec.gpu_count, use.cards)
+
+
+def rooms(specs: Iterable[NodeSpec], *, side_vcpu_cap: int) -> list[Room]:
+    """What each sellable node offers new instances before the allocation ledger is subtracted:
+    Ready, schedulable and not asked to stop selling, in a pool and not removed. A mig node
+    offers slices only once its layout is applied. CPU instances on a GPU node share
+    side_vcpu_cap cores of it, with memory in the same proportion."""
+    out: list[Room] = []
+    for spec in specs:
+        if spec.status != "Ready" or spec.desired_unschedulable:
+            continue
+        if spec.removed_at is not None or not spec.pool:
+            continue
+        room = Room(
+            node=spec.node_name,
+            pool=spec.pool,
+            cpu_m=spec.tenant_cpu_m,
+            mem_mi=spec.tenant_mem_mi,
+            disk_gi=spec.tenant_disk_gi,
+            gpu_model=spec.gpu_model,
+            arch=spec.arch,
+            fabric_vfs=spec.fabric_vfs,
+        )
+        if spec.pool == POOL_HAMI:
+            room.cards = [
+                Card(
+                    uuid=str(c["uuid"]),
+                    points=CARD_POINTS,
+                    vram_mb=int(c.get("vram_mb") or 0),
+                    slots=int(c.get("slots") or 0),
+                )
+                for c in spec.gpu_cards or ()
+            ]
+        elif spec.pool == POOL_MIG:
+            room.mig_profile = spec.mig_profile
+            room.gpus = spec.mig_slices if spec.mig_state == MIG_STATE_SUCCESS else 0
+        else:
+            room.gpus = spec.gpu_count
+        if spec.pool != POOL_CPU:
+            side = min(side_vcpu_cap * 1000, spec.tenant_cpu_m)
+            room.side_cpu_m = side
+            room.side_mem_mi = spec.tenant_mem_mi * side // max(1, spec.tenant_cpu_m)
+        out.append(room)
+    return out
 
 
 @dataclass(frozen=True)
@@ -681,8 +801,11 @@ class TierInventory:
     gpu_used: int = 0
 
 
-def tier_inventory(specs: Iterable[NodeSpec]) -> dict[str, TierInventory]:
-    """Inventory per type, every type present; unlabeled nodes are left out."""
+def tier_inventory(
+    specs: Iterable[NodeSpec], used: Mapping[str, NodeUse]
+) -> dict[str, TierInventory]:
+    """Inventory per type, every type present; nodes without a pool are left out. used is the
+    allocation ledger per node."""
     acc: dict[str, list[int]] = {tier: [0, 0, 0, 0, 0] for tier in TIERS}
     for spec in specs:
         tier = node_tier(spec)
@@ -694,7 +817,7 @@ def tier_inventory(specs: Iterable[NodeSpec]) -> dict[str, TierInventory]:
         row[1] += 1 if ready else 0
         row[2] += spec.gpu_count
         row[3] += spec.gpu_count if ready else 0
-        row[4] += spec.gpu_used
+        row[4] += used_cards(spec, used.get(spec.node_name))
     return {tier: TierInventory(*row) for tier, row in acc.items()}
 
 
@@ -709,35 +832,20 @@ async def tier_by_node(session: AsyncSession) -> dict[str, str]:
 
 
 def expected_pool(spec: NodeSpec) -> str | None:
-    """The pool the node's type resolves to for its model today; differs from the pinned pool
+    """The pool the node's type resolves to for its model today; differs from the node's pool
     when the model was recognised later or the capability table changed (never applied
     automatically, re-applying the type switches it)."""
     tier = node_tier(spec)
     if tier is None:
         return None
     if tier_block(tier, spec.gpu_model) is not None:
-        return spec.desired_pool or spec.pool_label
+        return spec.pool
     return resolve_pool(tier, spec.gpu_model)
-
-
-def free_units(spec: NodeSpec, mig_profile_name: str | None = None) -> int:
-    """Idle sellable units of a Ready node: MIG slices of the profile on a mig node whose layout
-    is applied (0 while another profile is advertised or mig-manager has not reported success),
-    idle cards in every other pool."""
-    if spec.status != "Ready":
-        return 0
-    if spec.pool_label == POOL_MIG:
-        if not mig_profile_name or spec.mig_profile != mig_profile_name:
-            return 0
-        if spec.mig_state != MIG_STATE_SUCCESS:
-            return 0
-        return max(0, spec.mig_slices - spec.mig_slices_used)
-    return max(0, spec.gpu_count - spec.gpu_used)
 
 
 def node_type_options(spec: NodeSpec) -> list[NodeTypeOptionOut]:
     """The types the node could be switched to and why each is unavailable; a CPU node has none."""
-    current = spec.desired_pool or spec.pool_label
+    current = spec.pool
     if current == POOL_CPU:
         return []
     no_gpu = spec.gpu_count <= 0 and current not in GPU_POOLS
@@ -755,9 +863,12 @@ def node_type_options(spec: NodeSpec) -> list[NodeTypeOptionOut]:
     return out
 
 
-def node_mig_view(spec: NodeSpec, layouts: dict[str, str]) -> NodeMigOut | None:
-    """MIG layout of a node pinned to the mig pool: observed profile against the model's."""
-    if POOL_MIG not in (spec.desired_pool, spec.pool_label):
+def node_mig_view(
+    spec: NodeSpec, layouts: dict[str, str], use: NodeUse | None = None
+) -> NodeMigOut | None:
+    """MIG layout of a node of the mig pool: observed profile against the model's; the used
+    slices come from the allocation ledger."""
+    if spec.pool != POOL_MIG:
         return None
     wanted = layouts.get(spec.gpu_model or "")
     applied = spec.mig_state == MIG_STATE_SUCCESS
@@ -777,7 +888,7 @@ def node_mig_view(spec: NodeSpec, layouts: dict[str, str]) -> NodeMigOut | None:
         wanted_profile=wanted,
         state=state,
         slices_total=spec.mig_slices,
-        slices_used=spec.mig_slices_used,
+        slices_used=min(spec.mig_slices, use.gpus) if use else 0,
     )
 
 
@@ -815,25 +926,27 @@ async def gpu_model_aggregates(session: AsyncSession) -> list["GpuModelAggregate
     resources");
     unrecognised models go into the gpu_model=None bucket."""
     rows = await list_node_specs(session)
+    used = await orchestrator_queries.usage_by_node(session)
     agg: dict[tuple[str | None, str | None], GpuModelAggregate] = {}
     for r in rows:
-        key = (r.gpu_model, r.pool_label)
+        key = (r.gpu_model, r.pool)
         item = agg.get(key)
         if item is None:
             item = GpuModelAggregate(
                 gpu_model=r.gpu_model,
                 gpu_model_raw=r.gpu_model_raw,
-                pool_label=r.pool_label,
-                tier=tier_of_pool(r.pool_label),
+                pool_label=r.pool,
+                tier=tier_of_pool(r.pool),
             )
             agg[key] = item
         item.node_count += 1
         item.gpu_total += r.gpu_count
         if r.status == "Ready":
             item.ready_gpu_total += r.gpu_count
-            item.ready_gpu_free += max(0, r.gpu_count - r.gpu_used)
+            item.ready_gpu_free += r.gpu_count - used_cards(r, used.get(r.node_name))
             if r.gpu_count > 0:
-                per_vcpu, per_mem = r.vcpu // r.gpu_count, r.mem_gb // r.gpu_count
+                per_vcpu = r.tenant_cpu_m // 1000 // r.gpu_count
+                per_mem = r.tenant_mem_mi // 1024 // r.gpu_count
                 item.vcpu_per_gpu = min(item.vcpu_per_gpu or per_vcpu, per_vcpu)
                 item.mem_gb_per_gpu = min(item.mem_gb_per_gpu or per_mem, per_mem)
         if r.vram_gb:
@@ -881,6 +994,7 @@ async def save_cluster_probe(session: AsyncSession, probe: ClusterProbe) -> Clus
     row.pools = dict(probe.pools)
     row.pools_ready = dict(probe.pools_ready)
     row.component_facts = component_facts_to_json(probe.component_facts)
+    row.runtime_overheads = dict(probe.runtime_overheads)
     row.error = probe.error
     row.probed_at = now_utc()
     return row
@@ -1027,6 +1141,7 @@ def _helmfile(distro: str | None, release: str) -> str:
 
 
 _NVIDIA_RC_FIX = "install nvidia-container-toolkit on the node, then restart k3s/rke2"
+_ADMISSION_FIX = "kubectl apply -f deploy/cluster/admission/tenant-restrictions.yaml"
 
 _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     ("nodes", None, f"kubectl get node -o wide -L {POOL_NODE_LABEL}"),
@@ -1048,6 +1163,11 @@ _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     ("gateway", "envoy-gateway", "kubectl -n superdl get gateway superdl -o yaml"),
     ("cert_manager", "cert-manager", "kubectl -n superdl get certificate"),
     ("monitoring", "kube-prometheus-stack", "kubectl -n monitoring get sts,ds"),
+    (
+        "admission",
+        None,
+        "kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding",
+    ),
 )
 
 
@@ -1150,6 +1270,8 @@ def _component_out(
 def _fix_hint(key: ComponentKey, release: str | None, distro: str | None) -> str | None:
     if key == "nvidia_runtimeclass":
         return _NVIDIA_RC_FIX
+    if key == "admission":
+        return _ADMISSION_FIX
     return _helmfile(distro, release) if release else None
 
 
@@ -1199,7 +1321,7 @@ async def probe_component_detail(admin_id: int, key: str) -> ComponentProbeOut:
 async def archs_by_pool(session: AsyncSession) -> dict[str, set[str]]:
     """CPU architectures of the Ready nodes of every pool, one query (market cards)."""
     rows = await session.execute(
-        select(NodeSpec.pool_label, NodeSpec.arch)
+        select(NodeSpec.pool, NodeSpec.arch)
         .where(NodeSpec.status == "Ready", NodeSpec.arch.is_not(None))
         .distinct()
     )
@@ -1211,9 +1333,9 @@ async def archs_by_pool(session: AsyncSession) -> dict[str, set[str]]:
 
 
 async def pools_by_node(session: AsyncSession) -> dict[str, str]:
-    """Pool label of every node that has one (image prewarm coverage per pool)."""
+    """Pool of every node that has one (image prewarm coverage per pool)."""
     rows = await session.execute(
-        select(NodeSpec.node_name, NodeSpec.pool_label).where(NodeSpec.pool_label.is_not(None))
+        select(NodeSpec.node_name, NodeSpec.pool).where(NodeSpec.pool.is_not(None))
     )
     return {name: pool for name, pool in rows.all() if pool}
 
@@ -1223,7 +1345,7 @@ async def pool_archs(session: AsyncSession, pools: Iterable[str]) -> set[str]:
     unknown."""
     rows = await session.scalars(
         select(NodeSpec.arch).where(
-            NodeSpec.pool_label.in_(tuple(pools)),
+            NodeSpec.pool.in_(tuple(pools)),
             NodeSpec.status == "Ready",
             NodeSpec.arch.is_not(None),
         )

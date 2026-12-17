@@ -168,7 +168,7 @@ These parameters are under [Settings]({{console}}/settings) â€º Business rules â
 ## Quotas and limits {#quota}
 
 - Per-user limits on instances, GPUs, vCPUs, data disks and total data disk capacity: they apply to every user, and a single user's limits on instances, GPUs and data disks can be [adjusted separately](users.md#quota).
-- Largest CPU spec on shared GPU nodes: a CPU spec with no more vCPUs than this can be placed on Shared nodes, see [Where CPU specs run](types.md#cpu).
+- vCPUs a shared GPU node lends CPU specs: each Shared node gives CPU instances up to this many vCPUs in total, so a CPU spec with more vCPUs than this never lands there; see [Where CPU specs run](types.md#cpu).
 - Minimum and maximum data disk size: the size range of one data disk.
 - Largest image archive: the size limit of one image file a user uploads.
 - Max uploaded images and max uploaded image space per user: images still uploading and images whose import failed count towards the number until they are deleted.

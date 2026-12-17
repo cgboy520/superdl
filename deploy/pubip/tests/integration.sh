@@ -24,7 +24,7 @@ CLUSTER=pubip-it
 NET=pubip-it
 EXT=203.0.113.100
 BIND=203.0.113.200
-TM=system:serviceaccount:superdl:superdl-tenant-mgr
+WORKER=system:serviceaccount:superdl:superdl-cluster
 WORK="$(mktemp -d)"
 export KUBECONFIG="$WORK/kubeconfig"
 trap 'cleanup' EXIT
@@ -99,13 +99,13 @@ EOF
   kubectl -n tenant-a wait --for=condition=Ready pod/inst --timeout=120s >/dev/null
 }
 
-# The objects of one binding, written the way the tenant worker writes them.
+# The objects of one binding, written the way the cluster worker writes them.
 desired() {
-  kubectl --as="$TM" -n superdl-pubip patch configmap desired --type=merge -p "$1" >/dev/null
+  kubectl --as="$WORKER" -n superdl-pubip patch configmap desired --type=merge -p "$1" >/dev/null
 }
 
 service() {
-  kubectl --as="$TM" apply -f - >/dev/null <<EOF
+  kubectl --as="$WORKER" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Service
 metadata:
@@ -122,9 +122,9 @@ spec:
     - {name: tcp-8080, protocol: TCP, port: 8080, targetPort: 8080}
     - {name: udp-8081, protocol: UDP, port: 8081, targetPort: 8081}
 EOF
-  kubectl --as="$TM" -n tenant-a patch service pubip-inst --subresource=status --type=merge \
+  kubectl --as="$WORKER" -n tenant-a patch service pubip-inst --subresource=status --type=merge \
     -p "{\"status\":{\"loadBalancer\":{\"ingress\":[{\"ip\":\"$BIND\",\"ipMode\":\"VIP\"}]}}}" >/dev/null
-  kubectl --as="$TM" apply -f - >/dev/null <<EOF
+  kubectl --as="$WORKER" apply -f - >/dev/null <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -146,7 +146,7 @@ EOF
 
 # Stands in for the tenant's default policy: same namespace in, public addresses out.
 tenant_policy() {
-  kubectl --as="$TM" apply -f - >/dev/null <<EOF
+  kubectl --as="$WORKER" apply -f - >/dev/null <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -165,7 +165,7 @@ EOF
 }
 
 egress_policy() {
-  kubectl --as="$TM" apply -f - >/dev/null <<EOF
+  kubectl --as="$WORKER" apply -f - >/dev/null <<EOF
 apiVersion: cilium.io/v2
 kind: CiliumEgressGatewayPolicy
 metadata:
@@ -245,6 +245,8 @@ kubectl apply -f "$ROOT/deploy/app/k8s/00-namespace-config.yaml" -f "$ROOT/deplo
 kubectl apply -f "$ROOT/deploy/cluster/admission/tenant-restrictions.yaml" >/dev/null
 kubectl apply -f "$ROOT/deploy/cluster/cilium-policies.yaml" >/dev/null
 kubectl create namespace tenant-a >/dev/null
+kubectl --as="$WORKER" -n tenant-a create rolebinding superdl-tenant --clusterrole=superdl-tenant \
+  --serviceaccount=superdl:superdl-cluster >/dev/null
 digest=""
 for node in "$A" "$B"; do
   digest="$(docker exec "$node" ctr -n k8s.io images ls | awk -v ref="$IMAGE" 'index($1, ref){d = $3} END{print d}')"
@@ -268,7 +270,7 @@ egress_policy "$A" 1
 data_path "$A"
 
 echo "== instance moves to $B"
-kubectl --as="$TM" delete ciliumegressgatewaypolicy superdl-pubip-inst >/dev/null
+kubectl --as="$WORKER" delete ciliumegressgatewaypolicy superdl-pubip-inst >/dev/null
 instance_on "$B"
 expect "an instance whose address has not followed yet has no outbound path" "$(node_ip "$B")" egress_tcp
 desired "{\"data\":{\"$A\":null,\"$B\":\"$BIND\"}}"

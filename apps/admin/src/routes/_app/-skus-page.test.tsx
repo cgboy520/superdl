@@ -53,7 +53,6 @@ const SKU: SkuAdminOut = {
   mig_profile: null,
   gpu_cores_pct: 100,
   vram_gb: 32,
-  oversell_cores: "1.00",
   pool_label: "kata",
   vcpu: 14,
   mem_gb: 20,

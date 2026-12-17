@@ -40,9 +40,9 @@ class TestQueryBuilder:
                 ' | json component="component" | component="core"',
             ),
             (
-                {"source": "worker", "component": "prewarm", "level": "error"},
+                {"source": "worker", "component": "image-ops", "level": "error"},
                 '{namespace="superdl", container="worker"}'
-                ' | json component="component" | component="prewarm"'
+                ' | json component="component" | component="image-ops"'
                 ' | json level="level" | level="error"',
             ),
             ({"source": "api", "component": "core"}, '{namespace="superdl", container="api"}'),
@@ -414,10 +414,10 @@ class TestMonitoringPanels:
     async def test_per_node_series_fold_into_one_per_type(self, client: AsyncClient, sm):
         """Charts speak in types: nodes average per type, a node outside the inventory is left
         out, and a type whose nodes did not all report says so."""
-        await seed_node_spec(sm, node_name="d-1", pool_label="kata", gpu_count=8)
-        await seed_node_spec(sm, node_name="s-1", pool_label="hami", gpu_count=8)
-        await seed_node_spec(sm, node_name="s-2", pool_label="hami", gpu_count=8)
-        await seed_node_spec(sm, node_name="s-3", pool_label="mig", gpu_count=8)
+        await seed_node_spec(sm, node_name="d-1", pool="kata", gpu_count=8)
+        await seed_node_spec(sm, node_name="s-1", pool="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="s-2", pool="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="s-3", pool="mig", gpu_count=8)
         seen: list[dict[str, str]] = []
         prom.set_client(
             _prom(

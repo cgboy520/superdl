@@ -55,7 +55,6 @@ import {
   MAX_SHARES,
   NEW_SPEC_DEFAULTS,
   previewParams,
-  sharePctBounds,
   sharesExceedCard,
   type SkuFormValues,
   skuToFormValues,
@@ -64,7 +63,7 @@ import {
 
 type T = ReturnType<typeof useTranslation<["admin", "shared"]>>["t"];
 
-const ADVANCED_FIELDS = new Set(["display_model", "gpu_cores_pct"]);
+const ADVANCED_FIELDS = new Set(["display_model"]);
 const NUMBER_WIDTH = 128;
 /** Width of the three configuration inputs, which share one row. */
 const CONFIG_WIDTH = 116;
@@ -175,7 +174,6 @@ export function SkuDrawerForm({
     };
   }, [isCpu, model, placement.data, clusterVram, recordVram]);
   const splitCard = shared && card?.slices === null ? card : null;
-  const split = splitCard !== null;
   const vramMissing = model !== null && values.tier === "dedicated" && card !== null && card.vramGb === 0;
   const blocked = blockedText(t, placement.data?.blocked) ?? (vramMissing ? t("skus.blocked.needsVram") : undefined);
   const typeHelp =
@@ -249,8 +247,6 @@ export function SkuDrawerForm({
           vram_gb: shareVram,
         })
       : "—";
-  const shares = values.shares_per_gpu ?? 0;
-  const pctBounds = shares > 0 ? sharePctBounds(shares) : null;
   const perUnit = isCpu ? t("skus.perHour") : shared ? t("skus.perShareHour") : t("skus.perCardHour");
 
   let share: ReactNode = null;
@@ -376,10 +372,7 @@ export function SkuDrawerForm({
             colon={false}
             requiredMark={false}
             style={{ flex: 1, minWidth: 320 }}
-            onValuesChange={(changed: Partial<SkuFormValues>) => {
-              setDirtyKey(editingKey);
-              if ("shares_per_gpu" in changed) form.setFieldsValue({ gpu_cores_pct: null });
-            }}
+            onValuesChange={() => setDirtyKey(editingKey)}
           >
             <Form.Item name="card" label={t("skus.card")} rules={[{ required: true, message: t("skus.cardRequired") }]}>
               <Select
@@ -504,37 +497,6 @@ export function SkuDrawerForm({
                         <Form.Item name="display_model" label={t("skus.displayModel")} rules={[{ max: 32 }]}>
                           <Input allowClear placeholder={model} />
                         </Form.Item>
-                        {split && pctBounds && (
-                          <Form.Item label={t("skus.computePerShare")} style={{ marginBottom: 0 }}>
-                            <Space align="start" size={space.md}>
-                              <Form.Item
-                                name="gpu_cores_pct"
-                                rules={[
-                                  {
-                                    validator: (_, v: number | null) =>
-                                      v == null || (v >= pctBounds.min && v <= pctBounds.max)
-                                        ? Promise.resolve()
-                                        : Promise.reject(new Error(t("skus.pctRange", pctBounds))),
-                                  },
-                                ]}
-                              >
-                                <InputNumber
-                                  min={1}
-                                  max={100}
-                                  precision={0}
-                                  suffix="%"
-                                  placeholder={String(pctBounds.fallback)}
-                                  style={{ width: NUMBER_WIDTH }}
-                                />
-                              </Form.Item>
-                              <Typography.Text type="secondary" style={INLINE}>
-                                {t("skus.computeTotal", {
-                                  total: shares * (values.gpu_cores_pct ?? pctBounds.fallback),
-                                })}
-                              </Typography.Text>
-                            </Space>
-                          </Form.Item>
-                        )}
                         <Form.Item label={t("skus.shownAs")} style={{ marginBottom: 0 }}>
                           {shownAs}
                         </Form.Item>

@@ -22,7 +22,8 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
     """Aggregate non-terminal instances, active tenants, tenants with positive net consumption and
     covered subscription instances.
 
-    Nodes / GPUs include non-Ready inventory; spot occupancy is capped by the inventory gpu_used.
+    Nodes / GPUs include non-Ready inventory; gpu_used is the cards the allocation ledger holds,
+    spot occupancy is capped by it.
     tiers carries the same inventory per node type with its sale state.
     """
     counted = await orchestrator_queries.count_instances_by_status(session)
@@ -35,14 +36,17 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
     nodes_ready = nodes_missing = 0
     specs = await nodes_service.list_node_specs(session)
     spot_by_pool = await orchestrator_queries.running_spot_gpus_by_pool(session)
+    used = await orchestrator_queries.usage_by_node(session)
     for r in specs:
         if r.status == "Ready":
             nodes_ready += 1
         elif r.status == "Missing":
             nodes_missing += 1
-        pool = pools.setdefault(r.pool_label or "", {"gpu_total": 0, "gpu_used": 0, "ready": 0})
+        if not r.pool:
+            continue
+        pool = pools.setdefault(r.pool, {"gpu_total": 0, "gpu_used": 0, "ready": 0})
         pool["gpu_total"] += r.gpu_count
-        pool["gpu_used"] += r.gpu_used
+        pool["gpu_used"] += nodes_service.used_cards(r, used.get(r.node_name))
         if r.status == "Ready":
             pool["ready"] += r.gpu_count
 
@@ -58,7 +62,7 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
         "nodes_missing": nodes_missing,
         "pools": [
             {
-                "pool": name or "unlabeled",
+                "pool": name,
                 "gpu_total": p["gpu_total"],
                 "gpu_used": p["gpu_used"],
                 "gpu_spot_used": min(spot_by_pool.get(name, 0), p["gpu_used"]),

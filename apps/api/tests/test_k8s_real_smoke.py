@@ -17,6 +17,7 @@ from app.core.k8s.base import (
     NETGW_LABEL,
     NETGW_NAMESPACE,
     POOL_NODE_LABEL,
+    PREWARM_NAMESPACE,
     PUBIP_APPLIED_CONFIGMAP,
     PUBIP_DESIRED_CONFIGMAP,
     PUBIP_LB_CLASS,
@@ -53,9 +54,12 @@ from app.core.k8s.kube import (
     SECRET,
     SERVICE,
     Kind,
+    KubeError,
+    name_of,
 )
 from app.core.k8s.kube_real import RealKube
-from app.core.k8s.orchestrator import MANAGED_LABEL, PRIVATE_CIDRS, Orchestrator
+from app.core.k8s.orchestrator import MANAGED_LABEL, PREWARM_LABEL, PRIVATE_CIDRS, Orchestrator
+from app.core.registry import PULL_SECRET_NAME
 from tests.helpers import use_kubeconfig, wait_pvc_bound
 
 pytestmark = [
@@ -84,7 +88,7 @@ def orch() -> Orchestrator:
 
 @pytest.fixture(scope="module")
 def orch_restricted() -> Orchestrator:
-    """Orchestrator under the restricted identity (superdl-tenant-mgr SA): skipped without
+    """Orchestrator under the restricted identity (superdl-cluster SA): skipped without
     SUPERDL_TEST_KUBECONFIG_RESTRICTED."""
     path = os.environ.get("SUPERDL_TEST_KUBECONFIG_RESTRICTED")
     if not path:
@@ -179,7 +183,7 @@ async def test_namespace_security_baseline(orch: Orchestrator, namespace: str) -
     await _wait_pvc_gone(orch, namespace, disk.pvc_name)
 
 
-async def test_pod_watch_under_tenant_mgr_sa(orch_restricted: Orchestrator) -> None:
+async def test_pod_watch_under_the_cluster_worker_sa(orch_restricted: Orchestrator) -> None:
     """Fails when the API server refuses the worker's Pod watch: instances would move only on
     the 30 s tick."""
     version = await orch_restricted.kube.resource_version(POD)
@@ -192,8 +196,85 @@ async def test_pod_watch_under_tenant_mgr_sa(orch_restricted: Orchestrator) -> N
         await stream.aclose()
 
 
-async def test_ensure_namespace_under_tenant_mgr_sa(orch_restricted: Orchestrator) -> None:
-    """The superdl-tenant-mgr identity applies tenant namespace resources idempotently."""
+async def test_node_watch_under_the_cluster_worker_sa(orch_restricted: Orchestrator) -> None:
+    """Fails when the API server refuses the worker's Node watch, or a watched Node reads
+    differently from a listed one: the node pass would wait for the 60 s patrol, or run on every
+    heartbeat."""
+    name = (await orch_restricted.list_nodes())[0].name
+    marker = "superdl.io/smoke-watch"
+    version = await orch_restricted.kube.resource_version(NODE)
+    await orch_restricted.set_node_labels(name, {marker: uuid.uuid4().hex[:8]})
+    stream = orch_restricted.kube.watch(NODE, resource_version=version)
+    try:
+        while True:
+            event = await asyncio.wait_for(anext(stream), timeout=10)
+            if name_of(event.obj) == name and marker in (event.obj.metadata.labels or {}):
+                break
+        listed = {n.name: n for n in await orch_restricted.list_nodes()}
+        assert orch_restricted.node_facts(event.obj) == listed[name]
+    finally:
+        await stream.aclose()
+        await orch_restricted.set_node_labels(name, {marker: None})
+
+
+async def test_a_namespace_never_created_reads_as_empty(orch_restricted: Orchestrator) -> None:
+    """Fails when a sweep over an account that never had an instance is refused instead of
+    finding nothing: the task would retry for ever."""
+    ns = f"tenant-none-{uuid.uuid4().hex[:8]}"
+    kube = orch_restricted.kube
+    assert await kube.get(SECRET, "absent", ns) is None
+    assert await kube.list(PERSISTENT_VOLUME_CLAIM, namespace=ns) == []
+    assert await kube.delete(POD, "absent", ns) is False
+    assert await orch_restricted.delete_org_mount_volumes(namespace=ns) == 0
+
+
+async def test_writes_outside_tenant_namespaces_are_refused(orch_restricted: Orchestrator) -> None:
+    """Fails when the cluster worker can write where no role is bound to it: its namespaced
+    access must come from the binding of a tenant namespace or a Role of the manifest."""
+    kube = orch_restricted.kube
+    with pytest.raises(KubeError) as secret:
+        await kube.get(SECRET, "absent", "kube-system")
+    assert secret.value.status == 403
+    with pytest.raises(KubeError) as pod:
+        await kube.delete(POD, "absent", "superdl")
+    assert pod.value.status == 403
+
+
+async def test_prewarm_job_under_the_cluster_worker_sa(orch_restricted: Orchestrator) -> None:
+    """Fails when the cluster worker cannot run a prewarm Job in its namespace, or Pod Security
+    refuses the Job's Pod there."""
+    node = (await orch_restricted.list_nodes())[0].name
+    image = f"registry.invalid/prewarm/{uuid.uuid4().hex[:8]}:1"
+    await orch_restricted.ensure_pull_secret(PREWARM_NAMESPACE, "{}", "smoke")
+    await orch_restricted.prewarm_image(node, image, image_pull_secret=PULL_SECRET_NAME)
+    try:
+        assert (await orch_restricted.get_prewarm_status(node, image)).state != "absent"
+        pods: list[Any] = []
+        for _ in range(40):
+            pods = await orch_restricted.kube.list(
+                POD, namespace=PREWARM_NAMESPACE, labels=f"{PREWARM_LABEL}=true"
+            )
+            if any(p.spec.node_name == node for p in pods):
+                break
+            await asyncio.sleep(0.25)
+        assert [p.spec.node_name for p in pods] == [node]
+    finally:
+        await orch_restricted.delete_prewarm_job(node, image)
+    assert (await orch_restricted.get_prewarm_status(node, image)).state == "absent"
+
+
+async def test_admission_policies_are_read_under_the_cluster_worker_sa(
+    orch_restricted: Orchestrator,
+) -> None:
+    """Fails when the cluster patrol cannot read the admission policies: the health item would
+    stay unknown."""
+    probe = await orch_restricted.probe_cluster()
+    assert probe.component_facts["admission"].state in ("ok", "down")
+    assert "admission" not in (probe.error or "")
+
+
+async def test_ensure_namespace_under_the_cluster_worker_sa(orch_restricted: Orchestrator) -> None:
+    """The superdl-cluster identity applies tenant namespace resources idempotently."""
     ns = f"tenant-rbac-{uuid.uuid4().hex[:8]}"
     await orch_restricted.ensure_namespace(ns)
     try:
@@ -210,7 +291,7 @@ async def test_ensure_namespace_under_tenant_mgr_sa(orch_restricted: Orchestrato
         await _orchestrator(os.environ["SUPERDL_TEST_KUBECONFIG"]).kube.delete(NAMESPACE, ns)
 
 
-async def test_instance_and_gateway_writes_under_tenant_mgr_sa(
+async def test_instance_and_gateway_writes_under_the_cluster_worker_sa(
     orch: Orchestrator, orch_restricted: Orchestrator
 ) -> None:
     """Fails when the tenant worker's identity lacks a verb the orchestrator uses for an
@@ -284,10 +365,20 @@ async def test_removed_node_bar_round_trip(orch: Orchestrator) -> None:
         await orch.set_node_barred(other, False)
 
 
+async def test_node_capacity_is_read_from_the_cluster(orch: Orchestrator) -> None:
+    """Fails when the node read behind the allocation ledger does not hold against a real API
+    server: allocatable minus the platform's own Pods leaves every node a budget."""
+    nodes = await orch.list_nodes(capacity=True)
+    assert nodes
+    for node in nodes:
+        assert node.tenant_cpu_m > 0 and node.tenant_mem_mi > 0 and node.tenant_disk_gi > 0
+
+
 async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace: str) -> None:
     """Full instance lifecycle: create (idempotent) → hardening assertions → delete the instance,
     keep the disk → reclaim the disk explicitly."""
     name = f"smoke-{uuid.uuid4().hex[:12]}"
+    node = (await orch.list_nodes())[0].name
     spec = InstancePodSpec(
         namespace=namespace,
         name=name,
@@ -297,6 +388,7 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
         host_users=True,
         vcpu=1,
         mem_gb=1,
+        node_name=node,
         system_disk_pvc=instance_disk_pvc_name(name),
         ssh_node_port=31999,
         jupyter_host=f"{name}.app.example.invalid",
@@ -327,6 +419,11 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     assert set(sc.capabilities.add or []) == set(TENANT_CAPABILITIES)
     assert sc.seccomp_profile is not None and sc.seccomp_profile.type == "RuntimeDefault"
     assert pod.spec.automount_service_account_token is False
+    [term] = (
+        pod.spec.affinity.node_affinity.required_during_scheduling_ignored_during_execution.node_selector_terms
+    )
+    [pin] = term.match_fields
+    assert (pin.key, pin.operator, pin.values) == ("metadata.name", "In", [node])
     res = pod.spec.containers[0].resources
     assert res is not None
     assert res.limits is not None and res.limits.get("ephemeral-storage")
@@ -497,7 +594,7 @@ async def test_netgw_org_converges_per_namespace_and_sweeps(
         await orch.kube.delete(NAMESPACE, other)
 
 
-async def test_public_ip_objects_under_tenant_mgr_sa(
+async def test_public_ip_objects_under_the_cluster_worker_sa(
     orch: Orchestrator, orch_restricted: Orchestrator
 ) -> None:
     """Fails when the tenant worker's identity cannot write, change, read back or remove what a

@@ -194,9 +194,7 @@ JOURNEYS: dict[str, str] = {
 PROCESSES: dict[str, str] = {
     "api": "API",
     "core": "Billing and notifications",
-    "tenant-mgr": "Instances",
-    "node-mgr": "Nodes",
-    "prewarm": "Image prewarm",
+    "cluster": "Instances and nodes",
     "image-ops": "Images",
 }
 
@@ -212,6 +210,7 @@ COMPONENTS: dict[str, str] = {
     "gateway": "Instance entry",
     "cert_manager": "Certificates",
     "monitoring": "Monitoring",
+    "admission": "Admission policies",
     "logging": "Log collection",
 }
 
@@ -307,7 +306,7 @@ JOBS: dict[str, str] = {
     "custom_image_patrol": "Check user images",
     "image_size_patrol": "Measure image sizes",
     "node_spec_patrol": "Refresh node inventory",
-    "node_enroll_reconciler": "Follow node joins",
+    "node_enroll_reconciler": "Time out stalled node installs",
     "subscription_patrol": "Renew and expire subscriptions",
     "public_ip_renewal": "Renew public IPs",
     "health_sweep": "Check platform status",

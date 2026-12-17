@@ -429,10 +429,10 @@ class TestLogContext:
             seen.append(dict(structlog.contextvars.get_contextvars()))
 
         monkeypatch.setitem(outbox._registry, "test.context", handler)
-        monkeypatch.setitem(outbox._components, "test.context", WorkerComponent.NODE_MGR)
+        monkeypatch.setitem(outbox._components, "test.context", WorkerComponent.CLUSTER)
         async with sm() as session:
             outbox.enqueue(session, "test.context", {outbox.REQUEST_ID_KEY: "req-ctx"})
             await session.commit()
         assert await outbox.process_one(sm, "w-ctx", frozenset({"test.context"})) is True
-        assert seen == [{"component": "node-mgr", "request_id": "req-ctx"}]
+        assert seen == [{"component": "cluster", "request_id": "req-ctx"}]
         assert "component" not in structlog.contextvars.get_contextvars()

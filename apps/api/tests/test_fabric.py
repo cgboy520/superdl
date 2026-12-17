@@ -29,7 +29,7 @@ from app.core.k8s.base import (
 from app.modules.fabric import service as fabric_service
 from app.modules.fabric.models import FabricAccount, FabricAddress
 from app.modules.orchestrator.podspec import build_pod_spec
-from tests.helpers import gpu_spec, make_instance, provision_running
+from tests.helpers import gpu_spec, make_instance, provision_running, seed_node_spec
 
 _NET = FabricNetwork(
     namespace="tenant-7",
@@ -231,6 +231,7 @@ class TestAllocation:
     async def test_provisioning_ensures_the_network_before_the_pod(self, client, sm, fake):
         """A fabric instance whose namespace lacks the network definition never gets its VF:
         provisioning must write it and annotate the Pod."""
+        await seed_node_spec(sm, fabric_vfs=4)
         _headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
         assert (ns, FABRIC_NAD_NAME) in fake.fabric_networks

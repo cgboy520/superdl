@@ -13,7 +13,6 @@ export interface SkuUpdate {
   max_gpus_per_instance?: number | null;
   mem_gb?: number | null;
   mig_profile?: string | null;
-  oversell_cores?: number | string | null;
   period_enabled?: boolean | null;
   price_hourly?: number | string | null;
   spot_enabled?: boolean | null;

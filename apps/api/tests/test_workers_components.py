@@ -22,7 +22,7 @@ class TestPartition:
         assert sum(len(types) for types in claimed) == len(registered_task_types())
         assert frozenset().union(*claimed) == registered_task_types()
         assert task_types_for(WorkerComponent.ALL) is None
-        assert component_of("instance.converge") is WorkerComponent.TENANT_MGR
+        assert component_of("instance.converge") is WorkerComponent.CLUSTER
         assert component_of("no.such_type") is None
 
     async def test_scheduled_jobs_table_matches_scheduler(self, pg_url):
@@ -55,8 +55,8 @@ class TestComponentEnv:
 
 class TestClaimFilter:
     async def test_component_only_claims_own_types(self, sm: async_sessionmaker[AsyncSession]):
-        """node-mgr claims nothing; tenant-mgr takes instance.create, orgs.invite_notify is left to
-        core."""
+        """image-ops claims neither; the cluster worker takes instance.converge,
+        orgs.invite_notify is left to core."""
         from sqlalchemy import select
 
         from app.core.outbox import OutboxTask, enqueue, process_one
@@ -68,11 +68,9 @@ class TestClaimFilter:
             enqueue(session, "orgs.invite_notify", {"invitation_id": 99999999})
             await session.commit()
 
-        assert await process_one(sm, "w-node", task_types_for(WorkerComponent.NODE_MGR)) is False
-        assert await process_one(sm, "w-tenant", task_types_for(WorkerComponent.TENANT_MGR)) is True
-        assert (
-            await process_one(sm, "w-tenant", task_types_for(WorkerComponent.TENANT_MGR)) is False
-        )
+        assert await process_one(sm, "w-image", task_types_for(WorkerComponent.IMAGE_OPS)) is False
+        assert await process_one(sm, "w-cluster", task_types_for(WorkerComponent.CLUSTER)) is True
+        assert await process_one(sm, "w-cluster", task_types_for(WorkerComponent.CLUSTER)) is False
         assert await process_one(sm, "w-core", task_types_for(WorkerComponent.CORE)) is True
         async with sm() as session:
             rows = (await session.execute(select(OutboxTask))).scalars().all()
@@ -86,7 +84,7 @@ class TestScheduledJobFilter:
 
         from app.workers.main import register_scheduled_jobs
 
-        monkeypatch.setattr(get_settings(), "worker_component", "prewarm")
+        monkeypatch.setattr(get_settings(), "worker_component", "image-ops")
         scheduler = AsyncIOScheduler(timezone="UTC")
         register_scheduled_jobs(scheduler)
         scheduler.start(paused=True)
@@ -94,4 +92,4 @@ class TestScheduledJobFilter:
             ids = {job.id for job in scheduler.get_jobs()}
         finally:
             scheduler.shutdown(wait=False)
-        assert ids == {"prewarm_patrol"}
+        assert ids == {"custom_image_patrol", "image_size_patrol"}

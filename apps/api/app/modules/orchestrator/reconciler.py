@@ -1,9 +1,10 @@
 """reconciler: every 30 s compare "DB desired ↔ K8s actual" in full and converge.
 
-- creating/starting + Pod Ready → running; not Ready within the timeout → failed + cleanup
-  (a service instance with health_path whose container actually ran: the event carries
-  occupied_since, the occupied stretch is billed,
-  no subscription refund, no instance-disk wipe)
+- creating/starting + Pod Ready → running; a Pod that ended, or not Ready within the timeout →
+  failed + cleanup (a service instance with health_path whose container actually ran: the event
+  carries occupied_since, the occupied stretch is billed, no subscription refund, no
+  instance-disk wipe; a Pod the node could not start: the event names the node, the operators
+  get a notice)
 - running + Pod gone / abnormal / not-ready for too long → failed + alert + notification
 - stopping + Pod gone → stopped; releasing + Pod gone → released
 - Pod present in K8s while the DB is terminal → force-deleted past the grace period (circuit
@@ -14,7 +15,6 @@ One list_instance_pods per round is the status source, no per-instance get_statu
 Two stuck levels for stopping/releasing: first re-send the delete via outbox, then force delete.
 """
 
-import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode
+from app.core.gpu_adapter import POOL_HAMI
 from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
 from app.core.logging import get_logger
 from app.core.metrics import (
@@ -42,9 +43,15 @@ from app.core.pricing import MARKET_SUBSCRIPTION
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.billing import service as billing_service
+from app.modules.nodes import service as nodes_service
 from app.modules.notify import service as notify_service
-from app.modules.orchestrator import statemachine as sm_def
-from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
+from app.modules.orchestrator import placement, statemachine as sm_def
+from app.modules.orchestrator.models import (
+    Instance,
+    InstanceEvent,
+    NodeAllocation,
+    PortAllocation,
+)
 from app.modules.orchestrator.ports import free_port, port_pool_stats
 from app.modules.orchestrator.transitions import (
     enqueue_converge,
@@ -73,7 +80,7 @@ class _Round:
     orch: Orchestrator
     settings: Settings
     entered_at: dict[int, datetime]
-    not_ready_by_node: dict[str, bool] | None
+    not_ready_by_node: dict[str, bool]
     counts: dict[str, int]
     stuck: dict[str, int]
 
@@ -82,7 +89,9 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     """One full reconciliation round, returns action counts."""
     counts = _new_counts()
     for stage in (
+        _converge_namespaces,
         _reconcile_instances,
+        _adopt_cards,
         _reclaim_leaked_pods,
         _recheck_blocked_ports,
     ):
@@ -92,6 +101,57 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
             logger.exception("reconcile_stage_failed", stage=stage.__name__)
     await _refresh_port_pool_gauge(sm)
     return counts
+
+
+async def _converge_namespaces(
+    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
+) -> None:
+    """Tenant namespaces whose baseline is not the current one are rewritten (a changed role
+    binding, policy, quota or limit range reaches the namespaces that exist)."""
+    del sm
+    counts["namespaces_converged"] += await get_orchestrator().converge_tenant_namespaces()
+
+
+async def _adopt_cards(sm: async_sessionmaker[AsyncSession], counts: dict[str, int]) -> None:
+    """A shared-pool ledger row without cards gets them: the cards the scheduler gave its Pod,
+    or, once the cards of every Pod are known, free cards for an instance that has no Pod."""
+    async with sm() as session:
+        rows = (
+            await session.execute(
+                select(NodeAllocation, Instance)
+                .join(Instance, Instance.id == NodeAllocation.instance_id)
+                .where(
+                    NodeAllocation.pool == POOL_HAMI,
+                    NodeAllocation.gpus > 0,
+                    func.jsonb_array_length(NodeAllocation.cards) == 0,
+                )
+                .order_by(NodeAllocation.instance_id)
+            )
+        ).all()
+        idle: list[int] = []
+        unread = 0
+        for row, instance in rows:
+            if instance.status not in sm_def.POD_STATUSES:
+                idle.append(instance.id)
+                continue
+            status = await get_orchestrator().get_status(instance.k8s_namespace, instance.uuid)
+            if status.gpu_uuids:
+                row.cards = list(status.gpu_uuids)
+                counts["cards_adopted"] += 1
+            else:
+                unread += 1
+        await session.commit()
+    if unread:
+        return
+    for instance_id in idle:
+        async with sm() as session:
+            instance = await session.get_one(Instance, instance_id)
+            try:
+                await placement.ensure(session, instance, preempt=False)
+            except AppError:
+                continue
+            await session.commit()
+            counts["cards_adopted"] += 1
 
 
 async def _refresh_port_pool_gauge(sm: async_sessionmaker[AsyncSession]) -> None:
@@ -156,7 +216,7 @@ async def _running_pod_lost_reason(
     service instances are never judged pod_unready. unready_since is reset only in the st.ready
     branch; callers must not reset it on None.
     """
-    if not st.exists or st.phase in ("Failed", "Succeeded"):
+    if not st.exists or st.ended:
         return "pod_lost"
     if st.deleting:
         return "node_lost" if node_not_ready else "pod_lost"
@@ -176,10 +236,12 @@ async def _running_pod_lost_reason(
     return None
 
 
-async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool:
-    """Whether a restart may start the instance again; a refusal for lack of balance or an
-    expired subscription leaves it stopped and tells the owner."""
+async def _restart_continues(session: AsyncSession, instance: Instance) -> bool:
+    """Whether a restart may start the instance again: it keeps its place (or finds another when
+    its node no longer sells, without reclaiming anyone's), then the balance or subscription
+    gate. A refusal leaves it stopped and tells the owner."""
     try:
+        await placement.ensure(session, instance, preempt=False)
         if instance.market == MARKET_SUBSCRIPTION:
             await billing_service.assert_subscription_active(session, instance.id)
         else:
@@ -191,6 +253,7 @@ async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool
         notices = {
             ErrorCode.INSUFFICIENT_BALANCE: "restart_no_balance",
             ErrorCode.SUBSCRIPTION_EXPIRED: "restart_subscription_expired",
+            ErrorCode.NO_CAPACITY: "restart_no_capacity",
         }
         notice = notices.get(exc.code)
         if notice is None:
@@ -206,6 +269,7 @@ async def _restart_affordable(session: AsyncSession, instance: Instance) -> bool
             dedup_key=f"{notice}:{instance.id}:{now_utc():%Y%m%d}",
             target_id=instance.uuid,
         )
+        await placement.settle(session, instance)
         return False
     return True
 
@@ -220,20 +284,14 @@ def _statuses_from_listing(rows: Sequence[Any], listing: list[PodStatus]) -> lis
     return [by_key.get((ns, uuid), _MISSING_POD) for _id, _status, ns, uuid, _created in rows]
 
 
-async def _node_readiness() -> dict[str, bool] | None:
-    """Node → whether NotReady; None when the node view is unavailable."""
-    try:
-        nodes = await get_orchestrator().list_nodes()
-    except Exception:
-        logger.exception("reconcile_list_nodes_failed")
-        return None
-    return {n.name: n.status != "Ready" for n in nodes}
+async def _node_readiness(sm: async_sessionmaker[AsyncSession]) -> dict[str, bool]:
+    """Node → whether it is not Ready, from the node inventory; a node left out is unknown."""
+    async with sm() as session:
+        return await nodes_service.nodes_not_ready(session)
 
 
 #: Statuses a Pod event or the clock can move: everything that waits for the cluster.
 TRANSITIONAL_STATUSES = (sm_def.CREATING, sm_def.STARTING, sm_def.STOPPING, sm_def.RELEASING)
-NODE_VIEW_SECONDS = 20.0
-_node_view: tuple[float, dict[str, bool] | None] | None = None
 
 #: (id, status, namespace, uuid, created_at) of an instance.
 _Row = Any
@@ -245,22 +303,12 @@ def _active_rows() -> Any:
     )
 
 
-async def _cached_node_readiness() -> dict[str, bool] | None:
-    """Node readiness for observations outside the full pass, read at most every
-    NODE_VIEW_SECONDS."""
-    global _node_view
-    now = time.monotonic()
-    if _node_view is None or now - _node_view[0] > NODE_VIEW_SECONDS:
-        _node_view = (now, await _node_readiness())
-    return _node_view[1]
-
-
 async def _observe_rows(
     sm: async_sessionmaker[AsyncSession],
     rows: Sequence[_Row],
     statuses: Sequence[PodStatus],
     counts: dict[str, int],
-    not_ready_by_node: dict[str, bool] | None,
+    not_ready_by_node: dict[str, bool],
 ) -> dict[str, int]:
     """Converge the given instances from the Pod status seen for each: one transaction each, a
     failure does not take the rest down; K8s cleanup runs after commit. Returns the stuck counts
@@ -319,7 +367,7 @@ async def _reconcile_instances(
         logger.exception("reconcile_list_pods_failed")
         return
     await _observe_rows(
-        sm, rows, _statuses_from_listing(rows, listing), counts, await _node_readiness()
+        sm, rows, _statuses_from_listing(rows, listing), counts, await _node_readiness(sm)
     )
 
 
@@ -331,6 +379,8 @@ def _new_counts() -> dict[str, int]:
             "to_stopped",
             "to_released",
             "leaked",
+            "namespaces_converged",
+            "cards_adopted",
             "delete_repaired",
             "force_deleted",
             "ports_unblocked",
@@ -365,7 +415,7 @@ async def tick(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
         return counts
     orch = get_orchestrator()
     statuses = [await orch.get_status(row[2], row[3]) for row in rows]
-    _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness()))
+    _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness(sm)))
     return counts
 
 
@@ -386,7 +436,7 @@ async def observe_pod(sm: async_sessionmaker[AsyncSession], namespace: str, name
     if not rows:
         return
     status = await get_orchestrator().get_status(namespace, name)
-    await _observe_rows(sm, rows, [status], _new_counts(), await _cached_node_readiness())
+    await _observe_rows(sm, rows, [status], _new_counts(), await _node_readiness(sm))
 
 
 async def _reconcile_one(
@@ -427,8 +477,8 @@ async def _reconcile_one(
 async def _reconcile_booting(
     session: AsyncSession, ctx: _Round, instance: Instance, st: PodStatus
 ) -> PostCommit:
-    """creating / starting: Pod Ready (and the SSH port stored) → running; timeout → failed +
-    cleanup."""
+    """creating / starting: Pod Ready (and the SSH port stored) → running; a Pod that ended, or
+    the timeout → failed + cleanup."""
     ready = st.exists and st.ready
     port_ok = instance.ssh_port is not None or not instance.with_ssh
     if ready and port_ok:
@@ -437,24 +487,38 @@ async def _reconcile_booting(
         await transition(session, instance, sm_def.RUNNING, reason="pod_ready", actor="system")
         ctx.counts["to_running"] += 1
         return None
+    if st.ended and not st.deleting:
+        return await _fail_boot(session, ctx, instance, st, reason="pod_lost")
     timeout = timedelta(seconds=ctx.settings.creating_timeout_seconds)
     if now_utc() - ctx.entered_at[instance.id] <= timeout:
         if ready:
             logger.warning("instance_ready_without_port", instance_id=instance.id)
         return None
+    return await _fail_boot(session, ctx, instance, st, reason="schedule_timeout")
+
+
+async def _fail_boot(
+    session: AsyncSession, ctx: _Round, instance: Instance, st: PodStatus, *, reason: str
+) -> PostCommit:
+    """A boot that did not reach running → failed. A first boot the tenant did not occupy returns
+    the subscription prepayment and wipes the instance disk. A Pod that ended before its
+    workspace container started names its node in the event and to the operators."""
     first_boot = instance.status == sm_def.CREATING
-    occupied_since = _tenant_occupied_since(instance, st)
-    meta = {"occupied_since": occupied_since.isoformat()} if occupied_since else None
-    post_commit = await _fail_instance(
-        session, ctx, instance, reason="schedule_timeout", metadata=meta
-    )
-    platform_fault_first_boot = first_boot and occupied_since is None
+    timed_out = reason == "schedule_timeout"
+    occupied_since = _tenant_occupied_since(instance, st) if timed_out else None
+    failed_node = None if timed_out or st.started_at is not None else st.node_name
+    meta: dict[str, Any] = {}
+    if occupied_since is not None:
+        meta["occupied_since"] = occupied_since.isoformat()
+    if failed_node is not None:
+        meta[sm_def.META_FAILED_NODE] = failed_node
+    post_commit = await _fail_instance(session, ctx, instance, reason=reason, metadata=meta or None)
     refunded: Decimal | None = None
-    if platform_fault_first_boot and instance.market == MARKET_SUBSCRIPTION:
-        refunded = await billing_service.refund_unstarted_subscription(
-            session, instance.id, instance.user_id
-        )
-    if platform_fault_first_boot:
+    if first_boot and occupied_since is None:
+        if instance.market == MARKET_SUBSCRIPTION:
+            refunded = await billing_service.refund_unstarted_subscription(
+                session, instance.id, instance.user_id
+            )
         enqueue(session, "instance.disk_cleanup", {"instance_id": instance.id})
     if occupied_since is not None:
         SCHEDULE_TIMEOUT_OCCUPIED_TOTAL.inc()
@@ -463,16 +527,44 @@ async def _reconcile_booting(
             instance_id=instance.id,
             occupied_seconds=int((now_utc() - occupied_since).total_seconds()),
         )
-    else:
+    elif timed_out:
         logger.warning("instance_schedule_timeout", instance_id=instance.id)
-    await _notify_schedule_timeout(
+    else:
+        logger.warning(
+            "instance_boot_ended", instance_id=instance.id, node=st.node_name, failure=st.failure
+        )
+    if failed_node is not None:
+        await _report_failed_node(session, instance, failed_node, st.failure)
+    await _notify_boot_failed(
         session,
         instance,
+        first_boot=first_boot,
         refunded=refunded,
         tenant_fault=occupied_since is not None,
         entered=ctx.entered_at[instance.id],
     )
     return post_commit
+
+
+async def _report_failed_node(
+    session: AsyncSession, instance: Instance, node: str, failure: str | None
+) -> None:
+    """One operator notice per node and day for a Pod the node could not start."""
+    await notify_service.admin_notice(
+        session,
+        "node.boot_failed",
+        severity="warning",
+        title=server_copy("orchestrator.node_boot_failed.title", node=node),
+        summary=server_copy(
+            "orchestrator.node_boot_failed.content",
+            instance=instance.uuid,
+            cause=failure or server_copy("orchestrator.node_boot_failed.no_cause"),
+        ),
+        params={"node": node, "instance": instance.uuid},
+        dedup_key=f"node-boot-failed:{node}:{now_utc():%Y-%m-%d}",
+        target_kind="node",
+        target_id=node,
+    )
 
 
 def _tenant_occupied_since(instance: Instance, st: PodStatus) -> datetime | None:
@@ -486,10 +578,11 @@ def _tenant_occupied_since(instance: Instance, st: PodStatus) -> datetime | None
     return ensure_utc(st.started_at)
 
 
-async def _notify_schedule_timeout(
+async def _notify_boot_failed(
     session: AsyncSession,
     instance: Instance,
     *,
+    first_boot: bool,
     refunded: Decimal | None,
     tenant_fault: bool,
     entered: datetime,
@@ -497,16 +590,19 @@ async def _notify_schedule_timeout(
     if tenant_fault:
         title = server_copy("orchestrator.health_timeout.title")
         content = server_copy("orchestrator.health_timeout.content", name=instance.name)
-    else:
-        title = server_copy("orchestrator.schedule_timeout.title")
+    elif first_boot:
+        title = server_copy("orchestrator.create_failed.title")
         charge = (
-            server_copy("orchestrator.schedule_timeout.refunded", amount=money_label(refunded))
+            server_copy("orchestrator.create_failed.refunded", amount=money_label(refunded))
             if refunded
-            else server_copy("orchestrator.schedule_timeout.no_charge")
+            else server_copy("orchestrator.create_failed.no_charge")
         )
         content = server_copy(
-            "orchestrator.schedule_timeout.content", name=instance.name, charge=charge
+            "orchestrator.create_failed.content", name=instance.name, charge=charge
         )
+    else:
+        title = server_copy("orchestrator.start_failed.title")
+        content = server_copy("orchestrator.start_failed.content", name=instance.name)
     await notify_service.notify(
         session,
         instance.user_id,
@@ -514,7 +610,7 @@ async def _notify_schedule_timeout(
         title=title,
         content=content,
         severity="warning",
-        dedup_key=f"schedule_timeout:{instance.id}:{int(entered.timestamp() * 1000)}",
+        dedup_key=f"boot_failed:{instance.id}:{int(entered.timestamp() * 1000)}",
         target_id=instance.uuid,
     )
 
@@ -524,11 +620,7 @@ async def _reconcile_running(
 ) -> PostCommit:
     """running: Pod gone / abnormal / not-ready past the grace → failed (node_lost force-deletes and
     notifies)."""
-    node_not_ready = (
-        None
-        if ctx.not_ready_by_node is None or instance.node_name is None
-        else ctx.not_ready_by_node.get(instance.node_name)
-    )
+    node_not_ready = ctx.not_ready_by_node.get(instance.node_name or "")
     unready_timeout = timedelta(seconds=ctx.settings.running_unready_timeout_seconds)
     lost = await _running_pod_lost_reason(session, instance, st, unready_timeout, node_not_ready)
     if lost is None:
@@ -615,7 +707,7 @@ async def _reconcile_terminating(
         await free_port(session, instance.id)
         enqueue(session, "instance.disk_cleanup", {"instance_id": instance.id})
     ctx.counts[counter] += 1
-    if restart and await _restart_affordable(session, instance):
+    if restart and await _restart_continues(session, instance):
         await transition(
             session, instance, sm_def.STARTING, reason=sm_def.REASON_RESTART, actor="system"
         )

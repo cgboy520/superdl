@@ -11,7 +11,6 @@ export type SkuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams = {
   gpu_model?: string;
   mig_profile?: string | null;
   gpu_cores_pct?: number;
-  oversell_cores?: number | string;
   vram_gb?: number | null;
   vcpu?: number | null;
   mem_gb?: number | null;

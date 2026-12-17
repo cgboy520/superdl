@@ -16,7 +16,7 @@ logger = get_logger(__name__)
 
 
 @outbox_handler(
-    "node.cordon", component=WorkerComponent.NODE_MGR, retry=RetryPolicy(timeout_seconds=120)
+    "node.cordon", component=WorkerComponent.CLUSTER, retry=RetryPolicy(timeout_seconds=120)
 )
 async def handle_node_cordon(session: AsyncSession, task: OutboxTask) -> None:
     """Converge cordon from the inventory's desired_unschedulable; return without a desired state.
@@ -40,9 +40,9 @@ async def handle_node_cordon(session: AsyncSession, task: OutboxTask) -> None:
 
 async def _converge_labels(session: AsyncSession, node_names: frozenset[str]) -> int:
     """Write the next label step of the named nodes from the live node view; later steps (a
-    two-step move out of the mig pool, a layout still being applied) are the patrol's."""
+    two-step move out of the mig pool, a layout still being applied) are the node pass's."""
     orch = get_orchestrator()
-    nodes = await orch.list_nodes(include_unlabeled=True, gpu_usage=False)
+    nodes = await orch.list_nodes()
     written = 0
     for step in await plan_label_steps(session, nodes, only=node_names):
         written += await apply_label_step(orch, step)
@@ -50,25 +50,25 @@ async def _converge_labels(session: AsyncSession, node_names: frozenset[str]) ->
 
 
 @outbox_handler(
-    "node.switch_pool", component=WorkerComponent.NODE_MGR, retry=RetryPolicy(timeout_seconds=120)
+    "node.switch_pool", component=WorkerComponent.CLUSTER, retry=RetryPolicy(timeout_seconds=120)
 )
 async def handle_node_switch_pool(session: AsyncSession, task: OutboxTask) -> None:
-    """From the inventory's desired_pool: stop scheduling first, then write the first label step
-    towards the pool; return without a desired state."""
+    """From the inventory's pool: stop scheduling first, then write the first label step towards
+    the pool; return without a pool."""
     node_name = task.payload["node_name"]
     row = (
         await session.execute(select(NodeSpec).where(NodeSpec.node_name == node_name))
     ).scalar_one_or_none()
-    if row is None or not row.desired_pool:
-        logger.warning("node_switch_pool_no_desired_state", node=node_name, task_id=task.id)
+    if row is None or not row.pool:
+        logger.warning("node_switch_pool_no_pool", node=node_name, task_id=task.id)
         return
     await get_orchestrator().set_node_unschedulable(node_name, True)
     await _converge_labels(session, frozenset({node_name}))
-    logger.warning("node_switch_pool_applied", node=node_name, to_pool=row.desired_pool)
+    logger.warning("node_switch_pool_applied", node=node_name, to_pool=row.pool)
 
 
 @outbox_handler(
-    "node.mig_layout", component=WorkerComponent.NODE_MGR, retry=RetryPolicy(timeout_seconds=120)
+    "node.mig_layout", component=WorkerComponent.CLUSTER, retry=RetryPolicy(timeout_seconds=120)
 )
 async def handle_node_mig_layout(session: AsyncSession, task: OutboxTask) -> None:
     """Write the model's MIG layout to its mig nodes (empty nodes only)."""
@@ -76,7 +76,7 @@ async def handle_node_mig_layout(session: AsyncSession, task: OutboxTask) -> Non
     rows = (
         await session.execute(select(NodeSpec).where(NodeSpec.gpu_model == gpu_model))
     ).scalars()
-    names = frozenset(r.node_name for r in rows if POOL_MIG in (r.desired_pool, r.pool_label))
+    names = frozenset(r.node_name for r in rows if r.pool == POOL_MIG)
     written = await _converge_labels(session, names) if names else 0
     logger.warning(
         "node_mig_layout_applied", gpu_model=gpu_model, nodes=len(names), written=written
@@ -91,7 +91,7 @@ async def _converge_bar(session: AsyncSession, node_name: str) -> bool:
     return barred
 
 
-@outbox_handler("node.decommission", component=WorkerComponent.NODE_MGR)
+@outbox_handler("node.decommission", component=WorkerComponent.CLUSTER)
 async def handle_node_decommission(session: AsyncSession, task: OutboxTask) -> None:
     """K8s side of node removal: bar the name at registration first, then cordon and delete the
     Node object (delete_node), so a restarting kubelet cannot register in between; a node already
@@ -104,7 +104,7 @@ async def handle_node_decommission(session: AsyncSession, task: OutboxTask) -> N
     logger.warning("node_decommission_applied", node=node_name, barred=barred)
 
 
-@outbox_handler("node.admit", component=WorkerComponent.NODE_MGR)
+@outbox_handler("node.admit", component=WorkerComponent.CLUSTER)
 async def handle_node_admit(session: AsyncSession, task: OutboxTask) -> None:
     """K8s side of installing a removed node again: lift its bar."""
     node_name = task.payload["node_name"]

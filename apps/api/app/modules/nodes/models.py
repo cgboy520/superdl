@@ -55,36 +55,45 @@ class NodeSpec(Base):
     infra marks a node that runs the platform itself (control plane or infra placement label): it
     cannot be removed.
 
-    The admin API writes desired_unschedulable and desired_pool; a non-null desired_pool wins over
-    the enrollment. gpu_count / gpu_used are physical cards in every pool; the mig_* columns are
-    the observed MIG layout (profile, advertised and used slices, mig-manager state).
+    pool is the node's pool, written by service.assign_pool only (the install that joined it, a
+    type switch, or the label an unenrolled node arrived with); the node's labels follow it and
+    labels_applied tells whether the node carries its pool's label and its model label, as the
+    last node pass saw it. The admin API writes desired_unschedulable.
+    gpu_count is the cards the node's pool hands out; gpu_cards are the cards of
+    a shared node ([{"uuid", "vram_mb", "slots"}]); the mig_* columns are the observed MIG layout
+    (profile, advertised slices, mig-manager state). tenant_* is what instances may request on
+    the node: the kubelet's allocatable minus the requests of the platform's own Pods there. What
+    is in use is the allocation ledger (orchestrator.NodeAllocation), not a column here.
     """
 
     __tablename__ = "node_specs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     node_name: Mapped[str] = mapped_column(String(253), unique=True)
-    pool_label: Mapped[str | None] = mapped_column(String(32))
-    unlabeled: Mapped[bool] = mapped_column(default=False)
+    pool: Mapped[str | None] = mapped_column(String(8))
+    labels_applied: Mapped[bool] = mapped_column(default=False, server_default="false")
     gpu_model_raw: Mapped[str | None] = mapped_column(String(128))
     gpu_model: Mapped[str | None] = mapped_column(String(32))
-    label_synced: Mapped[bool] = mapped_column(default=False)
     gpu_count: Mapped[int] = mapped_column(default=0)
-    gpu_used: Mapped[int] = mapped_column(default=0)
+    gpu_cards: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
     vram_gb: Mapped[int] = mapped_column(default=0)
     vcpu: Mapped[int] = mapped_column(default=0)
     mem_gb: Mapped[int] = mapped_column(default=0)
     disk_gb: Mapped[int] = mapped_column(default=0)
+    tenant_cpu_m: Mapped[int] = mapped_column(default=0, server_default="0")
+    tenant_mem_mi: Mapped[int] = mapped_column(default=0, server_default="0")
+    tenant_disk_gi: Mapped[int] = mapped_column(default=0, server_default="0")
+    fabric_vfs: Mapped[int] = mapped_column(default=0, server_default="0")
     driver_version: Mapped[str | None] = mapped_column(String(32))
     cuda_version: Mapped[str | None] = mapped_column(String(16))
     arch: Mapped[str | None] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), index=True)
     infra: Mapped[bool] = mapped_column(default=False, server_default="false")
     desired_unschedulable: Mapped[bool | None]
-    desired_pool: Mapped[str | None] = mapped_column(String(8))
     mig_profile: Mapped[str | None] = mapped_column(String(16))
     mig_slices: Mapped[int] = mapped_column(default=0, server_default="0")
-    mig_slices_used: Mapped[int] = mapped_column(default=0, server_default="0")
     mig_state: Mapped[str | None] = mapped_column(String(16))
     removed_at: Mapped[datetime | None]
     last_seen: Mapped[datetime]
@@ -138,5 +147,6 @@ class ClusterStatus(Base):
     pools: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     pools_ready: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     component_facts: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    runtime_overheads: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     probed_at: Mapped[datetime]

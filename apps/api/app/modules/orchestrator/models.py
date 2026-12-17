@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    ForeignKey,
     Index,
     Numeric,
     String,
@@ -159,4 +160,33 @@ class DataDisk(Base):
     ceph_path: Mapped[str | None] = mapped_column(String(255))
     bytes_used: Mapped[int | None] = mapped_column(BigInteger)
     usage_checked_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class NodeAllocation(Base):
+    """The allocation ledger: what an instance holds on its node, written in the transaction that
+    creates or starts it and deleted when the capacity is given back. Admission places against
+    the node inventory minus these rows.
+
+    gpus counts dedicated cards, MIG slices of the node's layout, or the shared cards listed in
+    cards (each held for gpu_cores_pct compute points and vram_mb of memory); 0 is a CPU
+    instance.
+    cpu_m and mem_mi are what the scheduler counts for the Pod, the RuntimeClass overhead
+    included.
+    """
+
+    __tablename__ = "node_allocations"
+
+    instance_id: Mapped[int] = mapped_column(
+        ForeignKey("instances.id", ondelete="CASCADE"), primary_key=True
+    )
+    node_name: Mapped[str] = mapped_column(String(253), index=True)
+    pool: Mapped[str] = mapped_column(String(8))
+    gpus: Mapped[int] = mapped_column(default=0)
+    gpu_cores_pct: Mapped[int] = mapped_column(default=100)
+    vram_mb: Mapped[int] = mapped_column(default=0)
+    cards: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    cpu_m: Mapped[int]
+    mem_mi: Mapped[int]
+    fabric_vf: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

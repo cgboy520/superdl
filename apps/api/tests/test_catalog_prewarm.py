@@ -6,12 +6,14 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.k8s.base import PREWARM_NAMESPACE, NodeInfo
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
 from app.core.timeutil import now_utc
 from app.modules.catalog.models import ImageNodeCache, PlatformImage
 from app.modules.catalog.prewarm import prewarm_patrol
 from app.modules.catalog.schemas import prewarm_error_code
+from app.modules.nodes.patrol import node_pass
 from tests.helpers import IMAGE_PYTORCH, admin_headers, drain, drain_strict
 
 pytestmark = pytest.mark.usefixtures("fake")
@@ -68,22 +70,22 @@ class TestPrewarmFullChain:
         )
         assert not any(n.startswith("fake-cpu-") for n in nodes), nodes
 
-    async def test_patrol_lists_nodes_without_gpu_usage(
+    async def test_patrol_takes_its_nodes_from_the_inventory(
         self, sm, fake: FakeOrchestrator, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The patrol asks for nodes without GPU usage: usage needs a cluster-wide Pod list the
-        prewarm SA cannot do."""
+        """Fails when the patrol lists the cluster's nodes itself: the node pass is the one
+        reader, every other job works from the inventory it writes."""
         seen: list[bool] = []
-        original = fake.list_nodes
 
-        async def spy(include_unlabeled: bool = False, *, gpu_usage: bool = True):
-            seen.append(gpu_usage)
-            return await original(include_unlabeled, gpu_usage=gpu_usage)
+        async def spy(*, capacity: bool = False):
+            seen.append(capacity)
+            return []
 
         monkeypatch.setattr(fake, "list_nodes", spy)
         await make_image(sm)
-        await prewarm_patrol(sm)
-        assert seen == [False]
+        counts = await prewarm_patrol(sm)
+        assert seen == []
+        assert counts["planned"] == 3
 
     async def test_plan_pull_converge_to_cached(self, sm, fake: FakeOrchestrator) -> None:
         """Create image → patrol seeds rows (= node count) → drain sets pulling → patrol converges
@@ -232,11 +234,13 @@ class TestPrewarmLifecycle:
         await make_image(sm)
         await prewarm_patrol(sm)
         assert len(await cache_rows(sm)) == 3
-        fake.pool_capacity["kata2"] = 8
+        fake.inject_node(NodeInfo(name="kata-2", pool_label="kata", gpu_total=8, status="Ready"))
+        await node_pass(sm)
         counts = await prewarm_patrol(sm)
         assert counts["planned"] == 1
         assert len(await cache_rows(sm)) == 4
-        del fake.pool_capacity["kata2"]
+        fake.extra_nodes.clear()
+        await node_pass(sm)
         counts = await prewarm_patrol(sm)
         assert counts["removed"] == 1
         assert len(await cache_rows(sm)) == 3
@@ -311,7 +315,6 @@ class TestPrewarmLifecycle:
                 pool_label="hami",
                 gpu_model_label="RTX4090",
                 gpu_total=8,
-                gpu_used=0,
                 status="NotReady",
             )
         )
@@ -348,7 +351,8 @@ class TestPrewarmPullSecret:
         self, sm, fake: FakeOrchestrator
     ) -> None:
         """Prewarm Jobs share the credential chain of instance Pods: the Secret is managed and
-        referenced only with a robot configured."""
+        referenced only with a robot configured. The Jobs' namespace gets it from the task, the
+        platform namespace (the platform's own Pods pull with it) from the patrol."""
         from app.core.config import get_settings
         from app.core.platform_config import set_platform_settings
         from app.core.registry import PULL_SECRET_NAME
@@ -376,4 +380,4 @@ class TestPrewarmPullSecret:
         ref = "harbor.example.com/superdl/tensorflow:2.20-cu128"
         used = {v for (node, r), v in fake.prewarm_pull_secrets.items() if r == ref}
         assert used == {PULL_SECRET_NAME}, (image_id, fake.prewarm_pull_secrets)
-        assert get_settings().k8s_platform_namespace in fake.pull_secrets
+        assert set(fake.pull_secrets) == {PREWARM_NAMESPACE, get_settings().k8s_platform_namespace}

@@ -157,18 +157,6 @@ class TestMarket:
         assert len(resp.json()) == 2
 
 
-class TestSellablePerGpu:
-    def test_decimal_floor_division(self):
-        """Sellable per card uses Decimal integer division; market stock and the admin capacity
-        preview share the definition."""
-        from app.modules.catalog.service import sellable_per_gpu
-
-        assert sellable_per_gpu("hami", 5, Decimal("1.15")) == 23
-        assert sellable_per_gpu("hami", 50, Decimal("1.50")) == 3
-        assert sellable_per_gpu("kata", 100, Decimal("1.50")) == 1
-        assert sellable_per_gpu("mig", 100, Decimal("1.50")) == 1
-
-
 _MIG_BODY = {
     "gpu_model": "H100-80G",
     "tier": "shared",
@@ -257,7 +245,7 @@ class TestAdminSku:
     async def test_slice_change_only_when_off_sale(self, client: AsyncClient, sm):
         """A listed SKU keeps its slice; once delisted the slice changes and VRAM and compute
         follow it."""
-        await seed_node_spec(sm, pool_label="mig", gpu_model="H100-80G")
+        await seed_node_spec(sm, pool="mig", gpu_model="H100-80G")
         headers = await admin_headers(sm, client)
         sku_id = (await _create(client, headers, _MIG_BODY))["id"]
         assert (await _patch(client, headers, sku_id, {"status": "on"})).status_code == 200
@@ -300,7 +288,7 @@ class TestAdminSku:
         """Tenants see display_model (gpu_model when unset); stock and the listing check still
         match nodes by gpu_model, and a blank value clears the override."""
         headers = await admin_headers(sm, client)
-        await seed_node_spec(sm, node_name="gpu-a100", gpu_model="A100-80G", pool_label="kata")
+        await seed_node_spec(sm, node_name="gpu-a100", gpu_model="A100-80G", pool="kata")
         created = await _create(
             client, headers, {**_SKU_BODY, "display_model": "  GA100-PCIE-80GB "}
         )
@@ -338,7 +326,7 @@ class TestAdminSku:
         except for a model the platform does not recognise."""
         headers = await admin_headers(sm, client)
         base = {"vram_gb": 24, "vcpu": 8, "mem_gb": 32, "price_hourly": "1.0000", "tier": "shared"}
-        await seed_node_spec(sm, node_name="k-1", pool_label="kata", gpu_model="L40S")
+        await seed_node_spec(sm, node_name="k-1", pool="kata", gpu_model="L40S")
         known = (await _create(client, headers, {**base, "gpu_model": "L40S"}))["id"]
         unknown = (await _create(client, headers, {**base, "gpu_model": "Mystery-9000"}))["id"]
 
@@ -388,7 +376,7 @@ class TestMigLayout:
     async def test_second_slice_cannot_be_listed_even_with_force(self, client, sm):
         """While one slice of the model is on sale another is refused; delisting the first frees
         the model, and listing the same slice twice is fine."""
-        await seed_node_spec(sm, node_name="mig-1", pool_label="mig", gpu_model="H100-80G")
+        await seed_node_spec(sm, node_name="mig-1", pool="mig", gpu_model="H100-80G")
         headers = await admin_headers(sm, client)
         small, large = await self._two_slices(client, headers)
         twin = (await _create(client, headers, {**_MIG_BODY, "vcpu": 4}))["id"]

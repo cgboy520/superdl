@@ -414,7 +414,7 @@ async def test_subscription_drill(client, sm, fake):
         vram_gb=24,
         price_hourly=Decimal("3.9900"),
     )
-    await seed_node_spec(sm, node_name="node-sub", pool_label="kata")
+    await seed_node_spec(sm, node_name="node-sub", pool="kata")
     resp = await client.post(
         "/api/v1/instances",
         json={
@@ -532,7 +532,7 @@ async def test_public_ip_drill(client, sm, fake):
         vram_gb=24,
         price_hourly=Decimal("3.9900"),
     )
-    await seed_node_spec(sm, node_name="node-ip", pool_label="kata")
+    await seed_node_spec(sm, node_name="node-ip", pool="kata")
     ns = f"tenant-{user_id}"
 
     async def running() -> dict:

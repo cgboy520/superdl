@@ -661,7 +661,7 @@ export default interface Resources {
         "hardwareValue": "{{vcpu}} 核 / {{mem}} G / {{disk}} G",
         "heartbeat": "最近心跳",
         "labelPending": "未同步，下轮巡检重试",
-        "labelSync": "型号标签",
+        "labelSync": "节点标签",
         "labelSynced": "已同步",
         "mech": {
           "cpu": "无显卡",
@@ -1145,7 +1145,7 @@ export default interface Resources {
           "unit": "小时"
         },
         "gpu_node_cpu_instance_vcpu_cap": {
-          "label": "可用共享型节点的 CPU 规格上限",
+          "label": "共享型节点借给 CPU 规格的核数",
           "unit": "核"
         },
         "max_custom_image_gb_per_user": {
@@ -1339,8 +1339,6 @@ export default interface Resources {
       "colRented": "已租",
       "colSpec": "规格",
       "colStatus": "状态",
-      "computePerShare": "每份算力",
-      "computeTotal": "合计 {{total}}%",
       "config": "配置",
       "created": "已创建，尚未上架",
       "delist": "下架",
@@ -1373,7 +1371,6 @@ export default interface Resources {
       "new": "新建规格",
       "offSale": "已下架",
       "onSale": "在售",
-      "pctRange": "须在 {{min}}–{{max}} 之间",
       "perCardHour": "/ 卡·时",
       "perHour": "/ 时",
       "perShareHour": "/ 份·时",
@@ -1508,6 +1505,7 @@ export default interface Resources {
         },
         "commands": "排查命令",
         "criterion": {
+          "admission": "平台的准入策略全部存在，且绑定为 Deny",
           "cert_manager": "cert-manager 的控制器、webhook、cainjector 均就绪",
           "dcgm": "dcgm-exporter DaemonSet 的就绪数等于期望数",
           "gateway": "Gateway superdl 的 Programmed 为 True，listener 逐个判断",
@@ -1549,6 +1547,8 @@ export default interface Resources {
           "operandCount": "operand 数",
           "podsNotReady": "未就绪",
           "podsTotal": "对象总数",
+          "policies": "生效策略",
+          "policiesMissing": "未生效",
           "poolNodes": "池内就绪节点",
           "pools": "池分布",
           "present": "RuntimeClass",
@@ -1587,6 +1587,7 @@ export default interface Resources {
       "history": "最近变化",
       "historyEmpty": "最近没有变化",
       "impact": {
+        "admission": "实例启动时不再经过平台的安全检查，已移除的节点可以重新加入。",
         "cert_manager": "证书无法签发和续期。",
         "dcgm": "节点和实例的显卡曲线没有数据。",
         "gateway": "用户打不开实例的网页入口。",
@@ -2330,10 +2331,6 @@ export default interface Resources {
         "action": "该节点暂不可售，参见共享型节点的帮助。",
         "title": "显卡切分失败"
       },
-      "NodePoolLabelMismatch": {
-        "action": "该节点已停售，查明是谁改的。",
-        "title": "节点在后台之外被改动"
-      },
       "NodeUnenrolledJoined": {
         "action": "已拦截。检查加入令牌是否泄露。",
         "title": "有未登记的节点加入"
@@ -2500,6 +2497,10 @@ export default interface Resources {
       },
       "legacy": {
         "title": "提醒"
+      },
+      "node_boot_failed": {
+        "action": "检查该节点的显卡和容器运行时；持续失败就停售该节点。",
+        "title": "实例在某个节点上未能启动"
       },
       "policy_large_move": {
         "action": "确认新的值是有意设置的。",
@@ -2784,6 +2785,7 @@ export default interface Resources {
       "signup_requests": "登录请求"
     },
     "component": {
+      "admission": "准入策略",
       "cert_manager": "证书",
       "dcgm": "显卡指标",
       "gateway": "实例入口",
@@ -2816,7 +2818,7 @@ export default interface Resources {
       "instance_retention": "回收超过保留期的实例",
       "instance_tick": "检查变更中的实例",
       "netgw_patrol": "检查私网网关",
-      "node_enroll_reconciler": "跟进节点加入",
+      "node_enroll_reconciler": "处理超时的节点安装",
       "node_spec_patrol": "刷新节点信息",
       "outbox_metrics": "上报队列情况",
       "outbox_reaper": "恢复中断的任务",
@@ -2840,11 +2842,9 @@ export default interface Resources {
     },
     "process": {
       "api": "接口服务",
+      "cluster": "实例与节点",
       "core": "计费与通知",
-      "image-ops": "镜像",
-      "node-mgr": "节点",
-      "prewarm": "镜像预热",
-      "tenant-mgr": "实例"
+      "image-ops": "镜像"
     },
     "pull": {
       "denied": "镜像仓库拒绝拉取",

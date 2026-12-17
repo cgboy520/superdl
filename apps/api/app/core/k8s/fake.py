@@ -8,25 +8,26 @@ explicitly.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from kubernetes_asyncio import client
 
 from app.core.config import get_settings
-from app.core.gpu_models import canonical_gpu_model, mig_profile
+from app.core.gpu_models import canonical_gpu_model, default_vram_gb, mig_profile
 from app.core.k8s import health
 from app.core.k8s.base import (
+    ADMISSION_POLICIES,
     CEPH_CSI_DRIVER,
     GPU_MODEL_NODE_LABEL,
     INSTANCE_LABEL,
-    KATA_GPU_RESOURCE,
     MANAGED_LABEL,
     MIG_CONFIG_LABEL,
     MIG_RESOURCE_PREFIX,
     NETGW_LABEL,
     NETGW_NAMESPACE,
     POOL_NODE_LABEL,
+    PREWARM_NAMESPACE,
     PUBIP_NAMESPACE,
     REMOVED_NODES_CONFIGMAP,
     WORKSPACE_CONTAINER,
@@ -36,6 +37,7 @@ from app.core.k8s.base import (
     ComponentFact,
     ComponentObject,
     FabricNetwork,
+    GpuCard,
     InstancePodSpec,
     NetgwSpec,
     NodeInfo,
@@ -48,6 +50,7 @@ from app.core.k8s.base import (
     netgw_object_name,
 )
 from app.core.k8s.health import (
+    AdmissionRow,
     CsiDriverRow,
     ListenerRow,
     NodeRow,
@@ -110,6 +113,19 @@ def _config_profile(config: str | None) -> str | None:
     return config.removeprefix("all-")
 
 
+def _required_node(pod: Any) -> str | None:
+    """The node a Pod's required affinity names, where the scheduler would bind it."""
+    affinity = pod.spec.affinity
+    if affinity is None or affinity.node_affinity is None:
+        return None
+    required = affinity.node_affinity.required_during_scheduling_ignored_during_execution
+    for term in required.node_selector_terms if required is not None else []:
+        for field in term.match_fields or []:
+            if field.key == "metadata.name" and field.values:
+                return field.values[0]
+    return None
+
+
 def _pod_state(*, ready: bool, phase: str, started_at: datetime | None) -> "client.V1PodStatus":
     statuses = None
     if started_at is not None:
@@ -147,7 +163,12 @@ class FakeCluster(MemoryKube):
         self.schedulable: Callable[[Any], bool] = lambda _pod: True
         self.removed_claims: list[tuple[str, str]] = []
         settings = get_settings()
-        for namespace in ("kube-system", settings.k8s_platform_namespace, NETGW_NAMESPACE):
+        for namespace in (
+            "kube-system",
+            settings.k8s_platform_namespace,
+            NETGW_NAMESPACE,
+            PREWARM_NAMESPACE,
+        ):
             self.put(NAMESPACE, client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace)))
         self.put(NAMESPACE, client.V1Namespace(metadata=client.V1ObjectMeta(name=PUBIP_NAMESPACE)))
         self.put(
@@ -164,7 +185,7 @@ class FakeCluster(MemoryKube):
             return
         if kind == POD and INSTANCE_LABEL in (obj.metadata.labels or {}):
             ready = self.auto_ready and self.schedulable(obj)
-            obj.spec.node_name = _FAKE_NODE
+            obj.spec.node_name = _required_node(obj) or _FAKE_NODE
             obj.status = _pod_state(
                 ready=ready,
                 phase="Running" if ready else "Pending",
@@ -228,6 +249,12 @@ class _PodView:
         self._cluster.touch(POD, pod)
 
 
+#: Size of a synthesised node: large enough that only its cards bound what it hosts.
+FAKE_NODE_VCPU = 1024
+FAKE_NODE_MEM_GB = 8192
+FAKE_NODE_DISK_GB = 4096
+
+
 class FakeOrchestrator(Orchestrator):
     def __init__(self, auto_ready: bool = True) -> None:
         self.cluster = FakeCluster(auto_ready=auto_ready)
@@ -244,7 +271,6 @@ class FakeOrchestrator(Orchestrator):
         self.fail_next_netgw = False
         self.netgw_deleted: list[str] = []
         self.extra_nodes: list[NodeInfo] = []
-        self.unlabeled_nodes: list[NodeInfo] = []
         self.node_labels: dict[str, dict[str, str]] = {}
         self.cordoned_nodes: set[str] = set()
         self.deleted_nodes: set[str] = set()
@@ -253,6 +279,8 @@ class FakeOrchestrator(Orchestrator):
         self.probe_gpu_operand_ready: int | None = None
         self.probe_unprogrammed_listeners: tuple[str, ...] = ()
         self.probe_ceph_csi_ready = True
+        #: Admission policies the probe reports as not in force.
+        self.probe_admission_missing: set[str] = set()
         self.detail_pods: dict[str, tuple[ComponentObject, ...]] = {}
         self.detail_events: dict[str, tuple[ComponentObject, ...]] = {}
         self.probe_k8s_version = _FAKE_K8S_VERSION
@@ -502,6 +530,38 @@ class FakeOrchestrator(Orchestrator):
         container start recorded."""
         self._set_pod(namespace, name, ready=False, started_at=started_at)
 
+    def end_pod(
+        self, namespace: str, name: str, *, reason: str, message: str = "", ran: bool = False
+    ) -> None:
+        """Simulate a Pod whose workspace container ended: phase Failed. A container the runtime
+        could not start (ran=False) carries the zero start time."""
+        pod = self.cluster.peek(POD, name, namespace)
+        if pod is None:
+            raise KeyError((namespace, name))
+        ended = client.V1ContainerStateTerminated(
+            exit_code=1 if ran else 128,
+            reason=reason,
+            message=message,
+            started_at=now_utc() if ran else datetime.fromtimestamp(0, UTC),
+            finished_at=now_utc(),
+        )
+        pod.status = client.V1PodStatus(
+            phase="Failed",
+            pod_ip=pod.status.pod_ip,
+            conditions=[client.V1PodCondition(type="Ready", status="False")],
+            container_statuses=[
+                client.V1ContainerStatus(
+                    name=WORKSPACE_CONTAINER,
+                    ready=False,
+                    restart_count=0,
+                    image="",
+                    image_id="",
+                    state=client.V1ContainerState(terminated=ended),
+                )
+            ],
+        )
+        self.cluster.touch(POD, pod)
+
     def kill_pod(self, namespace: str, name: str) -> None:
         """Simulate a Pod vanishing unexpectedly (node failure)."""
         self.cluster.drop(POD, name, namespace)
@@ -547,7 +607,7 @@ class FakeOrchestrator(Orchestrator):
     def set_prewarm_state(self, node_name: str, image_ref: str, state: str) -> None:
         """Set the prewarm Job status directly (running / succeeded / failed), creating the Job
         when the platform has not."""
-        namespace = self.settings.k8s_platform_namespace
+        namespace = PREWARM_NAMESPACE
         name = self._prewarm_job_name(node_name, image_ref)
         job = self.cluster.peek(JOB, name, namespace)
         if job is None:
@@ -674,13 +734,13 @@ class FakeOrchestrator(Orchestrator):
         nodes = [
             NodeRow(
                 name=n.name,
-                pool=n.pool_label if n.pool_label not in ("", "unknown") else "unlabeled",
+                pool=n.pool_label,
                 ready=n.status != "NotReady",
                 schedulable=n.status != "Cordoned",
                 kubelet=self.probe_k8s_version,
                 reason="" if n.status == "Ready" else n.status,
             )
-            for n in await self.list_nodes(include_unlabeled=True)
+            for n in await self.list_nodes()
         ]
         _, pools_ready = health.pool_counts(nodes)
         gpu_nodes = sum(v for k, v in pools_ready.items() if k in ("hami", "kata", "mig"))
@@ -737,94 +797,78 @@ class FakeOrchestrator(Orchestrator):
                 for name, port, proto in _FAKE_LISTENERS
             ],
             gateway_reason="",
+            admission=[
+                AdmissionRow(
+                    name,
+                    present=name not in self.probe_admission_missing,
+                    bound=name not in self.probe_admission_missing,
+                )
+                for name in ADMISSION_POLICIES
+            ],
             allocatable_gpu=sum(self.pool_capacity.values()),
             driver_version="580.173.02",
         )
 
     # --- nodes (simulated state) --------------------------------------------------------------
 
-    async def list_nodes(
-        self, include_unlabeled: bool = False, *, gpu_usage: bool = True
-    ) -> list[NodeInfo]:
-        """Node view (Fake: nodes synthesised per pool; include_unlabeled adds unlabeled nodes;
-        gpu_usage=False reports gpu_used 0 like Real). A pool label written through
-        set_node_labels replaces the node's own; a mig node with an applied layout advertises
-        slices instead of whole cards."""
+    async def list_nodes(self, *, capacity: bool = False) -> list[NodeInfo]:
+        """Node view (Fake: one large node synthesised per pool, plus the injected ones). A pool
+        label written through set_node_labels replaces the node's own; a mig node with an
+        applied layout advertises slices instead of whole cards; a shared node registers one
+        card per unit of its capacity."""
         models = {"kata": "RTX4090", "hami": "RTX4090", "mig": "H100-80G"}
-        nodes = []
-        for pool, cap in self.pool_capacity.items():
-            used = min(
-                cap,
-                sum(
-                    int(p.spec.gpu_resources.get("nvidia.com/gpu", "0"))
-                    + int(p.spec.gpu_resources.get(KATA_GPU_RESOURCE, "0"))
-                    for p in self.pods.values()
-                    if gpu_usage and p.spec.node_selector.get(POOL_NODE_LABEL) == pool
-                ),
+        nodes = [
+            NodeInfo(
+                name=f"fake-{pool}-node-1",
+                pool_label=pool,
+                gpu_total=cap,
+                status="Ready",
+                gpu_model_label=models.get(pool, ""),
+                arch=self.node_arch,
+                vcpu=FAKE_NODE_VCPU,
+                mem_gb=FAKE_NODE_MEM_GB,
+                disk_gb=FAKE_NODE_DISK_GB,
             )
-            nodes.append(
-                NodeInfo(
-                    name=f"fake-{pool}-node-1",
-                    pool_label=pool,
-                    gpu_total=cap,
-                    gpu_used=used,
-                    status="Ready",
-                    vcpu=64,
-                    mem_gb=512,
-                    disk_gb=2048,
-                    gpu_model_label=models.get(pool, ""),
-                    arch=self.node_arch,
-                )
-            )
-        if include_unlabeled:
-            nodes.extend(self.unlabeled_nodes)
+            for pool, cap in self.pool_capacity.items()
+        ]
         nodes.extend(self.extra_nodes)
-        demand = self._mig_demand() if gpu_usage else {}
-        return [self._observe(n, demand) for n in nodes if n.name not in self.deleted_nodes]
+        return [self._observe(n, capacity) for n in nodes if n.name not in self.deleted_nodes]
 
-    def _mig_demand(self) -> dict[tuple[str, str], int]:
-        """(pinned model or "", MIG profile) → slices requested by the Pods."""
-        demand: dict[tuple[str, str], int] = {}
-        for pod in self.pods.values():
-            model = pod.spec.node_selector.get(GPU_MODEL_NODE_LABEL, "")
-            for key, value in pod.spec.gpu_resources.items():
-                if key.startswith(MIG_RESOURCE_PREFIX):
-                    slot = (model, key.removeprefix(MIG_RESOURCE_PREFIX))
-                    demand[slot] = demand.get(slot, 0) + int(value)
-        return demand
-
-    def _observe(self, n: NodeInfo, demand: dict[tuple[str, str], int]) -> NodeInfo:
-        """The node as the cluster reports it: written labels, cordon and MIG layout applied;
-        demand is consumed by the slices this node serves (its own model, then unpinned Pods)."""
+    def _observe(self, n: NodeInfo, capacity: bool) -> NodeInfo:
+        """The node as the cluster reports it: written labels, cordon and MIG layout applied; the
+        whole machine is on offer to instances, a node injected without a size at the size of a
+        synthesised one."""
         labels = self.node_labels.get(n.name, {})
         pool = labels.get(POOL_NODE_LABEL) or n.pool_label
         self._settle_mig(n.name, n.gpu_model_label)
         model = canonical_gpu_model(n.gpu_model_label)
         profile = _config_profile(self.mig_applied.get(n.name)) if pool == "mig" else None
         found = mig_profile(model, profile) if profile else None
-        slices: dict[str, int] = {}
-        used: dict[str, int] = {}
-        if profile and found:
-            slices = {profile: n.gpu_total * found.slices_per_gpu}
-            taken = 0
-            for slot in dict.fromkeys(((model or "", profile), ("", profile))):
-                take = min(slices[profile] - taken, demand.get(slot, 0))
-                demand[slot] = demand.get(slot, 0) - take
-                taken += take
-            if taken:
-                used = {profile: taken}
+        slices = {profile: n.gpu_total * found.slices_per_gpu} if profile and found else {}
+        cards = n.gpu_cards
+        if pool == "hami" and not cards:
+            vram_mb = n.gpu_memory_mib or default_vram_gb(model) * 1024
+            cards = tuple(
+                GpuCard(uuid=f"GPU-{n.name}-{index:02d}", vram_mb=vram_mb, slots=10)
+                for index in range(n.gpu_total)
+            )
         return replace(
             n,
             pool_label=pool,
             gpu_total=0 if slices else n.gpu_total,
-            gpu_used=0 if slices else n.gpu_used,
             status="Cordoned" if n.name in self.cordoned_nodes else n.status,
             model_label_current=n.model_label_current or labels.get(GPU_MODEL_NODE_LABEL, ""),
             arch=n.arch or self.node_arch,
             mig_config=labels.get(MIG_CONFIG_LABEL) or self.mig_applied.get(n.name, ""),
             mig_state=self.mig_states.get(n.name, ""),
             mig_slices=slices,
-            mig_slices_used=used,
+            gpu_cards=cards if pool == "hami" else (),
+            tenant_cpu_m=(n.tenant_cpu_m or (n.vcpu or FAKE_NODE_VCPU) * 1000) if capacity else 0,
+            tenant_mem_mi=(n.tenant_mem_mi or (n.mem_gb or FAKE_NODE_MEM_GB) * 1024)
+            if capacity
+            else 0,
+            tenant_disk_gi=(n.tenant_disk_gi or n.disk_gb or FAKE_NODE_DISK_GB) if capacity else 0,
+            fabric_vfs=n.fabric_vfs if capacity else 0,
         )
 
     def _settle_mig(self, node_name: str, model_label: str) -> None:

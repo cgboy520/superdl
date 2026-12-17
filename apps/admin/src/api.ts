@@ -258,7 +258,6 @@ export type {
   DeadTaskOut as DeadTaskRow,
   DeploymentIdentityOut as DeploymentIdentity,
   NodeOut as NodeRow,
-  OversellPoolOut as OversellRow,
   PaymentAnomalyOut as AnomalyRow,
   PlatformConfigItemOut as PlatformConfigItem,
   ReconciliationOut as ReconciliationReport,

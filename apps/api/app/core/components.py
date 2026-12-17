@@ -1,6 +1,8 @@
 """Worker components: SUPERDL_WORKER_COMPONENT picks which one a worker process runs as. A task
 type names its component where its handler is registered (core/outbox.py), a scheduled job in
-workers/jobs.py."""
+workers/jobs.py. The split follows what a process may reach: core talks to the database and the
+outside channels (payment, SMS, email), cluster also to the Kubernetes API, Ceph and the registry,
+image-ops to the registry and the upload volume."""
 
 from enum import StrEnum
 
@@ -10,9 +12,7 @@ from app.core.config import get_settings
 class WorkerComponent(StrEnum):
     ALL = "all"
     CORE = "core"
-    TENANT_MGR = "tenant-mgr"
-    NODE_MGR = "node-mgr"
-    PREWARM = "prewarm"
+    CLUSTER = "cluster"
     IMAGE_OPS = "image-ops"
 
 

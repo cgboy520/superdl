@@ -1,7 +1,7 @@
 # pyright: reportPrivateUsage=false
 """Online node type switch: gates (instances / model / runtime), the pool resolved from type and
-model, desired state stored, labels converged step by step (MIG included), and pool labels written
-by the platform (not the node) at join. The decommission instance gate and force bypass live here
+model, the pool stored, labels converged step by step (MIG included), and pool labels written by
+the platform (not the node) at join. The decommission instance gate and force bypass live here
 too."""
 
 import pytest
@@ -22,7 +22,7 @@ from app.modules.nodes import (
     service,
 )
 from app.modules.nodes.models import MigLayout, NodeEnrollment, NodeSpec
-from app.modules.nodes.patrol import node_spec_patrol
+from app.modules.nodes.patrol import node_pass, node_spec_patrol
 from tests.helpers import drain, seed_instance, seed_node_spec, set_platform_setting
 
 pytestmark = pytest.mark.usefixtures("fake_auto_ready")
@@ -46,10 +46,14 @@ def _node(fake, name: str, pool: str, *, model: str = "RTX4090", gpus: int = 8) 
             pool_label=pool,
             gpu_model_label=model,
             gpu_total=gpus,
-            gpu_used=0,
             status="Ready",
         )
     )
+
+
+def _slices(spec: NodeSpec) -> int:
+    """MIG slices the node sells."""
+    return sum(room.gpus for room in service.rooms([spec], side_vcpu_cap=0))
 
 
 async def _switch(sm, node_name: str, tier: str):
@@ -79,14 +83,14 @@ async def test_running_instance_blocks_switch(sm):
     """A running instance blocks the type switch."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-1", pool_label="hami", gpu_count=8)
+    await seed_node_spec(sm, node_name="sw-1", pool="hami", gpu_count=8)
     await seed_instance(sm, status="running", node_name="sw-1")
 
     with pytest.raises(AppError) as e:
         await _switch(sm, "sw-1", "dedicated")
     assert e.value.message_key == "nodes.nodeHasInstances"
     assert e.value.params == {"count": 1}
-    assert (await _spec(sm, "sw-1")).desired_pool is None
+    assert (await _spec(sm, "sw-1")).pool == "hami"
     assert await _switch_tasks(sm) == []
     async with sm() as session:
         assert (await session.execute(select(NodeEnrollment))).scalars().all() == []
@@ -97,20 +101,20 @@ async def test_stopped_and_released_instances_do_not_block(sm):
     cluster), so they do not block the type switch."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-2", pool_label="hami", gpu_count=8)
+    await seed_node_spec(sm, node_name="sw-2", pool="hami", gpu_count=8)
     await seed_instance(sm, status="released", node_name="sw-2")
     await seed_instance(sm, status="stopped", node_name="sw-2")
 
     await _switch(sm, "sw-2", "dedicated")
-    assert (await _spec(sm, "sw-2")).desired_pool == "kata"
+    assert (await _spec(sm, "sw-2")).pool == "kata"
 
 
 async def test_type_target_gates(sm):
     """Reject a non-GPU target type, the node's own type and switching a GPU-less node."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-3", pool_label="hami", gpu_count=8)
-    await seed_node_spec(sm, node_name="sw-cpu", pool_label="cpu", gpu_count=0, gpu_model=None)
+    await seed_node_spec(sm, node_name="sw-3", pool="hami", gpu_count=8)
+    await seed_node_spec(sm, node_name="sw-cpu", pool="cpu", gpu_count=0, gpu_model=None)
 
     with pytest.raises(AppError) as e:
         await _switch(sm, "sw-3", "cpu")
@@ -130,14 +134,14 @@ async def test_shared_resolves_pool_from_model(sm):
     operator never names the pool."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-v100", pool_label="kata", gpu_model="V100-32G")
-    await seed_node_spec(sm, node_name="sw-h100", pool_label="kata", gpu_model="H100-80G")
+    await seed_node_spec(sm, node_name="sw-v100", pool="kata", gpu_model="V100-32G")
+    await seed_node_spec(sm, node_name="sw-h100", pool="kata", gpu_model="H100-80G")
 
     await _switch(sm, "sw-v100", "shared")
     await _switch(sm, "sw-h100", "shared")
 
-    assert (await _spec(sm, "sw-v100")).desired_pool == "hami"
-    assert (await _spec(sm, "sw-h100")).desired_pool == "mig"
+    assert (await _spec(sm, "sw-v100")).pool == "hami"
+    assert (await _spec(sm, "sw-h100")).pool == "mig"
 
 
 async def test_reapplying_the_type_applies_a_drifted_pool(sm):
@@ -145,7 +149,7 @@ async def test_reapplying_the_type_applies_a_drifted_pool(sm):
     mig when the same type is applied again."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-drift", pool_label="hami", gpu_model="A100-80G")
+    await seed_node_spec(sm, node_name="sw-drift", pool="hami", gpu_model="A100-80G")
 
     spec = await _spec(sm, "sw-drift")
     assert service.node_tier(spec) == "shared"
@@ -160,9 +164,9 @@ async def test_dedicated_needs_a_recognised_passthrough_model(sm):
     unrecognised model is refused rather than guessed."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-gb10", pool_label="hami", gpu_model="GB10", gpu_count=1)
-    await seed_node_spec(sm, node_name="sw-new", pool_label="hami", gpu_model=None)
-    await seed_node_spec(sm, node_name="sw-a100", pool_label="mig", gpu_model="A100-80G")
+    await seed_node_spec(sm, node_name="sw-gb10", pool="hami", gpu_model="GB10", gpu_count=1)
+    await seed_node_spec(sm, node_name="sw-new", pool="hami", gpu_model=None)
+    await seed_node_spec(sm, node_name="sw-a100", pool="mig", gpu_model="A100-80G")
 
     with pytest.raises(AppError) as e:
         await _switch(sm, "sw-gb10", "dedicated")
@@ -170,17 +174,17 @@ async def test_dedicated_needs_a_recognised_passthrough_model(sm):
     with pytest.raises(AppError) as e:
         await _switch(sm, "sw-new", "dedicated")
     assert e.value.message_key == "nodes.typeModelUnknown"
-    assert (await _spec(sm, "sw-gb10")).desired_pool is None
+    assert (await _spec(sm, "sw-gb10")).pool == "hami"
     assert await _switch_tasks(sm) == []
 
     await _switch(sm, "sw-a100", "dedicated")
-    assert (await _spec(sm, "sw-a100")).desired_pool == "kata"
+    assert (await _spec(sm, "sw-a100")).pool == "kata"
 
 
 async def test_type_options_name_each_blocker(sm):
     """The node view lists both types with the pool each resolves to and why one is unavailable."""
-    await seed_node_spec(sm, node_name="opt-gb10", pool_label="hami", gpu_model="GB10", gpu_count=1)
-    await seed_node_spec(sm, node_name="opt-cpu", pool_label="cpu", gpu_model=None, gpu_count=0)
+    await seed_node_spec(sm, node_name="opt-gb10", pool="hami", gpu_model="GB10", gpu_count=1)
+    await seed_node_spec(sm, node_name="opt-cpu", pool="cpu", gpu_model=None, gpu_count=0)
 
     options = service.node_type_options(await _spec(sm, "opt-gb10"))
     assert [(o.tier, o.pool, o.blocked) for o in options] == [
@@ -195,10 +199,10 @@ async def test_zero_gpu_in_gpu_pool_can_switch_back(sm):
     still switch back: otherwise it is locked in a bad pool."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-stuck", pool_label="kata", gpu_model="GB10", gpu_count=0)
+    await seed_node_spec(sm, node_name="sw-stuck", pool="kata", gpu_model="GB10", gpu_count=0)
 
     await _switch(sm, "sw-stuck", "shared")
-    assert (await _spec(sm, "sw-stuck")).desired_pool == "hami"
+    assert (await _spec(sm, "sw-stuck")).pool == "hami"
 
 
 async def test_target_runtime_must_be_ready(sm, fake_auto_ready):
@@ -206,23 +210,23 @@ async def test_target_runtime_must_be_ready(sm, fake_auto_ready):
     await _cluster_configured(sm)
     fake_auto_ready.probe_hami_ready = False
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-4", pool_label="kata", gpu_count=8)
+    await seed_node_spec(sm, node_name="sw-4", pool="kata", gpu_count=8)
 
     with pytest.raises(AppError) as e:
         await _switch(sm, "sw-4", "shared")
     assert e.value.code == "CLUSTER_NOT_READY"
-    assert (await _spec(sm, "sw-4")).desired_pool is None
+    assert (await _spec(sm, "sw-4")).pool == "kata"
 
 
-async def test_switch_writes_desired_state_only(sm):
-    """The switch writes cordon, desired pool and outbox in one transaction and issues no
-    enrollment token."""
+async def test_switch_writes_the_pool_and_a_task_only(sm):
+    """The switch writes cordon, the pool and the outbox task in one transaction, marks the
+    labels as not applied and issues no enrollment token."""
     await _cluster_configured(sm)
     await _probe(sm)
-    await seed_node_spec(sm, node_name="sw-5", pool_label="hami", gpu_count=8)
+    await seed_node_spec(sm, node_name="sw-5", pool="hami", gpu_count=8)
 
     row, from_pool, to_pool = await _switch(sm, "sw-5", "dedicated")
-    assert row.desired_pool == "kata" and row.desired_unschedulable is True
+    assert (row.pool, row.labels_applied, row.desired_unschedulable) == ("kata", False, True)
     assert (from_pool, to_pool) == ("hami", "kata")
     tasks = await _switch_tasks(sm)
     assert [t.payload["to_pool"] for t in tasks] == ["kata"]
@@ -318,12 +322,12 @@ async def test_entering_mig_writes_the_models_layout(sm, fake_auto_ready):
     await _probe(sm)
     spec = await _spec(sm, "mig-2")
     assert (spec.mig_profile, spec.mig_slices, spec.mig_state) == ("3g.40gb", 4, "success")
-    assert service.free_units(spec, "3g.40gb") == 0
+    assert _slices(spec) == 0
     async with sm() as session:
         await service.request_cordon(session, "mig-2", unschedulable=False)
     await drain(sm)
     await _probe(sm)
-    assert service.free_units(await _spec(sm, "mig-2"), "3g.40gb") == 4
+    assert _slices(await _spec(sm, "mig-2")) == 4
 
 
 async def test_failed_layout_sells_nothing_and_is_reported(sm, fake_auto_ready):
@@ -332,7 +336,7 @@ async def test_failed_layout_sells_nothing_and_is_reported(sm, fake_auto_ready):
     await _cluster_configured(sm)
     fake_auto_ready.fail_mig = True
     _node(fake_auto_ready, "mig-3", "mig", model="A100-80G", gpus=2)
-    await seed_node_spec(sm, node_name="mig-3", pool_label="mig", desired_pool="mig")
+    await seed_node_spec(sm, node_name="mig-3", pool="mig")
     async with sm() as session:
         session.add(MigLayout(gpu_model="A100-80G", profile="1g.10gb"))
         await session.commit()
@@ -342,7 +346,7 @@ async def test_failed_layout_sells_nothing_and_is_reported(sm, fake_auto_ready):
 
     spec = await _spec(sm, "mig-3")
     assert spec.mig_state == "failed"
-    assert service.free_units(spec, "1g.10gb") == 0
+    assert _slices(spec) == 0
     assert counts["mig_failed"] == 1
     assert NODE_MIG_CONFIG_FAILED.labels(node="mig-3")._value.get() == 1
 
@@ -353,7 +357,7 @@ async def test_layout_is_not_rewritten_under_running_instances(sm, fake_auto_rea
     _node(fake_auto_ready, "mig-4", "mig", model="A100-80G", gpus=2)
     fake_auto_ready.mig_applied["mig-4"] = "all-1g.10gb"
     fake_auto_ready.mig_states["mig-4"] = "success"
-    await seed_node_spec(sm, node_name="mig-4", pool_label="mig", desired_pool="mig")
+    await seed_node_spec(sm, node_name="mig-4", pool="mig")
     async with sm() as session:
         session.add(MigLayout(gpu_model="A100-80G", profile="3g.40gb"))
         await session.commit()
@@ -389,14 +393,11 @@ async def _enroll(sm, hostname: str, tier: str) -> int:
     return enrollment_id
 
 
-async def test_reconciler_label_failure_keeps_installing(sm, fake_auto_ready):
-    """A failed label write keeps the enrollment in installing."""
-    from app.modules.nodes.reconciler import reconcile_enrollments_once
-
+async def test_a_failed_label_write_keeps_the_install_open(sm, fake_auto_ready):
+    """A join whose labels could not be written is not reported as joined; the next pass writes
+    them and joins."""
     await _cluster_configured(sm)
-    fake_auto_ready.inject_node(
-        NodeInfo(name="join-2", pool_label="", gpu_total=8, gpu_used=0, status="Ready")
-    )
+    fake_auto_ready.inject_node(NodeInfo(name="join-2", pool_label="", gpu_total=8, status="Ready"))
     enrollment_id = await _enroll(sm, "join-2", "shared")
 
     async def boom(*_a, **_kw):
@@ -405,35 +406,55 @@ async def test_reconciler_label_failure_keeps_installing(sm, fake_auto_ready):
     orig = fake_auto_ready.set_node_labels
     fake_auto_ready.set_node_labels = boom
     try:
-        counts = await reconcile_enrollments_once(sm)
+        counts = await node_pass(sm)
     finally:
         fake_auto_ready.set_node_labels = orig
 
-    assert counts["joined"] == 0
+    assert counts["joined"] == 0 and counts["label_failed"] > 0
     async with sm() as session:
         row = await session.get(NodeEnrollment, enrollment_id)
         assert row is not None and row.status == "installing"
 
+    assert (await node_pass(sm))["joined"] == 1
+    assert fake_auto_ready.node_labels["join-2"][POOL_NODE_LABEL] == "hami"
 
-async def test_reconciler_honours_desired_pool_over_enrollment(sm, fake_auto_ready):
-    """After a type switch during installation the reconciler writes labels from the desired pool,
-    not the enrolled pool."""
-    from app.modules.nodes.reconciler import reconcile_enrollments_once
 
+async def test_a_type_switch_during_an_install_is_kept_by_the_join(sm, fake_auto_ready):
+    """The join labels the node with its pool, not with the pool its install resolved: a switch
+    made while the machine installs is not undone."""
     await _cluster_configured(sm)
     _node(fake_auto_ready, "join-3", "hami")
     await _probe(sm)
+    enrollment_id = await _enroll(sm, "join-3", "shared")
     await _switch(sm, "join-3", "dedicated")
-    await _enroll(sm, "join-3", "shared")
 
-    await reconcile_enrollments_once(sm)
+    counts = await node_pass(sm)
 
     assert fake_auto_ready.node_labels["join-3"][POOL_NODE_LABEL] == "kata"
+    assert counts["joined"] == 1
+    async with sm() as session:
+        row = await session.get(NodeEnrollment, enrollment_id)
+        assert row is not None and row.status == "joined"
+
+
+async def test_an_install_on_a_known_node_decides_its_pool(sm, fake_auto_ready):
+    """Installing a machine again under another type moves its node to that type's pool."""
+    await _cluster_configured(sm)
+    _node(fake_auto_ready, "join-4", "kata")
+    await _probe(sm)
+    assert (await _spec(sm, "join-4")).pool == "kata"
+
+    await _enroll(sm, "join-4", "shared")
+    spec = await _spec(sm, "join-4")
+    assert (spec.pool, spec.labels_applied) == ("hami", False)
+
+    await node_pass(sm)
+    assert fake_auto_ready.node_labels["join-4"][POOL_NODE_LABEL] == "hami"
 
 
 async def test_decommission_instance_gate_and_force(sm):
     """Decommissioning with running instances needs force."""
-    await seed_node_spec(sm, node_name="dec-1", pool_label="hami", gpu_count=8)
+    await seed_node_spec(sm, node_name="dec-1", pool="hami", gpu_count=8)
     await seed_instance(sm, status="running", node_name="dec-1")
 
     async with sm() as session:

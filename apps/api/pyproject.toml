@@ -151,6 +151,7 @@ forbidden_modules = [
     "app.modules.orchestrator.service",
     "app.modules.orchestrator.creation",
     "app.modules.orchestrator.lifecycle",
+    "app.modules.orchestrator.placement",
     "app.modules.orchestrator.podspec",
     "app.modules.orchestrator.disks",
     "app.modules.orchestrator.preempt",

@@ -16,7 +16,7 @@ import httpx
 import pyotp
 from httpx import AsyncClient, Response
 from kubernetes_asyncio.config import kube_config
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import outbox
@@ -33,7 +33,7 @@ from app.modules.adminapi.auth_service import create_admin
 from app.modules.billing import service as billing_service, wallet
 from app.modules.catalog.models import PlatformImage, Sku
 from app.modules.orchestrator.access import encode_token
-from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent
+from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, NodeAllocation
 from app.modules.orchestrator.reconciler import reconcile_once
 
 IMAGE_PYTORCH = "registry.superdl.local/pytorch:2.9.0-cu128"
@@ -198,45 +198,98 @@ async def create_test_sku(sm: async_sessionmaker[AsyncSession], **overrides) -> 
         return wanted.id
 
 
+async def seed_cluster_inventory(sm: async_sessionmaker[AsyncSession]) -> None:
+    """The node inventory as the node pass writes it from the fake cluster's own nodes: the
+    baseline every test starts from."""
+    from app.core.k8s.fake import FakeOrchestrator
+    from app.core.timeutil import now_utc
+    from app.modules.nodes.models import NodeSpec
+    from app.modules.nodes.patrol import _upsert_node_spec
+
+    now = now_utc()
+    async with sm() as session:
+        for node in await FakeOrchestrator().list_nodes(capacity=True):
+            row = NodeSpec(
+                node_name=node.name,
+                pool=node.pool_label or None,
+                labels_applied=True,
+                status=node.status,
+                last_seen=now,
+            )
+            session.add(row)
+            _upsert_node_spec(row, node, {}, now)
+        await session.commit()
+
+
+async def _drop_baseline_inventory(session: AsyncSession) -> None:
+    from app.core.k8s.fake import FakeOrchestrator
+    from app.modules.nodes.models import NodeSpec
+
+    names = [f"fake-{pool}-node-1" for pool in FakeOrchestrator().pool_capacity]
+    await session.execute(delete(NodeSpec).where(NodeSpec.node_name.in_(names)))
+
+
+async def clear_cluster_inventory(sm: async_sessionmaker[AsyncSession]) -> None:
+    """Start from a cluster without nodes."""
+    async with sm() as session:
+        await _drop_baseline_inventory(session)
+        await session.commit()
+
+
 async def seed_node_spec(
     sm: async_sessionmaker[AsyncSession],
     *,
     node_name: str = "node-1",
-    pool_label: str = "hami",
+    pool: str | None = "hami",
     gpu_model: str | None = "RTX4090",
     gpu_count: int = 32,
-    gpu_used: int = 0,
     status: str = "Ready",
-    vcpu: int = 64,
-    mem_gb: int = 256,
-    unlabeled: bool = False,
+    vcpu: int = 1024,
+    mem_gb: int = 8192,
     gpu_model_raw: str | None = None,
-    label_synced: bool = False,
+    labels_applied: bool = True,
     vram_gb: int = 0,
-    disk_gb: int = 0,
-    desired_pool: str | None = None,
+    disk_gb: int = 4096,
+    mig_profile: str | None = None,
+    mig_slices: int = 0,
+    arch: str | None = None,
+    fabric_vfs: int = 0,
 ) -> None:
-    """Insert one node inventory row seen just now."""
+    """Insert one node inventory row seen just now; the whole machine is on offer to instances
+    and a shared node registers one card per unit of gpu_count. The baseline inventory is
+    dropped first: a test that seeds nodes describes the whole cluster."""
+    from app.core.gpu_models import default_vram_gb
     from app.core.timeutil import now_utc
     from app.modules.nodes.models import NodeSpec
 
+    card_mb = (vram_gb or default_vram_gb(gpu_model)) * 1024
     async with sm() as session:
+        await _drop_baseline_inventory(session)
         session.add(
             NodeSpec(
                 node_name=node_name,
-                pool_label=pool_label,
-                unlabeled=unlabeled,
+                pool=pool,
+                labels_applied=labels_applied,
                 gpu_model_raw=gpu_model_raw,
                 gpu_model=gpu_model,
-                label_synced=label_synced,
                 gpu_count=gpu_count,
-                gpu_used=gpu_used,
+                gpu_cards=[
+                    {"uuid": f"GPU-{node_name}-{index:02d}", "vram_mb": card_mb, "slots": 10}
+                    for index in range(gpu_count if pool == "hami" else 0)
+                ],
                 vram_gb=vram_gb,
                 vcpu=vcpu,
                 mem_gb=mem_gb,
                 disk_gb=disk_gb,
+                tenant_cpu_m=vcpu * 1000,
+                tenant_mem_mi=mem_gb * 1024,
+                tenant_disk_gi=disk_gb,
+                fabric_vfs=fabric_vfs,
+                mig_profile=mig_profile,
+                mig_slices=mig_slices,
+                mig_state="success" if mig_profile else None,
+                arch=arch,
                 status=status,
-                desired_pool=desired_pool,
                 last_seen=now_utc(),
             )
         )
@@ -319,7 +372,6 @@ def make_sku(**overrides) -> Sku:
         "tier": "shared",
         "gpu_cores_pct": 50,
         "vram_gb": 8,
-        "oversell_cores": Decimal("1.50"),
         "vcpu": 8,
         "mem_gb": 32,
         "disk_gb": 100,
@@ -592,7 +644,7 @@ async def seed_instance(
 ) -> tuple[int, str]:
     """Insert an instance + events directly, returning (instance_id, uuid).
     events items: (ts, from, to) or (ts, from, to, metadata); wallet_credit=True pre-credits
-    100.00.
+    100.00; node_name also writes the instance's place there into the allocation ledger.
     """
     async with sm() as session:
         inst = Instance(
@@ -604,6 +656,8 @@ async def seed_instance(
             if spec is not None
             else {
                 "tier": "shared",
+                "gpu_model": "RTX4090",
+                "gpu_model_selector": "RTX4090",
                 "vram_gb": 8,
                 "vcpu": 8,
                 "mem_gb": 32,
@@ -623,6 +677,18 @@ async def seed_instance(
         )
         session.add(inst)
         await session.flush()
+        if node_name:
+            session.add(
+                NodeAllocation(
+                    instance_id=inst.id,
+                    node_name=node_name,
+                    pool=inst.spec.get("pool_label") or "hami",
+                    gpus=gpu_count,
+                    gpu_cores_pct=int(inst.spec.get("gpu_cores_pct") or 100),
+                    cpu_m=int(inst.spec.get("vcpu") or 0) * max(1, gpu_count) * 1000,
+                    mem_mi=int(inst.spec.get("mem_gb") or 0) * max(1, gpu_count) * 1024,
+                )
+            )
         for e in events or []:
             ts, from_s, to_s = e[0], e[1], e[2]
             session.add(
@@ -815,12 +881,12 @@ async def buy_subscription(
 
 
 async def provision_subscription(client, sm, fake, email: str, *, period: str = "month", **kw):
-    """Bring up a running subscription instance. Returns (headers, uuid, user_id, sku_id,
-    key_id)."""
+    """Bring up a running subscription instance on a shared node of `cards` cards. Returns
+    (headers, uuid, user_id, sku_id, key_id)."""
     headers, user_id, key_id = await create_user_with_key(client, email)
     await fund_wallet(sm, user_id, kw.pop("fund", "5000.00"))
     sku_id = await create_test_sku(sm, **kw.pop("sku", {}))
-    await seed_node_spec(sm, node_name=f"node-{user_id}")
+    await seed_node_spec(sm, node_name=f"node-{user_id}", gpu_count=kw.pop("cards", 32))
     code, data = await buy_subscription(client, headers, sku_id, key_id, period=period)
     assert code == 202, data
     await drain(sm)

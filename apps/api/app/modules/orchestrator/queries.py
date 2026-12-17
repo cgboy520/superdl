@@ -1,6 +1,8 @@
 """Instance, event and data-disk queries and aggregates."""
 
+import math
 from collections.abc import Iterable
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -8,10 +10,11 @@ from sqlalchemy import and_, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict, not_found
+from app.core.gpu_adapter import POOL_HAMI
 from app.core.money import hourly_cost
 from app.core.pricing import MARKET_SPOT, MARKET_SUBSCRIPTION
 from app.modules.orchestrator import statemachine as sm_def
-from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent
+from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, NodeAllocation
 from app.modules.orchestrator.schemas import WORKLOAD_DEV
 
 DISK_BILLABLE_STATUSES: tuple[str, ...] = ("active",)
@@ -317,30 +320,64 @@ async def count_instances_by_status(session: AsyncSession) -> dict[str, int]:
 
 
 async def count_active_instances_on_node(session: AsyncSession, node_name: str) -> int:
-    """Instances whose Pod lives (or is going away) on the node. Stopped, frozen and failed
-    instances hold nothing there: their disks are on the storage cluster and they start on any
-    node of their pool."""
-    return int(
-        (
-            await session.execute(
-                select(func.count())
-                .select_from(Instance)
-                .where(Instance.node_name == node_name, Instance.status.in_(sm_def.POD_STATUSES))
-            )
-        ).scalar_one()
-    )
+    """Instances placed on the node whose Pod lives (or is going away) there. A stopped
+    subscription instance keeps its place without a Pod and does not count: it is placed again
+    when its node changes."""
+    return (await count_active_instances_by_node(session)).get(node_name, 0)
 
 
 async def count_active_instances_by_node(session: AsyncSession) -> dict[str, int]:
-    """Node name → instances with a Pod there; same definition as count_active_instances_on_node."""
+    """Node name → instances with a Pod there; same definition as count_active_instances_on_node.
+    The node is the one of the ledger row, or, for an instance whose place already went to
+    another while its Pod goes away, the node the Pod was seen on."""
+    node = func.coalesce(NodeAllocation.node_name, Instance.node_name)
     rows = (
         await session.execute(
-            select(Instance.node_name, func.count())
-            .where(Instance.node_name.is_not(None), Instance.status.in_(sm_def.POD_STATUSES))
-            .group_by(Instance.node_name)
+            select(node, func.count())
+            .select_from(Instance)
+            .outerjoin(NodeAllocation, NodeAllocation.instance_id == Instance.id)
+            .where(Instance.status.in_(sm_def.POD_STATUSES), node.is_not(None))
+            .group_by(node)
         )
     ).all()
     return {str(name): int(n) for name, n in rows}
+
+
+@dataclass(frozen=True)
+class NodeUse:
+    """What the allocation ledger holds on one node: gpus are dedicated cards or MIG slices,
+    points the compute points taken on shared cards (100 per card)."""
+
+    instances: int = 0
+    gpus: int = 0
+    points: int = 0
+    cpu_m: int = 0
+    mem_mi: int = 0
+
+    @property
+    def cards(self) -> int:
+        """Card equivalent, a shared card counted by its compute share, rounded up."""
+        return self.gpus + math.ceil(self.points / 100)
+
+
+async def allocations(session: AsyncSession) -> list[NodeAllocation]:
+    """Every row of the allocation ledger."""
+    return list((await session.execute(select(NodeAllocation))).scalars())
+
+
+async def usage_by_node(session: AsyncSession) -> dict[str, NodeUse]:
+    """Node name → what the ledger holds there."""
+    acc: dict[str, list[int]] = {}
+    for row in await allocations(session):
+        use = acc.setdefault(row.node_name, [0, 0, 0, 0, 0])
+        use[0] += 1
+        if row.pool == POOL_HAMI:
+            use[2] += row.gpus * row.gpu_cores_pct
+        else:
+            use[1] += row.gpus
+        use[3] += row.cpu_m
+        use[4] += row.mem_mi
+    return {name: NodeUse(*use) for name, use in acc.items()}
 
 
 async def list_instances_by_status(session: AsyncSession, status: str) -> list[Instance]:
@@ -436,31 +473,9 @@ async def deletion_leftover_counts(
     return counts
 
 
-async def running_gpu_share_by_pool(session: AsyncSession) -> dict[str, float]:
-    """Oversell report: sold compute share per pool (whole-card equivalents). The shared tier
-    converts by gpu_cores_pct."""
-    rows = (
-        (
-            await session.execute(
-                select(Instance).where(
-                    Instance.status.in_((sm_def.RUNNING, sm_def.STARTING, sm_def.CREATING))
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    by_pool: dict[str, float] = {}
-    for inst in rows:
-        pool = inst.spec["pool_label"]
-        share = inst.gpu_count * (inst.spec["gpu_cores_pct"] / 100.0)
-        by_pool[pool] = by_pool.get(pool, 0.0) + share
-    return by_pool
-
-
 async def running_spot_gpus_by_pool(session: AsyncSession) -> dict[str, int]:
-    """Pool → cards held by running spot instances (device count);
-    may exceed the inventory gpu_used in oversold tiers, the caller caps by rented."""
+    """Pool → cards held by running spot instances (device count: a shared card counts once per
+    instance on it, the caller caps by the cards in use)."""
     rows = (
         await session.execute(
             select(Instance.spec, Instance.gpu_count).where(
@@ -512,11 +527,6 @@ async def count_mig_instances_on_profile(
     return await _count_mig_instances(
         session, gpu_model, Instance.spec["mig_profile"].astext == profile
     )
-
-
-async def pool_by_instance(session: AsyncSession, instance_ids: Iterable[int]) -> dict[int, str]:
-    """Instance → pool label (any status, released included)."""
-    return {i.id: i.spec["pool_label"] for i in await instances_by_ids(session, instance_ids)}
 
 
 async def instance_billing_snapshot(
