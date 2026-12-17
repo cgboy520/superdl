@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.k8s.base import PodStatus
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
+from app.core.platform_config import env_layer
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
 from app.modules.orchestrator.reconciler import observe_pod, reconcile_once, tick
@@ -912,14 +913,9 @@ class TestImageRefValidation:
         assert resp.json()["message_key"] == "orchestrator.imageRefInvalid"
 
     async def test_registry_allowlist_blocks_foreign_registry(self, client, sm, monkeypatch):
-        from app.core.config import get_settings
-
         headers, _user_id, key_id = await funded_user(client, sm, "u13500000091@test.local")
         sku_id = await create_test_sku(sm)
-        settings = get_settings()
-        monkeypatch.setattr(
-            settings, "image_allowed_registries", "registry.superdl.local/", raising=False
-        )
+        monkeypatch.setitem(env_layer(), "image_allowed_registries", "registry.superdl.local/")
         resp = await client.post(
             "/api/v1/instances",
             json={

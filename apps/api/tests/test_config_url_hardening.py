@@ -25,12 +25,18 @@ def _settings(**overrides) -> Settings:
 class TestRechargePolicyInvariant:
     """The env layer is checked like the online write path: min ≤ max, presets inside."""
 
-    def test_min_above_max_or_preset_outside_refused(self):
-        with pytest.raises(ValidationError, match="recharge_min"):
-            _settings(recharge_min="100", recharge_max="50")
-        with pytest.raises(ValidationError, match="preset 5"):
-            _settings(recharge_min="10", recharge_max="50", recharge_presets="5,20")
-        assert _settings(recharge_min="10", recharge_max="50", recharge_presets="10,50")
+    def test_min_above_max_or_preset_outside_refused(self, monkeypatch):
+        from app.core.platform_config import env_layer, env_layer_problems
+
+        def problems(**values: str) -> list[str]:
+            for key, value in values.items():
+                monkeypatch.setitem(env_layer(), key, value)
+            return env_layer_problems()
+
+        assert "recharge_min" in problems(recharge_min="100", recharge_max="50")[0]
+        found = problems(recharge_min="10", recharge_max="50", recharge_presets="5,20")
+        assert len(found) == 1 and "preset 5" in found[0]
+        assert problems(recharge_min="10", recharge_max="50", recharge_presets="10,50") == []
 
 
 def _prod_kwargs() -> dict:
@@ -39,7 +45,6 @@ def _prod_kwargs() -> dict:
         "_env_file": None,
         "environment": "prod",
         "jwt_secret": "9f4a1c7e2b8d0f63a5e9c417b3d68f02a1c4e7958b0d326f7a9c1e4b58d2f603",
-        "sms_provider": "aliyun",
         "k8s_backend": "real",
         "payment_mock": False,
         "database_url": "postgresql+asyncpg://svc:pw@pg.internal:5432/superdl?sslmode=require",

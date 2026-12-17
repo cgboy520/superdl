@@ -31,6 +31,7 @@ from app.core.locks import Leadership, drop_stale_gauges
 from app.core.logging import get_logger, setup_logging
 from app.core.metrics import WORKER_HEARTBEAT_TS
 from app.core.outbox import listen_for_tasks, process_one, task_types_for
+from app.core.platform_config import CLOUD_PROVIDER_KEYS, assert_env_layer
 from app.core.timeutil import now_utc
 from app.core.workerstate import ROLE_WORKER, record_job_run, write_heartbeats
 from app.modules.billing.service import assert_billing_identity
@@ -286,6 +287,9 @@ def register_scheduled_jobs(
 async def main() -> None:
     setup_logging()
     wire_modules()
+    settings = get_settings()
+    if "cloud" in settings.secret_domains():
+        assert_env_layer(settings.environment, CLOUD_PROVIDER_KEYS)
     async with get_sessionmaker()() as session:
         await assert_billing_identity(session)
     worker_id = make_worker_id()

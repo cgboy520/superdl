@@ -2,7 +2,6 @@ import base64
 import ipaddress
 import os
 import re
-from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import parse_qs, urlparse
@@ -34,16 +33,6 @@ _HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{1,5})?$"
 )
-
-
-def check_real_name_invariant(*, enabled: bool, required_for_recharge: bool) -> None:
-    """Environment-independent combined constraint: required_for_recharge=true ⇒ enabled=true.
-    Shared by the Settings boot validation and the platform-config write side."""
-    if required_for_recharge and not enabled:
-        raise ValueError(
-            "real_name_required_for_recharge=true requires real_name_enabled=true"
-            " (users could never verify, so top-ups and instance creation would stay blocked)"
-        )
 
 
 def decode_master_key(raw: str, *, label: str) -> bytes:
@@ -89,118 +78,22 @@ class Settings(BaseSettings):
     access_token_ttl_seconds: int = 3600
     refresh_token_ttl_seconds: int = 7 * 24 * 3600
     bcrypt_rounds: int = Field(default=12, ge=4, le=31)
-    admin_mfa_enabled: bool = True
 
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:5174"]
 
-    sms_provider: Literal["mock", "aliyun", "twilio"] = "mock"
     sms_code_ttl_seconds: int = 300
     sms_send_interval_seconds: int = 60
-    sms_access_key_id: str | None = None
-    sms_access_key_secret: str | None = None
-    sms_sign_name: str | None = None
-    sms_template_verify: str | None = None
-    sms_template_notice: str | None = None
-    sms_twilio_account_sid: str | None = None
-    sms_twilio_auth_token: str | None = None
-    sms_twilio_from: str | None = None
 
-    email_provider: Literal["mock", "smtp"] = "mock"
-    smtp_host: str | None = None
-    smtp_port: str = "587"
-    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
-    smtp_username: str | None = None
-    smtp_password: str | None = None
-    email_from: str | None = None
-    email_reply_to: str | None = None
-
-    disk_price_gb_month: str = "0.0350"
-    public_ip_price_month: str = "0.0000"
-    recharge_min: str = "1.00"
-    recharge_max: str = "50000.00"
-    recharge_presets: str = "50,100,500"
-    max_custom_images_per_user: int = 20
-    max_custom_image_gb_per_user: int = 200
-    custom_image_max_upload_gb: int = 50
     image_upload_dir: str = "/var/lib/superdl/uploads"
-    disk_min_gb: int = 10
-    disk_max_gb: int = 4096
-    disk_grace_days: int = 7
-    disk_frozen_days: int = 30
 
-    real_name_enabled: bool = False
-    real_name_required_for_recharge: bool = False
     real_name_max_accounts_per_identity: int = 3
-    real_name_access_key_id: str | None = None
-    real_name_access_key_secret: str | None = None
-    kyc_provider: Literal["aliyun_mobile3"] = "aliyun_mobile3"
-
-    captcha_enabled: bool = False
-    captcha_scene_id: str | None = None
-    captcha_prefix: str | None = None
-    captcha_access_key_id: str | None = None
-    captcha_access_key_secret: str | None = None
-    captcha_provider: Literal["aliyun", "turnstile"] = "turnstile"
-    captcha_turnstile_site_key: str | None = None
-    captcha_turnstile_secret_key: str | None = None
 
     config_encryption_key: str | None = None
     config_encryption_key_previous: str | None = None
 
-    site_name: str | None = None
-    site_slogan: str | None = None
-
-    icp_number: str | None = None
-    police_record_number: str | None = None
-    company_name: str | None = None
-    company_address: str | None = None
-    company_phone: str | None = None
-    business_license_url: str | None = None
-
-    support_email: str | None = None
-    support_wechat: str | None = None
-
-    registry_host: str = ""
-    registry_project: str = "superdl"
-    registry_robot_name: str = ""
-    registry_robot_secret: str = ""
-    registry_ca_pem: str = ""
-    registry_proxy_projects: str = ""
-    registry_user_project: str = "superdl-users"
-    registry_push_robot_name: str = ""
-    registry_push_robot_secret: str = ""
-    image_allowed_registries: str = ""
-    ceph_fsid: str = ""
-    ceph_mon_host: str = ""
-    ceph_fs_name: str = "cephfs"
-    ceph_subvolume_group: str = ""
-    ceph_pool_layout: str = ""
-    ceph_namespace_isolated: bool = True
-    ceph_admin_id: str = ""
-    ceph_admin_key: str = ""
-    ceph_auth_prefix: str = "superdl."
-    ceph_mount_options: str = "ms_mode=prefer-crc"
-
-    max_instances_per_user: int = 10
-    max_gpus_per_user: int = 8
-    max_vcpus_per_user: int = 64
-    max_disks_per_user: int = 20
-    max_disk_gb_per_user: int = 8192
-    max_public_ips_per_user: int = 8
-    gpu_node_cpu_instance_vcpu_cap: int = 16
     tenant_egress_bandwidth_mbps: int = 200
     tenant_ingress_bandwidth_mbps: int = 0
 
-    period_discount_day: int = 95
-    period_discount_week: int = 90
-    period_discount_month: int = 80
-    period_discount_year: int = 70
-    period_expire_warn_days: int = 3
-    spot_discount_pct: int = 40
-    spot_grace_seconds: int = 60
-
-    freeze_grace_hours: int = 72
-    afford_cover_hours: int = 1
     creating_timeout_seconds: int = 300
     running_unready_timeout_seconds: int = 600
     stopping_timeout_seconds: int = 600
@@ -211,15 +104,6 @@ class Settings(BaseSettings):
     stopped_retention_warn_days: int = 7
     jupyter_ticket_ttl_seconds: int = 60
 
-    prewarm_min_coverage_pct: int = 90
-    prewarm_recheck_hours: int = 24
-
-    cluster_server_url: str = ""
-    cluster_join_token: str = ""
-    cluster_agent_version: str = "v1.36.7+rke2r1"
-    node_driver_version: str = "580"
-    node_registries_yaml: str = ""
-    node_install_mirror: Literal["official", "cn"] = "official"
     # Kata guest per GPU model, "MODEL=RuntimeClass[,...]" with canonical model names (e.g.
     # RTX6000D=kata-qemu-nvidia-gpu-open): a site whose kata-deploy carries more than one NVIDIA
     # guest (the closed R580 modules for Volta, the open modules for Turing and newer) names the
@@ -282,8 +166,6 @@ class Settings(BaseSettings):
     org_max_mounts: int = Field(default=8, ge=0, le=64)
 
     alertmanager_token: str | None = None
-    grafana_url: str = ""
-    oncall_phone: str = ""
 
     metrics_token: str | None = None
 
@@ -308,46 +190,11 @@ class Settings(BaseSettings):
     public_base_url: str = "https://api.superdl.example.com"
     web_base_url: str = "http://localhost:5173"
     recharge_order_ttl_seconds: int = 2 * 3600
-    payment_wechat_enabled: bool = False
-    payment_alipay_enabled: bool = False
-    payment_stripe_enabled: bool = False
-    stripe_secret_key: str | None = None
-    stripe_webhook_secret: str | None = None
-    wechat_mchid: str | None = None
-    wechat_private_key: str | None = None
-    wechat_cert_serial_no: str | None = None
-    wechat_apiv3_key: str | None = None
-    wechat_appid: str | None = None
-    wechat_public_key: str | None = None
-    wechat_public_key_id: str | None = None
-    alipay_app_id: str | None = None
-    alipay_private_key: str | None = None
-    alipay_public_key: str | None = None
-    alipay_seller_id: str | None = None
-
-    def _validate_recharge_policy(self) -> None:
-        """recharge_min ≤ recharge_max and every preset inside the range, on the env layer too;
-        malformed numbers are reported by `env_layer_problems`."""
-        try:
-            minimum, maximum = Decimal(self.recharge_min), Decimal(self.recharge_max)
-            presets = [Decimal(p) for p in self.recharge_presets.split(",") if p]
-        except InvalidOperation:
-            return
-        if minimum > maximum:
-            raise ValueError(f"recharge_min ({minimum}) must not exceed recharge_max ({maximum})")
-        for preset in presets:
-            if not minimum <= preset <= maximum:
-                raise ValueError(f"recharge preset {preset} is outside {minimum}~{maximum}")
 
     @model_validator(mode="after")
     def _validate_invariants(self) -> "Settings":
-        """Validate the KYC combination, CORS, shared pools, addresses, CIDR and key formats; the
-        master key and the previous key must differ."""
-        check_real_name_invariant(
-            enabled=self.real_name_enabled,
-            required_for_recharge=self.real_name_required_for_recharge,
-        )
-        self._validate_recharge_policy()
+        """Validate the deployment identity, CORS, shared pools, addresses, CIDR and key formats;
+        the master key and the previous key must differ."""
         self._validate_deployment_identity()
         if "*" in self.cors_origins:
             raise ValueError(
@@ -505,7 +352,7 @@ class Settings(BaseSettings):
                 "(e.g. UTC, Asia/Shanghai, America/New_York)"
             ) from exc
 
-    def _secret_domains(self) -> frozenset[str]:
+    def secret_domains(self) -> frozenset[str]:
         """Secret domains mounted into this process."""
         if self.process_role == "api":
             return frozenset({"auth", "crypto", "edge", "cloud", "payment", "registry"})
@@ -513,9 +360,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_prod(self) -> "Settings":
-        """prod configuration fail-fast: only providers and infrastructure items; channel
-        credentials fail closed at runtime in the channel factories.
-        Four groups: process secrets / stand-in providers (only the Secret domains mounted into this
+        """prod configuration fail-fast on the infrastructure items of this class; the platform
+        settings are checked by `platform_config.assert_env_layer`.
+        Four groups: process secrets / stand-ins (only the Secret domains mounted into this
         component) / database / public addresses."""
         if self.environment != "prod":
             return self
@@ -540,7 +387,7 @@ class Settings(BaseSettings):
 
     def _prod_secret_problems(self) -> list[str]:
         out: list[str] = []
-        domains = self._secret_domains()
+        domains = self.secret_domains()
         if self.process_role == "api" and (
             self.jwt_secret == _DEV_JWT_SECRET
             or "change_me" in self.jwt_secret.lower()
@@ -569,25 +416,13 @@ class Settings(BaseSettings):
 
     def _prod_provider_problems(self) -> list[str]:
         out: list[str] = []
-        domains = self._secret_domains()
-        if "cloud" in domains and self.sms_provider == "mock":
-            out.append("sms_provider must not be mock (verification codes would be a fixed value)")
-        if "cloud" in domains and self.email_provider == "mock":
-            out.append(
-                "email_provider must not be mock in prod "
-                "(verification codes would be a fixed value)"
-            )
+        domains = self.secret_domains()
         if self.k8s_backend == "fake":
             out.append("k8s_backend must not be fake")
         if "payment" in domains and self.payment_mock:
             out.append("payment_mock must be false")
         if "payment" in domains and not self.web_base_url.startswith("https://"):
             out.append("web_base_url must be an https URL in prod (payment return URLs)")
-        if self.payment_alipay_enabled and not self.alipay_seller_id:
-            out.append(
-                "alipay_seller_id is required when payment_alipay_enabled=true"
-                " (payee PID starting with 2088; without it callbacks cannot verify the payee)"
-            )
         return out
 
     def _prod_database_problems(self) -> list[str]:

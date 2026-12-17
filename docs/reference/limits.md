@@ -1,6 +1,6 @@
 # Quotas, rate limits and retention
 
-Every numeric limit the platform imposes on users and operators, layered by "where it can be changed". Values follow the code; this page records where each lives — update it when changing a default. Three-layer configuration chain: per-user override (`user_quota_overrides`) → platform configuration centre (`platform_settings`; policy parameters are its `policy` group, edited online at admin `/policies`) → env default (`SUPERDL_*`, `app/core/config.py`); anything unmarked is a code constant. Effective values are always read through `platform_config.get_runtime_config` (strongly typed `RuntimeConfig`).
+Every numeric limit the platform imposes on users and operators, layered by "where it can be changed". Values follow the code; this page records where each lives — update it when changing a default. Three-layer configuration chain: per-user override (`user_quota_overrides`) → platform configuration centre (`platform_settings`; policy parameters are its `policy` group, edited online at admin `/policies`) → env layer (`SUPERDL_<KEY>`) over the default declared on the `RuntimeConfig` field (`app/core/platform_config.py`); anything unmarked is a code constant. Effective values are always read through `platform_config.get_runtime_config` (strongly typed `RuntimeConfig`).
 
 ## Per-user quotas
 

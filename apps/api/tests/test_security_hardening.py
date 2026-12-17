@@ -192,8 +192,6 @@ class TestProdConfigValidation:
             "environment": "prod",
             "compliance_profile": "none",
             "jwt_secret": "9f4a1c7e2b8d0f63a5e9c417b3d68f02a1c4e7958b0d326f7a9c1e4b58d2f603",
-            "sms_provider": "aliyun",
-            "email_provider": "smtp",
             "k8s_backend": "real",
             "payment_mock": False,
             "database_url": "postgresql+asyncpg://svc:strongpass@pg.internal:5432/superdl?sslmode=require",
@@ -206,7 +204,6 @@ class TestProdConfigValidation:
             "web_base_url": "https://console.superdl.cn",
             "metrics_token": "mtoken",
             "config_encryption_key": base64.urlsafe_b64encode(b"k" * 32).decode(),
-            "image_allowed_registries": "registry.superdl.internal/",
             "bcrypt_rounds": 12,
         }
 
@@ -224,7 +221,7 @@ class TestProdConfigValidation:
                 database_url="postgresql+asyncpg://superdl:superdl@localhost:5432/superdl",
             )
         msg = str(ei.value)
-        for keyword in ("jwt_secret", "sms_provider", "k8s_backend", "payment_mock"):
+        for keyword in ("jwt_secret", "k8s_backend", "payment_mock"):
             assert keyword in msg
 
     def test_prod_rejects_placeholder_and_low_entropy_jwt_secret(self):
@@ -257,15 +254,32 @@ class TestProdConfigValidation:
         with pytest.raises(ValidationError, match="web_base_url is still a placeholder domain"):
             Settings(**kwargs)
 
-    def test_prod_rejects_mock_email_provider(self):
-        """email_provider=mock in prod refuses to boot (fixed verification code)."""
+    def test_prod_rejects_stand_in_providers_on_the_env_layer(self, monkeypatch):
+        """A prod process that mounts the cloud Secret domain and still runs the mock SMS or
+        email provider would hand out a fixed verification code: it refuses to boot. Outside prod
+        the stand-ins are the default."""
         import pytest
-        from pydantic import ValidationError
 
-        from app.core.config import Settings
+        from app.core.config import Settings, get_settings
+        from app.core.platform_config import CLOUD_PROVIDER_KEYS, assert_env_layer, env_layer
 
-        with pytest.raises(ValidationError, match="email_provider"):
-            Settings(**{**self._complete_prod_kwargs(), "email_provider": "mock"})
+        assert_env_layer("test", CLOUD_PROVIDER_KEYS)
+        monkeypatch.setattr(get_settings(), "environment", "prod")
+        with pytest.raises(RuntimeError, match=r"sms_provider.*email_provider"):
+            assert_env_layer("prod", CLOUD_PROVIDER_KEYS)
+        monkeypatch.setitem(env_layer(), "sms_provider", "aliyun")
+        with pytest.raises(RuntimeError, match="email_provider"):
+            assert_env_layer("prod")
+        monkeypatch.setitem(env_layer(), "email_provider", "smtp")
+        assert_env_layer("prod", CLOUD_PROVIDER_KEYS)
+
+        worker = {**self._complete_prod_kwargs(), "process_role": "worker"}
+        domains = {
+            name: Settings(**{**worker, "worker_component": name}).secret_domains()
+            for name in ("core", "tenant-mgr", "node-mgr", "prewarm", "image-ops")
+        }
+        assert [name for name, mounted in domains.items() if "cloud" in mounted] == ["core"]
+        assert "cloud" in Settings(**self._complete_prod_kwargs()).secret_domains()
 
     def test_prod_requires_explicit_compliance_profile(self):
         """prod without SUPERDL_COMPLIANCE_PROFILE refuses to boot; any explicit value passes."""
@@ -319,14 +333,7 @@ class TestProdConfigValidation:
         worker.pop("jwt_secret", None)
         worker.pop("admin_edge_token", None)
         assert Settings(**worker).process_role == "worker"
-        with pytest.raises(ValidationError, match="sms_provider"):
-            Settings(**{**worker, "sms_provider": "mock"})
-        tenant_mgr = {
-            **worker,
-            "worker_component": "tenant-mgr",
-            "sms_provider": "mock",
-            "payment_mock": True,
-        }
+        tenant_mgr = {**worker, "worker_component": "tenant-mgr", "payment_mock": True}
         assert Settings(**tenant_mgr).worker_component == "tenant-mgr"
         with pytest.raises(ValidationError, match="k8s_backend"):
             Settings(**{**tenant_mgr, "k8s_backend": "fake"})
@@ -335,42 +342,31 @@ class TestProdConfigValidation:
         with pytest.raises(ValidationError, match="admin_edge_token"):
             Settings(**{**self._complete_prod_kwargs(), "admin_edge_token": ""})
 
-    def test_required_real_name_without_enabled_rejected_in_any_env(self):
-        """KYC required for top-ups while KYC is off: refused in every environment (the online
-        write is stopped by platform_config)."""
-        import pytest
-        from pydantic import ValidationError
+    def test_required_real_name_without_enabled_is_an_env_layer_problem(self, monkeypatch):
+        """KYC required for top-ups while KYC is off on the env layer: users could never verify
+        (the online write is stopped by the same rule)."""
+        from app.core.platform_config import env_layer, env_layer_problems
 
-        from app.core.config import Settings
+        monkeypatch.setitem(env_layer(), "real_name_required_for_recharge", "true")
+        problems = env_layer_problems()
+        assert len(problems) == 1 and "requires real_name_enabled=true" in problems[0]
+        monkeypatch.setitem(env_layer(), "real_name_enabled", "true")
+        assert env_layer_problems() == []
 
-        kwargs = self._complete_prod_kwargs()
-        kwargs["real_name_required_for_recharge"] = True
-        with pytest.raises(ValidationError, match="real_name_enabled"):
-            Settings(**kwargs)
-        with pytest.raises(ValidationError, match="real_name_enabled"):
-            Settings(
-                _env_file=None,  # pyright: ignore[reportCallIssue]
-                environment="dev",
-                real_name_required_for_recharge=True,
-            )
-        kwargs["real_name_enabled"] = True
-        assert Settings(**kwargs).real_name_required_for_recharge is True
+    def test_prod_alipay_enabled_requires_seller_id(self, monkeypatch):
+        """Alipay enabled in prod without the payee PID: callbacks could not verify the payee."""
+        from app.core.config import get_settings
+        from app.core.platform_config import env_layer, env_layer_problems
 
-    def test_prod_alipay_enabled_requires_seller_id(self):
-        """Alipay enabled in prod without the payee PID refuses to start."""
-        import pytest
-        from pydantic import ValidationError
-
-        from app.core.config import Settings
-
-        with pytest.raises(ValidationError, match="alipay_seller_id"):
-            Settings(**self._complete_prod_kwargs(), payment_alipay_enabled=True)
-        s = Settings(
-            **self._complete_prod_kwargs(),
-            payment_alipay_enabled=True,
-            alipay_seller_id="2088123456789012",
-        )
-        assert s.payment_alipay_enabled is True
+        monkeypatch.setitem(env_layer(), "payment_alipay_enabled", "true")
+        assert env_layer_problems() == []
+        monkeypatch.setattr(get_settings(), "environment", "prod")
+        monkeypatch.setitem(env_layer(), "sms_provider", "aliyun")
+        monkeypatch.setitem(env_layer(), "email_provider", "smtp")
+        problems = env_layer_problems()
+        assert len(problems) == 1 and "alipay_seller_id is required" in problems[0]
+        monkeypatch.setitem(env_layer(), "alipay_seller_id", "2088123456789012")
+        assert env_layer_problems() == []
 
     def test_cors_wildcard_rejected_in_any_env(self):
         """CORS wildcard + allow_credentials=true is refused in every environment."""

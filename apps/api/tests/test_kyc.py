@@ -7,6 +7,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.platform_config import env_layer
 from app.modules.account.kyc import (
     AliyunMobile3Provider,
     KycResult,
@@ -207,97 +208,82 @@ class TestSubmitKyc:
 
 
 class TestGates:
-    async def test_recharge_gate_when_required(self, client, sm):
-        settings = get_settings()
-        settings.real_name_enabled = True
-        settings.real_name_required_for_recharge = True
+    async def test_recharge_gate_when_required(self, client, sm, monkeypatch):
+        monkeypatch.setitem(env_layer(), "real_name_enabled", "true")
+        monkeypatch.setitem(env_layer(), "real_name_required_for_recharge", "true")
         set_kyc_provider(_Provider(True))
-        try:
-            headers, _ = await _phone_user(client, sm, "13800000162")
-            resp = await client.post(
-                "/api/v1/wallet/recharges",
-                json={"amount": "50.00", "channel": "mock"},
-                headers=headers,
-            )
-            assert resp.status_code == 403
-            assert resp.json()["code"] == "REAL_NAME_REQUIRED"
-            await client.post(
-                "/api/v1/me/kyc",
-                json=_body(OTHER_ID, "王五"),  # cjk-ok
-                headers=headers,  # cjk-ok
-            )  # cjk-ok
-            resp = await client.post(
-                "/api/v1/wallet/recharges",
-                json={"amount": "50.00", "channel": "mock"},
-                headers=headers,
-            )
-            assert resp.status_code == 201, resp.text
-        finally:
-            settings.real_name_required_for_recharge = False
-            settings.real_name_enabled = False
+        headers, _ = await _phone_user(client, sm, "13800000162")
+        resp = await client.post(
+            "/api/v1/wallet/recharges",
+            json={"amount": "50.00", "channel": "mock"},
+            headers=headers,
+        )
+        assert resp.status_code == 403
+        assert resp.json()["code"] == "REAL_NAME_REQUIRED"
+        await client.post(
+            "/api/v1/me/kyc",
+            json=_body(OTHER_ID, "王五"),  # cjk-ok
+            headers=headers,  # cjk-ok
+        )  # cjk-ok
+        resp = await client.post(
+            "/api/v1/wallet/recharges",
+            json={"amount": "50.00", "channel": "mock"},
+            headers=headers,
+        )
+        assert resp.status_code == 201, resp.text
 
-    async def test_create_instance_gate_when_required(self, client, sm):
-        settings = get_settings()
-        settings.real_name_enabled = True
-        settings.real_name_required_for_recharge = True
+    async def test_create_instance_gate_when_required(self, client, sm, monkeypatch):
+        monkeypatch.setitem(env_layer(), "real_name_enabled", "true")
+        monkeypatch.setitem(env_layer(), "real_name_required_for_recharge", "true")
         set_kyc_provider(_Provider(True))
-        try:
-            headers, _user_id, key_id = await _funded_phone_user(client, sm, "13800000165")
-            sku_id = await create_test_sku(sm)
-            await seed_node_spec(sm)
-            resp = await client.post(
-                "/api/v1/instances",
-                json={"sku_id": sku_id, "image_ref": "img", "ssh_key_ids": [key_id]},
-                headers=headers,
-            )
-            assert resp.status_code == 403
-            assert resp.json()["message_key"] == "orchestrator.realNameRequired"
-            await client.post(
-                "/api/v1/me/kyc",
-                json=_body("110101199001012221", "赵六"),  # cjk-ok
-                headers=headers,  # cjk-ok
-            )
-            resp = await client.post(
-                "/api/v1/instances",
-                json={"sku_id": sku_id, "image_ref": "img", "ssh_key_ids": [key_id]},
-                headers=headers,
-            )
-            assert resp.status_code == 202, resp.text
-        finally:
-            settings.real_name_required_for_recharge = False
-            settings.real_name_enabled = False
+        headers, _user_id, key_id = await _funded_phone_user(client, sm, "13800000165")
+        sku_id = await create_test_sku(sm)
+        await seed_node_spec(sm)
+        resp = await client.post(
+            "/api/v1/instances",
+            json={"sku_id": sku_id, "image_ref": "img", "ssh_key_ids": [key_id]},
+            headers=headers,
+        )
+        assert resp.status_code == 403
+        assert resp.json()["message_key"] == "orchestrator.realNameRequired"
+        await client.post(
+            "/api/v1/me/kyc",
+            json=_body("110101199001012221", "赵六"),  # cjk-ok
+            headers=headers,  # cjk-ok
+        )
+        resp = await client.post(
+            "/api/v1/instances",
+            json={"sku_id": sku_id, "image_ref": "img", "ssh_key_ids": [key_id]},
+            headers=headers,
+        )
+        assert resp.status_code == 202, resp.text
 
-    async def test_start_and_disk_gates_when_required(self, client, sm):
-        settings = get_settings()
-        settings.real_name_enabled = True
-        settings.real_name_required_for_recharge = True
+    async def test_start_and_disk_gates_when_required(self, client, sm, monkeypatch):
+        monkeypatch.setitem(env_layer(), "real_name_enabled", "true")
+        monkeypatch.setitem(env_layer(), "real_name_required_for_recharge", "true")
         set_kyc_provider(_Provider(True))
-        try:
-            headers, user_id, _key_id = await _funded_phone_user(client, sm, "13800000166")
-            await create_test_sku(sm)
-            await seed_node_spec(sm)
-            resp = await client.post(
-                "/api/v1/disks", json={"name": "d1", "size_gb": 10}, headers=headers
-            )
-            assert resp.status_code == 403
-            assert resp.json()["message_key"] == "disks.realNameRequired"
-            _, uuid = await seed_instance(sm, user_id=user_id, status="stopped")
-            resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
-            assert resp.status_code == 403
-            await client.post(
-                "/api/v1/me/kyc",
-                json=_body("110101199001013339", "钱七"),  # cjk-ok
-                headers=headers,  # cjk-ok
-            )
-            resp = await client.post(
-                "/api/v1/disks", json={"name": "d1", "size_gb": 10}, headers=headers
-            )
-            assert resp.status_code == 201, resp.text
-            resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
-            assert resp.status_code == 200, resp.text
-        finally:
-            settings.real_name_required_for_recharge = False
-            settings.real_name_enabled = False
+        headers, user_id, _key_id = await _funded_phone_user(client, sm, "13800000166")
+        await create_test_sku(sm)
+        await seed_node_spec(sm)
+        resp = await client.post(
+            "/api/v1/disks", json={"name": "d1", "size_gb": 10}, headers=headers
+        )
+        assert resp.status_code == 403
+        assert resp.json()["message_key"] == "disks.realNameRequired"
+        _, uuid = await seed_instance(sm, user_id=user_id, status="stopped")
+        resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        assert resp.status_code == 403
+        await client.post(
+            "/api/v1/me/kyc",
+            json=_body("110101199001013339", "钱七"),  # cjk-ok
+            headers=headers,  # cjk-ok
+        )
+        resp = await client.post(
+            "/api/v1/disks", json={"name": "d1", "size_gb": 10}, headers=headers
+        )
+        assert resp.status_code == 201, resp.text
+        resp = await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        assert resp.status_code == 200, resp.text
 
     async def test_register_requires_terms(self, client):
         await client.post(
