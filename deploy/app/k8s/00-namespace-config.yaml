@@ -102,5 +102,6 @@ data:
   SUPERDL_CAPTCHA_PREFIX: "CHANGE_ME"
   # Production must list everything: the Envoy data plane Pod range + every public upstream layer (CDN origin ranges, front proxy egress).
   # Miss any hop and the client IP the application sees is that hop's address: every per-IP rate limit bucket merges into one and audit_log.ip is all the same.
-  # Change together with clientIPDetection.xForwardedFor.numTrustedHops in the 04-gateway.yaml ClientTrafficPolicy.
+  # Change together with clientIPDetection.xForwardedFor.numTrustedHops in the 04-gateway.yaml ClientTrafficPolicy
+  # (deploy/cluster/preflight.sh refuses a hop count and a list that disagree).
   FORWARDED_ALLOW_IPS: "10.42.0.0/16"
