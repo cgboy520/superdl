@@ -324,6 +324,10 @@
       "action": "Check the wallets listed in the notice.",
       "title": "Funds do not reconcile"
     },
+    "node_boot_failed": {
+      "action": "Check the node's GPUs and container runtime; stop selling it if it keeps failing.",
+      "title": "Instance could not start on a node"
+    },
     "policy_large_move": {
       "action": "Confirm the new value is intended.",
       "title": "Billing setting changed sharply"

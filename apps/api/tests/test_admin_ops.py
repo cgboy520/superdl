@@ -613,6 +613,10 @@ class TestFreezeStopsInstances:
             assert (await session.get_one(User, user_id)).status == "deleted"
 
 
+#: The shared node of the baseline inventory, where a default instance is placed.
+NODE = "fake-hami-node-1"
+
+
 class TestAdminSearch:
     """Find people by phone, orders by order number, instances by node."""
 
@@ -711,13 +715,11 @@ class TestAdminSearch:
         h = await admin_headers(sm, client)
         _uh, uuid, user_id = await provision_running(client, sm, fake, "u13611110004@test.local")
         by_node = (
-            await client.get(
-                "/api/admin/v1/instances", params={"node_name": "fake-node-1"}, headers=h
-            )
+            await client.get("/api/admin/v1/instances", params={"node_name": NODE}, headers=h)
         ).json()["items"]
         assert [i["uuid"] for i in by_node] == [uuid]
         assert by_node[0]["user_id"] == user_id
-        assert by_node[0]["node_name"] == "fake-node-1"
+        assert by_node[0]["node_name"] == NODE
         by_uuid = (
             await client.get("/api/admin/v1/instances", params={"q": uuid[:8]}, headers=h)
         ).json()["items"]
@@ -732,7 +734,7 @@ class TestAdminSearch:
         h = await admin_headers(sm, client)
         _uh, running, user_id = await provision_running(client, sm, fake, "u13611110014@test.local")
         _id, stopped = await seed_instance(
-            sm, user_id=user_id, status="stopped", node_name="fake-node-1", wallet_credit=False
+            sm, user_id=user_id, status="stopped", node_name=NODE, wallet_credit=False
         )
         rows = {
             i["uuid"]: i
@@ -741,17 +743,15 @@ class TestAdminSearch:
             ).json()["items"]
         }
         assert (rows[running]["node_name"], rows[running]["last_node_name"]) == (
-            "fake-node-1",
-            "fake-node-1",
+            NODE,
+            NODE,
         )
         assert (rows[stopped]["node_name"], rows[stopped]["last_node_name"]) == (
             None,
-            "fake-node-1",
+            NODE,
         )
         by_node = (
-            await client.get(
-                "/api/admin/v1/instances", params={"node_name": "fake-node-1"}, headers=h
-            )
+            await client.get("/api/admin/v1/instances", params={"node_name": NODE}, headers=h)
         ).json()["items"]
         assert [i["uuid"] for i in by_node] == [running]
 

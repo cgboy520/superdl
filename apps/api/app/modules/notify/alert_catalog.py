@@ -309,6 +309,7 @@ NOTICE_FUND_RECONCILE = "fund.reconcile_mismatch"
 NOTICE_ADMIN_MFA_BOUND = "admin.mfa_bound"
 NOTICE_POLICY_MOVE = "policy.large_move"
 NOTICE_ADJUSTMENT = "billing.adjustment"
+NOTICE_NODE_BOOT_FAILED = "node.boot_failed"
 
 NOTICE_RULES: dict[str, AlertRule] = {
     NOTICE_TICKET_STALE: _r(None, "Ticket waiting over 24 hours", "Reply to the ticket."),
@@ -326,6 +327,11 @@ NOTICE_RULES: dict[str, AlertRule] = {
         None, "Billing setting changed sharply", "Confirm the new value is intended."
     ),
     NOTICE_ADJUSTMENT: _r(None, "Balance adjusted", "Review the adjustment under Finance."),
+    NOTICE_NODE_BOOT_FAILED: _r(
+        JOURNEY_CREATE,
+        "Instance could not start on a node",
+        "Check the node's GPUs and container runtime; stop selling it if it keeps failing.",
+    ),
 }
 
 WATCHDOG_RULE = "Watchdog"

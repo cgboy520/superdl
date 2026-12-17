@@ -528,7 +528,7 @@ async def list_service_events(
         items.append(
             ServiceEventOut(
                 **_event_fields(e), instance_uuid=inst.uuid, revision=inst.service_revision
-            )
+            ).for_tenant()
         )
     return Page[ServiceEventOut](items=items, next_cursor=raw.next_cursor)
 

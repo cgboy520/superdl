@@ -1,9 +1,10 @@
 """reconciler: every 30 s compare "DB desired ↔ K8s actual" in full and converge.
 
-- creating/starting + Pod Ready → running; not Ready within the timeout → failed + cleanup
-  (a service instance with health_path whose container actually ran: the event carries
-  occupied_since, the occupied stretch is billed,
-  no subscription refund, no instance-disk wipe)
+- creating/starting + Pod Ready → running; a Pod that ended, or not Ready within the timeout →
+  failed + cleanup (a service instance with health_path whose container actually ran: the event
+  carries occupied_since, the occupied stretch is billed, no subscription refund, no
+  instance-disk wipe; a Pod the node could not start: the event names the node, the operators
+  get a notice)
 - running + Pod gone / abnormal / not-ready for too long → failed + alert + notification
 - stopping + Pod gone → stopped; releasing + Pod gone → released
 - Pod present in K8s while the DB is terminal → force-deleted past the grace period (circuit
@@ -194,7 +195,7 @@ async def _running_pod_lost_reason(
     service instances are never judged pod_unready. unready_since is reset only in the st.ready
     branch; callers must not reset it on None.
     """
-    if not st.exists or st.phase in ("Failed", "Succeeded"):
+    if not st.exists or st.ended:
         return "pod_lost"
     if st.deleting:
         return "node_lost" if node_not_ready else "pod_lost"
@@ -454,8 +455,8 @@ async def _reconcile_one(
 async def _reconcile_booting(
     session: AsyncSession, ctx: _Round, instance: Instance, st: PodStatus
 ) -> PostCommit:
-    """creating / starting: Pod Ready (and the SSH node port recorded) → running; timeout →
-    failed + cleanup."""
+    """creating / starting: Pod Ready (and the SSH node port recorded) → running; a Pod that
+    ended, or the timeout → failed + cleanup."""
     ready = st.exists and st.ready
     port_ok = instance.ssh_port is not None or not instance.with_ssh
     if ready and port_ok:
@@ -464,24 +465,38 @@ async def _reconcile_booting(
         await transition(session, instance, sm_def.RUNNING, reason="pod_ready", actor="system")
         ctx.counts["to_running"] += 1
         return None
+    if st.ended and not st.deleting:
+        return await _fail_boot(session, ctx, instance, st, reason="pod_lost")
     timeout = timedelta(seconds=ctx.settings.creating_timeout_seconds)
     if now_utc() - ctx.entered_at[instance.id] <= timeout:
         if ready:
             logger.warning("instance_ready_without_port", instance_id=instance.id)
         return None
+    return await _fail_boot(session, ctx, instance, st, reason="schedule_timeout")
+
+
+async def _fail_boot(
+    session: AsyncSession, ctx: _Round, instance: Instance, st: PodStatus, *, reason: str
+) -> PostCommit:
+    """A boot that did not reach running → failed. A first boot the tenant did not occupy returns
+    the subscription prepayment and wipes the instance disk. A Pod that ended before its
+    workspace container started names its node in the event and to the operators."""
     first_boot = instance.status == sm_def.CREATING
-    occupied_since = _tenant_occupied_since(instance, st)
-    meta = {"occupied_since": occupied_since.isoformat()} if occupied_since else None
-    post_commit = await _fail_instance(
-        session, ctx, instance, reason="schedule_timeout", metadata=meta
-    )
-    platform_fault_first_boot = first_boot and occupied_since is None
+    timed_out = reason == "schedule_timeout"
+    occupied_since = _tenant_occupied_since(instance, st) if timed_out else None
+    failed_node = None if timed_out or st.started_at is not None else st.node_name
+    meta: dict[str, Any] = {}
+    if occupied_since is not None:
+        meta["occupied_since"] = occupied_since.isoformat()
+    if failed_node is not None:
+        meta[sm_def.META_FAILED_NODE] = failed_node
+    post_commit = await _fail_instance(session, ctx, instance, reason=reason, metadata=meta or None)
     refunded: Decimal | None = None
-    if platform_fault_first_boot and instance.market == MARKET_SUBSCRIPTION:
-        refunded = await billing_service.refund_unstarted_subscription(
-            session, instance.id, instance.user_id
-        )
-    if platform_fault_first_boot:
+    if first_boot and occupied_since is None:
+        if instance.market == MARKET_SUBSCRIPTION:
+            refunded = await billing_service.refund_unstarted_subscription(
+                session, instance.id, instance.user_id
+            )
         enqueue(session, "instance.disk_cleanup", {"instance_id": instance.id})
     if occupied_since is not None:
         SCHEDULE_TIMEOUT_OCCUPIED_TOTAL.inc()
@@ -490,16 +505,44 @@ async def _reconcile_booting(
             instance_id=instance.id,
             occupied_seconds=int((now_utc() - occupied_since).total_seconds()),
         )
-    else:
+    elif timed_out:
         logger.warning("instance_schedule_timeout", instance_id=instance.id)
-    await _notify_schedule_timeout(
+    else:
+        logger.warning(
+            "instance_boot_ended", instance_id=instance.id, node=st.node_name, failure=st.failure
+        )
+    if failed_node is not None:
+        await _report_failed_node(session, instance, failed_node, st.failure)
+    await _notify_boot_failed(
         session,
         instance,
+        first_boot=first_boot,
         refunded=refunded,
         tenant_fault=occupied_since is not None,
         entered=ctx.entered_at[instance.id],
     )
     return post_commit
+
+
+async def _report_failed_node(
+    session: AsyncSession, instance: Instance, node: str, failure: str | None
+) -> None:
+    """One operator notice per node and day for a Pod the node could not start."""
+    await notify_service.admin_notice(
+        session,
+        "node.boot_failed",
+        severity="warning",
+        title=server_copy("orchestrator.node_boot_failed.title", node=node),
+        summary=server_copy(
+            "orchestrator.node_boot_failed.content",
+            instance=instance.uuid,
+            cause=failure or server_copy("orchestrator.node_boot_failed.no_cause"),
+        ),
+        params={"node": node, "instance": instance.uuid},
+        dedup_key=f"node-boot-failed:{node}:{now_utc():%Y-%m-%d}",
+        target_kind="node",
+        target_id=node,
+    )
 
 
 def _tenant_occupied_since(instance: Instance, st: PodStatus) -> datetime | None:
@@ -513,10 +556,11 @@ def _tenant_occupied_since(instance: Instance, st: PodStatus) -> datetime | None
     return ensure_utc(st.started_at)
 
 
-async def _notify_schedule_timeout(
+async def _notify_boot_failed(
     session: AsyncSession,
     instance: Instance,
     *,
+    first_boot: bool,
     refunded: Decimal | None,
     tenant_fault: bool,
     entered: datetime,
@@ -524,16 +568,19 @@ async def _notify_schedule_timeout(
     if tenant_fault:
         title = server_copy("orchestrator.health_timeout.title")
         content = server_copy("orchestrator.health_timeout.content", name=instance.name)
-    else:
-        title = server_copy("orchestrator.schedule_timeout.title")
+    elif first_boot:
+        title = server_copy("orchestrator.create_failed.title")
         charge = (
-            server_copy("orchestrator.schedule_timeout.refunded", amount=money_label(refunded))
+            server_copy("orchestrator.create_failed.refunded", amount=money_label(refunded))
             if refunded
-            else server_copy("orchestrator.schedule_timeout.no_charge")
+            else server_copy("orchestrator.create_failed.no_charge")
         )
         content = server_copy(
-            "orchestrator.schedule_timeout.content", name=instance.name, charge=charge
+            "orchestrator.create_failed.content", name=instance.name, charge=charge
         )
+    else:
+        title = server_copy("orchestrator.start_failed.title")
+        content = server_copy("orchestrator.start_failed.content", name=instance.name)
     await notify_service.notify(
         session,
         instance.user_id,
@@ -541,7 +588,7 @@ async def _notify_schedule_timeout(
         title=title,
         content=content,
         severity="warning",
-        dedup_key=f"schedule_timeout:{instance.id}:{int(entered.timestamp() * 1000)}",
+        dedup_key=f"boot_failed:{instance.id}:{int(entered.timestamp() * 1000)}",
         target_id=instance.uuid,
     )
 

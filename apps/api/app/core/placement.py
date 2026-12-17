@@ -11,7 +11,7 @@ CPU, memory and scratch disk are what the node's kubelet offers Pods minus what 
 own Pods request there.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -257,15 +257,22 @@ def units(room: Room, demand: Demand) -> int:
     return max(0, min(b for b in bounds if b is not None))
 
 
-def choose(rooms: Iterable[Room], demand: Demand) -> Hold | None:
-    """The hold on the best node: the preferred pool first, then the node with the least free GPU
-    units and CPU, so large requests keep finding an empty node."""
-    best: tuple[tuple[int, int, int, str], Hold] | None = None
+def choose(rooms: Iterable[Room], demand: Demand, *, last: Collection[str] = ()) -> Hold | None:
+    """The hold on the best node: a node named in last only when no other fits, then the
+    preferred pool, then the node with the least free GPU units and CPU, so large requests keep
+    finding an empty node."""
+    best: tuple[tuple[bool, int, int, int, str], Hold] | None = None
     for room in rooms:
         hold = fit(room, demand)
         if hold is None:
             continue
-        key = (demand.pools.index(room.pool), room.free_gpu_units(), room.cpu_m, room.node)
+        key = (
+            room.node in last,
+            demand.pools.index(room.pool),
+            room.free_gpu_units(),
+            room.cpu_m,
+            room.node,
+        )
         if best is None or key < best[0]:
             best = (key, hold)
     return best[1] if best else None

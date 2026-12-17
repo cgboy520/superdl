@@ -17,6 +17,11 @@ REASON_PREEMPTED = "preempted"
 #: A stop made in order to start again: reaching stopped continues into starting.
 REASON_RESTART = "restart"
 
+#: Metadata of a creating / starting → failed event: the node that could not start the Pod.
+META_FAILED_NODE = "node"
+#: Event metadata only operators read.
+OPERATOR_EVENT_KEYS = frozenset({META_FAILED_NODE})
+
 #: Statuses in which the instance's Pod lives (or is going away) on a node.
 POD_STATUSES: tuple[str, ...] = (CREATING, STARTING, RUNNING, STOPPING, RELEASING)
 

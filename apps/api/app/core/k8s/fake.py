@@ -8,7 +8,7 @@ explicitly.
 
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from kubernetes_asyncio import client
@@ -113,6 +113,19 @@ def _config_profile(config: str | None) -> str | None:
     return config.removeprefix("all-")
 
 
+def _required_node(pod: Any) -> str | None:
+    """The node a Pod's required affinity names, where the scheduler would bind it."""
+    affinity = pod.spec.affinity
+    if affinity is None or affinity.node_affinity is None:
+        return None
+    required = affinity.node_affinity.required_during_scheduling_ignored_during_execution
+    for term in required.node_selector_terms if required is not None else []:
+        for field in term.match_fields or []:
+            if field.key == "metadata.name" and field.values:
+                return field.values[0]
+    return None
+
+
 def _pod_state(*, ready: bool, phase: str, started_at: datetime | None) -> "client.V1PodStatus":
     statuses = None
     if started_at is not None:
@@ -180,7 +193,7 @@ class FakeCluster(MemoryKube):
             return
         if kind == POD and INSTANCE_LABEL in (obj.metadata.labels or {}):
             ready = self.auto_ready and self.schedulable(obj)
-            obj.spec.node_name = _FAKE_NODE
+            obj.spec.node_name = _required_node(obj) or _FAKE_NODE
             obj.status = _pod_state(
                 ready=ready,
                 phase="Running" if ready else "Pending",
@@ -526,6 +539,38 @@ class FakeOrchestrator(Orchestrator):
         """Simulate a running container whose probe has not passed: phase Running, Ready False,
         container start recorded."""
         self._set_pod(namespace, name, ready=False, started_at=started_at)
+
+    def end_pod(
+        self, namespace: str, name: str, *, reason: str, message: str = "", ran: bool = False
+    ) -> None:
+        """Simulate a Pod whose workspace container ended: phase Failed. A container the runtime
+        could not start (ran=False) carries the zero start time."""
+        pod = self.cluster.peek(POD, name, namespace)
+        if pod is None:
+            raise KeyError((namespace, name))
+        ended = client.V1ContainerStateTerminated(
+            exit_code=1 if ran else 128,
+            reason=reason,
+            message=message,
+            started_at=now_utc() if ran else datetime.fromtimestamp(0, UTC),
+            finished_at=now_utc(),
+        )
+        pod.status = client.V1PodStatus(
+            phase="Failed",
+            pod_ip=pod.status.pod_ip,
+            conditions=[client.V1PodCondition(type="Ready", status="False")],
+            container_statuses=[
+                client.V1ContainerStatus(
+                    name=WORKSPACE_CONTAINER,
+                    ready=False,
+                    restart_count=0,
+                    image="",
+                    image_id="",
+                    state=client.V1ContainerState(terminated=ended),
+                )
+            ],
+        )
+        self.cluster.touch(POD, pod)
 
     def kill_pod(self, namespace: str, name: str) -> None:
         """Simulate a Pod vanishing unexpectedly (node failure)."""

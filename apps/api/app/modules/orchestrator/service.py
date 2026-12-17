@@ -235,13 +235,20 @@ async def list_events_raw(
 
 
 async def list_events(
-    session: AsyncSession, instance_id: int, *, cursor: str | None = None, limit: int | None = None
+    session: AsyncSession,
+    instance_id: int,
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+    operator: bool = False,
 ):
-    """Instance event timeline: descending cursor pagination."""
+    """Instance event timeline: descending cursor pagination. The tenant's view leaves out the
+    metadata only operators read."""
     raw = await list_events_raw(session, [instance_id], cursor=cursor, limit=limit)
-    return Page[InstanceEventOut](
-        items=[InstanceEventOut.model_validate(e) for e in raw.items], next_cursor=raw.next_cursor
-    )
+    items = [InstanceEventOut.model_validate(e) for e in raw.items]
+    if not operator:
+        items = [item.for_tenant() for item in items]
+    return Page[InstanceEventOut](items=items, next_cursor=raw.next_cursor)
 
 
 async def rename_instance(

@@ -487,7 +487,8 @@ class PodStatus:
     """Pod status; deleting means deletion was requested but the object still exists, independent of
     phase.
     started_at = when the workspace container first entered running (aware-UTC; None if never);
-    gpu_uuids = the shared cards the scheduler gave the Pod."""
+    gpu_uuids = the shared cards the scheduler gave the Pod; failure = why a Pod in a terminal
+    phase ended, in the kubelet's words."""
 
     exists: bool
     ready: bool = False
@@ -500,6 +501,12 @@ class PodStatus:
     started_at: datetime | None = None
     pod_ip: str | None = None
     gpu_uuids: tuple[str, ...] = ()
+    failure: str | None = None
+
+    @property
+    def ended(self) -> bool:
+        """In a terminal phase: the Pod will never be ready."""
+        return self.exists and self.phase in ("Failed", "Succeeded")
 
 
 ComponentState = Literal["ok", "degraded", "down", "disabled", "unknown"]
