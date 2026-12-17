@@ -62,6 +62,8 @@ The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 6 
 
 **Light tier single machine**: tenant Jupyter is one HTTPRoute per instance; give the `EnvoyProxy` enough memory limit or set a hard cap on instances per machine, sized after a real load test.
 
+**Light tier monitoring** is sized for a server with a few nodes: Prometheus 1Gi (`values/light/kps-light.yaml`), Loki 512Mi (`values/light/loki-light.yaml`), 256Mi per log collector (`values/alloy.yaml`). Series and log volume grow with nodes and Pods; a cluster of tens of nodes raises these limits, or the three are killed for memory and instance logs and metrics go missing.
+
 ## Path A: full (RKE2 production)
 
 1. **server nodes** (install baseline in `../ansible/`):
@@ -179,7 +181,7 @@ Pod addresses come from Cilium's multi-pool IPAM (`ipam.mode: multi-pool` in `va
 
 2. `kubectl get ciliumpodippools` lists `default`; `kubectl get ciliumnodes -o custom-columns=NODE:.metadata.name,ALLOCATED:.spec.ipam.pools.allocated` shows for every node the range `kubectl get nodes -o custom-columns=NODE:.metadata.name,RANGE:.spec.podCIDR` shows. Go on only when all match.
 3. Restart the agents, a node at a time or all at once: `kubectl -n kube-system rollout restart daemonset/cilium`, wait for the rollout.
-4. `helmfile -e <full|light> -l name=cilium apply` (drops the migration flag), then `kubectl -n kube-system rollout restart deployment/cilium-operator daemonset/cilium`.
+4. `helmfile -e <full|light> -l name=cilium apply` (drops the migration flag, which only the operator reads), then `kubectl -n kube-system rollout restart deployment/cilium-operator`.
 5. Check Pod-to-Pod and Service traffic across nodes, and that a new Pod gets an address inside its node's block.
 
 A node whose block differs from its old range after step 3 cannot reach its old Pods: re-create that node's Pods that are not on the host network (`kubectl delete pod`, their controllers bring them back); a running instance whose Pod is deleted is marked failed (`pod_lost`), so stop instances on such a node first.
