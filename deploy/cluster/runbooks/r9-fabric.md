@@ -47,16 +47,24 @@ settings (traffic class 106 = DSCP 26 = priority 3) put RDMA in the lossless cla
 
 ## Cluster side
 
-1. NVIDIA Network Operator (helm chart `nvidia/network-operator`) with: the cluster's own NFD
-   (`nfd.enabled=false`), `sriovNetworkOperator.enabled=true`, controllers on the control plane,
-   SR-IOV config daemon only on `superdl.io/fabric=roce`, `disableDrain: true`,
+The release is off by default: set `networkOperator: {enabled: true}` in the environment file
+(`../environments/`), put the PF name into `../fabric/roce-vf.yaml` (`CHANGE_ME_FABRIC_PF`) and run
+`./apply.sh <full|light> -l name=network-operator`. Its postsync step applies `../fabric/`.
+
+1. NVIDIA Network Operator (release `network-operator`, values `../values/network-operator.yaml`):
+   the cluster's own NFD, the SR-IOV Network Operator with its controllers on the control plane,
+   the config daemon only on `superdl.io/fabric=roce`, `disableDrain: true` and
    `disablePlugins: [mellanox]` (the operator never writes NIC firmware or drains a node).
-2. `NicClusterPolicy`: node agents only on `superdl.io/fabric=roce`; Multus (thin) with
-   `"namespaceIsolation": true` and a `globalNamespaces` value naming a namespace that never
-   exists; the CNI plugins (static IPAM and tuning come from there).
-3. `SriovNetworkNodePolicy`: `externallyManaged: false`, `numVfs: 8`, `isRdma: true`,
-   `deviceType: netdevice`, PF by name, `resourceName: roce_vf` (resource `nvidia.com/roce_vf`, the
-   default of `SUPERDL_FABRIC_VF_RESOURCE`), node selector = the fabric node label.
+2. `../fabric/nic-cluster-policy.yaml`: node agents only on `superdl.io/fabric In [roce, roce-vm]`;
+   Multus (thin) delegating to Cilium with `"namespaceIsolation": true` and a `globalNamespaces`
+   value naming a namespace that never exists; the CNI plugins (static IPAM and tuning come from
+   there).
+3. `../fabric/roce-vf.yaml` (SriovNetworkNodePolicy `roce-vf`): `externallyManaged: false`,
+   `numVfs: 8`, `isRdma: true`, `deviceType: netdevice`, PF by name, `resourceName: roce_vf`
+   (resource `nvidia.com/roce_vf`, the default of `SUPERDL_FABRIC_VF_RESOURCE`), node selector =
+   the fabric node label.
+4. `../fabric/kata-vf.yaml`: the device plugin of the Kata fabric nodes (next section); it runs
+   only where `superdl.io/fabric=roce-vm` is set.
 
 ## Kata fabric nodes
 
@@ -76,7 +84,7 @@ The SR-IOV Network Operator stays off these nodes (it would advertise the VFs a 
 3. Switch port as above (hybrid, tenant VLANs, `qos trust L2`, `pfc-wd`); for a leaf behind another
    leaf, both ends of the link between them carry the tenant VLANs.
 4. Cluster: `NicClusterPolicy` node affinity `superdl.io/fabric In [roce, roce-vm]` (Multus and the
-   CNI plugins there too) and `r9-kata-vf.yaml` (this directory): the SR-IOV device plugin in CDI
+   CNI plugins there too) and `../fabric/kata-vf.yaml`: the SR-IOV device plugin in CDI
    mode advertising the vfio-pci VFs as `superdl.io/net-pci` (Kata cold plug looks a device up as
    the CDI id `<resource>=<device id>`, and the plugin's CDI kind is `<prefix>/net-pci`) and the
    sriov-cni binary.
@@ -88,9 +96,11 @@ The SR-IOV Network Operator stays off these nodes (it would advertise the VFs a 
   `SUPERDL_FABRIC_*` settings: pools (default `hami`), node label, VLAN range (default 2001-3000),
   subnet pool (default 172.24.0.0/14, one /24 per account), VF transmit cap (default 50000 Mbit/s),
   VLAN priority 3, MTU 9000, NCCL traffic class 106 and GID index 3.
-- The platform allocates the account's VLAN and /24 on first use, the instance's address on each
-  Pod build (kept across stop / start, reclaimed after release), writes the `fabric`
-  NetworkAttachmentDefinition in the tenant namespace and pins the Pod to fabric nodes.
+- The platform allocates the account's VLAN and /24 with its first instance on the fabric and the
+  instance's address on its first Pod build (kept across stop / start), writes the `fabric`
+  NetworkAttachmentDefinition in the tenant namespace and pins the Pod to fabric nodes. The
+  address is freed once the instance is released; an account with no address left gives up its
+  VLAN and its network definitions are deleted ([fabric.md](../../../docs/reference/fabric.md)).
 - Kata tier: `kata` in `SUPERDL_FABRIC_POOLS` (needs `SUPERDL_NETGW_IMAGE`). Same account VLAN and
   address pool; the `fabric-vm` NetworkAttachmentDefinition (sriov only: VLAN, priority, spoof
   check, trust and cap on the PF), resource `SUPERDL_FABRIC_VM_VF_RESOURCE` (`superdl.io/net-pci`),

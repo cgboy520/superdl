@@ -1,23 +1,26 @@
 """Public IPs of dedicated instances: the address pool, bindings and their monthly prepayment.
 
-A binding change and its outbox task (publicip.apply / publicip.release) share one transaction; the
-worker converges the cluster (handlers.py, patrol.py). Lock order: instance → wallet → binding.
+A bound address is the address the instance's Pod takes when it starts. A binding change and its
+outbox task (publicip.converge), a pool row change and its task (publicip.pool), share one
+transaction; the worker converges the cluster (handlers.py, patrol.py). Lock order: instance →
+wallet → binding.
 """
 
 import ipaddress
 from collections.abc import Iterable, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
-from sqlalchemy import ColumnElement, exists, func, select, text
+from sqlalchemy import ColumnElement, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode, conflict, not_found
 from app.core.gpu_adapter import POOL_KATA
 from app.core.idempotency import IDEMPOTENCY_WINDOW, find_replay, request_fingerprint
 from app.core.k8s.base import PublicIpSpec
-from app.core.locks import LockKey
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.money import as_amount, money_label
 from app.core.outbox import OutboxTask, enqueue
@@ -57,14 +60,13 @@ from app.modules.publicip.schemas import (
     IpStatus,
     PublicIpConfigOut,
     PublicIpOut,
-    PublicIpPort,
-    PublicIpPortsIn,
 )
 
 logger = get_logger(__name__)
 
-APPLY_TASK = "publicip.apply"
-RELEASE_TASK = "publicip.release"
+_SSH_PORT = 22
+CONVERGE_TASK = "publicip.converge"
+POOL_TASK = "publicip.pool"
 PERIOD = "month"
 ADMIN_LIST_CAP = 500
 
@@ -73,21 +75,10 @@ def _live() -> ColumnElement[bool]:
     return PublicIpBinding.status != BINDING_RELEASED
 
 
-def _ports(body: PublicIpPortsIn) -> list[dict[str, Any]]:
-    return [p.model_dump() for p in sorted(body.ports, key=lambda p: (p.protocol, p.port))]
-
-
-def _bump(session: AsyncSession, binding: PublicIpBinding) -> None:
-    binding.generation += 1
-    enqueue(session, APPLY_TASK, {"binding_id": binding.id})
-
-
 async def _pool_lock(session: AsyncSession) -> None:
     """One transaction at a time hands out or withdraws addresses: the next one reads the pool
     after this one committed."""
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(LockKey.PUBLIC_IP_POOL)}
-    )
+    await xact_lock(session, LockKey.PUBLIC_IP_POOL)
 
 
 def _free_addresses() -> ColumnElement[bool]:
@@ -105,7 +96,20 @@ async def public_ip_config(session: AsyncSession) -> PublicIpConfigOut:
         available=free or 0,
         price_month=as_amount(cfg.public_ip_price_month),
         max_per_user=cfg.max_public_ips_per_user,
+        blocked_ports=list(get_settings().parsed_public_ip_blocked_ports()),
     )
+
+
+def holds(binding: PublicIpBinding, instance: Any) -> bool:
+    """Whether the instance's Pod has the bind address or may yet get it: a running Pod is known
+    by its address, one being created or deleted counts as holding it."""
+    if instance.status not in sm_def.POD_STATUSES:
+        return False
+    return instance.status != sm_def.RUNNING or instance.internal_ip == binding.bind_address
+
+
+def in_effect(binding: PublicIpBinding, instance: Any) -> bool:
+    return instance.status == sm_def.RUNNING and instance.internal_ip == binding.bind_address
 
 
 def binding_state(binding: PublicIpBinding, instance: Any) -> BindingState:
@@ -115,8 +119,14 @@ def binding_state(binding: PublicIpBinding, instance: Any) -> BindingState:
         return "releasing"
     if instance.status != sm_def.RUNNING:
         return "standby"
-    applied = binding.applied_generation >= binding.generation
-    return "in_effect" if applied and binding.applied_node == instance.node_name else "applying"
+    return "in_effect" if in_effect(binding, instance) else "restart_required"
+
+
+def release_due(binding: PublicIpBinding, now: datetime) -> bool:
+    """A release that does not wait for the instance to stop by itself: the platform's own
+    (unpaid, by an administrator), and any release once the paid period ended."""
+    forced = binding.release_reason in (REASON_ADMIN, REASON_UNPAID)
+    return forced or ensure_utc(binding.paid_through) <= now
 
 
 def _view(binding: PublicIpBinding, instance: Any) -> PublicIpOut:
@@ -125,7 +135,6 @@ def _view(binding: PublicIpBinding, instance: Any) -> PublicIpOut:
         address=binding.address,
         instance_uuid=instance.uuid,
         instance_name=instance.name,
-        ports=[PublicIpPort(**p) for p in binding.ports],
         state=binding_state(binding, instance),
         paid_through=binding.paid_through,
         created_at=binding.created_at,
@@ -171,11 +180,22 @@ async def by_instance(session: AsyncSession, instance_ids: Iterable[int]) -> dic
 
 
 async def ssh_address(session: AsyncSession, instance: Any) -> str | None:
-    """The instance's public address while it is in effect with TCP 22 open."""
+    """The instance's public address while it is in effect and TCP 22 is not a blocked port."""
+    if _SSH_PORT in get_settings().parsed_public_ip_blocked_ports():
+        return None
     binding = await _live_binding(session, instance.id)
     if binding is None or binding_state(binding, instance) != "in_effect":
         return None
-    return binding.address if {"protocol": "TCP", "port": 22} in binding.ports else None
+    return binding.address
+
+
+async def instance_address(session: AsyncSession, instance: Any) -> str | None:
+    """The bind address the instance's next Pod takes: that of its active binding."""
+    return await session.scalar(
+        select(PublicIpBinding.bind_address).where(
+            PublicIpBinding.instance_id == instance.id, PublicIpBinding.status == BINDING_ACTIVE
+        )
+    )
 
 
 def _check_eligible(instance: Any) -> None:
@@ -189,18 +209,16 @@ async def bind(
     session: AsyncSession,
     user_id: int,
     instance_uuid: str,
-    body: PublicIpPortsIn,
     idempotency_key: str | None,
 ) -> tuple[PublicIpBinding, bool]:
     """Give the instance a free address and charge the first month, in one transaction with
-    publicip.apply; (binding, created). The instance row lock serialises requests for one
+    publicip.converge; (binding, created). The instance row lock serialises requests for one
     instance, so a concurrent same-key request finds the winner's row."""
     found = await orchestrator_queries.get_instance(session, user_id, instance_uuid)
     instance = await orchestrator_queries.lock_instance(session, found.id)
     if instance is None:
         raise not_found(key="orchestrator.instanceNotFound")
-    ports = _ports(body)
-    fingerprint = request_fingerprint(user_id, instance.id, ports)
+    fingerprint = request_fingerprint(user_id, instance.id)
     if idempotency_key:
         existing = await find_replay(
             session,
@@ -243,7 +261,6 @@ async def bind(
         bind_address=ip.bind_address,
         instance_id=instance.id,
         user_id=user_id,
-        ports=ports,
         status=BINDING_ACTIVE,
         paid_through=now + period_delta(PERIOD),
         idempotency_key=idempotency_key,
@@ -262,7 +279,7 @@ async def bind(
         price_month=cfg.public_ip_price_month,
         remark=server_copy("billing.remark.public_ip", address=ip.address, instance=instance.name),
     )
-    enqueue(session, APPLY_TASK, {"binding_id": binding.id})
+    enqueue(session, CONVERGE_TASK, {"binding_id": binding.id})
     await session.commit()
     return binding, True
 
@@ -285,32 +302,18 @@ async def _lock_binding_of(
 
 
 def _start_release(session: AsyncSession, binding: PublicIpBinding, reason: str) -> bool:
-    """Mark releasing and enqueue publicip.release, no commit; False when already under way."""
+    """Mark releasing and enqueue publicip.converge, no commit; False when already under way."""
     if binding.status != BINDING_ACTIVE:
         return False
     binding.status = BINDING_RELEASING
     binding.release_reason = reason
-    binding.generation += 1
-    enqueue(session, RELEASE_TASK, {"binding_id": binding.id})
+    enqueue(session, CONVERGE_TASK, {"binding_id": binding.id})
     return True
 
 
-async def update_ports(
-    session: AsyncSession, user_id: int, instance_uuid: str, body: PublicIpPortsIn
-) -> PublicIpBinding:
-    binding = await _lock_binding_of(session, user_id, instance_uuid)
-    if binding.status != BINDING_ACTIVE:
-        raise conflict(key="publicip.releasing")
-    ports = _ports(body)
-    if ports != binding.ports:
-        binding.ports = ports
-        _bump(session, binding)
-    await session.commit()
-    return binding
-
-
 async def unbind(session: AsyncSession, user_id: int, instance_uuid: str) -> PublicIpBinding:
-    """Release the address; the paid period is not refunded."""
+    """Release the address; the paid period is not refunded. A running instance that has the
+    address keeps it until it stops or restarts, at the latest until the paid period ends."""
     binding = await _lock_binding_of(session, user_id, instance_uuid)
     _start_release(session, binding, REASON_USER)
     await session.commit()
@@ -325,42 +328,23 @@ def k8s_spec(binding: PublicIpBinding, instance: Any) -> PublicIpSpec:
         namespace=instance.k8s_namespace,
         instance=instance.uuid,
         bind_address=binding.bind_address,
-        ports=tuple((p["protocol"], p["port"]) for p in binding.ports),
     )
 
 
-def wanted_node(instance: Any) -> str | None:
-    """The node the address belongs on: that of the running instance, none otherwise."""
-    return instance.node_name if instance.status == sm_def.RUNNING else None
+async def live_bindings(session: AsyncSession) -> list[tuple[PublicIpBinding, Any]]:
+    """Every unreleased binding with its instance."""
+    rows = list(await session.scalars(select(PublicIpBinding).where(_live())))
+    instances = await _instances(session, rows)
+    return [(b, instances[b.instance_id]) for b in rows]
 
 
 async def address_table(session: AsyncSession) -> dict[str, list[str]]:
-    """Node → bind addresses of the active bindings whose instance runs there."""
-    rows = list(
-        await session.scalars(
-            select(PublicIpBinding).where(PublicIpBinding.status == BINDING_ACTIVE)
-        )
-    )
-    instances = await _instances(session, rows)
+    """Node → bind addresses of the instance Pods there that have, or may yet get, one."""
     table: dict[str, list[str]] = {}
-    for binding in rows:
-        node = wanted_node(instances[binding.instance_id])
-        if node:
-            table.setdefault(node, []).append(binding.bind_address)
+    for binding, instance in await live_bindings(session):
+        if instance.node_name and holds(binding, instance):
+            table.setdefault(instance.node_name, []).append(binding.bind_address)
     return table
-
-
-async def record_applied(
-    session: AsyncSession, binding_id: int, generation: int, node: str | None
-) -> None:
-    """A later generation is applied by its own task, so max(applied, rendered) is enough."""
-    binding = await session.get(
-        PublicIpBinding, binding_id, with_for_update=True, populate_existing=True
-    )
-    if binding is not None and binding.status == BINDING_ACTIVE:
-        binding.applied_generation = max(binding.applied_generation, generation)
-        binding.applied_node = node
-    await session.commit()
 
 
 async def record_released(session: AsyncSession, binding_id: int) -> None:
@@ -371,26 +355,21 @@ async def record_released(session: AsyncSession, binding_id: int) -> None:
     if binding is not None and binding.status != BINDING_RELEASED:
         binding.status = BINDING_RELEASED
         binding.release_reason = binding.release_reason or REASON_INSTANCE
-        binding.applied_generation = binding.generation
-        binding.applied_node = None
         binding.released_at = now_utc()
     await session.commit()
 
 
-async def _on_transition(session: AsyncSession, instance: Any, event: Any) -> None:
-    """The address follows the instance: onto its node when it runs, off it when it stops, back
-    to the pool when it is released. Only enqueues, so the transition's transaction never waits
-    for a binding row."""
-    moved = sm_def.RUNNING in (event.from_status, event.to_status)
-    if not moved and event.to_status not in (sm_def.RELEASING, sm_def.RELEASED):
-        return
+async def _on_transition(session: AsyncSession, instance: Any, _event: Any) -> None:
+    """The binding follows the instance: its policy and the node's address table while the Pod
+    lives, back to the pool once a release finds the Pod gone. Only enqueues, so the transition's
+    transaction never waits for a binding row."""
     if instance.spec.get("pool_label") != POOL_KATA:
         return
     binding_id = await session.scalar(
         select(PublicIpBinding.id).where(PublicIpBinding.instance_id == instance.id, _live())
     )
     if binding_id is not None:
-        enqueue(session, APPLY_TASK, {"binding_id": binding_id})
+        enqueue(session, CONVERGE_TASK, {"binding_id": binding_id})
 
 
 def register_listeners() -> None:
@@ -406,11 +385,26 @@ async def in_use(session: AsyncSession) -> bool:
     )
 
 
+async def pool_bind_addresses(session: AsyncSession) -> set[str]:
+    """Bind addresses of the pool rows."""
+    return set(await session.scalars(select(PublicIp.bind_address)))
+
+
+async def address_pooled(session: AsyncSession, bind_address: str) -> bool:
+    """Whether a pool row or an unreleased binding names the bind address."""
+    return bool(
+        await session.scalar(select(exists().where(PublicIp.bind_address == bind_address)))
+        or await session.scalar(
+            select(exists().where(PublicIpBinding.bind_address == bind_address, _live()))
+        )
+    )
+
+
 async def tasks_in_flight(session: AsyncSession) -> set[int]:
-    """Binding ids with a pending or running apply / release task."""
+    """Binding ids with a pending or running publicip.converge task."""
     rows = await session.scalars(
         select(OutboxTask.payload["binding_id"].as_integer()).where(
-            OutboxTask.type.in_((APPLY_TASK, RELEASE_TASK)),
+            OutboxTask.type == CONVERGE_TASK,
             OutboxTask.status.in_(("pending", "running")),
         )
     )
@@ -543,10 +537,9 @@ def _admin_binding(binding: PublicIpBinding, instance: Any) -> AdminPublicIpBind
         user_id=binding.user_id,
         instance_uuid=instance.uuid,
         instance_name=instance.name,
-        ports=[PublicIpPort(**p) for p in binding.ports],
         status=cast(BindingStatus, binding.status),
         state=binding_state(binding, instance),
-        applied_node=binding.applied_node,
+        node=instance.node_name if in_effect(binding, instance) else None,
         paid_through=binding.paid_through,
         release_reason=binding.release_reason,
         created_at=binding.created_at,
@@ -594,9 +587,22 @@ async def admin_list_ips(session: AsyncSession) -> list[AdminPublicIpOut]:
     return await admin_ip_views(session, ips)
 
 
+def _bind_host(value: str) -> str:
+    """A bind address becomes a Pod address: one inside the cluster's Pod or Service range would
+    collide with the addresses Cilium hands out there."""
+    host = _host(value)
+    settings = get_settings()
+    for cidr in (settings.tenant_pod_cidr, settings.tenant_service_cidr):
+        if cidr and ipaddress.IPv4Address(host) in ipaddress.ip_network(cidr, strict=False):
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR, key="publicip.addressInvalid", params={"address": value}
+            )
+    return host
+
+
 async def admin_add_ip(session: AsyncSession, body: AdminPublicIpIn) -> PublicIp:
     address = _host(body.address)
-    bind_address = _host(body.bind_address) if body.bind_address else address
+    bind_address = _bind_host(body.bind_address or address)
     await _pool_lock(session)
     taken = await session.scalar(
         select(PublicIp.id).where(
@@ -608,6 +614,7 @@ async def admin_add_ip(session: AsyncSession, body: AdminPublicIpIn) -> PublicIp
         raise conflict(key="publicip.addressTaken")
     ip = PublicIp(address=address, bind_address=bind_address, note=body.note or None)
     session.add(ip)
+    enqueue(session, POOL_TASK, {"bind_address": bind_address})
     await session.commit()
     return ip
 
@@ -639,6 +646,7 @@ async def admin_delete_ip(session: AsyncSession, ip_id: int) -> PublicIp:
     if bound is not None:
         raise conflict(key="publicip.addressInUse")
     await session.delete(ip)
+    enqueue(session, POOL_TASK, {"bind_address": ip.bind_address})
     await session.commit()
     return ip
 
@@ -667,7 +675,8 @@ async def admin_list_bindings(
 
 
 async def admin_release(session: AsyncSession, binding_uuid: str) -> PublicIpBinding:
-    """Take the address back from its instance and tell the owner; no refund."""
+    """Take the address back from its instance and tell the owner; no refund. A running instance
+    that has the address is restarted."""
     binding = await session.scalar(
         select(PublicIpBinding).where(PublicIpBinding.uuid == binding_uuid).with_for_update()
     )

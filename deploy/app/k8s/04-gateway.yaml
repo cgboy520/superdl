@@ -164,14 +164,17 @@ spec:
       type: Inline
       inline: "not found"
 ---
+# Paths the public listeners never serve; the prefixes are longer than the /api/v1 and fallback
+# routes, so Envoy matches them first.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: superdl-api-edge-deny
+  name: superdl-edge-deny
   namespace: superdl
 spec:
   parentRefs:
     - {name: superdl, sectionName: api-https}
+    - {name: superdl, sectionName: console-https}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/admin}
@@ -187,6 +190,8 @@ spec:
             kind: HTTPRouteFilter
             name: superdl-edge-not-found
 ---
+# Callbacks arrive on the domain of SUPERDL_PUBLIC_BASE_URL: the route sits on both public
+# listeners so its limits (BackendTrafficPolicy superdl-api-webhooks) hold on either.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -195,6 +200,7 @@ metadata:
 spec:
   parentRefs:
     - {name: superdl, sectionName: api-https}
+    - {name: superdl, sectionName: console-https}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/v1/webhooks}
@@ -235,7 +241,7 @@ spec:
         - {name: superdl-api, port: 80}
 ---
 # The real public entry is the console domain (CDN → front proxy → this listener); /api/v1 reaches the API directly here instead of the nginx same-origin proxy;
-# the prefix is longer than the superdl-console fallback, so Envoy matches it first. Rate limit and request body cap as api-https (BackendTrafficPolicy below).
+# the prefix is longer than the superdl-console fallback, so Envoy matches it first. Rate limit and request body cap as api-https (BackendTrafficPolicy superdl-api-ratelimit).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -249,29 +255,6 @@ spec:
         - path: {type: PathPrefix, value: /api/v1}
       backendRefs:
         - {name: superdl-api, port: 80}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: superdl-console-edge-deny
-  namespace: superdl
-spec:
-  parentRefs:
-    - {name: superdl, sectionName: console-https}
-  rules:
-    - matches:
-        - path: {type: PathPrefix, value: /api/admin}
-        - path: {type: PathPrefix, value: /api/internal}
-        - path: {type: PathPrefix, value: /metrics}
-        - path: {type: Exact, value: /docs}
-        - path: {type: Exact, value: /redoc}
-        - path: {type: Exact, value: /openapi.json}
-      filters:
-        - type: ExtensionRef
-          extensionRef:
-            group: gateway.envoyproxy.io
-            kind: HTTPRouteFilter
-            name: superdl-edge-not-found
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -326,32 +309,13 @@ spec:
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
-  name: superdl-console-api-ratelimit
-  namespace: superdl
-spec:
-  targetRefs:
-    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: superdl-console-api}
-  requestBuffer:
-    limit: 1Mi
-  rateLimit:
-    local:
-      rules:
-        # Users behind one NAT share a bucket; per-user and per-account limits are the application's.
-        - limit: {requests: 100, unit: Second}
-          clientSelectors:
-            - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
-        - limit: {requests: 3000, unit: Minute}
-          clientSelectors:
-            - sourceCIDR: {value: 0.0.0.0/0, type: Distinct}
----
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: BackendTrafficPolicy
-metadata:
   name: superdl-api-ratelimit
   namespace: superdl
 spec:
+  # The API on its own domain and under /api/v1 of the console domain: each route has its buckets.
   targetRefs:
     - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: superdl-api}
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: superdl-console-api}
   requestBuffer:
     limit: 1Mi
   rateLimit:

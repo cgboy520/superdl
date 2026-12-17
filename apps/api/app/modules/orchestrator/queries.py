@@ -32,10 +32,13 @@ async def instance_by_id(session: AsyncSession, instance_id: int) -> Instance:
     return (await session.execute(select(Instance).where(Instance.id == instance_id))).scalar_one()
 
 
-async def unreleased_instance_ids_of_user(session: AsyncSession, user_id: int) -> set[int]:
-    """Ids of the user's instances that are not released (fabric address reclaim)."""
+async def unreleased_instance_ids(session: AsyncSession, instance_ids: Iterable[int]) -> set[int]:
+    """Those of the given ids whose instance exists and is not released."""
+    ids = list(instance_ids)
+    if not ids:
+        return set()
     rows = await session.execute(
-        select(Instance.id).where(Instance.user_id == user_id, Instance.status != sm_def.RELEASED)
+        select(Instance.id).where(Instance.id.in_(ids), Instance.status != sm_def.RELEASED)
     )
     return set(rows.scalars())
 
@@ -136,9 +139,9 @@ async def admin_get_instance(session: AsyncSession, instance_uuid: str) -> Insta
 
 
 def reject_service_instance(instance: Instance) -> None:
-    """Revision instances of a service reject instance-level lifecycle operations (stop / start /
-    restart / release / token reset),
-    driven by /services instead; renewal / conversion and read-only endpoints work as usual."""
+    """Revision instances of a service reject instance-level operations (stop / start / restart /
+    release / token reset / port mapping), driven by /services instead; renewal / conversion and
+    read-only endpoints work as usual."""
     if instance.service_id is not None:
         raise conflict(key="orchestrator.serviceInstanceLifecycle")
 
@@ -587,3 +590,23 @@ async def count_unreleased_by_image_ref(session: AsyncSession, image_ref: str) -
             )
         ).scalar_one()
     )
+
+
+async def active_gpu_counts_by_sku(session: AsyncSession) -> dict[int, int]:
+    """GPU count of active instances (creating/starting/running) summed per SKU."""
+    rows = await session.execute(
+        select(Instance.sku_id, func.coalesce(func.sum(Instance.gpu_count), 0))
+        .where(Instance.status.in_((sm_def.CREATING, sm_def.STARTING, sm_def.RUNNING)))
+        .group_by(Instance.sku_id)
+    )
+    return {sku_id: int(total) for sku_id, total in rows.all()}
+
+
+async def active_instance_counts_by_sku(session: AsyncSession) -> dict[int, int]:
+    """Active instances (creating/starting/running) per SKU."""
+    rows = await session.execute(
+        select(Instance.sku_id, func.count())
+        .where(Instance.status.in_((sm_def.CREATING, sm_def.STARTING, sm_def.RUNNING)))
+        .group_by(Instance.sku_id)
+    )
+    return {sku_id: int(total) for sku_id, total in rows.all()}

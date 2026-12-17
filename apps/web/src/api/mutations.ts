@@ -5,7 +5,6 @@ import {
   addSshKeyApiV1SshKeysPost,
   bindPublicIpApiV1InstancesUuidPublicIpPost,
   unbindPublicIpApiV1InstancesUuidPublicIpDelete,
-  updatePublicIpPortsApiV1InstancesUuidPublicIpPut,
   appendMessageApiV1TicketsTicketIdMessagesPost,
   cancelDeletionRequestApiV1MeDeletionRequestCancelPost,
   closeTicketApiV1TicketsTicketIdClosePost,
@@ -78,6 +77,7 @@ import {
   requestHandleCodeApiV1MeHandlesCodePost,
   renewInstanceApiV1InstancesUuidRenewPost,
   resetJupyterTokenApiV1InstancesUuidResetJupyterTokenPost,
+  setInstancePortsApiV1InstancesUuidPortsPut,
   restartInstanceApiV1InstancesUuidRestartPost,
   revokeApiKeyApiV1ServicesSlugApiKeysKeyIdDelete,
   sendVerificationCodeApiV1AuthVerificationCodePost,
@@ -128,8 +128,8 @@ import type {
   HandleConfirmRequest,
   InstanceCreate,
   InstanceOut,
+  InstancePortsIn,
   PublicIpOut,
-  PublicIpPortsIn,
   InstanceRenew,
   InvoiceCreate,
   LoginRequest,
@@ -297,6 +297,12 @@ export const useSetAutoRenew = (uuid: string, o?: CallerOpts<InstanceOut>) =>
     ...o,
     invalidates: [keys.instances.all],
   });
+/** Replace the ports the owner mapped; the outside ports arrive with the next instance reads. */
+export const useSetInstancePorts = (uuid: string, o?: CallerOpts<InstanceOut>) =>
+  useApiMutation((body: InstancePortsIn) => setInstancePortsApiV1InstancesUuidPortsPut(uuid, body), {
+    ...o,
+    invalidates: [keys.instances.all],
+  });
 export const useResetJupyterToken = () =>
   useApiMutation((uuid: string) => resetJupyterTokenApiV1InstancesUuidResetJupyterTokenPost(uuid), {
     invalidates: [keys.instances.all],
@@ -307,14 +313,9 @@ const PUBLIC_IP_INVALIDATES = [keys.instances.all, keys.publicIp.all, keys.walle
 export const useBindPublicIp = (uuid: string, o?: CallerOpts<PublicIpOut>) =>
   useApiMutation(
     ({ idempotencyKey }: { idempotencyKey: string }) =>
-      bindPublicIpApiV1InstancesUuidPublicIpPost(uuid, null, { "Idempotency-Key": idempotencyKey }),
+      bindPublicIpApiV1InstancesUuidPublicIpPost(uuid, { "Idempotency-Key": idempotencyKey }),
     { ...o, invalidates: [...PUBLIC_IP_INVALIDATES] },
   );
-export const useUpdatePublicIpPorts = (uuid: string, o?: CallerOpts<PublicIpOut>) =>
-  useApiMutation((body: PublicIpPortsIn) => updatePublicIpPortsApiV1InstancesUuidPublicIpPut(uuid, body), {
-    ...o,
-    invalidates: [keys.instances.all],
-  });
 export const useUnbindPublicIp = (uuid: string, o?: CallerOpts<PublicIpOut>) =>
   useApiMutation(() => unbindPublicIpApiV1InstancesUuidPublicIpDelete(uuid), {
     ...o,

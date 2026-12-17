@@ -9,8 +9,8 @@ export type PublicIpOutState = typeof PublicIpOutState[keyof typeof PublicIpOutS
 
 
 export const PublicIpOutState = {
-  applying: 'applying',
   in_effect: 'in_effect',
+  restart_required: 'restart_required',
   standby: 'standby',
   releasing: 'releasing',
   released: 'released',

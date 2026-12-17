@@ -16,7 +16,7 @@ from app.core.platform_config import env_layer
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.nodes.models import NodeSpec
 from app.modules.notify.models import AdminAlert
-from app.modules.orchestrator.models import Instance, InstanceEvent, PortAllocation
+from app.modules.orchestrator.models import Instance, InstanceEvent
 from app.modules.orchestrator.reconciler import observe_pod, reconcile_once, tick
 from app.workers.watch import watch_instance_pods
 from tests.helpers import (
@@ -316,9 +316,6 @@ class TestFailureModes:
         assert events[0]["from_status"] == "running"
         assert events[0]["to_status"] == "failed"
         assert (f"tenant-{user_id}", f"{uuid}-root") in fake.ceph_volumes
-        async with sm() as session:
-            ports = (await session.execute(select(PortAllocation.instance_id))).scalars().all()
-        assert all(p is None for p in ports)
 
     async def test_creating_timeout_fails_and_cleans(self, client, sm, fake):
         headers, user_id, key_id = await funded_user(client, sm, "u13900000021@test.local")
@@ -665,13 +662,12 @@ class TestEventDriven:
 
 
 class TestRelease:
-    async def test_release_flow_and_port_reuse(self, client, sm, fake):
+    async def test_release_flow(self, client, sm, fake):
         headers, uuid, user_id = await provision_running(client, sm, fake)
         await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
         await drain(sm)
         await reconcile_once(sm)
         assert (f"tenant-{user_id}", f"{uuid}-root") in fake.ceph_volumes
-        port = (await get_instance(client, headers, uuid))["ssh_port"]
 
         resp = await client.delete(f"/api/v1/instances/{uuid}", headers=headers)
         assert resp.json()["status"] == "releasing"
@@ -691,14 +687,15 @@ class TestRelease:
 
         async with sm() as session:
             row = (
-                await session.execute(select(PortAllocation).where(PortAllocation.port == port))
+                await session.execute(select(Instance).where(Instance.uuid == uuid))
             ).scalar_one()
-            assert row.instance_id is None
+            assert row.node_ports == {}
 
-    async def test_stop_keeps_the_ssh_service_and_release_removes_it(self, client, sm, fake):
+    async def test_stop_keeps_the_mapped_ports_and_release_removes_them(self, client, sm, fake):
         """A stop must take the Jupyter Service, the route and the Secret with the Pod and keep
-        the SSH Service (its port survives the stop); a release must leave nothing behind."""
-        from app.core.k8s.kube import HTTP_ROUTE, SECRET, SERVICE
+        the Service and policy of the mapped ports (node ports survive the stop); a release must
+        leave nothing behind."""
+        from app.core.k8s.kube import CILIUM_NETWORK_POLICY, HTTP_ROUTE, SECRET, SERVICE
 
         headers, uuid, user_id = await provision_running(client, sm, fake)
         ns = f"tenant-{user_id}"
@@ -710,6 +707,7 @@ class TestRelease:
             }
 
         assert names(SERVICE) == {uuid, f"{uuid}-jupyter"}
+        assert names(CILIUM_NETWORK_POLICY) == {"tenant-default", uuid}
         assert names(HTTP_ROUTE) == {uuid}
         assert f"jupyter-{uuid}" in names(SECRET)
 
@@ -717,6 +715,7 @@ class TestRelease:
         await drain(sm)
         await reconcile_once(sm)
         assert names(SERVICE) == {uuid}
+        assert names(CILIUM_NETWORK_POLICY) == {"tenant-default", uuid}
         assert names(HTTP_ROUTE) == set()
         assert f"jupyter-{uuid}" not in names(SECRET)
 
@@ -725,6 +724,7 @@ class TestRelease:
         await reconcile_once(sm)
         await drain(sm)
         assert names(SERVICE) == set()
+        assert names(CILIUM_NETWORK_POLICY) == {"tenant-default"}
 
     async def test_disk_cleanup_keeps_retrying_past_any_budget(self, client, sm, fake, ceph):
         """A released instance whose disk cleanup gave up would keep tenant data and its key in
@@ -842,91 +842,137 @@ class TestRelease:
         assert "running" not in [e["to_status"] for e in events]
 
 
-class TestPortPool:
-    async def test_pool_exhaustion(self, client, sm, fake, monkeypatch):
-        from app.core.config import get_settings
-
-        settings = get_settings()
-        monkeypatch.setattr(settings, "ssh_port_range_start", 31000)
-        monkeypatch.setattr(settings, "ssh_port_range_end", 31000)
-
-        headers, _user_id, key_id = await funded_user(
-            client, sm, "u13900000041@test.local", "500.00"
+class TestMappedPorts:
+    @staticmethod
+    async def _map(client, headers, uuid: str, ports: list[int]):
+        return await client.put(
+            f"/api/v1/instances/{uuid}/ports", json={"ports": ports}, headers=headers
         )
-        sku_id = await create_test_sku(sm)
-        a = await create_instance_api(client, headers, sku_id, key_id)
+
+    @staticmethod
+    def _service_ports(fake, namespace: str, uuid: str) -> dict[int, int]:
+        from app.core.k8s.kube import SERVICE
+
+        service = fake.cluster.peek(SERVICE, uuid, namespace)
+        return {p.port: p.node_port for p in service.spec.ports} if service is not None else {}
+
+    async def test_a_mapped_port_gets_a_node_port_and_ssh_keeps_its_own(self, client, sm, fake):
+        """A port the owner maps is not reachable, or mapping it moves the SSH port."""
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        ssh_port = (await get_instance(client, headers, uuid))["ssh_port"]
+        assert ssh_port is not None
+
+        resp = await self._map(client, headers, uuid, [8080, 6006, 8080])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ports"] == [6006, 8080]
+        assert resp.json()["node_ports"] == {"22": ssh_port}
+
         await drain(sm)
-        assert (await get_instance(client, headers, a["uuid"]))["ssh_port"] == 31000
+        data = await get_instance(client, headers, uuid)
+        assert set(data["node_ports"]) == {"22", "6006", "8080"}
+        assert data["ssh_port"] == data["node_ports"]["22"] == ssh_port
+        assert len(set(data["node_ports"].values())) == 3
+        assert self._service_ports(fake, f"tenant-{user_id}", uuid) == {
+            int(port): node for port, node in data["node_ports"].items()
+        }
+        access = (await client.get(f"/api/v1/instances/{uuid}/access", headers=headers)).json()
+        assert access["port_host"] == access["ssh_host"]
 
-        b = await create_instance_api(client, headers, sku_id, key_id)
+    async def test_the_policy_opens_exactly_the_mapped_ports(self, client, sm, fake):
+        """A mapped port is closed by the tenant policy, or an unmapped port is open to anyone
+        who reaches the nodes."""
+        from app.core.k8s.kube import CILIUM_NETWORK_POLICY
+
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        await self._map(client, headers, uuid, [8080])
         await drain(sm)
-        data = await get_instance(client, headers, b["uuid"])
-        assert data["ssh_port"] is None
+        policy = fake.cluster.peek(CILIUM_NETWORK_POLICY, uuid, f"tenant-{user_id}")
+        assert policy["spec"]["endpointSelector"] == {"matchLabels": {"superdl.io/instance": uuid}}
+        (rule,) = policy["spec"]["ingress"]
+        assert rule["fromEntities"] == ["world", "remote-node", "host"]
+        assert rule["toPorts"] == [
+            {"ports": [{"port": "22", "protocol": "TCP"}, {"port": "8080", "protocol": "TCP"}]}
+        ]
 
-    async def test_excluded_port_is_skipped(self, client, sm, fake, monkeypatch):
-        """NodePort allocation skips known taken ports."""
-        from app.core.config import get_settings
-
-        settings = get_settings()
-        monkeypatch.setattr(settings, "ssh_port_range_start", 31500)
-        monkeypatch.setattr(settings, "ssh_port_excluded", {31500, 31501})
-
-        headers, _user_id, key_id = await funded_user(
-            client, sm, "u13900000042@test.local", "500.00"
-        )
-        sku_id = await create_test_sku(sm)
-        data = await create_instance_api(client, headers, sku_id, key_id)
+    async def test_removing_a_port_keeps_the_node_ports_of_the_others(self, client, sm, fake):
+        """Changing the list hands every port a new node port: the addresses users saved break."""
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        await self._map(client, headers, uuid, [6006, 8080])
         await drain(sm)
-        port = (await get_instance(client, headers, data["uuid"]))["ssh_port"]
-        assert port not in (31500, 31501) and 31500 < port <= 32767
+        before = (await get_instance(client, headers, uuid))["node_ports"]
 
-    async def test_taken_node_port_is_blocked_and_recovered(self, client, sm, fake, monkeypatch):
-        """After a port conflict the port is marked blocked and another one is allocated."""
-        from app.core.config import get_settings
-        from app.core.k8s import NodePortTaken
-
-        settings = get_settings()
-        monkeypatch.setattr(settings, "ssh_port_range_start", 31800)
-        monkeypatch.setattr(settings, "ssh_port_excluded", set())
-
-        taken: set[int] = set()
-        original = fake.create_instance
-
-        async def guarded(spec):
-            if not taken:
-                taken.add(spec.ssh_node_port)
-                raise NodePortTaken(spec.ssh_node_port)
-            await original(spec)
-
-        monkeypatch.setattr(fake, "create_instance", guarded)
-
-        headers, _user_id, key_id = await funded_user(
-            client, sm, "u13900000043@test.local", "500.00"
-        )
-        sku_id = await create_test_sku(sm)
-        data = await create_instance_api(client, headers, sku_id, key_id)
+        resp = await self._map(client, headers, uuid, [8080])
+        assert resp.json()["node_ports"] == {"22": before["22"], "8080": before["8080"]}
         await drain(sm)
+        after = (await get_instance(client, headers, uuid))["node_ports"]
+        assert after == {"22": before["22"], "8080": before["8080"]}
+        assert self._service_ports(fake, f"tenant-{user_id}", uuid) == {
+            22: before["22"],
+            8080: before["8080"],
+        }
 
-        assert len(taken) == 1
-        taken_port = next(iter(taken))
-        async with sm() as session:
-            row = (
-                await session.execute(
-                    select(PortAllocation).where(PortAllocation.port == taken_port)
-                )
-            ).scalar_one()
-        assert row.blocked is True and row.instance_id is None
-
-        async with sm() as session:
-            await session.execute(
-                update(OutboxTask)
-                .where(OutboxTask.type == "instance.converge")
-                .values(next_retry_at=now_utc())
-            )
-            await session.commit()
+    async def test_ports_stay_across_a_stop_and_start(self, client, sm, fake):
+        """A stopped instance loses its node ports, or cannot be edited while stopped."""
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        await self._map(client, headers, uuid, [8080])
         await drain(sm)
-        port = (await get_instance(client, headers, data["uuid"]))["ssh_port"]
-        assert port is not None and port != taken_port
+        before = (await get_instance(client, headers, uuid))["node_ports"]
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        await drain(sm)
+        await reconcile_once(sm)
+
+        assert (await self._map(client, headers, uuid, [8080, 9000])).status_code == 200
+        await drain(sm)
+        stopped = (await get_instance(client, headers, uuid))["node_ports"]
+        assert {k: stopped[k] for k in before} == before and "9000" in stopped
+
+        await client.post(f"/api/v1/instances/{uuid}/start", headers=headers)
+        await drain(sm)
+        fake.mark_ready(f"tenant-{user_id}", uuid)
+        await reconcile_once(sm)
+        assert (await get_instance(client, headers, uuid))["node_ports"] == stopped
+
+    async def test_limits_and_the_ssh_port(self, client, sm, fake):
+        """More ports than the limit are mapped, or the owner takes over port 22."""
+        headers, uuid, _user_id = await provision_running(client, sm, fake)
+        too_many = await self._map(client, headers, uuid, [8001, 8002, 8003, 8004, 8005, 8006])
+        assert too_many.status_code == 400
+        assert too_many.json()["message_key"] == "orchestrator.portsTooMany"
+        reserved = await self._map(client, headers, uuid, [22])
+        assert reserved.status_code == 400
+        assert reserved.json()["message_key"] == "orchestrator.portReserved"
+        assert (await self._map(client, headers, uuid, [0])).status_code == 422
+        assert (await self._map(client, headers, uuid, [65536])).status_code == 422
+        assert (await get_instance(client, headers, uuid))["ports"] == []
+
+    async def test_only_the_owner_maps_ports_and_not_while_stopping(self, client, sm, fake):
+        """Another account changes an instance's ports, or a change is accepted in a status that
+        never applies it."""
+        headers, uuid, _user_id = await provision_running(client, sm, fake)
+        other, _other_id, _key = await funded_user(client, sm, "u13900000044@test.local")
+        assert (await self._map(client, other, uuid, [8080])).status_code == 404
+
+        await client.post(f"/api/v1/instances/{uuid}/stop", headers=headers)
+        resp = await self._map(client, headers, uuid, [8080])
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "orchestrator.portsNotNow"
+
+    async def test_a_node_port_taken_by_another_object_is_replaced(self, client, sm, fake):
+        """An instance whose node port went to another object stays unreachable and its task
+        fails for good."""
+        from app.core.k8s.kube import SERVICE
+
+        headers, uuid, user_id = await provision_running(client, sm, fake)
+        ns = f"tenant-{user_id}"
+        taken = (await get_instance(client, headers, uuid))["ssh_port"]
+        fake.cluster.drop(SERVICE, uuid, ns)
+        fake.inject_external_port(taken)
+
+        assert (await self._map(client, headers, uuid, [8080])).status_code == 200
+        await drain_strict(sm)
+        data = await get_instance(client, headers, uuid)
+        assert data["ssh_port"] is not None and data["ssh_port"] != taken
+        assert self._service_ports(fake, ns, uuid)[22] == data["ssh_port"]
 
 
 class TestAdminOps:

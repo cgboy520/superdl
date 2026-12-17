@@ -7,15 +7,20 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 
-from app.core.k8s.base import PRIVATE_CIDRS, PublicIpSpec
-from app.core.k8s.kube import to_dict
-from app.core.k8s.publicip import (
-    build_egress_policy,
-    build_public_ip_netpol,
-    build_public_ip_service,
+from app.core.config import Settings
+from app.core.k8s.base import (
+    PUBIP_DESIRED_CONFIGMAP,
+    PUBIP_LABEL,
+    PUBIP_NAMESPACE,
+    PublicIpSpec,
+    pubip_object_name,
+    pubip_pool_name,
 )
+from app.core.k8s.kube import CILIUM_NETWORK_POLICY, CILIUM_POD_IP_POOL, CONFIG_MAP
+from app.core.k8s.publicip import build_address_pool, build_public_ip_policy
 from app.core.outbox import OutboxTask, enqueue
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.billing import service as billing_service
@@ -23,7 +28,7 @@ from app.modules.billing.models import BalanceLedger, BillPublicIp
 from app.modules.billing.reconcile import bills_vs_consume
 from app.modules.notify.models import Notification
 from app.modules.orchestrator import transitions
-from app.modules.orchestrator.models import Instance
+from app.modules.orchestrator.models import Instance, InstanceEvent
 from app.modules.publicip import service
 from app.modules.publicip.models import PublicIp, PublicIpBinding
 from app.modules.publicip.patrol import public_ip_patrol, public_ip_renewal_patrol
@@ -48,11 +53,7 @@ KATA = {
 }
 PUBLIC, BIND = "203.0.113.10", "10.24.2.10"
 PUBLIC2, BIND2 = "203.0.113.11", "10.24.2.11"
-
-
-def _wire(obj: Any) -> dict[str, Any]:
-    """The object as it is sent to the API server."""
-    return to_dict(obj)
+BLOCKED = [53, 80, 443, 445, 8080, 8443]
 
 
 async def _user(client, n: int = 1) -> tuple[dict[str, str], int]:
@@ -86,11 +87,9 @@ async def _ready(client, sm, *, price: str = "50", balance: str = "200.00", n: i
     return headers, user_id, instance_id, uuid
 
 
-async def _bind(client, headers, uuid: str, body: dict | None = None, idem: str | None = None):
+async def _bind(client, headers, uuid: str, idem: str | None = None):
     extra = {"Idempotency-Key": idem} if idem else {}
-    return await client.post(
-        f"/api/v1/instances/{uuid}/public-ip", json=body, headers={**headers, **extra}
-    )
+    return await client.post(f"/api/v1/instances/{uuid}/public-ip", headers={**headers, **extra})
 
 
 async def _balance(sm, user_id: int) -> Decimal:
@@ -109,22 +108,63 @@ async def _binding(sm, instance_id: int) -> PublicIpBinding:
         ).first()
 
 
-async def _move(sm, instance_id: int, *path: str, node: str | None = None) -> None:
-    """Walk the instance through transitions the way the orchestrator does."""
+async def _move(
+    sm, instance_id: int, *path: str, node: str | None = None, address: str | None = None
+) -> None:
+    """Walk the instance through transitions the way the orchestrator does; address is the one
+    its Pod got, recorded as the reconciler does on the way to running."""
     async with sm() as session:
         instance = await session.get(Instance, instance_id)
+        if node is not None:
+            instance.node_name = node
+        if address is not None:
+            instance.internal_ip = address
         for to_status in path:
             await transitions.transition(
                 session, instance, to_status, reason="test", actor="system"
             )
-        if node is not None:
-            instance.node_name = node
         await session.commit()
+
+
+async def _started_with_address(sm, instance_id: int, *, node: str = "node-a") -> None:
+    """The stopped instance starts; its new Pod takes the bound address."""
+    await _move(sm, instance_id, "starting", node=node)
+    await _move(sm, instance_id, "running", address=BIND)
+    await drain(sm)
+
+
+async def _bound_in_effect(client, sm, **ready: Any):
+    """_ready plus a binding the running instance has taken up."""
+    headers, user_id, instance_id, uuid = await _ready(client, sm, **ready)
+    resp = await _bind(client, headers, uuid)
+    assert resp.status_code == 201, resp.text
+    await _move(sm, instance_id, "stopping", "stopped")
+    await _started_with_address(sm, instance_id)
+    return headers, user_id, instance_id, uuid
 
 
 async def _state(client, headers, uuid: str) -> str | None:
     item = (await client.get(f"/api/v1/instances/{uuid}", headers=headers)).json()
     return item["public_ip"]["state"] if item["public_ip"] else None
+
+
+async def _status(sm, instance_id: int) -> str:
+    async with sm() as session:
+        return (await session.get(Instance, instance_id)).status
+
+
+def _table(fake) -> dict[str, str]:
+    """Node → addresses the node agents are told to answer for."""
+    cm = fake.cluster.peek(CONFIG_MAP, PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
+    return dict(cm.data or {})
+
+
+def _policy(fake, user_id: int, uuid: str) -> Any:
+    return fake.cluster.peek(CILIUM_NETWORK_POLICY, pubip_object_name(uuid), f"tenant-{user_id}")
+
+
+def _address_pool(fake, bind_address: str = BIND) -> Any:
+    return fake.cluster.peek(CILIUM_POD_IP_POOL, pubip_pool_name(bind_address))
 
 
 class TestBind:
@@ -134,12 +174,12 @@ class TestBind:
         headers, user_id, _instance_id, uuid = await _ready(client, sm)
         cfg = (await client.get("/api/v1/public-ips/config", headers=headers)).json()
         assert (cfg["enabled"], cfg["available"], cfg["price_month"]) == (True, 1, "50.00")
+        assert cfg["blocked_ports"] == BLOCKED
 
         resp = await _bind(client, headers, uuid)
         assert resp.status_code == 201, resp.text
         out = resp.json()
-        assert out["address"] == PUBLIC and out["state"] == "applying"
-        assert out["ports"] == [{"protocol": "TCP", "port": 22}]
+        assert out["address"] == PUBLIC and out["state"] == "restart_required"
         assert await _balance(sm, user_id) == Decimal("150.00")
         async with sm() as session:
             bill = (await session.scalars(select(BillPublicIp))).one()
@@ -158,13 +198,9 @@ class TestBind:
         assert (entry.balance_after, PUBLIC in (entry.remark or "")) == (Decimal("150.00"), True)
 
         await drain(sm)
-        assert fake.public_ips[uuid] == PublicIpSpec(
-            namespace=f"tenant-{user_id}", instance=uuid, bind_address=BIND, ports=(("TCP", 22),)
-        )
-        assert fake.public_ip_table == {"node-a": (BIND,)}
-        assert fake.public_ip_egress[uuid][1:] == ("node-a", "boot-1")
-        assert fake.public_ip_log == [("apply", uuid), ("egress", uuid)]
-        assert await _state(client, headers, uuid) == "in_effect"
+        spec = PublicIpSpec(namespace=f"tenant-{user_id}", instance=uuid, bind_address=BIND)
+        assert _policy(fake, user_id, uuid)["spec"] == build_public_ip_policy(spec, BLOCKED)["spec"]
+        assert _address_pool(fake)["spec"] == build_address_pool(BIND)["spec"]
         listed = (await client.get("/api/v1/public-ips", headers=headers)).json()
         assert [(b["address"], b["instance_uuid"]) for b in listed] == [(PUBLIC, uuid)]
         cfg = (await client.get("/api/v1/public-ips/config", headers=headers)).json()
@@ -243,15 +279,15 @@ class TestBind:
     async def test_idempotency_key_replays_without_a_second_charge(self, client, sm):
         """Fails when a retried bind charges again, or the same key passes for another request."""
         headers, user_id, _iid, uuid = await _ready(client, sm)
+        await _pool(sm, (PUBLIC2, BIND2))
         first = await _bind(client, headers, uuid, idem="bind-1")
         again = await _bind(client, headers, uuid, idem="bind-1")
         assert (first.status_code, again.status_code) == (201, 200)
         assert again.headers["X-Idempotent-Replay"] == "true"
         assert again.json()["uuid"] == first.json()["uuid"]
         assert await _balance(sm, user_id) == Decimal("150.00")
-        other = await _bind(
-            client, headers, uuid, {"ports": [{"protocol": "UDP", "port": 53}]}, idem="bind-1"
-        )
+        _id, second = await _instance(sm, user_id)
+        other = await _bind(client, headers, second, idem="bind-1")
         assert (other.status_code, other.json()["message_key"]) == (
             409,
             "common.idempotencyKeyMismatch",
@@ -272,121 +308,95 @@ class TestBind:
         resp = await _bind(client, headers, uuid)
         assert (resp.status_code, resp.json()["message_key"]) == (409, "publicip.noneAvailable")
 
-    async def test_ports_are_validated(self, client, sm):
-        """Fails when a binding without ports, with a repeated port or too many gets through."""
-        headers, _uid, _iid, uuid = await _ready(client, sm)
-        port = {"protocol": "TCP", "port": 22}
-        for ports in ([], [port, port], [{"protocol": "TCP", "port": p} for p in range(1, 34)]):
-            assert (await _bind(client, headers, uuid, {"ports": ports})).status_code == 422
-        assert (await _bind(client, headers, uuid, {"ports": [{"port": 70000}]})).status_code == 422
-
 
 class TestConverge:
-    async def test_egress_waits_for_the_node_agent(self, client, sm, fake):
-        """Fails when the egress policy is written before the node holds the address (Cilium
-        would drop the instance's traffic), or the retry never completes the binding."""
-        headers, _uid, _instance_id, uuid = await _ready(client, sm)
-        fake.public_ip_agent = False
-        await _bind(client, headers, uuid)
-        await drain(sm, limit=1)
-        assert uuid in fake.public_ips and uuid not in fake.public_ip_egress
-        assert await _state(client, headers, uuid) == "applying"
-        async with sm() as session:
-            task = (await session.scalars(select(OutboxTask))).one()
-            assert (task.status, task.retries) == ("pending", 1)
-            assert "has not confirmed" in (task.last_error or "")
-            task.next_retry_at = now_utc()
-            await session.commit()
-        fake.public_ip_agent = True
-        await drain(sm)
-        assert fake.public_ip_egress[uuid][1:] == ("node-a", "boot-1")
-        assert await _state(client, headers, uuid) == "in_effect"
-
-    async def test_replayed_task_changes_nothing(self, client, sm, fake):
-        """Fails when running publicip.apply twice leaves different objects or takes the applied
-        generation back."""
+    async def test_address_takes_effect_at_the_next_start(self, client, sm, fake):
+        """Fails when an address shows as in effect on a Pod that does not have it, or the node
+        does not answer for it from the moment the Pod that takes it is created."""
         headers, _uid, instance_id, uuid = await _ready(client, sm)
         await _bind(client, headers, uuid)
         await drain(sm)
-        before = (dict(fake.public_ips), dict(fake.public_ip_egress), dict(fake.public_ip_table))
-        binding = await _binding(sm, instance_id)
-        async with sm() as session:
-            enqueue(session, service.APPLY_TASK, {"binding_id": binding.id})
-            await session.commit()
-        assert await drain(sm) == 1
-        assert (fake.public_ips, fake.public_ip_egress, fake.public_ip_table) == before
-        assert ("egress-delete", uuid) not in fake.public_ip_log
-        after = await _binding(sm, instance_id)
-        assert (after.applied_generation, after.applied_node) == (binding.generation, "node-a")
-
-    async def test_port_change_keeps_the_egress_policy(self, client, sm, fake):
-        """Fails when opening a port drops the instance's outbound address for a moment, or the
-        new ports do not reach the cluster."""
-        headers, _uid, _iid, uuid = await _ready(client, sm)
-        await _bind(client, headers, uuid)
-        await drain(sm)
-        body = {"ports": [{"protocol": "UDP", "port": 5000}, {"protocol": "TCP", "port": 22}]}
-        resp = await client.put(f"/api/v1/instances/{uuid}/public-ip", json=body, headers=headers)
-        assert (resp.status_code, resp.json()["state"]) == (200, "applying")
-        await drain(sm)
-        assert fake.public_ips[uuid].ports == (("TCP", 22), ("UDP", 5000))
-        assert ("egress-delete", uuid) not in fake.public_ip_log
-        assert await _state(client, headers, uuid) == "in_effect"
-
-    async def test_address_follows_the_instance(self, client, sm, fake):
-        """Fails when a stopped instance keeps its address on a node, or a restart on another
-        node leaves the address or the egress policy on the old one."""
-        headers, _uid, instance_id, uuid = await _ready(client, sm)
-        await _bind(client, headers, uuid)
-        await drain(sm)
+        assert await _state(client, headers, uuid) == "restart_required"
+        assert _table(fake) == {}
 
         await _move(sm, instance_id, "stopping", "stopped")
         await drain(sm)
-        assert fake.public_ip_table == {} and uuid not in fake.public_ip_egress
-        assert uuid in fake.public_ips
+        assert await _state(client, headers, uuid) == "standby"
+        await _move(sm, instance_id, "starting")
+        await drain(sm)
+        assert _table(fake) == {"node-a": BIND}
+        await _move(sm, instance_id, "running", address=BIND)
+        await drain(sm)
+        assert await _state(client, headers, uuid) == "in_effect"
+        assert _table(fake) == {"node-a": BIND}
+
+    async def test_replayed_task_changes_nothing(self, client, sm, fake):
+        """Fails when running publicip.converge twice leaves different objects."""
+        _headers, user_id, instance_id, uuid = await _bound_in_effect(client, sm)
+        seen = lambda: (  # noqa: E731
+            _policy(fake, user_id, uuid)["spec"],
+            _address_pool(fake)["spec"],
+            _table(fake),
+        )
+        before = seen()
+        binding = await _binding(sm, instance_id)
+        async with sm() as session:
+            enqueue(session, service.CONVERGE_TASK, {"binding_id": binding.id})
+            await session.commit()
+        assert await drain(sm) == 1
+        assert seen() == before
+        assert (await _binding(sm, instance_id)).status == "active"
+
+    async def test_address_follows_the_instance(self, client, sm, fake):
+        """Fails when a node keeps answering for the address of a stopped instance, or a start
+        on another node leaves the address with the old one."""
+        headers, user_id, instance_id, uuid = await _bound_in_effect(client, sm)
+
+        await _move(sm, instance_id, "stopping", "stopped")
+        await drain(sm)
+        assert _table(fake) == {}
+        assert _policy(fake, user_id, uuid) is not None
         assert await _state(client, headers, uuid) == "standby"
 
-        await _move(sm, instance_id, "starting", "running", node="node-b")
-        assert await _state(client, headers, uuid) == "applying"
-        await drain(sm)
-        assert fake.public_ip_table == {"node-b": (BIND,)}
-        assert fake.public_ip_egress[uuid][1] == "node-b"
+        await _started_with_address(sm, instance_id, node="node-b")
+        assert _table(fake) == {"node-b": BIND}
         assert await _state(client, headers, uuid) == "in_effect"
 
     async def test_released_with_its_instance(self, client, sm, fake):
-        """Fails when releasing an instance leaves its address taken or its objects behind."""
-        headers, user_id, instance_id, uuid = await _ready(client, sm)
-        await _bind(client, headers, uuid)
-        await drain(sm)
+        """Fails when releasing an instance leaves its address taken or its policy behind, or
+        frees the address while the Pod that has it is still there."""
+        headers, user_id, instance_id, uuid = await _bound_in_effect(client, sm)
         await _move(sm, instance_id, "stopping", "releasing")
+        await drain(sm)
+        assert (await _binding(sm, instance_id)).status == "active"
+        await _move(sm, instance_id, "released")
         await drain(sm)
         binding = await _binding(sm, instance_id)
         assert (binding.status, binding.release_reason) == ("released", "instance_released")
         assert binding.released_at is not None
-        assert (fake.public_ips, fake.public_ip_egress, fake.public_ip_table) == ({}, {}, {})
+        assert (_policy(fake, user_id, uuid), _table(fake)) == (None, {})
         assert await _balance(sm, user_id) == Decimal("150.00")
         cfg = (await client.get("/api/v1/public-ips/config", headers=headers)).json()
         assert cfg["available"] == 1
 
-    async def test_unbind_frees_the_address_without_refund(self, client, sm, fake):
-        """Fails when unbinding refunds, leaves objects, or keeps the address from the next
-        instance."""
-        headers, user_id, instance_id, uuid = await _ready(client, sm)
-        await _bind(client, headers, uuid)
-        await drain(sm)
+    async def test_unbind_waits_until_the_instance_lets_go(self, client, sm, fake):
+        """Fails when unbinding refunds, hands the address to the next instance while a running
+        Pod still has it, or never frees it."""
+        headers, user_id, instance_id, uuid = await _bound_in_effect(client, sm)
         resp = await client.delete(f"/api/v1/instances/{uuid}/public-ip", headers=headers)
         assert (resp.status_code, resp.json()["state"]) == (202, "releasing")
-        resp = await client.put(
-            f"/api/v1/instances/{uuid}/public-ip",
-            json={"ports": [{"protocol": "TCP", "port": 80}]},
-            headers=headers,
-        )
-        assert (resp.status_code, resp.json()["message_key"]) == (409, "publicip.releasing")
         await drain(sm)
-        assert fake.public_ip_log[-2:] == [("egress-delete", uuid), ("delete", uuid)]
-        assert (fake.public_ips, fake.public_ip_table) == ({}, {})
+        assert (await _binding(sm, instance_id)).status == "releasing"
+        assert _policy(fake, user_id, uuid) is not None and _table(fake) == {"node-a": BIND}
+        assert await _status(sm, instance_id) == "running"
+        cfg = (await client.get("/api/v1/public-ips/config", headers=headers)).json()
+        assert cfg["available"] == 0
+
+        await _move(sm, instance_id, "stopping", "stopped")
+        await drain(sm)
         binding = await _binding(sm, instance_id)
         assert (binding.status, binding.release_reason) == ("released", "user")
+        assert (_policy(fake, user_id, uuid), _table(fake)) == (None, {})
         assert await _balance(sm, user_id) == Decimal("150.00")
         assert await _state(client, headers, uuid) is None
 
@@ -395,39 +405,81 @@ class TestConverge:
         resp = await client.delete(f"/api/v1/instances/{uuid}/public-ip", headers=headers)
         assert (resp.status_code, resp.json()["message_key"]) == (404, "publicip.notBound")
 
-    async def test_patrol_repairs_drift_and_reclaims_orphans(self, client, sm, fake):
-        """Fails when a rebooted node keeps a stale egress policy (Cilium may have read it before
-        the address was back), a lost address table stays lost, or objects without a binding
-        survive."""
-        headers, _uid, _instance_id, uuid = await _ready(client, sm)
+    async def test_unbind_of_an_address_no_pod_has_is_immediate(self, client, sm, fake):
+        """Fails when an address the running instance never took up stays reserved until it
+        restarts."""
+        headers, user_id, instance_id, uuid = await _ready(client, sm)
         await _bind(client, headers, uuid)
+        await drain(sm)
+        await client.delete(f"/api/v1/instances/{uuid}/public-ip", headers=headers)
+        await drain(sm)
+        assert (await _binding(sm, instance_id)).status == "released"
+        assert _policy(fake, user_id, uuid) is None
+        assert await _status(sm, instance_id) == "running"
+
+    async def test_release_past_the_paid_period_restarts_the_instance(self, client, sm, fake):
+        """Fails when an unbound address stays with a running instance beyond the period that
+        was paid for."""
+        headers, _uid, instance_id, uuid = await _bound_in_effect(client, sm)
+        await client.delete(f"/api/v1/instances/{uuid}/public-ip", headers=headers)
         await drain(sm)
         await public_ip_patrol(sm)
         assert await drain(sm) == 0
 
-        fake.public_ip_boot["node-a"] = "boot-2"
-        fake.public_ip_table = {}
-        ghost = PublicIpSpec(namespace="tenant-9", instance="ghost", bind_address=BIND2, ports=())
-        fake.public_ips["ghost"] = ghost
-        fake.public_ip_egress["ghost"] = (ghost, "node-a", "boot-1")
+        async with sm() as session:
+            await session.execute(
+                update(PublicIpBinding).values(paid_through=now_utc() - timedelta(minutes=1))
+            )
+            await session.commit()
         await public_ip_patrol(sm)
-        assert fake.public_ip_table == {"node-a": (BIND,)}
-        assert "ghost" not in fake.public_ips and "ghost" not in fake.public_ip_egress
-        assert await drain(sm) == 1
-        assert fake.public_ip_egress[uuid][1:] == ("node-a", "boot-2")
+        await drain(sm)
+        async with sm() as session:
+            event = (
+                await session.scalars(
+                    select(InstanceEvent)
+                    .where(InstanceEvent.instance_id == instance_id)
+                    .order_by(InstanceEvent.id.desc())
+                )
+            ).first()
+        assert (event.to_status, event.reason, event.actor) == ("stopping", "restart", "system")
+        assert event.event_metadata == {"cause": "public_ip_released"}
+        assert (await _binding(sm, instance_id)).status == "releasing"
+        await _move(sm, instance_id, "stopped")
+        await drain(sm)
+        assert (await _binding(sm, instance_id)).status == "released"
+
+    async def test_patrol_repairs_drift_and_reclaims_orphans(self, client, sm, fake):
+        """Fails when a lost policy, address pool or address table stays lost, or objects
+        without a binding survive."""
+        _headers, user_id, _instance_id, uuid = await _bound_in_effect(client, sm)
         await public_ip_patrol(sm)
         assert await drain(sm) == 0
 
-    async def test_patrol_picks_up_what_a_dead_task_left(self, client, sm, fake):
-        """Fails when a binding whose task died stays unapplied, or half released, for good."""
-        headers, _uid, instance_id, uuid = await _ready(client, sm)
+        fake.cluster.drop(CILIUM_NETWORK_POLICY, pubip_object_name(uuid), f"tenant-{user_id}")
+        fake.cluster.drop(CILIUM_POD_IP_POOL, pubip_pool_name(BIND))
+        await fake.write_public_ip_addresses({})
+        ghost = PublicIpSpec(namespace="tenant-9", instance="ghost", bind_address=BIND2)
+        await fake.ensure_namespace(ghost.namespace)
+        await fake.apply_public_ip(ghost, BLOCKED)
+        await public_ip_patrol(sm)
+        assert _table(fake) == {"node-a": BIND}
+        assert _policy(fake, 9, "ghost") is None and _address_pool(fake, BIND2) is None
+        assert await drain(sm) == 1
+        assert _policy(fake, user_id, uuid) is not None and _address_pool(fake) is not None
+        await public_ip_patrol(sm)
+        assert await drain(sm) == 0
+
+    async def test_patrol_picks_up_what_a_lost_task_left(self, client, sm, fake):
+        """Fails when a binding whose task was lost stays unapplied, or half released, for
+        good."""
+        headers, user_id, instance_id, uuid = await _ready(client, sm)
         await _bind(client, headers, uuid)
         async with sm() as session:
             await session.execute(update(OutboxTask).values(status="dead"))
             await session.commit()
         await public_ip_patrol(sm)
         assert await drain(sm) == 1
-        assert await _state(client, headers, uuid) == "in_effect"
+        assert _policy(fake, user_id, uuid) is not None
 
         await client.delete(f"/api/v1/instances/{uuid}/public-ip", headers=headers)
         async with sm() as session:
@@ -481,17 +533,19 @@ class TestRenewal:
         assert await _balance(sm, user_id) == Decimal("100.00")
 
     async def test_unpaid_renewal_releases_the_address(self, client, sm, fake):
-        """Fails when an address stays bound past a period nobody paid for, the wallet goes
-        negative for it, or the owner is not told."""
-        headers, user_id, instance_id, uuid = await _ready(client, sm, balance="60.00")
-        await _bind(client, headers, uuid)
-        await drain(sm)
+        """Fails when an address stays with its instance past a period nobody paid for, the
+        wallet goes negative for it, or the owner is not told."""
+        _headers, user_id, instance_id, uuid = await _bound_in_effect(client, sm, balance="60.00")
         await self._expire(sm, instance_id, timedelta(minutes=-1))
         assert await public_ip_renewal_patrol(sm) == {"warned": 0, "renewed": 0, "released": 1}
         await drain(sm)
+        assert await _status(sm, instance_id) == "stopping"
+        await _move(sm, instance_id, "stopped")
+        await drain(sm)
         binding = await _binding(sm, instance_id)
         assert (binding.status, binding.release_reason) == ("released", "unpaid")
-        assert fake.public_ips == {} and await _balance(sm, user_id) == Decimal("10.00")
+        assert _policy(fake, user_id, uuid) is None
+        assert await _balance(sm, user_id) == Decimal("10.00")
         async with sm() as session:
             note = (await session.scalars(select(Notification))).one()
             assert await session.scalar(select(func.count()).select_from(BillPublicIp)) == 1
@@ -537,9 +591,10 @@ class TestRenewal:
 
 
 class TestAdmin:
-    async def test_pool_management(self, client, sm):
-        """Fails when the pool accepts an address the node agent would refuse, a duplicate, or
-        loses an address that is still bound."""
+    async def test_pool_management(self, client, sm, fake):
+        """Fails when the pool accepts an address the node agent would refuse, one inside the
+        cluster's Pod or Service range, a duplicate, or loses an address that is still bound; or
+        when an address pool does not come and go with its pool row."""
         ops = await admin_headers(sm, client, "ops")
         add = lambda body: client.post("/api/admin/v1/public-ips", json=body, headers=ops)  # noqa: E731
         resp = await add({"address": PUBLIC, "bind_address": BIND, "note": "rack 4"})
@@ -553,9 +608,17 @@ class TestAdmin:
                 400,
                 "publicip.addressInvalid",
             ), bad
+        for inside in ("10.42.7.9", "10.43.0.20"):
+            resp = await add({"address": "203.0.113.98", "bind_address": inside})
+            assert (resp.status_code, resp.json()["message_key"]) == (
+                400,
+                "publicip.addressInvalid",
+            ), inside
         for dup in ({"address": PUBLIC}, {"address": "203.0.113.99", "bind_address": BIND}):
             resp = await add(dup)
             assert (resp.status_code, resp.json()["message_key"]) == (409, "publicip.addressTaken")
+        await drain(sm)
+        assert _address_pool(fake) is not None and _address_pool(fake, PUBLIC2) is not None
 
         headers, user_id = await _user(client)
         _id, uuid = await _instance(sm, user_id)
@@ -574,18 +637,26 @@ class TestAdmin:
         assert (await client.get("/api/v1/public-ips/config", headers=headers)).json()[
             "available"
         ] == 0
+        resp = await client.delete(f"/api/admin/v1/public-ips/{routed['id']}", headers=ops)
+        assert resp.status_code == 204
+        await drain(sm)
+        assert _address_pool(fake) is not None and _address_pool(fake, PUBLIC2) is None
 
     async def test_release_by_an_operator_and_history(self, client, sm, fake):
-        """Fails when an operator cannot take an address back, the owner is not told, or the
-        record of who held the address goes with the pool row."""
+        """Fails when an operator cannot take an address back from a running instance, the
+        owner is not told, or the record of who held the address goes with the pool row."""
         ops = await admin_headers(sm, client, "ops")
-        headers, user_id, _instance_id, uuid = await _ready(client, sm)
-        binding_uuid = (await _bind(client, headers, uuid)).json()["uuid"]
-        await drain(sm)
+        _headers, user_id, instance_id, uuid = await _bound_in_effect(client, sm)
+        page = (await client.get("/api/admin/v1/public-ips/bindings", headers=ops)).json()
+        assert [(b["state"], b["node"]) for b in page["items"]] == [("in_effect", "node-a")]
+        binding_uuid = page["items"][0]["uuid"]
         resp = await client.post(
             f"/api/admin/v1/public-ips/bindings/{binding_uuid}/release", headers=ops
         )
         assert (resp.status_code, resp.json()["status"]) == (200, "releasing")
+        await drain(sm)
+        assert await _status(sm, instance_id) == "stopping"
+        await _move(sm, instance_id, "stopped")
         await drain(sm)
         async with sm() as session:
             note = (await session.scalars(select(Notification))).one()
@@ -620,46 +691,64 @@ class TestAdmin:
 
 
 class TestObjects:
-    SPEC = PublicIpSpec(
-        namespace="tenant-7", instance="abc", bind_address=BIND, ports=(("TCP", 22), ("UDP", 53))
-    )
+    SPEC = PublicIpSpec(namespace="tenant-7", instance="abc", bind_address=BIND)
 
-    def test_service_is_served_by_nothing_but_the_platform(self):
-        """Fails when the Service could be picked up by another load balancer controller, loses
-        the client address, or opens node ports."""
-        spec = _wire(build_public_ip_service(self.SPEC))["spec"]
-        assert (spec["type"], spec["loadBalancerClass"]) == ("LoadBalancer", "superdl.io/public-ip")
-        assert spec["externalTrafficPolicy"] == "Local"
-        assert spec["allocateLoadBalancerNodePorts"] is False
-        assert [(p["protocol"], p["port"], p["targetPort"]) for p in spec["ports"]] == [
-            ("TCP", 22, 22),
-            ("UDP", 53, 53),
+    def test_pool_holds_one_address_that_is_never_masqueraded(self):
+        """Fails when a Pod asking for the pool could get another address, or its traffic would
+        leave the cluster with the node's address."""
+        pool = build_address_pool(BIND)
+        assert pool["metadata"]["name"] == "pubip-10-24-2-10"
+        assert pool["metadata"]["labels"] == {PUBIP_LABEL: BIND}
+        assert pool["metadata"]["annotations"] == {"ipam.cilium.io/skip-masquerade": "true"}
+        assert pool["spec"] == {"ipv4": {"cidrs": [f"{BIND}/32"], "maskSize": 32}}
+
+    def test_policy_opens_the_instance_to_the_internet_except_the_blocked_ports(self):
+        """Fails when the policy selects more than the one instance, opens it to anything but
+        sources outside the cluster, or leaves a blocked port reachable on TCP or UDP."""
+        policy = build_public_ip_policy(self.SPEC, [53, 443])
+        assert (policy["metadata"]["name"], policy["metadata"]["namespace"]) == (
+            "pubip-abc",
+            "tenant-7",
+        )
+        spec = policy["spec"]
+        assert spec["endpointSelector"] == {"matchLabels": {"superdl.io/instance": "abc"}}
+        assert spec["ingress"] == [{"fromEntities": ["world"]}]
+        (deny,) = spec["ingressDeny"]
+        assert deny["fromEntities"] == ["world"]
+        assert [(p["port"], p["protocol"]) for p in deny["toPorts"][0]["ports"]] == [
+            ("53", "TCP"),
+            ("53", "UDP"),
+            ("443", "TCP"),
+            ("443", "UDP"),
         ]
+        assert "ingressDeny" not in build_public_ip_policy(self.SPEC, [])["spec"]
 
-    def test_network_policy_opens_the_ports_to_public_sources_only(self):
-        """Fails when the opened ports also open to the node network or other tenants."""
-        (rule,) = _wire(build_public_ip_netpol(self.SPEC))["spec"]["ingress"]
-        assert rule["from"] == [{"ipBlock": {"cidr": "0.0.0.0/0", "except": PRIVATE_CIDRS}}]
-        assert [(p["protocol"], p["port"]) for p in rule["ports"]] == [("TCP", 22), ("UDP", 53)]
+    async def test_ssh_command_is_offered_only_while_port_22_is_open(
+        self, client, sm, fake, monkeypatch
+    ):
+        """Fails when the console offers an SSH command for a port the deployment closes on
+        public addresses."""
+        _headers, _user_id, instance_id, _uuid = await _bound_in_effect(client, sm)
 
-    def test_egress_policy_has_the_shape_admission_pins(self):
-        """Fails when the policy could select more than the one instance, another node, or keep
-        private destinations from the node's own address."""
-        policy = build_egress_policy(self.SPEC, node="node-a", boot_id="boot-1")
-        assert policy["metadata"]["name"] == "superdl-pubip-abc"
-        assert policy["metadata"]["annotations"] == {"superdl.io/node-boot": "boot-1"}
-        assert policy["spec"]["selectors"] == [
-            {
-                "podSelector": {
-                    "matchLabels": {
-                        "superdl.io/instance": "abc",
-                        "io.kubernetes.pod.namespace": "tenant-7",
-                    }
-                }
-            }
-        ]
-        assert policy["spec"]["excludedCIDRs"] == PRIVATE_CIDRS
-        assert policy["spec"]["egressGateway"] == {
-            "nodeSelector": {"matchLabels": {"kubernetes.io/hostname": "node-a"}},
-            "egressIP": BIND,
-        }
+        async def address() -> str | None:
+            async with sm() as session:
+                instance = await session.get(Instance, instance_id)
+                return await service.ssh_address(session, instance)
+
+        assert await address() == PUBLIC
+        monkeypatch.setattr(service.get_settings(), "public_ip_blocked_ports", "22,53")
+        assert await address() is None
+
+    def test_blocked_ports_setting(self):
+        """Fails when the default list is not the six blocked ports, or a value that is not a
+        port list starts the process."""
+
+        def parsed(**over: Any) -> tuple[int, ...]:
+            return Settings(environment="test", **over).parsed_public_ip_blocked_ports()
+
+        assert list(parsed()) == BLOCKED
+        assert parsed(public_ip_blocked_ports=" 443, 80,443 ,") == (80, 443)
+        assert parsed(public_ip_blocked_ports="") == ()
+        for bad in ("http", "0", "70000", "80-90"):
+            with pytest.raises(ValidationError):
+                parsed(public_ip_blocked_ports=bad)

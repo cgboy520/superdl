@@ -284,14 +284,6 @@
       "action": "排查批量注册，收紧验证。",
       "title": "注册量激增"
     },
-    "SshPortPoolExhausted": {
-      "action": "新实例会创建失败，释放已停机的实例。",
-      "title": "SSH 端口已用完"
-    },
-    "SshPortPoolLow": {
-      "action": "释放长期停机的实例。",
-      "title": "SSH 端口不多了"
-    },
     "SubscriptionUnpaidRunning": {
       "action": "手动停止实例，并检查到期处理任务。",
       "title": "包周期到期后仍在运行"
@@ -471,10 +463,10 @@
     "detach_own": "退出私网",
     "dissolve_org": "解散自己的组织",
     "invite": "邀请成员",
-    "leave_org": "退出组织",
-    "login": "登录",
     "kyc_scan_finish": "手机端完成刷脸",
     "kyc_scan_start": "手机端开始刷脸",
+    "leave_org": "退出组织",
+    "login": "登录",
     "logout": "退出登录",
     "logout_all": "退出全部设备",
     "mfa_login_verify": "两步验证",
@@ -502,6 +494,7 @@
     "revoke_invitation": "撤回邀请",
     "send_verification_code": "获取验证码",
     "set_auto_renew": "设置自动续费",
+    "set_instance_ports": "修改端口映射",
     "set_member_login": "允许或禁止成员登录",
     "set_warn_threshold": "设置余额提醒",
     "start_instance": "开机",
@@ -518,8 +511,7 @@
     "update_image": "修改自己的镜像",
     "update_member": "修改成员",
     "update_mount": "修改共享存储",
-    "update_org_gateway": "修改组织网关",
-    "update_public_ip_ports": "修改公网 IP 端口"
+    "update_org_gateway": "修改组织网关"
   },
   "category": {
     "auth": "登录",
@@ -578,8 +570,6 @@
     "obs_prometheus_unreachable": "连不上监控服务：图表和部分检查看不到数据",
     "obs_prometheus_url_localhost": "监控地址还是本机默认值",
     "payment_no_channel": "没有启用任何支付渠道：用户无法充值",
-    "ports_exhausted": "SSH 端口已用完：新实例会创建失败",
-    "ports_low": "SSH 端口只剩 {{free}} / {{total}} 个",
     "queue_dead": "「{{task_type}}」有 {{dead}} 个任务彻底失败",
     "queue_stuck": "「{{task_type}}」有 {{pending}} 个任务在等，最久 {{minutes}} 分钟",
     "sell_no_ready_node": "这个类型没有在线的节点",
@@ -615,7 +605,6 @@
     "jobs_payment": "支付任务",
     "obs_alert_delivery": "告警送达",
     "obs_prometheus": "监控服务",
-    "ports_ssh": "SSH 端口",
     "sell_cpu": "CPU",
     "sell_dedicated": "专用型",
     "sell_shared": "共享型",
@@ -648,6 +637,7 @@
     "custom_image_patrol": "检查用户镜像",
     "daily_disk_settlement": "每日磁盘结算",
     "deletion_patrol": "处理注销申请",
+    "fabric_patrol": "回收闲置的高速网地址",
     "fund_reconcile": "资金对账",
     "health_sweep": "检查平台状态",
     "hourly_settlement": "每小时结算",
@@ -708,8 +698,8 @@
     "orgs_invite_notify": "发送组织邀请",
     "orgs_mount_check": "检查共享存储",
     "orgs_mount_sweep": "清理共享存储",
-    "publicip_apply": "配置公网 IP",
-    "publicip_release": "释放公网 IP",
+    "publicip_converge": "应用公网 IP 绑定",
+    "publicip_pool": "同步公网 IP 地址",
     "service_retire": "下线在线服务"
   }
 }

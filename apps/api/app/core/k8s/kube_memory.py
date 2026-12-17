@@ -27,7 +27,7 @@ from app.core.k8s.kube import (
 )
 from app.core.timeutil import now_utc
 
-NODE_PORT_FIRST = 30000
+NODE_PORT_FIRST = 20000
 NODE_PORT_LAST = 32767
 HISTORY_EVENTS = 1000
 

@@ -166,6 +166,38 @@ if [[ -f "$app_gateway" ]]; then
   done
   [[ "$admin_wide" == "0" ]] && ok "$app_gateway admin allow-list has no whole CGNAT/private range"
 fi
+# The client address rests on three values that describe one chain: the Pod range (Cilium pool,
+# SUPERDL_TENANT_POD_CIDR), the addresses the API trusts (FORWARDED_ALLOW_IPS) and the layers Envoy
+# skips (numTrustedHops).
+app_config=../app/k8s/00-namespace-config.yaml
+if [[ -f "$app_config" && -f "$app_gateway" ]]; then
+  pod_cidr="$(sed -nE 's/^ *SUPERDL_TENANT_POD_CIDR: *"([^"]+)".*/\1/p' "$app_config" | head -1)"
+  allow_ips="$(sed -nE 's/^ *FORWARDED_ALLOW_IPS: *"([^"]*)".*/\1/p' "$app_config" | head -1)"
+  hops="$(grep -vE '^\s*#' "$app_gateway" | sed -nE 's/^ *numTrustedHops: *([0-9]+).*/\1/p' | head -1)"
+  pool_cidr="$(awk '/^ipam:/{f=1} f && /cidrs:/{getline; gsub(/[ -]/, ""); print; exit}' values/cilium.yaml)"
+  upstream=0
+  has_pods=0
+  IFS=',' read -ra allow_list <<< "$allow_ips"
+  for entry in "${allow_list[@]}"; do
+    entry="${entry// /}"
+    [[ -z "$entry" ]] && continue
+    if [[ "$entry" == "$pod_cidr" ]]; then has_pods=1; else upstream=$((upstream + 1)); fi
+  done
+  if [[ "$pool_cidr" == "$pod_cidr" ]]; then
+    ok "the Pod range is $pod_cidr in values/cilium.yaml and $app_config"
+  else
+    miss "the Pod range differs: values/cilium.yaml has ${pool_cidr:-none}, SUPERDL_TENANT_POD_CIDR in $app_config has ${pod_cidr:-none}"
+  fi
+  if [[ "$allow_ips" == *"*"* || "$has_pods" == "0" ]]; then
+    miss "FORWARDED_ALLOW_IPS in $app_config must list the Pod range $pod_cidr (the Envoy data plane) and never '*'"
+  elif [[ "${hops:-0}" == "0" && "$upstream" != "0" ]]; then
+    miss "FORWARDED_ALLOW_IPS lists $upstream upstream layer(s) but numTrustedHops in $app_gateway is 0: Envoy would take the upstream layer for the client (per-IP limits and the admin allow-list see its address)"
+  elif [[ "${hops:-0}" != "0" && "$upstream" == "0" ]]; then
+    miss "numTrustedHops in $app_gateway is $hops but FORWARDED_ALLOW_IPS lists no upstream layer: the API would record the upstream layer as the client"
+  else
+    ok "client address chain: numTrustedHops=${hops:-0}, $upstream upstream layer(s) in FORWARDED_ALLOW_IPS"
+  fi
+fi
 
 say "== Billing database PITR (the real RPO guarantee: cnpg tier or a written managed-PG confirmation, one of the two) =="
 if grep -qE '^\s*cnpg:\s*\{[^}]*enabled:\s*true' "environments/$env_name.yaml"; then

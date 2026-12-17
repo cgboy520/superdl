@@ -337,7 +337,12 @@ function OverviewTab({ instance }: { instance: AdminInstanceOut }) {
     },
     { label: t("instances.colPrice"), value: formatHourlyPrice(instance.price_hourly) },
     { label: t("instances.image"), value: instance.image_ref, copy: instance.image_ref, mono: true },
-    { label: t("instances.sshPort"), value: instance.ssh_port },
+    {
+      label: t("instances.mappedPorts"),
+      value: Object.entries(instance.node_ports ?? {})
+        .map(([port, outside]) => `${port} → ${outside}`)
+        .join(", "),
+    },
     ...(instance.public_ip
       ? [
           {

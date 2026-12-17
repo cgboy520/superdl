@@ -32,11 +32,6 @@ export const PANEL_SERIES: Record<string, readonly (readonly [key: string, slot:
     ["running", 2],
     ["dead", 1],
   ],
-  ssh_port_pool: [
-    ["assigned", 0],
-    ["free", 2],
-    ["blocked", 1],
-  ],
   settlement_lag: [
     ["hourly", 0],
     ["daily_disk", 3],

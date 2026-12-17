@@ -284,14 +284,6 @@
       "action": "Check for bulk registration; tighten verification.",
       "title": "Sign-ups surging"
     },
-    "SshPortPoolExhausted": {
-      "action": "New instances will fail. Release stopped instances.",
-      "title": "SSH ports used up"
-    },
-    "SshPortPoolLow": {
-      "action": "Release long-stopped instances.",
-      "title": "SSH ports running low"
-    },
     "SubscriptionUnpaidRunning": {
       "action": "Stop the instance by hand and check the expiry job.",
       "title": "Expired subscription still running"
@@ -502,6 +494,7 @@
     "revoke_invitation": "Withdraw invitation",
     "send_verification_code": "Request verification code",
     "set_auto_renew": "Set auto-renewal",
+    "set_instance_ports": "Change mapped ports",
     "set_member_login": "Allow or block member sign-in",
     "set_warn_threshold": "Set low-balance warning",
     "start_instance": "Start instance",
@@ -518,8 +511,7 @@
     "update_image": "Edit own image",
     "update_member": "Edit member",
     "update_mount": "Edit shared storage",
-    "update_org_gateway": "Edit organization gateway",
-    "update_public_ip_ports": "Change public IP ports"
+    "update_org_gateway": "Edit organization gateway"
   },
   "category": {
     "auth": "Sign-in",
@@ -578,8 +570,6 @@
     "obs_prometheus_unreachable": "The metrics service is unreachable: charts and some checks are blind",
     "obs_prometheus_url_localhost": "The metrics address still points at the local default",
     "payment_no_channel": "No payment channel is enabled: users cannot top up",
-    "ports_exhausted": "No SSH port is free: new instances will fail",
-    "ports_low": "{{free}} of {{total}} SSH ports are free",
     "queue_dead": "{{dead}} tasks of {{task_type}} failed for good",
     "queue_stuck": "{{pending}} tasks of {{task_type}} wait, the oldest for {{minutes}} minutes",
     "sell_no_ready_node": "No node of this type is online",
@@ -615,7 +605,6 @@
     "jobs_payment": "Payment jobs",
     "obs_alert_delivery": "Alert delivery",
     "obs_prometheus": "Metrics service",
-    "ports_ssh": "SSH ports",
     "sell_cpu": "CPU type",
     "sell_dedicated": "Dedicated type",
     "sell_shared": "Shared type",
@@ -648,6 +637,7 @@
     "custom_image_patrol": "Check user images",
     "daily_disk_settlement": "Daily disk settlement",
     "deletion_patrol": "Process account deletions",
+    "fabric_patrol": "Free unused high-speed network addresses",
     "fund_reconcile": "Reconcile funds",
     "health_sweep": "Check platform status",
     "hourly_settlement": "Hourly settlement",
@@ -708,8 +698,8 @@
     "orgs_invite_notify": "Send organization invitation",
     "orgs_mount_check": "Check shared storage",
     "orgs_mount_sweep": "Clean shared storage",
-    "publicip_apply": "Apply public IP",
-    "publicip_release": "Release public IP",
+    "publicip_converge": "Apply public IP binding",
+    "publicip_pool": "Sync public IP address",
     "service_retire": "Retire service"
   }
 }

@@ -62,6 +62,8 @@ The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 6 
 
 **Light tier single machine**: tenant Jupyter is one HTTPRoute per instance; give the `EnvoyProxy` enough memory limit or set a hard cap on instances per machine, sized after a real load test.
 
+**Light tier monitoring** is sized for a server with a few nodes: Prometheus 1Gi (`values/light/kps-light.yaml`), Loki 512Mi (`values/light/loki-light.yaml`), 256Mi per log collector (`values/alloy.yaml`). Series and log volume grow with nodes and Pods; a cluster of tens of nodes raises these limits, or the three are killed for memory and instance logs and metrics go missing.
+
 ## Path A: full (RKE2 production)
 
 1. **server nodes** (install baseline in `../ansible/`):
@@ -107,6 +109,10 @@ kubectl get node <node> -o jsonpath='{.status.allocatable}' | tr ',' '\n' | grep
 1. Layout name not accepted (`Selected MIG configuration not present in config file` or similar): the profile is not in mig-manager's config for this card. Unlist the SKU, list one whose slice the card supports, and report the model so its row in `core/gpu_models.MIG_PROFILES` is corrected.
 2. GPU busy or reset failed: a process outside the platform holds the card. Stop it, or reboot the node; some driver / model combinations need a full reboot to change MIG mode.
 3. After the cause is removed, make mig-manager run again by clearing its state: `kubectl label node <node> nvidia.com/mig.config.state-`. This key is outside the platform's allow-list on purpose and needs cluster-admin. The alert clears once the state reads `success`.
+
+## High-speed fabric (optional)
+
+The release `network-operator` (NVIDIA Network Operator: Multus, the CNI plugins, the SR-IOV Network Operator) and the manifests in `fabric/` are off unless the environment file sets `networkOperator: {enabled: true}`; node, switch and platform steps are in [`runbooks/r9-fabric.md`](./runbooks/r9-fabric.md), the platform side in [`docs/reference/fabric.md`](../../docs/reference/fabric.md).
 
 ## Platform component placement label
 
@@ -159,17 +165,35 @@ kubectl label nodes -l node-role.kubernetes.io/control-plane \
 
 ### Cilium notes
 
-Public IPs use Cilium's egress gateway (`egressGateway.enabled` in `values/cilium.yaml`, both tiers): an instance with a bound address leaves through its own node with that address. Turning it on restarts the Cilium agents node by node; the policies are written per binding by the platform, none ships here (`docs/reference/publicip.md`).
+Pod addresses come from Cilium's multi-pool IPAM (`ipam.mode: multi-pool` in `values/cilium.yaml`, both tiers): every node draws `/24` blocks from the pool `default`, which the operator creates with the range of `cluster-cidr` in the rke2 / k3s `server-config.yaml` (10.42.0.0/16); change both together. A public IP is a single-address pool the platform writes and the bound instance's Pod names (`docs/reference/publicip.md`); none ships here.
 
-**Five Cilium policy semantics must be supplied by `cilium-policies.yaml`** (shipped by the cilium release postsync); when it is missing the symptom is "every component Running but the platform cannot reach the database and tenant SSH is dead":
+**Switching an installed cluster to multi-pool IPAM.** The operator's cluster-pool migration (`enable-cluster-pool-to-multi-pool-migration`) also converts a cluster of `ipam.mode: kubernetes`: every node keeps its Pod range as its block of the pool `default`, Pods keep their addresses and stay connected. Do it before the release that needs it:
+
+1. Switch the configuration and restart the operator only (the chart and values as the `cilium` release of `helmfile.yaml.gotmpl` names them, `--version` its version):
+
+   ```bash
+   helm upgrade cilium cilium/cilium -n kube-system --version <version> \
+     -f values/cilium.yaml [-f values/light/cilium-light.yaml] \
+     --set-string extraConfig.enable-cluster-pool-to-multi-pool-migration=true \
+     --set operator.rollOutPods=true --set rollOutCiliumPods=false
+   kubectl -n kube-system rollout status deployment/cilium-operator
+   ```
+
+2. `kubectl get ciliumpodippools` lists `default`; `kubectl get ciliumnodes -o custom-columns=NODE:.metadata.name,ALLOCATED:.spec.ipam.pools.allocated` shows for every node the range `kubectl get nodes -o custom-columns=NODE:.metadata.name,RANGE:.spec.podCIDR` shows. Go on only when all match.
+3. Restart the agents, a node at a time or all at once: `kubectl -n kube-system rollout restart daemonset/cilium`, wait for the rollout.
+4. `helmfile -e <full|light> -l name=cilium apply` (drops the migration flag, which only the operator reads), then `kubectl -n kube-system rollout restart deployment/cilium-operator`.
+5. Check Pod-to-Pod and Service traffic across nodes, and that a new Pod gets an address inside its node's block.
+
+A node whose block differs from its old range after step 3 cannot reach its old Pods: re-create that node's Pods that are not on the host network (`kubectl delete pod`, their controllers bring them back); a running instance whose Pod is deleted is marked failed (`pod_lost`), so stop instances on such a node first.
+
+**Two Cilium policy semantics must be supplied by `cilium-policies.yaml`** (shipped by the cilium release postsync); when it is missing the symptom is "every component Running but the platform cannot reach the database". The policies of tenant namespaces are written by the platform (`docs/reference/security.md`), none ships here.
 
 - **`ipBlock` does not select nodes.** In Cilium a node is the reserved identity `host` / `remote-node`, independent of its IP. `policyCIDRMatchMode: [nodes]` in `values/cilium.yaml` only lets CIDR selectors cover `remote-node`; the local `host` (the platform database runs on the node host) still has to be allowed by identity.
-- **The SNAT source of a NodePort is the entry node's `cilium_host`.** That address is **allocated dynamically** from the Pod CIDR and falls inside the `except 10.42.0.0/16` of `tenant-default`, so allowing by address does not match; `cilium-policies.yaml` allows by identity.
 - **Third-party providers are allowed by FQDN, not CIDR.** `superdl-platform-provider-egress` lets `superdl-api` / `superdl-worker` reach on 443 every fixed host the backend calls: SMS (`dysmsapi.aliyuncs.com`, `api.twilio.com`), CAPTCHA (`challenges.cloudflare.com`, `captcha.cn-shanghai.aliyuncs.com`), identity verification (`cloudauth.cn-shanghai.aliyuncs.com`, `cloudauth.cn-beijing.aliyuncs.com`) and the payment channels (`openapi.alipay.com`, `api.mch.weixin.qq.com`, `api.stripe.com`), with the DNS rule that feeds Cilium's DNS proxy (`toFQDNs`). `apps/api/tests/test_egress_allowlist.py` fails when the code calls a host the list lacks. **The mail relay is operator-chosen**: `superdl-platform-smtp-egress` ships with the placeholder `smtp-relay.invalid` (no mail leaves the cluster); replace it with the `smtp_host` platform setting, and the ports when `smtp_port` is neither 465 nor 587, before switching `email_provider` to `smtp`. Object storage, the registry and the database stay CIDR rules in `../app/k8s/09-networkpolicy.yaml`.
-- **A NetworkPolicy cannot name ICMP.** `superdl-tenant-icmp-egress` lets instances ping public addresses; its excluded ranges are the `PRIVATE_CIDRS` of the tenant NetworkPolicy.
-- **A node on a public address matches the tenant's public egress ranges** (the other effect of `policyCIDRMatchMode: [nodes]`). `superdl-tenant-node-egress-deny` refuses every connection an instance opens to `host` / `remote-node` / `kube-apiserver`; replies to connections a node opened (SSH NodePort, probes) pass, and a NodePort addressed through a node is translated to its Pod before the policy applies.
 
-After installing or changing Cilium, test for real: the three platform domains, tenant Jupyter, and the tenant SSH NodePort **from at least two different nodes**.
+The node port range is 20000–32767: `service-node-port-range` in the rke2 / k3s `server-config.yaml` and `nodePort.range` in `values/cilium.yaml` carry the same range (SSH and the ports instance owners map; the address the instance wildcard domain resolves to forwards the whole range).
+
+After installing or changing Cilium, test for real: the three platform domains, tenant Jupyter, and a tenant SSH node port **from at least two different nodes**.
 
 4. **GPU nodes**: as full step 5. On a single machine the server host runs the node-join command generated by the admin console directly: the script detects the running local `k3s.service` and takes the server path (no agent install, no server config change; one k3s restart after the first toolkit install; the platform applies the pool label once the node is Ready). The server's `superdl-infra` VG and `superdl.io/infra-storage=true` label come before `./apply.sh light` (runbooks/ceph-storage.md section 1); node-join creates no volume group.
 5. Capability boundary: the component surface is not cut down (the kata / mig pools work alike); tier availability depends on **whether the pool has Ready nodes**; a single machine carries a single pool label, so choosing hami leaves no kata/mig pool and listing dedicated whole-card and shared·standard SKUs is blocked by hard validation. Pure CPU specs on the hami pool can be sold on that machine. The admin "Cluster" page keeps the "lightweight cluster" yellow bar and the component health checks.

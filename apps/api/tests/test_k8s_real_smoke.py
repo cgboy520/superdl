@@ -10,26 +10,24 @@ from typing import Any
 import pytest
 from kubernetes_asyncio import client as k8s_client
 
-from app.core.config import get_settings
 from app.core.k8s.base import (
+    FABRIC_NAD_NAME,
+    FABRIC_VM_NAD_NAME,
     GATEWAY_APP_LISTENER,
     GATEWAY_NAME,
+    IP_POOL_SKIP_MASQUERADE_ANNOTATION,
     NETGW_LABEL,
     NETGW_NAMESPACE,
-    POOL_NODE_LABEL,
     PREWARM_NAMESPACE,
-    PUBIP_APPLIED_CONFIGMAP,
     PUBIP_DESIRED_CONFIGMAP,
-    PUBIP_LB_CLASS,
     PUBIP_NAMESPACE,
     TENANT_CAPABILITIES,
     CephVolumeSpec,
+    FabricNetwork,
     InstancePodSpec,
     NetgwInstanceForward,
     NetgwIntranetForward,
     NetgwSpec,
-    PublicIpNode,
-    PublicIpObserved,
     PublicIpSpec,
     ceph_pv_name,
     ceph_secret_name,
@@ -38,13 +36,17 @@ from app.core.k8s.base import (
     jupyter_service_name,
     netgw_object_name,
     pubip_object_name,
+    pubip_pool_name,
 )
 from app.core.k8s.kube import (
+    CILIUM_NETWORK_POLICY,
+    CILIUM_POD_IP_POOL,
     CONFIG_MAP,
     DEPLOYMENT,
     HTTP_ROUTE,
     LIMIT_RANGE,
     NAMESPACE,
+    NETWORK_ATTACHMENT,
     NETWORK_POLICY,
     NODE,
     PERSISTENT_VOLUME,
@@ -140,7 +142,7 @@ async def _wait_pvc_gone(orch: Orchestrator, namespace: str, pvc_name: str) -> N
 
 
 async def test_namespace_security_baseline(orch: Orchestrator, namespace: str) -> None:
-    """Tenant namespace PSA, NetworkPolicy, quota and per-disk PVC apply idempotently."""
+    """Tenant namespace PSA, policy, quota and per-disk PVC apply idempotently."""
     await orch.ensure_namespace(namespace)
 
     ns: Any = await orch.kube.get(NAMESPACE, namespace)
@@ -148,20 +150,11 @@ async def test_namespace_security_baseline(orch: Orchestrator, namespace: str) -
     assert ns.metadata.labels["pod-security.kubernetes.io/enforce"] == "privileged"
     assert ns.metadata.labels["pod-security.kubernetes.io/audit"] == "restricted"
 
-    netpol: Any = await orch.kube.get(NETWORK_POLICY, "tenant-default", namespace)
-    spec = netpol.spec
-    assert spec is not None and set(spec.policy_types) == {"Ingress", "Egress"}
-    assert spec.egress is not None and len(spec.egress) == 5
-    tcp_rule = spec.egress[1]
-    assert tcp_rule.ports is not None and any(p.end_port for p in tcp_rule.ports)
-    assert tcp_rule.to is not None and tcp_rule.to[0].ip_block is not None
-    assert set(tcp_rule.to[0].ip_block._except or []) == set(PRIVATE_CIDRS)
-    assert spec.ingress is not None and len(spec.ingress) == 4
-    same_account = spec.egress[4].to[0]
-    assert same_account.pod_selector is not None and same_account.namespace_selector is None
-    ssh_block = spec.ingress[1]._from[0].ip_block
-    assert ssh_block is not None and ssh_block.cidr == "0.0.0.0/0"
-    assert ssh_block._except == [get_settings().tenant_pod_cidr]
+    policy: Any = await orch.kube.get(CILIUM_NETWORK_POLICY, "tenant-default", namespace)
+    assert policy["spec"]["endpointSelector"] == {}
+    assert len(policy["spec"]["egress"]) == 4 and len(policy["spec"]["egressDeny"]) == 2
+    internet = policy["spec"]["egress"][3]["toCIDRSet"][0]
+    assert internet["cidr"] == "0.0.0.0/0" and set(internet["except"]) == set(PRIVATE_CIDRS)
 
     quota: Any = await orch.kube.get(RESOURCE_QUOTA, "tenant-quota", namespace)
     assert quota.spec is not None and "pods" in quota.spec.hard
@@ -284,7 +277,7 @@ async def test_ensure_namespace_under_the_cluster_worker_sa(orch_restricted: Orc
         for kind, name in (
             (RESOURCE_QUOTA, "tenant-quota"),
             (LIMIT_RANGE, "tenant-defaults"),
-            (NETWORK_POLICY, "tenant-default"),
+            (CILIUM_NETWORK_POLICY, "tenant-default"),
         ):
             assert await orch_restricted.kube.get(kind, name, ns) is not None
     finally:
@@ -314,10 +307,11 @@ async def test_instance_and_gateway_writes_under_the_cluster_worker_sa(
             vcpu=1,
             mem_gb=1,
             system_disk_pvc=instance_disk_pvc_name(name),
-            ssh_node_port=31998,
             jupyter_host=f"{name}.app.example.invalid",
             secret_env={"JUPYTER_TOKEN": "smoke"},
         )
+        ports = await orch_restricted.apply_instance_ports(ns, name, {22: None, 8080: None})
+        assert await orch_restricted.apply_instance_ports(ns, name, ports) == ports
         await orch_restricted.create_instance(spec)
         await orch_restricted.create_instance(spec)
         assert (await orch_restricted.get_status(ns, name)).exists
@@ -390,7 +384,6 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
         mem_gb=1,
         node_name=node,
         system_disk_pvc=instance_disk_pvc_name(name),
-        ssh_node_port=31999,
         jupyter_host=f"{name}.app.example.invalid",
         secret_env={"JUPYTER_TOKEN": "smoke"},
         authorized_keys=(
@@ -399,6 +392,7 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     )
     system = _ceph_volume(namespace, instance_disk_pvc_name(name), f"u1-sys-{name}")
     await orch.ensure_ceph_volume(system)
+    ports = await orch.apply_instance_ports(namespace, name, {22: None, 8080: None})
     await orch.create_instance(spec)
     await orch.create_instance(spec)
 
@@ -432,7 +426,10 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     pvc_name = instance_disk_pvc_name(name)
     assert await orch.kube.get(PERSISTENT_VOLUME_CLAIM, pvc_name, namespace) is not None
     svc: Any = await orch.kube.get(SERVICE, name, namespace)
-    assert svc.spec is not None and svc.spec.ports[0].node_port == 31999
+    assert {p.port: p.node_port for p in svc.spec.ports} == ports and len(ports) == 2
+    kept = await orch.apply_instance_ports(namespace, name, {22: ports[22], 6006: None})
+    assert kept[22] == ports[22] and set(kept) == {22, 6006}
+    assert await orch.kube.get(CILIUM_NETWORK_POLICY, name, namespace) is not None
     assert await orch.kube.get(SERVICE, jupyter_service_name(name), namespace) is not None
     route: Any = await orch.kube.get(HTTP_ROUTE, name, namespace)
     parent = route["spec"]["parentRefs"][0]
@@ -597,82 +594,80 @@ async def test_netgw_org_converges_per_namespace_and_sweeps(
 async def test_public_ip_objects_under_the_cluster_worker_sa(
     orch: Orchestrator, orch_restricted: Orchestrator
 ) -> None:
-    """Fails when the tenant worker's identity cannot write, change, read back or remove what a
-    public IP binding needs on a real API server, when a port change replaces the Service (open
-    connections would drop), or when a node report from another boot counts. Needs
-    deploy/pubip/agent.yaml and the CiliumEgressGatewayPolicy CRD in the cluster."""
+    """Fails when the tenant worker's identity cannot write, read back or remove what a public
+    IP binding needs on a real API server: the address pool, the instance's policy and the node
+    address table. Needs deploy/pubip/agent.yaml and the Cilium CRDs in the cluster."""
     ns = f"tenant-pubip-{uuid.uuid4().hex[:8]}"
     instance = f"box-{uuid.uuid4().hex[:8]}"
     bind = "10.24.2.77"
-    spec = PublicIpSpec(namespace=ns, instance=instance, bind_address=bind, ports=(("TCP", 22),))
-    name = pubip_object_name(instance)
-    node: Any = (await orch.kube.list(NODE))[0]
-    node_name, boot_id = node.metadata.name, node.status.node_info.boot_id
-    pooled = POOL_NODE_LABEL in (node.metadata.labels or {})
-
-    async def report(value: str | None) -> None:
-        await orch.kube.patch(
-            CONFIG_MAP, PUBIP_APPLIED_CONFIGMAP, {"data": {node_name: value}}, PUBIP_NAMESPACE
-        )
-
-    async def label(value: str | None) -> None:
-        await orch.kube.patch(NODE, node_name, {"metadata": {"labels": {POOL_NODE_LABEL: value}}})
+    spec = PublicIpSpec(namespace=ns, instance=instance, bind_address=bind)
+    node_name = (await orch.kube.list(NODE))[0].metadata.name
 
     async def desired() -> dict[str, str]:
         cm: Any = await orch.kube.get(CONFIG_MAP, PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
         return cm.data or {}
 
-    async def observed() -> list[PublicIpObserved]:
-        return [o for o in await orch_restricted.list_public_ips() if o.instance == instance]
-
-    if not pooled:
-        await label("hami")
     await orch_restricted.ensure_namespace(ns)
     try:
-        await orch_restricted.apply_public_ip(spec)
-        svc: Any = await orch.kube.get(SERVICE, name, ns)
-        assert (svc.spec.type, svc.spec.load_balancer_class) == ("LoadBalancer", PUBIP_LB_CLASS)
-        assert [p.node_port for p in svc.spec.ports] == [None]
-        assert [i.ip for i in svc.status.load_balancer.ingress] == [bind]
-
-        both = (("TCP", 22), ("UDP", 5000))
-        await orch_restricted.apply_public_ip(replace(spec, ports=both))
-        changed: Any = await orch.kube.get(SERVICE, name, ns)
-        assert changed.metadata.uid == svc.metadata.uid
-        assert tuple((p.protocol, p.port) for p in changed.spec.ports) == both
-        assert [i.ip for i in changed.status.load_balancer.ingress] == [bind]
-        policy: Any = await orch.kube.get(NETWORK_POLICY, name, ns)
-        assert tuple((p.protocol, p.port) for p in policy.spec.ingress[0].ports) == both
+        for blocked in ((53,), (53, 443)):
+            await orch_restricted.apply_public_ip(spec, blocked)
+        pool: Any = await orch.kube.get(CILIUM_POD_IP_POOL, pubip_pool_name(bind))
+        assert pool["spec"]["ipv4"] == {"cidrs": [f"{bind}/32"], "maskSize": 32}
+        assert pool["metadata"]["annotations"][IP_POOL_SKIP_MASQUERADE_ANNOTATION] == "true"
+        policy: Any = await orch.kube.get(CILIUM_NETWORK_POLICY, pubip_object_name(instance), ns)
+        assert policy["spec"]["ingress"] == [{"fromEntities": ["world"]}]
+        denied = policy["spec"]["ingressDeny"][0]["toPorts"][0]["ports"]
+        assert {(p["port"], p["protocol"]) for p in denied} == {
+            (port, protocol) for port in ("53", "443") for protocol in ("TCP", "UDP")
+        }
+        seen = await orch_restricted.list_public_ips()
+        assert seen.policies[instance] == ns and bind in seen.pools
 
         await orch_restricted.write_public_ip_addresses({node_name: [bind], "gone": ["10.24.2.78"]})
         await orch_restricted.write_public_ip_addresses({node_name: [bind]})
         assert await desired() == {node_name: bind}
 
-        await report(f"another-boot={bind}")
-        assert node_name not in await orch_restricted.public_ip_nodes()
-        await report(f"{boot_id}={bind}")
-        assert (await orch_restricted.public_ip_nodes())[node_name] == PublicIpNode(
-            boot_id=boot_id, addresses=frozenset({bind})
-        )
-
-        await orch_restricted.apply_public_ip_egress(spec, node="elsewhere", boot_id="old")
-        await orch_restricted.apply_public_ip_egress(spec, node=node_name, boot_id=boot_id)
-        assert await observed() == [
-            PublicIpObserved(
-                instance=instance, namespace=ns, egress_node=node_name, egress_boot=boot_id
-            )
-        ]
-
         for _ in range(2):
-            await orch_restricted.delete_public_ip_egress(instance)
             await orch_restricted.delete_public_ip(ns, instance)
-        assert await observed() == []
+            await orch_restricted.delete_public_ip_pool(bind)
+        seen = await orch_restricted.list_public_ips()
+        assert instance not in seen.policies and bind not in seen.pools
         await orch_restricted.write_public_ip_addresses({})
         assert await desired() == {}
     finally:
-        await orch.delete_public_ip_egress(instance)
+        await orch.delete_public_ip_pool(bind)
         await orch.write_public_ip_addresses({})
-        await report(None)
-        if not pooled:
-            await label(None)
+        await orch.kube.delete(NAMESPACE, ns)
+
+
+async def test_fabric_networks_under_the_cluster_worker_sa(
+    orch: Orchestrator, orch_restricted: Orchestrator
+) -> None:
+    """Fails when the cluster worker's identity cannot write an account's fabric network
+    definitions or take them away again (the fabric patrol would never free a VLAN). Needs the
+    NetworkAttachmentDefinition CRD in the cluster."""
+    ns = f"tenant-fabric-{uuid.uuid4().hex[:8]}"
+    network = FabricNetwork(
+        namespace=ns,
+        vlan=2001,
+        vlan_qos=3,
+        max_tx_mbps=50000,
+        mtu=9000,
+        vf_resource="nvidia.com/roce_vf",
+    )
+    await orch_restricted.ensure_namespace(ns)
+    try:
+        for vlan in (2001, 2002):
+            await orch_restricted.ensure_fabric_network(replace(network, vlan=vlan))
+        await orch_restricted.ensure_fabric_network(
+            replace(network, vf_resource="superdl.io/net-pci", vm=True)
+        )
+        shared: Any = await orch.kube.get(NETWORK_ATTACHMENT, FABRIC_NAD_NAME, ns)
+        assert '"vlan": 2002' in shared["spec"]["config"]
+        assert await orch.kube.get(NETWORK_ATTACHMENT, FABRIC_VM_NAD_NAME, ns) is not None
+        for _ in range(2):
+            await orch_restricted.delete_fabric_networks(ns)
+        for name in (FABRIC_NAD_NAME, FABRIC_VM_NAD_NAME):
+            assert await orch.kube.get(NETWORK_ATTACHMENT, name, ns) is None
+    finally:
         await orch.kube.delete(NAMESPACE, ns)

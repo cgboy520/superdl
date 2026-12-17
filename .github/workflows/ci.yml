@@ -43,7 +43,7 @@ jobs:
           {
             echo "api=$(hit '^(apps/api/|packages/api-client/openapi\.json$|deploy/cluster/values/(kps\.yaml|light/kps-light\.yaml)$|pyrightconfig\.json$|\.python-version$|\.github/workflows/ci\.yml$)')"
             echo "frontend=$(hit '^(apps/web/|apps/admin/|packages/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|turbo\.json$|eslint\.config\.mjs$|\.prettierrc$|\.prettierignore$|scripts/check-cjk\.sh$|scripts/check-copy-banned\.sh$|scripts/check-csp-hash\.sh$|scripts/check-page-skeleton\.py$|deploy/app/security-headers-web-csp\.conf$|\.github/workflows/ci\.yml$)')"
-            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_kube_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/(k8s|tests)/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|deploy/pubip/(agent\.yaml$|tests/(admission\.sh|egress-policy-crd\.yaml)$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
+            echo "k8s=$(hit '^(apps/api/app/core/(k8s/|gpu_adapter(/|\.py$)|gpu_models\.py$|registry\.py$)|apps/api/scripts/render_admission_probes\.py$|apps/api/tests/(test_k8s_real_smoke|test_kube_conformance|helpers)\.py$|apps/api/uv\.lock$|deploy/app/(k8s|tests)/|deploy/cluster/(admission/|gateway-api-crds\.sh$)|deploy/pubip/(agent\.yaml$|tests/admission\.sh$)|\.python-version$|\.github/workflows/ci\.yml$|\.github/kind-config\.yaml$)')"
             echo "manifest=$(hit '^(deploy/app/k8s/|deploy/pubip/agent\.yaml$|scripts/check-gateway-manifests\.py$|\.github/workflows/ci\.yml$)')"
             echo "cluster=$(hit '^(deploy/cluster/|\.github/workflows/ci\.yml$)')"
             echo "pylock=$(hit '^apps/api/uv\.lock$')"
@@ -153,7 +153,7 @@ jobs:
         run: |
           (cd apps/api && uv sync --frozen)
           bash deploy/app/tests/access.sh
-      - name: "Public IPs: RBAC surface, the address agent Pod and egress policy shapes (dry-run)"
+      - name: "Public IPs: RBAC surface, the address agent Pod, address pool and policy shapes (dry-run)"
         run: bash deploy/pubip/tests/admission.sh
       - name: Delete the admission policies
         run: kubectl delete -f deploy/cluster/admission/tenant-restrictions.yaml

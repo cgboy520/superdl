@@ -7,7 +7,7 @@ from enum import IntEnum
 
 from prometheus_client import Gauge
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core import metrics
 from app.core.components import SPLIT_COMPONENTS, WorkerComponent
@@ -18,13 +18,28 @@ logger = get_logger(__name__)
 
 
 class LockKey(IntEnum):
-    """Transaction-level locks (pg_advisory_xact_lock) of serialised writes."""
+    """Transaction-level locks (pg_advisory_xact_lock) of serialised writes; each is taken with a
+    scope (xact_lock)."""
 
     PLATFORM_CONFIG_WRITE = 1014
     PLACEMENT = 1020
     PUBLIC_IP_ADDRESS_TABLE = 1023
     PUBLIC_IP_POOL = 1024
     PUBLIC_IP_BINDING = 1025
+    NETGW_L3 = 1026
+    FABRIC_VLAN = 1027
+    FABRIC_ACCOUNT = 1028
+    CUSTOM_IMAGES = 1029
+    VERIFICATION_SEND = 1030
+    MIG_LAYOUT = 1031
+
+
+async def xact_lock(session: AsyncSession, key: LockKey, scope: int | str = 0) -> None:
+    """Hold the lock of (key, scope) until the transaction ends; a text scope is hashed."""
+    second = "hashtext(:scope)" if isinstance(scope, str) else ":scope"
+    await session.execute(
+        text(f"SELECT pg_advisory_xact_lock(:key, {second})"), {"key": int(key), "scope": scope}
+    )
 
 
 #: Session-level lock of a component's leadership: LEADER_KEY_BASE + its position.
@@ -40,7 +55,6 @@ def leader_key(component: WorkerComponent) -> int:
 #: the job) and with a single value (set to NaN: no comparison matches it, and max / min pass
 #: over it while the leader reports).
 _LABELLED_GAUGES: dict[str, tuple[Gauge, ...]] = {
-    "reconciler": (metrics.SSH_PORT_POOL,),
     "instance_tick": (metrics.RECONCILE_STUCK_INSTANCES,),
     "health_sweep": (metrics.CAPACITY_SLOTS, metrics.INSTANCES),
     "storage_patrol": (metrics.CEPH_GROUP_BYTES,),

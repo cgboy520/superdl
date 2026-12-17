@@ -16,6 +16,8 @@ etcd-s3-folder: "etcd-snapshots"
 agent-token: "CHANGE_ME_AGENT_TOKEN"
 embedded-registry: true
 supervisor-metrics: true
+# Node ports of instance port mappings; the same range as nodePort.range in values/cilium.yaml.
+service-node-port-range: "20000-32767"
 kube-apiserver-arg:
   - enable-admission-plugins=NodeRestriction
   - audit-policy-file=/etc/rancher/rke2/audit-policy.yaml

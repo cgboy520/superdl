@@ -5,8 +5,15 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.k8s.base import (
+    IP_POOL_ANNOTATION,
+    PUBIP_DESIRED_CONFIGMAP,
+    PUBIP_NAMESPACE,
+    pubip_object_name,
+)
+from app.core.k8s.kube import CILIUM_NETWORK_POLICY, CONFIG_MAP
 from app.modules.billing.models import BalanceLedger
-from app.modules.orchestrator.models import PortAllocation
+from app.modules.orchestrator.models import Instance
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
@@ -250,12 +257,10 @@ async def test_service_container_drill(client, sm, fake):
     assert svc["status"] == "running" and svc["ready"] is True
 
     async with sm() as session:
-        assigned = (
-            await session.execute(
-                select(PortAllocation).where(PortAllocation.instance_id.is_not(None))
-            )
-        ).scalars()
-        assert list(assigned) == []
+        instance = (
+            await session.execute(select(Instance).where(Instance.uuid == uuid))
+        ).scalar_one()
+        assert instance.node_ports == {}
 
     pod_spec = fake.pods[(f"tenant-{user_id}", uuid)].spec
     assert "hf_drill_secret" not in str(pod_spec.env)
@@ -511,8 +516,9 @@ async def test_subscription_drill(client, sm, fake):
 
 
 async def test_public_ip_drill(client, sm, fake):
-    """Fails when a public IP stops following its instance through bind → stop → start →
-    release, or the month paid at binding is charged again or handed back along the way."""
+    """Fails when a public IP stops following its instance through bind → restart → stop →
+    start → release (its Pod does not take the address, or the node is not told to answer for
+    it), or the month paid at binding is charged again or handed back along the way."""
     h, user_id, key_id = await funded_user(client, sm, "u13411113333@test.local", "200.00")
     ops = await admin_headers(sm, client, "ops")
     await set_platform_setting(sm, "public_ip_price_month", "50")
@@ -542,6 +548,13 @@ async def test_public_ip_drill(client, sm, fake):
         await drain(sm)
         return (await client.get(f"/api/v1/instances/{uuid}", headers=h)).json()
 
+    def table() -> dict[str, str]:
+        cm = fake.cluster.peek(CONFIG_MAP, PUBIP_DESIRED_CONFIGMAP, PUBIP_NAMESPACE)
+        return dict(cm.data or {})
+
+    def policy():
+        return fake.cluster.peek(CILIUM_NETWORK_POLICY, pubip_object_name(uuid), ns)
+
     resp = await client.post(
         "/api/v1/instances",
         json={"sku_id": sku_id, "image_ref": IMAGE_PYTORCH, "ssh_key_ids": [key_id]},
@@ -557,11 +570,19 @@ async def test_public_ip_drill(client, sm, fake):
     item = (await client.get(f"/api/v1/instances/{uuid}", headers=h)).json()
     assert (item["public_ip"]["address"], item["public_ip"]["state"]) == (
         "203.0.113.20",
-        "in_effect",
+        "restart_required",
     )
-    node = fake.pods[(ns, uuid)].node_name
-    assert fake.public_ip_table == {node: ("10.24.2.20",)}
-    assert fake.public_ip_egress[uuid][1] == node
+    assert table() == {}
+
+    await client.post(f"/api/v1/instances/{uuid}/restart", headers=h)
+    await drain(sm)
+    await reconcile_once(sm)
+    item = await running()
+    assert (item["status"], item["public_ip"]["state"]) == ("running", "in_effect")
+    pod = fake.pods[(ns, uuid)]
+    assert pod.spec.annotations[IP_POOL_ANNOTATION] == "pubip-10-24-2-20"
+    assert (pod.pod_ip, table()) == ("10.24.2.20", {pod.node_name: "10.24.2.20"})
+    assert policy() is not None
     access = (await client.get(f"/api/v1/instances/{uuid}/access", headers=h)).json()
     assert access["public_ssh_command"] == "ssh root@203.0.113.20"
 
@@ -571,13 +592,12 @@ async def test_public_ip_drill(client, sm, fake):
     await drain(sm)
     item = (await client.get(f"/api/v1/instances/{uuid}", headers=h)).json()
     assert (item["status"], item["public_ip"]["state"]) == ("stopped", "standby")
-    assert fake.public_ip_table == {} and uuid not in fake.public_ip_egress
-    assert uuid in fake.public_ips
+    assert table() == {} and policy() is not None
 
     await client.post(f"/api/v1/instances/{uuid}/start", headers=h)
     item = await running()
     assert (item["status"], item["public_ip"]["state"]) == ("running", "in_effect")
-    assert fake.public_ip_egress[uuid][1] == fake.pods[(ns, uuid)].node_name
+    assert table() == {fake.pods[(ns, uuid)].node_name: "10.24.2.20"}
 
     await client.post(f"/api/v1/instances/{uuid}/stop", headers=h)
     await drain(sm)
@@ -586,7 +606,7 @@ async def test_public_ip_drill(client, sm, fake):
     await drain(sm)
     await reconcile_once(sm)
     await drain(sm)
-    assert (fake.public_ips, fake.public_ip_egress, fake.public_ip_table) == ({}, {}, {})
+    assert (policy(), table()) == (None, {})
     pool = (await client.get("/api/admin/v1/public-ips", headers=ops)).json()
     assert [(p["address"], p["binding"]) for p in pool] == [("203.0.113.20", None)]
     history = (await client.get("/api/admin/v1/public-ips/bindings", headers=ops)).json()["items"]

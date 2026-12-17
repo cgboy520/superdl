@@ -64,8 +64,6 @@ class NetGateway(Base):
     config: Mapped[dict[str, Any]] = mapped_column(JSONB)
     secrets_encrypted: Mapped[str] = mapped_column(Text)
     public_key: Mapped[str | None] = mapped_column(String(64))
-    generation: Mapped[int] = mapped_column(default=1, server_default="1")
-    applied_generation: Mapped[int] = mapped_column(default=0, server_default="0")
     tunnel_up: Mapped[bool] = mapped_column(default=False, server_default="false")
     tunnel_changed_at: Mapped[datetime | None]
     pod_phase: Mapped[str | None] = mapped_column(String(32))

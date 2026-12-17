@@ -107,8 +107,9 @@ def build_access(instance: Instance) -> InstanceAccessOut:
     if instance.status != sm_def.RUNNING:
         raise AppError(ErrorCode.INSTANCE_INVALID_TRANSITION, key="orchestrator.accessNeedsRunning")
     out = InstanceAccessOut(internal_ip=instance.internal_ip)
+    out.port_host = jupyter_host(instance.uuid, settings)
     if instance.with_ssh:
-        out.ssh_host = jupyter_host(instance.uuid, settings)
+        out.ssh_host = out.port_host
         out.ssh_port = instance.ssh_port
         out.ssh_command = f"ssh root@{out.ssh_host} -p {instance.ssh_port}"
     if instance.workload_type == WORKLOAD_DEV:

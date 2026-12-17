@@ -126,10 +126,10 @@
       "disconnected": "未连接"
     },
     "publicIp": {
-      "applying": "配置中",
       "in_effect": "已生效",
       "released": "已释放",
       "releasing": "释放中",
+      "restart_required": "待重启",
       "standby": "已保留"
     },
     "deletion": {

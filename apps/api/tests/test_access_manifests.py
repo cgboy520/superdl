@@ -92,7 +92,8 @@ class TestAdmissionPolicies:
             "prewarm-pod",
             "netgw-deployment",
             "netgw-pod",
-            "pubip-egress-policy",
+            "pubip-policy",
+            "pubip-pool",
             "ceph-pv",
         } <= names
         assert any(name.startswith("deny-") for name in names)

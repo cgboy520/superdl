@@ -1,18 +1,20 @@
-"""R9 high-speed fabric: an account's VLAN and /24, its instances' addresses, and the fabric
+"""R9 high-speed fabric: an account's VLAN and /24, its instances' addresses, the fabric
 attachment of an instance's next Pod (one SR-IOV VF in the account's VLAN, R9 in
-docs/decisions.md)."""
+docs/decisions.md), and what the patrol gives back."""
 
 import ipaddress
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.allocation import lowest_free
 from app.core.config import get_settings
 from app.core.k8s.base import FabricAttach, FabricNetwork
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.modules.fabric.models import FabricAccount, FabricAddress
-from app.modules.orchestrator.queries import unreleased_instance_ids_of_user
+from app.modules.orchestrator.queries import unreleased_instance_ids
 
 logger = get_logger(__name__)
 
@@ -47,16 +49,18 @@ def account_subnet(vlan: int) -> ipaddress.IPv4Network:
     return ipaddress.IPv4Network((int(pool.network_address) + index * 256, 24))
 
 
-async def ensure_account(session: AsyncSession, user_id: int) -> FabricAccount:
-    """The account's slot, allocated on first use (lowest free VLAN). A concurrent allocation of
-    the same VLAN fails on its unique key and the caller's outbox task retries."""
+async def _account(session: AsyncSession, user_id: int) -> FabricAccount:
+    """The account's slot, allocated on first use: the lowest free VLAN and the /24 it names."""
     row = await session.get(FabricAccount, user_id)
     if row is not None:
         return row
     s = get_settings()
-    taken = set((await session.execute(select(FabricAccount.vlan))).scalars())
-    vlan = next(
-        (v for v in range(s.fabric_vlan_min, s.fabric_vlan_max + 1) if v not in taken), None
+    vlan = await lowest_free(
+        session,
+        LockKey.FABRIC_VLAN,
+        0,
+        range(s.fabric_vlan_min, s.fabric_vlan_max + 1),
+        select(FabricAccount.vlan),
     )
     if vlan is None:
         raise RuntimeError("fabric VLAN range exhausted")
@@ -67,45 +71,68 @@ async def ensure_account(session: AsyncSession, user_id: int) -> FabricAccount:
     return row
 
 
-async def instance_address(session: AsyncSession, instance: Any, account: FabricAccount) -> str:
-    """The instance's address in CIDR form: kept from an earlier Pod, else the lowest free host of
-    the account's /24 (rows of the account's released instances are reclaimed first)."""
-    rows = list(
-        (
-            await session.execute(
-                select(FabricAddress).where(FabricAddress.user_id == instance.user_id)
-            )
-        ).scalars()
-    )
+async def _address(session: AsyncSession, instance: Any, account: FabricAccount) -> str:
+    """The instance's address in CIDR form: the one it already has, else the lowest free host of
+    the account's /24."""
     net = ipaddress.IPv4Network(account.subnet)
-    mine = next((r for r in rows if r.instance_id == instance.id), None)
-    if mine is not None:
-        return f"{mine.address}/{net.prefixlen}"
-    live = await unreleased_instance_ids_of_user(session, instance.user_id)
-    stale = [r for r in rows if r.instance_id not in live]
-    for r in stale:
-        await session.delete(r)
-    if stale:
+    row = await session.get(FabricAddress, instance.id)
+    if row is None:
+        host = await lowest_free(
+            session,
+            LockKey.FABRIC_ACCOUNT,
+            instance.user_id,
+            (str(h) for h in net.hosts()),
+            select(FabricAddress.address).where(FabricAddress.user_id == instance.user_id),
+        )
+        if host is None:
+            raise RuntimeError(f"fabric subnet {net} of user {instance.user_id} is full")
+        row = FabricAddress(instance_id=instance.id, user_id=instance.user_id, address=host)
+        session.add(row)
         await session.flush()
-    used = {r.address for r in rows if r.instance_id in live}
-    host = next((h for h in net.hosts() if str(h) not in used), None)
-    if host is None:
-        raise RuntimeError(f"fabric subnet {net} of user {instance.user_id} is full")
-    session.add(FabricAddress(instance_id=instance.id, user_id=instance.user_id, address=str(host)))
-    await session.flush()
-    return f"{host}/{net.prefixlen}"
+    return f"{row.address}/{net.prefixlen}"
+
+
+async def free_released(session: AsyncSession) -> int:
+    """Delete the addresses of released instances (no commit); returns how many."""
+    held = set((await session.scalars(select(FabricAddress.instance_id))).all())
+    gone = held - await unreleased_instance_ids(session, held)
+    if gone:
+        await session.execute(delete(FabricAddress).where(FabricAddress.instance_id.in_(gone)))
+    return len(gone)
+
+
+async def idle_accounts(session: AsyncSession) -> list[int]:
+    """Accounts that hold a slot and no address."""
+    rows = await session.scalars(
+        select(FabricAccount.user_id)
+        .where(~exists().where(FabricAddress.user_id == FabricAccount.user_id))
+        .order_by(FabricAccount.user_id)
+    )
+    return list(rows)
+
+
+async def lock_idle_account(session: AsyncSession, user_id: int) -> FabricAccount | None:
+    """The account's slot when it still holds no address, read under the account's lock: no Pod
+    of the account can be given the fabric until the transaction ends."""
+    await xact_lock(session, LockKey.FABRIC_ACCOUNT, user_id)
+    if await session.scalar(
+        select(FabricAddress.instance_id).where(FabricAddress.user_id == user_id).limit(1)
+    ):
+        return None
+    return await session.get(FabricAccount, user_id)
 
 
 async def instance_attach(session: AsyncSession, instance: Any) -> FabricAttach | None:
     """Fabric side of the instance's next Pod: None when it does not qualify; otherwise the
-    account slot and the instance address are allocated. The caller ensures
-    FabricAttach.network in the namespace before it creates the Pod."""
+    account slot and the instance address are allocated under the account's lock. The caller
+    ensures FabricAttach.network in the namespace and creates the Pod in the same transaction."""
     if not eligible(instance):
         return None
     s = get_settings()
     vm = (instance.spec or {}).get("pool_label") == VM_POOL
-    account = await ensure_account(session, instance.user_id)
-    address = await instance_address(session, instance, account)
+    await xact_lock(session, LockKey.FABRIC_ACCOUNT, instance.user_id)
+    account = await _account(session, instance.user_id)
+    address = await _address(session, instance, account)
     network = FabricNetwork(
         namespace=instance.k8s_namespace,
         vlan=account.vlan,

@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import Literal
 
 from fastapi import status
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.captcha import CaptchaError, get_captcha_channel
@@ -21,6 +21,7 @@ from app.core.email import EmailError, ensure_email_platform_quota, get_email_ch
 from app.core.errors import AppError, ErrorCode
 from app.core.handles import Handle, ratelimit_key
 from app.core.locale import DEFAULT_LOCALE, Locale
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger, mask_handle
 from app.core.metrics import VERIFICATION_SEND_FAILED_TOTAL, VERIFICATION_SENT_TOTAL
 from app.core.platform_config import get_runtime_config
@@ -141,10 +142,7 @@ async def send_code(
     await check_rate_limit(
         f"code-send-ip:{client_ip or '-'}", max_attempts=SEND_IP_HOURLY_MAX, window_seconds=3600.0
     )
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-        {"key": f"{handle.kind}:{handle.value}"},
-    )
+    await xact_lock(session, LockKey.VERIFICATION_SEND, f"{handle.kind}:{handle.value}")
     await _enforce_send_backoff(session, handle)
     await check_rate_limit(
         f"code-send-target:{rk}", max_attempts=SEND_TARGET_DAILY_MAX, window_seconds=86400.0

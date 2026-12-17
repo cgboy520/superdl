@@ -265,7 +265,7 @@ class TestGateWiring:
         instance_id, uuid = await seed_instance(sm, status="creating", node_name="fake-hami-node-1")
         async with sm() as session:
             instance = await session.get_one(Instance, instance_id)
-            instance.ssh_port = 30022
+            instance.node_ports = {"22": 30022}
             instance.jupyter_token = encode_token("t", instance_uuid=uuid)
             place = await session.get_one(NodeAllocation, instance_id)
             place.cards = ["GPU-fake-hami-node-1-00"]

@@ -4,7 +4,7 @@ import unittest
 
 from fixtures import ips
 from pubip_agent import desired
-from pubip_agent.net import DEVICE, Net, NetError, garp_frames, render_ruleset
+from pubip_agent.net import PROTOCOL, Net, NetError, garp_frames
 
 
 class Runner:
@@ -21,25 +21,6 @@ class Runner:
         if isinstance(answer, Exception):
             raise answer
         return answer
-
-
-class RulesetTest(unittest.TestCase):
-    def test_table_is_replaced_whole_and_only_echo_passes(self) -> None:
-        """Fails when the guard stops dropping what tenants did not open on a bind address."""
-        text = render_ruleset(ips("10.24.2.6", "10.24.2.5"))
-        self.assertTrue(
-            text.startswith("table inet superdl_pubip\ndelete table inet superdl_pubip\n")
-        )
-        self.assertIn("elements = { 10.24.2.5, 10.24.2.6 }", text)
-        self.assertIn("type filter hook input priority -10; policy accept;", text)
-        rules = [line.strip() for line in text.splitlines() if line.strip().startswith("ip daddr")]
-        self.assertEqual(
-            rules,
-            ["ip daddr @bind4 icmp type echo-request accept", "ip daddr @bind4 drop"],
-        )
-
-    def test_empty_set_has_no_elements_line(self) -> None:
-        self.assertNotIn("elements", render_ruleset(ips()))
 
 
 class GarpTest(unittest.TestCase):
@@ -60,38 +41,39 @@ class GarpTest(unittest.TestCase):
 
 
 class NetTest(unittest.TestCase):
-    def test_addresses_are_split_by_device(self) -> None:
+    def test_proxied_lists_only_the_agents_own_entries(self) -> None:
+        """Fails when the agent takes a proxy entry somebody else configured for its own and
+        removes it."""
         rows = [
-            {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1"}]},
-            {"ifname": "eth0", "addr_info": [{"family": "inet", "local": "10.24.1.71"}]},
-            {"ifname": DEVICE, "addr_info": [{"family": "inet", "local": "10.24.2.5"}]},
+            {"dst": "10.24.2.5", "dev": "eth0", "proxy": None, "protocol": PROTOCOL},
+            {"dst": "10.24.2.6", "dev": "eth1", "proxy": None, "protocol": int(PROTOCOL)},
+            {"dst": "10.24.2.7", "dev": "eth0", "proxy": None},
+            {"dst": "10.24.2.8", "dev": "eth0", "proxy": None, "protocol": "bgp"},
         ]
-        net = Net(run=Runner({"ip -j -4 addr show": json.dumps(rows)}))
-        self.assertEqual(net.addresses(), (ips("10.24.2.5"), ips("127.0.0.1", "10.24.1.71")))
-
-    def test_device_is_created_once(self) -> None:
-        missing = Runner({"ip -j link show": json.dumps([{"ifname": "eth0"}])})
-        Net(run=missing).ensure_device()
-        self.assertIn((f"ip link add {DEVICE} type dummy", None), missing.seen)
-        present = Runner({"ip -j link show": json.dumps([{"ifname": DEVICE}])})
-        Net(run=present).ensure_device()
-        self.assertNotIn((f"ip link add {DEVICE} type dummy", None), present.seen)
-        self.assertIn((f"ip link set {DEVICE} up", None), present.seen)
-
-    def test_guarded_reads_the_set_and_reports_a_missing_table(self) -> None:
-        listing = {
-            "nftables": [{"metainfo": {}}, {"set": {"name": "bind4", "elem": ["10.24.2.5"]}}]
-        }
-        command = "nft -j list set inet superdl_pubip bind4"
+        net = Net(run=Runner({"ip -j -4 neigh show proxy": json.dumps(rows)}))
         self.assertEqual(
-            Net(run=Runner({command: json.dumps(listing)})).guarded(), ips("10.24.2.5")
+            net.proxied(),
+            frozenset(
+                {
+                    ("eth0", ipaddress.IPv4Address("10.24.2.5")),
+                    ("eth1", ipaddress.IPv4Address("10.24.2.6")),
+                }
+            ),
         )
-        self.assertIsNone(Net(run=Runner({command: NetError("no such table")})).guarded())
 
-    def test_guard_feeds_the_ruleset_on_stdin(self) -> None:
+    def test_entries_are_written_with_the_agents_mark(self) -> None:
         runner = Runner({})
-        Net(run=runner).guard(ips("10.24.2.5"))
-        self.assertEqual(runner.seen, [("nft -f -", render_ruleset(ips("10.24.2.5")))])
+        net = Net(run=runner)
+        address = ipaddress.IPv4Address("10.24.2.5")
+        net.add("eth0", address)
+        net.remove("eth0", address)
+        self.assertEqual(
+            [line for line, _stdin in runner.seen],
+            [
+                f"ip neigh replace proxy 10.24.2.5 dev eth0 protocol {PROTOCOL}",
+                "ip neigh del proxy 10.24.2.5 dev eth0",
+            ],
+        )
 
     def test_uplink_is_the_default_route_device(self) -> None:
         routes = [{"dst": "default", "gateway": "10.24.0.1", "dev": "ens1f0"}]

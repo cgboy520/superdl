@@ -5,9 +5,9 @@
 # platform generates and of the variants they must refuse.
 #
 # Runs against the current kubectl context as cluster-admin, on a cluster with the Gateway API
-# CRDs. Applies both manifests, creates the namespaces, RuntimeClasses and the stand-in egress
-# policy CRD that are missing, and leaves the admission policies and the probe namespace
-# (tenant-probe) in place.
+# CRDs. Applies both manifests, creates the namespaces, RuntimeClasses and the stand-in Cilium
+# CRDs that are missing, and leaves the admission policies and the probe namespace (tenant-probe)
+# in place.
 #
 #   bash deploy/app/tests/access.sh
 set -euo pipefail
@@ -42,6 +42,16 @@ for ns in superdl superdl-prewarm; do
   kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null
 done
 kubectl apply -f "$ROOT/deploy/app/k8s/01-rbac.yaml" >/dev/null
+if ! kubectl get crd ciliumnetworkpolicies.cilium.io ciliumpodippools.cilium.io >/dev/null 2>&1; then
+  kubectl apply -f "$ROOT/deploy/app/tests/cilium-crds.yaml" >/dev/null
+  kubectl wait --for=condition=Established crd/ciliumnetworkpolicies.cilium.io \
+    crd/ciliumpodippools.cilium.io --timeout=60s >/dev/null
+fi
+if ! kubectl get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1; then
+  kubectl apply -f "$ROOT/deploy/app/tests/fabric-crd.yaml" >/dev/null
+  kubectl wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io \
+    --timeout=60s >/dev/null
+fi
 
 echo "==> the cluster worker: cluster-wide verbs"
 for verbs in "get namespaces" "list namespaces" "create namespaces" \
@@ -50,7 +60,10 @@ for verbs in "get namespaces" "list namespaces" "create namespaces" \
   "get persistentvolumes" "list persistentvolumes" "create persistentvolumes" \
   "delete persistentvolumes" "get nodes" "list nodes" "watch nodes" "patch nodes" "delete nodes" \
   "list validatingadmissionpolicies.admissionregistration.k8s.io" \
-  "list validatingadmissionpolicybindings.admissionregistration.k8s.io"; do
+  "list validatingadmissionpolicybindings.admissionregistration.k8s.io" \
+  "list ciliumnetworkpolicies.cilium.io --all-namespaces" "get ciliumpodippools.cilium.io" \
+  "list ciliumpodippools.cilium.io" "create ciliumpodippools.cilium.io" \
+  "patch ciliumpodippools.cilium.io" "delete ciliumpodippools.cilium.io"; do
   # shellcheck disable=SC2086
   need "$WORKER" $verbs
 done
@@ -66,7 +79,8 @@ done
 echo "==> the cluster worker: nothing inside a namespace without a binding"
 for ns in kube-system default superdl-unbound; do
   for verbs in "create pods" "delete pods" "get secrets" "create secrets" "create services" \
-    "create networkpolicies" "create persistentvolumeclaims" "patch rolebindings"; do
+    "create networkpolicies" "create ciliumnetworkpolicies.cilium.io" \
+    "create persistentvolumeclaims" "patch rolebindings"; do
     # shellcheck disable=SC2086
     deny "$WORKER" $verbs -n "$ns"
   done
@@ -84,9 +98,14 @@ if kubectl --as="$WORKER" -n "$PROBE_NS" create rolebinding superdl-admin \
 fi
 for verbs in "create pods" "delete pods" "get pods" "create persistentvolumeclaims" \
   "delete persistentvolumeclaims" "create services" "patch services" "delete services" \
-  "patch services --subresource=status" "get secrets" "create secrets" "patch secrets" \
+  "get secrets" "create secrets" "patch secrets" \
   "delete secrets" "patch resourcequotas" "create limitranges" "patch limitranges" \
   "create networkpolicies" "patch networkpolicies" "delete networkpolicies" \
+  "create ciliumnetworkpolicies.cilium.io" "patch ciliumnetworkpolicies.cilium.io" \
+  "delete ciliumnetworkpolicies.cilium.io" \
+  "create network-attachment-definitions.k8s.cni.cncf.io" \
+  "patch network-attachment-definitions.k8s.cni.cncf.io" \
+  "delete network-attachment-definitions.k8s.cni.cncf.io" \
   "create httproutes.gateway.networking.k8s.io" "patch httproutes.gateway.networking.k8s.io" \
   "delete httproutes.gateway.networking.k8s.io" "get rolebindings" "patch rolebindings" \
   "delete rolebindings" "patch namespaces/$PROBE_NS"; do
@@ -94,7 +113,8 @@ for verbs in "create pods" "delete pods" "get pods" "create persistentvolumeclai
   need "$WORKER" $verbs -n "$PROBE_NS"
 done
 for verbs in "list secrets" "create roles" "create deployments.apps" "create jobs.batch" \
-  "create pods --subresource=exec" "get pods --subresource=log" "delete namespaces/$PROBE_NS"; do
+  "patch services --subresource=status" "create pods --subresource=exec" \
+  "get pods --subresource=log" "delete namespaces/$PROBE_NS"; do
   # shellcheck disable=SC2086
   deny "$WORKER" $verbs -n "$PROBE_NS"
 done
@@ -135,6 +155,7 @@ for sa in superdl-api superdl-worker superdl-image-ops; do
   for verbs in "create pods -n $PROBE_NS" "get secrets -n $PROBE_NS" "get secrets -n superdl" \
     "list secrets --all-namespaces" "create namespaces" "create rolebindings -n $PROBE_NS" \
     "patch nodes" "delete nodes" "create persistentvolumes" "delete persistentvolumes" \
+    "create ciliumpodippools.cilium.io" "delete ciliumpodippools.cilium.io" \
     "patch configmaps/superdl-removed-nodes -n superdl" "create jobs.batch -n superdl-prewarm" \
     "create pods --subresource=exec -n $PROBE_NS" "get pods --subresource=log -n $PROBE_NS"; do
     # shellcheck disable=SC2086
@@ -175,10 +196,6 @@ metadata: {name: $class}
 handler: runc
 YAML
 done
-if ! kubectl get crd ciliumegressgatewaypolicies.cilium.io >/dev/null 2>&1; then
-  kubectl apply -f "$ROOT/deploy/pubip/tests/egress-policy-crd.yaml" >/dev/null
-  kubectl wait --for=condition=Established crd/ciliumegressgatewaypolicies.cilium.io --timeout=60s >/dev/null
-fi
 
 privileged_pod() {
   cat <<YAML

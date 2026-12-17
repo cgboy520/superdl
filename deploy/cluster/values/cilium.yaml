@@ -1,11 +1,26 @@
 kubeProxyReplacement: true
+# Node ports of instance port mappings; the same range as service-node-port-range in the rke2 /
+# k3s server-config.yaml.
+nodePort:
+  range: "20000,32767"
 # Kata pods: the guest's packets reach the Pod netns from a tap device, not from a socket, so the
 # socket-level load balancer never rewrites their ClusterIP; keep socket LB in the host netns and
 # let the tc programs translate Pod traffic per packet (Cilium's Kata requirement).
 socketLB:
   hostNamespaceOnly: true
+# Pod addresses come from CiliumPodIPPool objects. Every node draws /24 blocks from the pool
+# `default`, whose range is the cluster-cidr of the rke2 / k3s server-config.yaml; a public IP is a
+# single-address pool of its own, written by the platform and named by the bound instance's Pod
+# (docs/reference/publicip.md).
 ipam:
-  mode: kubernetes
+  mode: multi-pool
+  operator:
+    autoCreateCiliumPodIPPools:
+      default:
+        ipv4:
+          cidrs:
+            - 10.42.0.0/16
+          maskSize: 24
 policyCIDRMatchMode:
   - nodes
 k8sServiceHost: "CHANGE_ME_API_VIP"
@@ -20,10 +35,6 @@ bandwidthManager:
 # BBR for Pods needs BPF host routing, which iptables masquerading turns off (the agent refuses to start)
 bpf:
   masquerade: true
-# Public IPs: an instance with a bound address leaves the cluster with that address (one
-# CiliumEgressGatewayPolicy per binding, the gateway being the instance's own node).
-egressGateway:
-  enabled: true
 hubble:
   enabled: true
   relay:

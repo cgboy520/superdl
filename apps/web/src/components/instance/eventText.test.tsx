@@ -48,6 +48,12 @@ describe("useEventText", () => {
     expect(text(ev("running", "stopping", "preempted"))).toBe("关机 · 竞价回收(停止计费)"); // cjk-ok
   });
 
+  it("a restart the platform made for a released public IP says so instead of reading as the owner's own restart", () => {
+    const e = { ...ev("running", "stopping", "restart"), event_metadata: { cause: "public_ip_released" } };
+    expect(text(e)).toBe("关机 · 公网 IP 已收回(停止计费)"); // cjk-ok
+    expect(text(ev("running", "stopping", "restart"))).toBe("关机 · 重启(停止计费)"); // cjk-ok
+  });
+
   it("a creation that timed out says so without scheduler wording", () => {
     expect(text(ev("creating", "failed", "schedule_timeout"))).toBe("失败 · 资源准备超时"); // cjk-ok
   });

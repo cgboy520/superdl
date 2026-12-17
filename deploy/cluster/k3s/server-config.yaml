@@ -12,6 +12,8 @@ cluster-init: true
 etcd-snapshot-schedule-cron: "0 */6 * * *"
 etcd-snapshot-retention: 28
 etcd-snapshot-dir: /var/lib/rancher/k3s/server/db/snapshots
+# Node ports of instance port mappings; the same range as nodePort.range in values/cilium.yaml.
+service-node-port-range: "20000-32767"
 kube-apiserver-arg:
   - enable-admission-plugins=NodeRestriction
   - audit-policy-file=/etc/rancher/k3s/audit-policy.yaml

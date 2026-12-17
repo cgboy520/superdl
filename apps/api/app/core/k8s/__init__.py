@@ -3,7 +3,7 @@ from functools import lru_cache
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.k8s.base import InstancePodSpec, NodePortTaken, PodStatus
+from app.core.k8s.base import InstancePodSpec, PodStatus
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.k8s.kube_real import RealKube
 from app.core.k8s.orchestrator import Orchestrator
@@ -13,7 +13,6 @@ from app.core.registry import PULL_SECRET_NAME, dockerconfigjson, pull_secret_fi
 __all__ = [
     "FakeOrchestrator",
     "InstancePodSpec",
-    "NodePortTaken",
     "Orchestrator",
     "PodStatus",
     "ensure_registry_pull_secret",

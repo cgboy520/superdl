@@ -358,6 +358,7 @@
         "m15": "Last 15 minutes"
       }
     },
+    "mappedPorts": "Mapped ports",
     "market": "Billing",
     "nodeFilter": "Node {{name}}",
     "preempt": "Reclaim",
@@ -366,7 +367,6 @@
     "preemptTitle": "Reclaim spot instance",
     "search": "Instance name or ID",
     "service": "Service",
-    "sshPort": "SSH port",
     "systemDisk": "System disk used",
     "tabInstances": "Instances",
     "tabServices": "Services",
@@ -555,7 +555,6 @@
       "queue_oldest_age": "Longest task wait",
       "settlement_lag": "Unsettled periods",
       "signups": "Sign-ups",
-      "ssh_port_pool": "SSH ports",
       "verification_sends": "Verification codes"
     },
     "range": {
@@ -592,11 +591,6 @@
       "settlement_lag": {
         "daily_disk": "Data disks (daily)",
         "hourly": "Hourly"
-      },
-      "ssh_port_pool": {
-        "assigned": "Assigned",
-        "blocked": "Unavailable",
-        "free": "Free"
       },
       "verification_sends": {
         "failed": "Failed",
@@ -886,7 +880,6 @@
     "colNode": "Node",
     "colNote": "Note",
     "colPaidThrough": "Paid through",
-    "colPorts": "Open ports",
     "colReason": "Release reason",
     "colReleased": "Released",
     "colState": "Status",
@@ -908,7 +901,7 @@
       "user": "Released by the user"
     },
     "release": "Take back",
-    "releaseConsequence": "The address is removed from the instance at once and the user is notified. The paid month is not refunded.",
+    "releaseConsequence": "The address is taken from the instance and a running instance restarts once. The user is notified. The paid month is not refunded.",
     "releasing": "The address is being released",
     "status": {
       "active": "Bound",

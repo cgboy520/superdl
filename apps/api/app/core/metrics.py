@@ -161,11 +161,6 @@ VERIFICATION_SENT_TOTAL = Counter(
     "Verification codes sent by channel (sms / email) and purpose; cost and abuse alerts",
     ["channel", "purpose"],
 )
-SSH_PORT_POOL = Gauge(
-    "superdl_ssh_port_pool_ports",
-    "SSH NodePort pool level (state=assigned / blocked / free); refreshed every reconciler round",
-    ["state"],
-)
 WALLET_NEGATIVE_COUNT = Gauge(
     "superdl_wallet_negative_count",
     "wallets with a negative balance (refreshed every balance patrol round)",

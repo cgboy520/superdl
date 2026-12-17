@@ -1,0 +1,20 @@
+# R9 fabric, shared-tier fabric nodes: the SR-IOV Network Operator creates 8 VFs on the storage NIC
+# at every boot and advertises them as nvidia.com/roce_vf (SUPERDL_FABRIC_VF_RESOURCE). The PF is
+# named per site.
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: roce-vf
+  namespace: nvidia-network-operator
+spec:
+  resourceName: roce_vf
+  nodeSelector:
+    superdl.io/fabric: roce
+  nicSelector:
+    vendor: "15b3"
+    pfNames: ["CHANGE_ME_FABRIC_PF"]
+  numVfs: 8
+  deviceType: netdevice
+  linkType: eth
+  isRdma: true
+  externallyManaged: false

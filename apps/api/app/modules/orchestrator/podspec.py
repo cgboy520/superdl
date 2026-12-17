@@ -11,6 +11,7 @@ from app.core.k8s.base import (
     FABRIC_INTERFACE,
     FABRIC_NAD_NAME,
     FABRIC_VM_NAD_NAME,
+    IP_POOL_ANNOTATION,
     POD_NETWORKS_ANNOTATION,
     STARTUP_PROBE_PERIOD_SECONDS,
     FabricAttach,
@@ -58,6 +59,7 @@ def build_pod_spec(
     netgw: NetgwAttach | None = None,
     fabric: FabricAttach | None = None,
     place: NodeAllocation | None = None,
+    ip_pool: str | None = None,
 ) -> InstancePodSpec:
     """Build the Pod spec. mounts (data disks, organization storage) are resolved by the caller;
     image_pull_secret is the pull-credential Secret name in that ns; the service form reads the
@@ -65,7 +67,8 @@ def build_pod_spec(
     user-namespaced dev Pods. place is the instance's row of the allocation ledger: the Pod is
     bound to its node and, in the shared pool, its cards. fabric (R9) adds one VF of the
     account's fabric network at its static address, pins the Pod to fabric nodes and sets the
-    NCCL defaults (the user's own environment wins); only on user-namespaced Pods.
+    NCCL defaults (the user's own environment wins); only on user-namespaced Pods. ip_pool is the
+    address pool the Pod takes its address from (a bound public IP) instead of the cluster's.
     """
     settings = get_settings()
     gpu_req = spec_to_gpu_request(
@@ -79,8 +82,6 @@ def build_pod_spec(
     is_service = instance.workload_type == WORKLOAD_SERVICE
     if is_service and (instance.service_slug is None or instance.service_port is None):
         raise RuntimeError(f"service instance {instance.uuid} lacks service snapshot columns")
-    if instance.with_ssh and instance.ssh_port is None:
-        raise RuntimeError("build_pod_spec requires allocated ssh_port")
     plain_env, secret_env = instance_env(instance)
     if is_service:
         env = plain_env
@@ -101,6 +102,8 @@ def build_pod_spec(
         ),
     }
     annotations = {**gpu_req.annotations, **bandwidth_annotations(settings)}
+    if ip_pool:
+        annotations[IP_POOL_ANNOTATION] = ip_pool
     fabric_setup: FabricSetup | None = None
     if fabric is not None and not fabric.network.vm and gpu_req.host_users is False:
         gpu_resources[fabric.network.vf_resource] = "1"
@@ -137,7 +140,6 @@ def build_pod_spec(
         vcpu=instance.spec["vcpu"] * spec_n,
         mem_gb=instance.spec["mem_gb"] * spec_n,
         system_disk_pvc=instance_disk_pvc_name(instance.uuid),
-        ssh_node_port=instance.ssh_port,
         jupyter_host=jupyter_host(instance.uuid, settings),
         env=env,
         secret_env=secrets_,
@@ -204,10 +206,12 @@ async def build_pod_spec_with_cluster(
     *,
     image_pull_secret: str | None = None,
     fabric: FabricAttach | None = None,
+    ip_pool: str | None = None,
 ) -> InstancePodSpec:
     """For the worker: the Pod spec with the cluster distribution, the data-disk and organization
     mounts of the instance's snapshot, its L3 attachment and its place on a node. Reads only;
-    fabric is what fabric.instance_attach allocated for this boot."""
+    fabric is what fabric.instance_attach allocated for this boot, ip_pool the address pool of
+    its public IP."""
     row = await nodes_service.get_cluster_status(session)
     place = await session.get(NodeAllocation, instance.id)
     if place is None:
@@ -221,4 +225,5 @@ async def build_pod_spec_with_cluster(
         netgw=await netgw_service.instance_attach(session, instance),
         fabric=fabric,
         place=place,
+        ip_pool=ip_pool,
     )

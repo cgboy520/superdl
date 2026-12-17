@@ -27,8 +27,6 @@ SOURCE_HEARTBEAT = "heartbeat"
 
 #: OutboxBacklogStale
 QUEUE_STUCK_SECONDS = 600
-#: SshPortPoolLow
-PORTS_LOW_RATIO = 0.10
 #: PlatformCertExpiringSoon / PlatformCertExpiringCritical
 CERT_SOON_DAYS = 14
 CERT_CRITICAL_DAYS = 3
@@ -114,8 +112,6 @@ class Facts:
     probed_at: datetime | None = None
     tiers: dict[str, TierSale] = field(default_factory=dict)
     components: dict[str, str] = field(default_factory=dict)
-    ports_total: int = 0
-    ports_free: int = 0
     liveness: dict[str, ComponentLiveness] = field(default_factory=dict)
     queue: dict[str, TaskTypeStats] = field(default_factory=dict)
     jobs: dict[str, ScheduledJobRun] = field(default_factory=dict)
@@ -360,18 +356,6 @@ def sale_checks(f: Facts) -> list[CheckResult]:
             )
         )
     return out
-
-
-def ports_check(f: Facts) -> CheckResult:
-    causes: list[Cause] = []
-    if f.ports_total > 0:
-        if f.ports_free <= 0:
-            causes.append(Cause("ports.exhausted", "down"))
-        elif f.ports_free / f.ports_total < PORTS_LOW_RATIO:
-            causes.append(
-                Cause("ports.low", "degraded", {"free": f.ports_free, "total": f.ports_total})
-            )
-    return _result("ports.ssh", (CREATE,), causes, source=SOURCE_DATABASE, observed_at=f.now)
 
 
 def _liveness_causes(f: Facts, component: str, prefix: str) -> list[Cause]:
@@ -658,7 +642,6 @@ def evaluate(f: Facts) -> list[CheckResult]:
         *signup_checks(f),
         *job_checks(f),
         *sale_checks(f),
-        ports_check(f),
         *worker_checks(f),
         billing_check(f),
         *alert_checks(f),

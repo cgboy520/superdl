@@ -76,8 +76,9 @@ GATEWAY = Kind("gateway.networking.k8s.io", "v1", "Gateway", "gateways")
 NETWORK_ATTACHMENT = Kind(
     "k8s.cni.cncf.io", "v1", "NetworkAttachmentDefinition", "network-attachment-definitions"
 )
-EGRESS_GATEWAY_POLICY = Kind(
-    "cilium.io", "v2", "CiliumEgressGatewayPolicy", "ciliumegressgatewaypolicies", namespaced=False
+CILIUM_NETWORK_POLICY = Kind("cilium.io", "v2", "CiliumNetworkPolicy", "ciliumnetworkpolicies")
+CILIUM_POD_IP_POOL = Kind(
+    "cilium.io", "v2alpha1", "CiliumPodIPPool", "ciliumpodippools", namespaced=False
 )
 CERTIFICATE = Kind("cert-manager.io", "v1", "Certificate", "certificates")
 ADMISSION_POLICY = Kind(

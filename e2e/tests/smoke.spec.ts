@@ -1,4 +1,4 @@
-/** 注册、mock 充值、添加公钥、创建实例、关机、查看账单与释放的浏览器冒烟。 */
+/** 注册、mock 充值、添加公钥、创建实例、映射端口、关机、查看账单与释放的浏览器冒烟。 */
 import { expect, test } from "@playwright/test";
 
 import {
@@ -35,6 +35,13 @@ test("全生命周期冒烟", async ({ page }) => {
   await page.goto(instanceUrl);
   await expect(page.getByText("内网地址")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/^10\.42\.\d+\.\d+$/)).toBeVisible();
+
+  const ports = page.locator(".ant-card").filter({ has: page.getByText("端口映射", { exact: true }) });
+  await ports.getByRole("button", { name: "添加端口" }).click();
+  const portsDialog = page.getByRole("dialog", { name: "端口映射" });
+  await portsDialog.getByRole("spinbutton", { name: "实例端口" }).fill("8080");
+  await portsDialog.getByRole("button", { name: /保\s*存/ }).click();
+  await expect(ports.getByText(/:\d{5}$/)).toBeVisible({ timeout: 30_000 });
   await page.goto("/instances");
 
   await row.getByRole("button", { name: /^关\s*机$/ }).click();

@@ -3,10 +3,8 @@ cluster holds for it. A binding gives one address to one instance; released bind
 record of who held an address when."""
 
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import CheckConstraint, ForeignKey, Index, String, UniqueConstraint, func, text
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -39,8 +37,7 @@ class PublicIp(Base):
 
 class PublicIpBinding(Base):
     """At most one unreleased binding per address and per instance. address / bind_address are
-    copies that outlive the pool row. applied_node is the node the address is in effect on,
-    null while it is on none; paid_through is the end of the prepaid period."""
+    copies that outlive the pool row; paid_through is the end of the prepaid period."""
 
     __tablename__ = "public_ip_bindings"
     __table_args__ = (
@@ -69,11 +66,7 @@ class PublicIpBinding(Base):
     bind_address: Mapped[str] = mapped_column(String(15))
     instance_id: Mapped[int] = mapped_column(index=True)
     user_id: Mapped[int] = mapped_column(index=True)
-    ports: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(16), default=BINDING_ACTIVE, index=True)
-    generation: Mapped[int] = mapped_column(default=1, server_default="1")
-    applied_generation: Mapped[int] = mapped_column(default=0, server_default="0")
-    applied_node: Mapped[str | None] = mapped_column(String(253))
     paid_through: Mapped[datetime]
     warned_for: Mapped[datetime | None]
     release_reason: Mapped[str | None] = mapped_column(String(24))

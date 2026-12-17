@@ -71,8 +71,14 @@ data:
   # their public egress addresses (shown to tenants for their firewall allow-lists).
   SUPERDL_NETGW_IMAGE: ""
   SUPERDL_NETGW_EGRESS_IPS: ""
-  # Pod and Service ranges of the cluster (tunnelled networks must not overlap them).
+  # Pod and Service ranges of the cluster (tunnelled networks and the bind addresses of public IPs
+  # must not overlap them).
   SUPERDL_TENANT_POD_CIDR: "10.42.0.0/16"
+  # Destinations inside the private ranges every instance reaches over TCP (a package mirror),
+  # "address[/prefix]:port[,...]"; an address may be a cluster node's. Empty = none.
+  SUPERDL_TENANT_EGRESS_ALLOW: ""
+  # Ports of a bound public IP that stay closed to the Internet, TCP and UDP; empty closes none.
+  SUPERDL_PUBLIC_IP_BLOCKED_PORTS: "53,80,443,445,8080,8443"
   # Kata guest per GPU model ("MODEL=RuntimeClass[,...]", canonical model names); empty = every
   # kata instance on kata-qemu-nvidia-gpu. See deploy/cluster/runbooks/hardware-notes.md.
   SUPERDL_KATA_RUNTIME_CLASSES: ""
@@ -99,5 +105,6 @@ data:
   SUPERDL_CAPTCHA_PREFIX: "CHANGE_ME"
   # Production must list everything: the Envoy data plane Pod range + every public upstream layer (CDN origin ranges, front proxy egress).
   # Miss any hop and the client IP the application sees is that hop's address: every per-IP rate limit bucket merges into one and audit_log.ip is all the same.
-  # Change together with clientIPDetection.xForwardedFor.numTrustedHops in the 04-gateway.yaml ClientTrafficPolicy.
+  # Change together with clientIPDetection.xForwardedFor.numTrustedHops in the 04-gateway.yaml ClientTrafficPolicy
+  # (deploy/cluster/preflight.sh refuses a hop count and a list that disagree).
   FORWARDED_ALLOW_IPS: "10.42.0.0/16"

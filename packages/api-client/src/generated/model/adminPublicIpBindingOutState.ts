@@ -9,8 +9,8 @@ export type AdminPublicIpBindingOutState = typeof AdminPublicIpBindingOutState[k
 
 
 export const AdminPublicIpBindingOutState = {
-  applying: 'applying',
   in_effect: 'in_effect',
+  restart_required: 'restart_required',
   standby: 'standby',
   releasing: 'releasing',
   released: 'released',

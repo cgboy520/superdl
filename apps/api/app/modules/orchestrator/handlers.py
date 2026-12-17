@@ -4,27 +4,23 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.components import WorkerComponent
-from app.core.db import get_sessionmaker
-from app.core.k8s import (
-    NodePortTaken,
-    ensure_registry_pull_secret,
-    get_orchestrator,
-)
+from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
+from app.core.k8s.base import tenant_namespace
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
 from app.modules.fabric import service as fabric_service
 from app.modules.orchestrator import statemachine as sm_def
 from app.modules.orchestrator.models import DataDisk, Instance
 from app.modules.orchestrator.podspec import build_pod_spec_with_cluster, mounted_disks
-from app.modules.orchestrator.ports import block_port, ensure_port
+from app.modules.orchestrator.ports import SETTLED, apply_ports
 from app.modules.orchestrator.storage import (
     ensure_data_volume,
     ensure_system_volume,
     release_data_volume,
     release_system_volume,
-    tenant_namespace,
 )
 from app.modules.orchestrator.transitions import in_stop_grace
+from app.modules.publicip import service as publicip_service
 
 logger = get_logger(__name__)
 
@@ -37,14 +33,12 @@ async def _load(session: AsyncSession, task: OutboxTask) -> Instance | None:
 
 
 async def _provision(session: AsyncSession, instance: Instance) -> None:
-    """Objects of the instance's next boot: SSH port, namespace, pull credentials, instance disk,
-    data disks created together with it, the fabric network, then the Pod, Services and route.
-    When the NodePort is held by another cluster object the port is marked blocked and the task
-    retried with a new one."""
+    """Objects of the instance's next boot: namespace, mapped ports, pull credentials, instance
+    disk, data disks created together with it, the fabric network, the address pool of a bound
+    public IP, then the Pod, its Service and route."""
     orch = get_orchestrator()
-    if instance.with_ssh:
-        instance.ssh_port = await ensure_port(session, instance)
     await orch.ensure_namespace(instance.k8s_namespace)
+    await apply_ports(instance)
     pull_secret = await ensure_registry_pull_secret(session, instance.k8s_namespace)
     await ensure_system_volume(session, instance)
     for disk in await mounted_disks(session, instance):
@@ -54,29 +48,20 @@ async def _provision(session: AsyncSession, instance: Instance) -> None:
     fabric = await fabric_service.instance_attach(session, instance)
     if fabric is not None:
         await orch.ensure_fabric_network(fabric.network)
-    try:
-        await orch.create_instance(
-            await build_pod_spec_with_cluster(
-                session, instance, image_pull_secret=pull_secret, fabric=fabric
-            )
+    address = await publicip_service.instance_address(session, instance)
+    ip_pool = await orch.apply_public_ip_pool(address) if address else None
+    await orch.create_instance(
+        await build_pod_spec_with_cluster(
+            session, instance, image_pull_secret=pull_secret, fabric=fabric, ip_pool=ip_pool
         )
-    except NodePortTaken as exc:
-        instance_id = instance.id
-        await session.rollback()
-        await block_port(
-            get_sessionmaker(),
-            exc.port,
-            reason="node port taken by cluster object",
-            expected_instance_id=instance_id,
-        )
-        raise
+    )
 
 
 async def act(session: AsyncSession, instance: Instance) -> None:
     """Carry out what the instance's status asks of the cluster: its objects while creating /
     starting, the Pod deleted while stopping / releasing (a preempted instance keeps its Pod until
-    the grace window ends). The status moves when the reconciler or the Pod watch sees the
-    result."""
+    the grace window ends), its mapped ports while it rests. The status moves when the reconciler
+    or the Pod watch sees the result."""
     match instance.status:
         case sm_def.CREATING | sm_def.STARTING:
             await _provision(session, instance)
@@ -84,6 +69,8 @@ async def act(session: AsyncSession, instance: Instance) -> None:
             if await in_stop_grace(session, instance):
                 return
             await get_orchestrator().delete_instance(instance.k8s_namespace, instance.uuid)
+        case status if status in SETTLED:
+            await apply_ports(instance)
         case _:
             pass
 
@@ -105,9 +92,10 @@ async def handle_converge(session: AsyncSession, task: OutboxTask) -> None:
     retry=RetryPolicy(max_retries=None, backoff_base_seconds=30),
 )
 async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) -> None:
-    """Deferred wrap-up of a released instance (its remaining Services, Secrets and route, then
-    the instance disk) and of a failed first boot (the instance disk only; started again later it
-    gets a fresh one). Raises for retry while the Pod still exists; the task must complete."""
+    """Deferred wrap-up of a released instance (its mapped ports, remaining Services, Secrets
+    and route, then the instance disk) and of a failed first boot (the instance disk only; started
+    again later it gets a fresh one). Raises for retry while the Pod still exists; the task must
+    complete."""
     instance = await _load(session, task)
     if instance is None or instance.status not in (sm_def.FAILED, sm_def.RELEASED):
         return

@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from fastapi import status
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ from app.core.gpu_adapter import (
     tier_block,
 )
 from app.core.gpu_models import canonical_gpu_model, mig_family, mig_profile, mig_profiles
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.money import as_amount, as_price, price_label
 from app.core.outbox import enqueue
@@ -53,7 +54,7 @@ from app.modules.catalog.schemas import (
 )
 from app.modules.nodes import service as nodes_service
 from app.modules.notify import service as notify_service
-from app.modules.orchestrator import ports as orchestrator_ports, queries as orchestrator_queries
+from app.modules.orchestrator import queries as orchestrator_queries
 
 if TYPE_CHECKING:
     from app.modules.nodes.models import NodeSpec
@@ -410,9 +411,7 @@ async def _claim_mig_layout(session: AsyncSession, sku: Sku) -> None:
     if sku.pool_label != POOL_MIG or not sku.mig_profile:
         return
     model = canonical_gpu_model(sku.gpu_model) or ""
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"mig-layout:{model}"}
-    )
+    await xact_lock(session, LockKey.MIG_LAYOUT, model)
     if await nodes_service.get_mig_layout(session, model) == sku.mig_profile:
         return
     holder = await _mig_layout_holder(session, model, sku)
@@ -633,8 +632,8 @@ async def admin_skus_out(session: AsyncSession) -> list[SkuAdminOut]:
     SKU's own unit (CPU instances, MIG slices, shares of a card, cards)."""
     skus = await admin_list_skus(session)
     specs = await nodes_service.ready_specs(session)
-    sold = await orchestrator_ports.active_gpu_counts_by_sku(session)
-    sold_instances = await orchestrator_ports.active_instance_counts_by_sku(session)
+    sold = await orchestrator_queries.active_gpu_counts_by_sku(session)
+    sold_instances = await orchestrator_queries.active_instance_counts_by_sku(session)
     cap = (await get_runtime_config(session)).gpu_node_cpu_instance_vcpu_cap
     rooms = nodes_service.rooms(specs, side_vcpu_cap=cap)
     demands = await unit_demands(session, skus)

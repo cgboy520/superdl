@@ -184,12 +184,6 @@ PLATFORM_RULES: dict[str, AlertRule] = {
         "Storage task keeps failing",
         "Check storage; the platform keeps retrying.",
     ),
-    "SshPortPoolLow": _r(
-        JOURNEY_CREATE, "SSH ports running low", "Release long-stopped instances."
-    ),
-    "SshPortPoolExhausted": _r(
-        JOURNEY_CREATE, "SSH ports used up", "New instances will fail. Release stopped instances."
-    ),
     "NodeMigConfigFailed": _r(
         JOURNEY_CREATE,
         "Card could not be split",

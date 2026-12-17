@@ -612,14 +612,16 @@ MESSAGES: dict[str, str] = {
         "Port {port} is reserved by the platform (22 for SSH, 8888 for JupyterLab) — move "
         "your service to another port"
     ),
+    "orchestrator.portReserved": "Port 22 is the SSH port and is mapped already",
+    "orchestrator.portsNotNow": (
+        "Ports can be changed while the instance is starting, running or stopped"
+    ),
+    "orchestrator.portsTooMany": "An instance maps at most {max} ports",
     "orchestrator.spotNotEnabled": (
         "This spec is not offered on spot; choose pay-as-you-go or a subscription"
     ),
     "orchestrator.sshKeyRequired": (
         "Select at least one SSH public key (instances accept key login only)"
-    ),
-    "orchestrator.sshPortsExhausted": (
-        "No SSH port available right now — try again later or contact support"
     ),
     "orchestrator.startNeedsStopped": "Only stopped instances can be started",
     "orchestrator.stateChangedRetry": (
@@ -697,7 +699,6 @@ MESSAGES: dict[str, str] = {
     "publicip.notBound": "This instance has no public IP",
     "publicip.quota": "You already have the maximum of {max} public IPs",
     "publicip.realNameRequired": ("Identity verification is required before binding a public IP"),
-    "publicip.releasing": "This public IP is being released",
     "services.apiKeyInvalid": "Invalid API key",
     "services.apiKeyNotFound": "API key not found",
     "services.apiKeyQuota": (

@@ -119,7 +119,8 @@ export const getAdminReleasePublicIpApiAdminV1PublicIpsBindingsUuidReleasePostUr
 }
 
 /**
- * Take an address back from its instance; the owner is notified, nothing is refunded.
+ * Take an address back from its instance; the owner is notified, nothing is refunded. A
+ * running instance that has the address is restarted.
  * @summary Admin Release Public Ip
  */
 export const adminReleasePublicIpApiAdminV1PublicIpsBindingsUuidReleasePost = async (uuid: string, options?: Parameters<typeof customFetch>[1]): Promise<AdminPublicIpBindingOut> => {

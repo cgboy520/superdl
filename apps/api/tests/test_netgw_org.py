@@ -21,6 +21,7 @@ from app.core.k8s.netgw import (
     build_netgw_tenant_netpol,
 )
 from app.core.k8s.orchestrator import PRIVATE_CIDRS
+from app.core.outbox import OutboxTask
 from app.modules.account.models import User
 from app.modules.netgw import service as netgw_service
 from app.modules.netgw.models import NetGateway, NetGatewayAttachment
@@ -76,6 +77,18 @@ async def _gateway_row(sm: async_sessionmaker[AsyncSession], uuid: str) -> NetGa
         gw = await session.scalar(select(NetGateway).where(NetGateway.uuid == uuid))
     assert gw is not None
     return gw
+
+
+async def _pending_applies(sm: async_sessionmaker[AsyncSession], uuid: str) -> int:
+    """How many netgw.apply tasks of the gateway wait for the worker."""
+    gateway_id = (await _gateway_row(sm, uuid)).id
+    async with sm() as session:
+        rows = await session.scalars(
+            select(OutboxTask).where(
+                OutboxTask.type == netgw_service.APPLY_TASK, OutboxTask.status == "pending"
+            )
+        )
+        return sum(1 for task in rows if task.payload["gateway_id"] == gateway_id)
 
 
 async def _attachments(sm: async_sessionmaker[AsyncSession]) -> list[NetGatewayAttachment]:
@@ -223,9 +236,7 @@ class TestAttach:
         await _attach(client, owner, gw["uuid"], instance)
         await drain(sm)
         assert f"tenant-{member_uid}" in fake.namespaces
-        assert (await _gateway_row(sm, gw["uuid"])).applied_generation == (
-            await _gateway_row(sm, gw["uuid"])
-        ).generation
+        assert await _pending_applies(sm, gw["uuid"]) == 0
 
     async def test_non_member_instance_looks_missing(
         self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]
@@ -244,13 +255,13 @@ class TestAttach:
     ):
         owner, member, _, _, gw, instance = await _setup(client, sm)
         await _attach(client, owner, gw["uuid"], instance)
-        before = (await _gateway_row(sm, gw["uuid"])).generation
+        before = await _pending_applies(sm, gw["uuid"])
         mine = (await client.get("/api/v1/netgw/attachments", headers=member)).json()
         assert [(a["scope"], a["instance_uuid"]) for a in mine] == [("org", instance)]
         resp = await client.delete(f"/api/v1/netgw/attachments/{instance}", headers=member)
         assert resp.status_code == 204
         assert await _attachments(sm) == []
-        assert (await _gateway_row(sm, gw["uuid"])).generation == before + 1
+        assert await _pending_applies(sm, gw["uuid"]) == before + 1
         resp = await client.delete(f"/api/v1/netgw/attachments/{instance}", headers=owner)
         assert resp.status_code == 404
 
@@ -276,11 +287,10 @@ class TestMembership:
         owner, _, _, member_mid, gw, instance = await _setup(client, sm)
         await _attach(client, owner, gw["uuid"], instance)
         await drain(sm)
-        before = (await _gateway_row(sm, gw["uuid"])).generation
         resp = await client.delete(f"/api/v1/org/members/{member_mid}", headers=owner)
         assert resp.status_code == 204
         assert await _attachments(sm) == []
-        assert (await _gateway_row(sm, gw["uuid"])).generation == before + 1
+        assert await _pending_applies(sm, gw["uuid"]) == 1
         await drain(sm)
         assert fake.netgw[gw["uuid"]].l3_namespaces == ()
         assert json.loads(fake.netgw[gw["uuid"]].peers_json)["peers"] == []

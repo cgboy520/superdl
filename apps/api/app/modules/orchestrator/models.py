@@ -74,7 +74,10 @@ class Instance(Base):
     k8s_namespace: Mapped[str] = mapped_column(String(64))
     node_name: Mapped[str | None] = mapped_column(String(253))
     internal_ip: Mapped[str | None] = mapped_column(String(45))
-    ssh_port: Mapped[int | None]
+    #: TCP ports the owner mapped, besides SSH.
+    ports: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default="[]")
+    #: Node port of each mapped port (key = the port), as the API server allocated it.
+    node_ports: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default="{}")
     jupyter_token: Mapped[str] = mapped_column(String(160))
     authorized_keys: Mapped[list[str]] = mapped_column(JSONB, default=list)
     data_disk_ids: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default="[]")
@@ -87,6 +90,11 @@ class Instance(Base):
     unready_since: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    @property
+    def ssh_port(self) -> int | None:
+        """The node port SSH is reached at, once allocated."""
+        return (self.node_ports or {}).get("22")
 
 
 class InstanceEvent(Base):
@@ -103,27 +111,6 @@ class InstanceEvent(Base):
     actor: Mapped[str] = mapped_column(String(16))
     event_metadata: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSONB)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
-
-
-class PortAllocation(Base):
-    """SSH port pool (30000–32767): instance_id empty = free; blocked = held by another cluster
-    object, skipped by the allocator."""
-
-    __tablename__ = "port_allocations"
-    __table_args__ = (
-        Index(
-            "uq_port_allocations_instance",
-            "instance_id",
-            unique=True,
-            postgresql_where=text("instance_id IS NOT NULL"),
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    port: Mapped[int] = mapped_column(unique=True)
-    instance_id: Mapped[int | None] = mapped_column(index=True)
-    blocked: Mapped[bool] = mapped_column(default=False, server_default="false")
-    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
 class DataDisk(Base):

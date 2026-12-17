@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 
 from app.core.config import get_settings
 from app.core.k8s.base import NETGW_NAMESPACE, NetgwSpec
+from app.core.outbox import OutboxTask
 from app.modules.account.models import User
 from app.modules.netgw.models import NetGateway
 from app.modules.netgw.patrol import netgw_patrol
@@ -478,12 +479,21 @@ class TestPatrol:
         assert fake.netgw[gw["uuid"]].image == new_image
 
     async def test_pending_apply_is_not_doubled(self, client, sm, fake):
+        """Fails when the patrol enqueues an apply every round for a gateway whose first one has
+        not run yet."""
         headers, _ = await _user(client)
         gw = await _create(client, headers)
+        assert gw["state"] == "applying"
+        await netgw_patrol(sm)
         await netgw_patrol(sm)
         async with sm() as session:
-            row = await session.scalar(select(NetGateway).where(NetGateway.uuid == gw["uuid"]))
-            assert row is not None and row.generation == 1
+            tasks = await session.scalars(
+                select(OutboxTask).where(OutboxTask.type == "netgw.apply")
+            )
+            assert len(list(tasks)) == 1
+        await drain(sm)
+        state = (await client.get(f"/api/v1/netgw/gateways/{gw['uuid']}", headers=headers)).json()
+        assert state["state"] != "applying"
 
     async def test_orphan_deployment_reclaimed(self, sm, fake):
         """Fails when a gateway Deployment without a row (and its tenant VPN secret) survives."""

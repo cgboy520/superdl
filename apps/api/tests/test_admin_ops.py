@@ -351,20 +351,6 @@ class TestTenantAggregations:
 
 
 class TestNodesAndReports:
-    async def test_port_pool_stats(self, client, sm, fake):
-        """Port pool level: assigned = instances with a port; blocked = collision marks (the
-        periodic
-        re-check returns them)."""
-        from app.modules.orchestrator.ports import block_port
-
-        _headers, _uuid, _user_id = await provision_running(client, sm, fake)
-        await block_port(sm, 31999, reason="test_orphan_endpoint", expected_instance_id=None)
-        ah = await admin_headers(sm, client, role="readonly")
-        pool = (await client.get("/api/admin/v1/nodes/port-pool", headers=ah)).json()
-        assert pool["assigned"] == 1
-        assert pool["blocked"] == 1
-        assert pool["total"] >= 2
-
     async def test_audit_search(self, client, sm, fake):
         _headers, _uuid, _user_id = await provision_running(client, sm, fake)
         ah = await admin_headers(sm, client, role="admin")

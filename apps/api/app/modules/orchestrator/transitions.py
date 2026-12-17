@@ -123,6 +123,19 @@ async def system_stop(session: AsyncSession, instance: Instance, *, reason: str)
     enqueue_converge(session, instance)
 
 
+async def system_restart(session: AsyncSession, instance: Instance, *, cause: str) -> None:
+    """Platform-side restart of a running instance: it stops and starts again with a new Pod."""
+    await transition(
+        session,
+        instance,
+        sm_def.STOPPING,
+        reason=sm_def.REASON_RESTART,
+        actor="system",
+        metadata={"cause": cause},
+    )
+    enqueue_converge(session, instance)
+
+
 async def freeze_instance(
     session: AsyncSession, instance: Instance, deadline: datetime, *, reason: str = "arrears_freeze"
 ) -> None:

@@ -1,6 +1,6 @@
-"""`python3 -m pubip_agent`: runs on a node (host network) and holds the node's bind addresses.
-SIGTERM leaves the addresses and the guard table in place: a restart of the agent never interrupts
-traffic. `python3 -m pubip_agent alive` is the liveness check."""
+"""`python3 -m pubip_agent`: runs on a node (host network) and makes it answer for the bind
+addresses of the instance Pods there. SIGTERM leaves the entries in place: a restart of the agent
+never interrupts traffic. `python3 -m pubip_agent alive` is the liveness check."""
 
 import os
 import signal
@@ -13,7 +13,6 @@ from pubip_agent.kube import Kube
 from pubip_agent.net import Net
 
 HEARTBEAT = "/run/pubip/alive"
-BOOT_ID = "/proc/sys/kernel/random/boot_id"
 HEARTBEAT_MAX_AGE_SECONDS = 60
 
 
@@ -38,12 +37,9 @@ def main(argv: list[str]) -> int:
     if missing:
         log(f"missing environment: {', '.join(missing)}")
         return 2
-    with open(BOOT_ID, encoding="ascii") as fh:
-        boot_id = fh.read().strip()
     agent = Agent(
         node=os.environ["NODE_NAME"],
         namespace=os.environ["POD_NAMESPACE"],
-        boot_id=boot_id,
         kube=Kube.in_cluster(),
         net=Net(),
     )
@@ -55,7 +51,7 @@ def main(argv: list[str]) -> int:
         agent.tick()
         beat()
         stop.wait(TICK_SECONDS)
-    log("stopped; addresses left in place")
+    log("stopped; entries left in place")
     return 0
 
 
