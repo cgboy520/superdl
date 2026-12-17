@@ -119,8 +119,8 @@ describe("admin help lookups", () => {
 
   it("search finds a topic by its text and names its group", () => {
     const zh = helpArticles("zh-CN");
-    const hits = searchHelp(zh, (group) => groupTitle(zh, group), "值班手机号"); // cjk-ok
-    expect(hits.map((h) => `${h.topic}.${h.sectionId}`)).toContain("alerts.oncall");
+    const hits = searchHelp(zh, (group) => groupTitle(zh, group), "验证码模板"); // cjk-ok
+    expect(hits.map((h) => `${h.topic}.${h.sectionId}`)).toContain("settings.sms");
     const en = helpArticles("en-US");
     const found = searchHelp(en, (group) => groupTitle(en, group), "cooling-off");
     expect(found.map((h) => `${h.topic}.${h.sectionId}`)).toEqual(["users.delete"]);

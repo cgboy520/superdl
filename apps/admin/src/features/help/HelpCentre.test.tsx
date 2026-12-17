@@ -75,15 +75,14 @@ const menuItems = () => [...(contents()?.querySelectorAll('[role="menuitem"]') ?
 
 describe("HelpCentre", () => {
   it("shows the topic from the URL in its group, with the group's other topics below", async () => {
-    await mount("alerts.oncall");
-    expect(heading()).toBe("On-call SMS");
+    await mount("alerts.delivery");
+    expect(heading()).toBe("No alerts arrive");
     expect(container.querySelector("article")?.textContent).toContain("Alerts");
     const related = container.querySelector<HTMLElement>('nav[aria-label="In the same topic"]');
     expect([...(related?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual([
       "How alerts are merged and resolved",
       "Critical versus warning",
       "Runbook: node offline",
-      "No alerts arrive",
     ]);
     await click(related?.querySelector("button"));
     expect(onTopic).toHaveBeenCalledWith("alerts.model");

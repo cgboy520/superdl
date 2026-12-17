@@ -71,7 +71,7 @@ export const PAGE_TOPICS = {
     "status.diag",
   ],
   "/monitoring": ["monitor.read", "monitor.range", "monitor.nodata", "monitor.temp"],
-  "/alerts": ["alerts.model", "alerts.level", "alerts.node-down", "alerts.oncall", "alerts.delivery"],
+  "/alerts": ["alerts.model", "alerts.level", "alerts.node-down", "alerts.delivery"],
   "/logs": ["logs.audit", "logs.export", "logs.runtime", "logs.reqid", "logs.tenant"],
   "/settings": [
     "settings.secret",
@@ -115,7 +115,7 @@ export const SETTINGS_SECTION_TOPICS: Record<string, readonly string[]> = {
   registry: ["settings.registry", "images.add", ...SETTINGS_COMMON],
   storage: ["settings.storage", ...SETTINGS_COMMON],
   cluster: ["settings.cluster", "nodes.add", ...SETTINGS_COMMON],
-  observability: ["settings.monitoring", "alerts.oncall", "monitor.range"],
+  observability: ["settings.monitoring", "alerts.delivery", "monitor.range"],
   branding: ["settings.site"],
   compliance: ["settings.site", "settings.identity"],
   support: ["settings.site"],

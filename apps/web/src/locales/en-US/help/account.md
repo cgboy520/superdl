@@ -17,7 +17,7 @@ Some sites must verify your identity before you can top up or create resources. 
 
 ## Phone number and email {#contact}
 
-Bind or change them in [Account settings]({{console}}/settings) by entering the code sent to the new number or address. Notices such as low balance and upcoming expiry arrive in the app; with a phone number bound, important ones are also sent by text message.
+Bind or change them in [Account settings]({{console}}/settings) by entering the code sent to the new number or address. Notices such as low balance and upcoming expiry arrive in the app; text messages carry verification codes only.
 
 ## Password and sessions {#sessions}
 
