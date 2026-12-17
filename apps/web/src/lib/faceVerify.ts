@@ -1,5 +1,6 @@
-/** Aliyun financial-grade face verification, browser side: the provider script supplies MetaInfo
- *  for the start call (CSP script-src allows https://o.alicdn.com/yd-cloudauth/). */
+/** Aliyun financial-grade face verification, phone side: the provider script supplies MetaInfo
+ *  for the scan start call (CSP script-src allows https://o.alicdn.com/yd-cloudauth/); the QR
+ *  token travels in the URL fragment and is kept in sessionStorage across the provider page. */
 
 declare global {
   interface Window {
@@ -53,7 +54,27 @@ export async function faceVerifyMetaInfo(): Promise<string> {
   return meta;
 }
 
-/** Provider page type: phones and tablets (iPadOS reports a Mac) get the mobile page. */
+const SCAN_TOKEN_KEY = "superdl.kyc.scanToken";
+
+/** Moves the QR token from the URL fragment into sessionStorage and drops the fragment. */
+export function takeScanToken(): string | null {
+  const fromHash = decodeURIComponent(window.location.hash.slice(1));
+  if (fromHash) {
+    sessionStorage.setItem(SCAN_TOKEN_KEY, fromHash);
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+  }
+  return sessionStorage.getItem(SCAN_TOKEN_KEY);
+}
+
+export function readScanToken(): string | null {
+  return sessionStorage.getItem(SCAN_TOKEN_KEY);
+}
+
+export function forgetScanToken(): void {
+  sessionStorage.removeItem(SCAN_TOKEN_KEY);
+}
+
+/** Phones and tablets (iPadOS reports a Mac) scan or open the QR page directly. */
 export function faceVerifyDevice(): "pc" | "mobile" {
   const ua = navigator.userAgent;
   if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)) return "mobile";

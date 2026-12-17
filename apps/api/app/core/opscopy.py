@@ -143,6 +143,8 @@ AUDIT_ACTIONS: dict[str, str] = {
     "delete_ssh_key": "Delete SSH key",
     "start_kyc": "Start identity verification",
     "complete_kyc": "Confirm identity verification",
+    "kyc_scan_start": "Start face verification on the phone",
+    "kyc_scan_finish": "Finish face verification on the phone",
     "request_handle_code": "Request code for phone or email",
     "confirm_handle": "Bind phone or email",
     "remove_phone": "Unbind phone",

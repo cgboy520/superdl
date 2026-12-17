@@ -6,8 +6,10 @@
  */
 
 /**
- * The provider page the browser opens; it returns to `/settings/kyc`.
+ * `scan_url` is what the QR code carries; it stops working at `expires_at` or when a new
+ * one is issued.
  */
 export interface KycStartOut {
-  verify_url: string;
+  expires_at: string;
+  scan_url: string;
 }

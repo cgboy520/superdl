@@ -471,6 +471,8 @@
     "detach_own": "Leave private network",
     "dissolve_org": "Dissolve own organization",
     "invite": "Invite member",
+    "kyc_scan_finish": "Finish face verification on the phone",
+    "kyc_scan_start": "Start face verification on the phone",
     "leave_org": "Leave organization",
     "login": "Sign in",
     "logout": "Sign out",

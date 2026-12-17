@@ -21,6 +21,7 @@
     "kycIdentityInvalid": "证件号码格式或校验位不正确",
     "kycNotAvailable": "当前站点未开放实名认证",
     "kycNotVerified": "该账号尚未实名",
+    "kycScanExpired": "二维码已失效,请在电脑上重新生成",
     "loginDisabled": "租户管理员已停用该账号的登录",
     "loginFailed": "账号或凭证错误",
     "phoneRegionNotAllowed": "当前站点仅支持以下区号的手机号:{{codes}}",
