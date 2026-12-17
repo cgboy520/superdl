@@ -23,7 +23,7 @@ Frontend: the user console renders the published bodies at `/legal/terms`, `/leg
 
 ## Rules and invariants
 
-- Preset content: the first migration writes the zh-CN bodies of terms / privacy / deletion_notice as published v1; migration `a1b2c3d4e5f6` writes the generic en-US templates (with `[placeholder]` markers, to be reviewed by legal) as **draft** v1, skipping documents that already have any en-US row, without publishing. The migrations are the only source of truth; `service.VALID_DOC_KEYS` registers only the key set. Unit tests use create_all, and `apps/api/tests/legal_preset.py` keeps an identical snapshot for the conftest seed.
+- Preset content: the baseline migration writes the zh-CN bodies of terms / privacy / deletion_notice as published v1 and the generic en-US templates (with `[placeholder]` markers, to be reviewed by legal) as **draft** v1, without publishing. The migration is the only source of truth; `service.VALID_DOC_KEYS` registers only the key set. Unit tests use create_all, and `apps/api/tests/legal_preset.py` keeps an identical snapshot for the conftest seed.
 - Registration requires the terms checkbox: in the same transaction a successful registration records one `user_consents` row each for terms and privacy (with client_ip) against the first published version along the fallback chain (profile default locale → the rest); nothing published → skipped with a warning.
 - "At most one published row per (doc_key, locale)" is backed by the partial unique index against concurrent publishes; publish and archive are in-row status transitions, no rows are deleted.
 - Admin writes go through the audit middleware; body changes leave a sha256 trace.

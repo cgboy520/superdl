@@ -79,7 +79,7 @@ bash scripts/check-cjk.sh --scope repo
 ## Do-not-edit list
 
 - `packages/api-client/src/generated/**` (orval output, regenerated only through `pnpm api-client`)
-- `apps/api/alembic/versions/*`: append only; the DDL / data statements and the revision chain of released migrations never change. Zero-behaviour changes (comment and docstring wrapping, splitting helpers in the original order) are allowed with proof that behaviour is unchanged: statement-by-statement comparison + `alembic upgrade head` on an empty database + `alembic check`
+- `apps/api/alembic/versions/*`: append only; the DDL / data statements and the revision chain of released migrations never change. Zero-behaviour changes (comment and docstring wrapping, splitting helpers in the original order) are allowed with proof that behaviour is unchanged: statement-by-statement comparison + `alembic upgrade head` on an empty database + `alembic check`. Replacing the chain by one baseline keeps the head's revision id and comes with a schema and seed-data comparison of a database built from the chain and one built from the baseline (`docs/decisions.md`)
 
 ## Workflow and commit conventions
 
