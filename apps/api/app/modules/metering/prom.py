@@ -205,11 +205,6 @@ PANELS: dict[str, Panel] = {
         unit="seconds",
         queries={"oldest": "max(superdl_outbox_pending_oldest_age_seconds)"},
     ),
-    "ssh_port_pool": Panel(
-        unit="count",
-        queries={"": "max by (state) (superdl_ssh_port_pool_ports)"},
-        group_by=("state",),
-    ),
     "settlement_lag": Panel(
         unit="count",
         queries={"": "max by (kind) (superdl_settlement_lag_windows)"},

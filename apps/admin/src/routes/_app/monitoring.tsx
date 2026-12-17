@@ -39,7 +39,6 @@ export const PANEL_GROUPS = [
       "api_latency_p95",
       "queue_backlog",
       "queue_oldest_age",
-      "ssh_port_pool",
       "settlement_lag",
     ],
   },

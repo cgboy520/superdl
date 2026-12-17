@@ -15,16 +15,20 @@ from kubernetes_asyncio import client as k8s_client
 from kubernetes_asyncio.client.exceptions import ApiException
 
 from app.core.k8s.base import (
+    EGRESS_BLOCKED_TCP_PORTS,
+    GATEWAY_DATAPLANE_NAMESPACE,
     INFRA_NODE_LABEL,
+    INSTANCE_LABEL,
     KATA_RUNTIME_CLASS,
+    MANAGED_LABEL,
     NETGW_NAMESPACE,
     NETGW_TENANT_LABEL,
     POOL_NODE_LABEL,
+    PRIVATE_CIDRS,
     TENANT_CAPABILITIES,
     CephVolumeSpec,
     GpuCard,
     InstancePodSpec,
-    NodePortTaken,
     PodVolumeMount,
 )
 from app.core.k8s.health import (
@@ -34,6 +38,7 @@ from app.core.k8s.health import (
     kata_runtimeclass_facts,
 )
 from app.core.k8s.kube import (
+    CILIUM_NETWORK_POLICY,
     CONFIG_MAP,
     NAMESPACE,
     NODE,
@@ -51,9 +56,6 @@ from app.core.k8s.kube_memory import MemoryKube
 from app.core.k8s.kube_real import RealKube
 from app.core.k8s.orchestrator import (
     CLUSTER_WORKER_SA,
-    EGRESS_BLOCKED_TCP_PORTS,
-    GATEWAY_DATAPLANE_NAMESPACE,
-    PRIVATE_CIDRS,
     TENANT_CLUSTER_ROLE,
     TENANT_ROLE_BINDING,
     Orchestrator,
@@ -68,6 +70,7 @@ from app.core.k8s.orchestrator import (
     pod_requests,
     quantity_bytes,
 )
+from app.core.k8s.policy import build_port_policy, build_tenant_policy
 
 
 def _bare() -> Orchestrator:
@@ -99,93 +102,95 @@ class TestQtyToBytes:
         assert quantity_bytes(q) == expected
 
 
-class TestEgressPortRanges:
-    """The TCP allowed range covers exactly 1-65535 minus the blocklist."""
+class TestTenantPolicy:
+    """The CiliumNetworkPolicy of a tenant namespace and the one opening an instance's ports."""
 
-    def test_ranges(self):
-        from app.core.k8s.orchestrator import _allowed_tcp_port_ranges
-
-        covered: set[int] = set()
-        for p in _allowed_tcp_port_ranges():
-            assert p.protocol == "TCP"
-            lo, hi = cast(int, p.port), cast(int, p.end_port or p.port)
-            assert lo <= hi
-            covered.update(range(lo, hi + 1))
-        assert covered == set(range(1, 65536)) - set(EGRESS_BLOCKED_TCP_PORTS)
-
-
-class TestTenantNetpol:
-    """Ingress and egress rules of the tenant NetworkPolicy."""
-
-    @staticmethod
-    def _orch(pod_cidr: str = "10.42.0.0/16") -> Orchestrator:
-        orch = _bare()
-        orch.settings = cast(Any, SimpleNamespace(tenant_pod_cidr=pod_cidr))
-        return orch
-
-    def test_structure(self):
-        policy = self._orch()._tenant_netpol("tenant-x")
-        spec: Any = policy.spec
-        assert set(spec.policy_types) == {"Ingress", "Egress"}
-
-        assert len(spec.ingress) == 4
-        gateway, ssh, netgw_in = spec.ingress[:3]
-        assert gateway.ports is None
-        assert gateway._from[0].pod_selector is None
-        assert gateway._from[0].namespace_selector.match_labels == {
-            "kubernetes.io/metadata.name": GATEWAY_DATAPLANE_NAMESPACE
+    def test_it_selects_every_pod_of_the_namespace(self):
+        """A Pod without the instance label would run without any policy."""
+        policy = build_tenant_policy("tenant-x")
+        assert policy["kind"] == "CiliumNetworkPolicy"
+        assert policy["metadata"] == {
+            "name": "tenant-default",
+            "namespace": "tenant-x",
+            "labels": {MANAGED_LABEL: "true"},
         }
-        assert [(p.protocol, p.port) for p in ssh.ports] == [("TCP", 22)]
-        assert len(ssh._from) == 1
-        assert ssh._from[0].ip_block.cidr == "0.0.0.0/0"
-        assert ssh._from[0].ip_block._except == ["10.42.0.0/16"]
+        assert policy["spec"]["endpointSelector"] == {}
 
-        assert len(spec.egress) == 5
-        dns = spec.egress[0].to[0]
-        assert dns.namespace_selector.match_labels == {"kubernetes.io/metadata.name": "kube-system"}
-        assert dns.pod_selector.match_labels == {"k8s-app": "kube-dns"}
-        for rule in spec.egress[1:3]:
-            ip_block = rule.to[0].ip_block
-            assert ip_block.cidr == "0.0.0.0/0"
-            assert set(ip_block._except) == set(PRIVATE_CIDRS)
-        udp_ports = spec.egress[2].ports
-        assert [(p.protocol, p.port, p.end_port) for p in udp_ports] == [("UDP", 1, 65535)]
-        netgw_out = spec.egress[3]
-        for peer in (netgw_in._from[0], netgw_out.to[0]):
-            assert peer.namespace_selector.match_labels == {
-                "kubernetes.io/metadata.name": NETGW_NAMESPACE
-            }
-            assert peer.pod_selector.match_labels == {NETGW_TENANT_LABEL: "tenant-x"}
-        assert netgw_in.ports is None and netgw_out.ports is None
-
-    def test_one_account_instances_reach_each_other_and_nobody_else(self):
+    def test_ingress_is_the_account_the_gateway_and_its_private_gateways(self):
         """Fails when instances of one account cannot talk on every port (multi-node training),
-        or when the rule reaches beyond the namespace: a peer with a namespace selector would
-        open the account to other tenants."""
-        spec: Any = self._orch()._tenant_netpol("tenant-x").spec
-        for rule, peers in (
-            (spec.ingress[3], spec.ingress[3]._from),
-            (spec.egress[4], spec.egress[4].to),
-        ):
-            assert rule.ports is None
-            (peer,) = peers
-            assert peer.namespace_selector is None and peer.ip_block is None
-            assert peer.pod_selector.match_labels is None
-            assert peer.pod_selector.match_expressions is None
+        when the gateway cannot reach them, or when a rule reaches beyond those three peers."""
+        ingress = build_tenant_policy("tenant-x")["spec"]["ingress"]
+        assert ingress == [
+            {"fromEndpoints": [{}]},
+            {
+                "fromEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": GATEWAY_DATAPLANE_NAMESPACE
+                        }
+                    }
+                ]
+            },
+            {
+                "fromEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": NETGW_NAMESPACE,
+                            NETGW_TENANT_LABEL: "tenant-x",
+                        }
+                    }
+                ]
+            },
+        ]
 
-    def test_ssh_ingress_except_is_pod_cidr_only(self):
-        """Only the Pod range is excluded, not the whole private space."""
-        spec: Any = self._orch("10.244.0.0/16")._tenant_netpol("tenant-x").spec
-        ssh = spec.ingress[1]
-        ip_block: Any = ssh._from[0].ip_block
-        assert ip_block._except == ["10.244.0.0/16"]
-        assert not set(PRIVATE_CIDRS) <= set(ip_block._except)
+    def test_egress_reaches_the_internet_and_no_private_range(self):
+        spec = build_tenant_policy("tenant-x")["spec"]
+        account, netgw, dns, internet = spec["egress"]
+        assert account == {"toEndpoints": [{}]}
+        assert netgw["toEndpoints"][0]["matchLabels"][NETGW_TENANT_LABEL] == "tenant-x"
+        assert dns["toEndpoints"] == [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "kube-system",
+                    "k8s-app": "kube-dns",
+                }
+            }
+        ]
+        assert dns["toPorts"] == [
+            {"ports": [{"port": "53", "protocol": "UDP"}, {"port": "53", "protocol": "TCP"}]}
+        ]
+        assert internet == {"toCIDRSet": [{"cidr": "0.0.0.0/0", "except": list(PRIVATE_CIDRS)}]}
 
-    def test_empty_pod_cidr_emits_no_except(self):
-        """Empty config: the except field is absent entirely, not []."""
-        spec: Any = self._orch("")._tenant_netpol("tenant-x").spec
-        ssh = spec.ingress[1]
-        assert ssh._from[0].ip_block._except is None
+    def test_nodes_the_api_server_and_the_blocked_ports_are_denied(self):
+        """A node on a public address matches the Internet rule: without the deny an instance
+        reaches the kubelet and the API server."""
+        nodes, ports = build_tenant_policy("tenant-x")["spec"]["egressDeny"]
+        assert nodes == {"toEntities": ["host", "remote-node", "kube-apiserver"]}
+        assert ports["toCIDRSet"] == [{"cidr": "0.0.0.0/0"}]
+        assert ports["toPorts"] == [
+            {"ports": [{"port": str(p), "protocol": "TCP"} for p in EGRESS_BLOCKED_TCP_PORTS]}
+        ]
+
+    def test_the_port_policy_opens_the_mapped_ports_of_one_instance(self):
+        policy = build_port_policy("tenant-x", "inst-1", [22, 8080])
+        assert policy["metadata"]["name"] == "inst-1"
+        assert policy["metadata"]["namespace"] == "tenant-x"
+        assert policy["spec"] == {
+            "endpointSelector": {"matchLabels": {INSTANCE_LABEL: "inst-1"}},
+            "ingress": [
+                {
+                    "fromEntities": ["world", "remote-node", "host"],
+                    "toPorts": [
+                        {
+                            "ports": [
+                                {"port": "22", "protocol": "TCP"},
+                                {"port": "8080", "protocol": "TCP"},
+                            ]
+                        }
+                    ],
+                }
+            ],
+        }
 
 
 class TestInstanceSecretHandling:
@@ -203,7 +208,6 @@ class TestInstanceSecretHandling:
             vcpu=1,
             mem_gb=1,
             system_disk_pvc="inst-1-root",
-            ssh_node_port=31234,
             jupyter_host="inst-1.app.example.com",
             secret_env={"JUPYTER_TOKEN": "plain-token-1"},
         )
@@ -694,7 +698,7 @@ class TestNodeCapacity:
         assert Orchestrator._mig_amounts(None) == {}
 
 
-def _spec(node_port: int = 31001) -> InstancePodSpec:
+def _spec() -> InstancePodSpec:
     return InstancePodSpec(
         namespace="tenant-1",
         name="inst-1",
@@ -705,31 +709,37 @@ def _spec(node_port: int = 31001) -> InstancePodSpec:
         vcpu=1,
         mem_gb=1,
         system_disk_pvc="inst-1-root",
-        ssh_node_port=node_port,
         jupyter_host="x.app.example.com",
     )
 
 
-class TestSshServicePort:
-    """The SSH Service carries the allocated nodePort; a port another object holds is reported
-    so the caller picks a new one."""
+class TestMappedPortObjects:
+    """One NodePort Service and one policy per instance; the API server picks the node ports."""
 
-    async def _port(self, kube: MemoryKube) -> int:
-        return (await kube.get(SERVICE, "inst-1", "tenant-1")).spec.ports[0].node_port
+    async def _ports(self, kube: MemoryKube) -> dict[int, int]:
+        service = await kube.get(SERVICE, "inst-1", "tenant-1")
+        return {p.port: p.node_port for p in service.spec.ports}
 
-    async def test_replay_keeps_the_port(self):
+    async def test_the_api_server_allocates_and_the_answer_is_returned(self):
         orch, kube = await _tenant_orch()
-        await orch.create_instance(_spec(31001))
-        await orch.create_instance(_spec(31001))
-        assert await self._port(kube) == 31001
+        got = await orch.apply_instance_ports("tenant-1", "inst-1", {22: None, 8080: None})
+        assert set(got) == {22, 8080} and len(set(got.values())) == 2
+        assert await self._ports(kube) == got
+        policy = await kube.get(CILIUM_NETWORK_POLICY, "inst-1", "tenant-1")
+        assert [p["port"] for p in policy["spec"]["ingress"][0]["toPorts"][0]["ports"]] == [
+            "22",
+            "8080",
+        ]
 
-    async def test_drifted_node_port_is_corrected(self):
+    async def test_a_held_node_port_is_kept_and_a_new_port_gets_its_own(self):
+        """An apply moves the node port of a port that stays mapped."""
         orch, kube = await _tenant_orch()
-        await orch.create_instance(_spec(31999))
-        await orch.create_instance(_spec(31001))
-        assert await self._port(kube) == 31001
+        got = await orch.apply_instance_ports("tenant-1", "inst-1", {22: 31001, 8080: None})
+        assert got[22] == 31001 and got[8080] != 31001
+        again = await orch.apply_instance_ports("tenant-1", "inst-1", {22: 31001, 8080: got[8080]})
+        assert again == got == await self._ports(kube)
 
-    async def test_port_taken_by_another_object_raises_nodeporttaken(self):
+    async def test_a_node_port_another_object_holds_is_replaced(self):
         orch, kube = await _tenant_orch()
         kube.put(
             SERVICE,
@@ -740,9 +750,15 @@ class TestSshServicePort:
                 ),
             ),
         )
-        with pytest.raises(NodePortTaken) as exc:
-            await orch.create_instance(_spec(31001))
-        assert exc.value.port == 31001
+        got = await orch.apply_instance_ports("tenant-1", "inst-1", {22: 31001})
+        assert got[22] != 31001 and await self._ports(kube) == got
+
+    async def test_no_port_leaves_no_object(self):
+        orch, kube = await _tenant_orch()
+        await orch.apply_instance_ports("tenant-1", "inst-1", {22: None})
+        assert await orch.apply_instance_ports("tenant-1", "inst-1", {}) == {}
+        assert await kube.get(SERVICE, "inst-1", "tenant-1") is None
+        assert await kube.get(CILIUM_NETWORK_POLICY, "inst-1", "tenant-1") is None
 
 
 class TestTenantNamespace:
@@ -808,7 +824,7 @@ class TestTenantNamespace:
         assert writes[:2] == [("create", "Namespace"), ("create", "RoleBinding")]
         assert writes[-1] == ("apply", "Namespace")
         assert {kind for _verb, kind in writes[2:-1]} == {
-            "NetworkPolicy",
+            "CiliumNetworkPolicy",
             "ResourceQuota",
             "LimitRange",
         }
@@ -888,7 +904,6 @@ class TestServiceWorkloadObjects:
             "vcpu": 1,
             "mem_gb": 1,
             "system_disk_pvc": "inst-1-root",
-            "ssh_node_port": 31234,
             "jupyter_host": "inst-1.app.example.com",
         }
         base.update(over)
@@ -900,7 +915,6 @@ class TestServiceWorkloadObjects:
             "service_port": 8000,
             "service_host": "svc-abc123.svc.example.com",
             "with_ssh": False,
-            "ssh_node_port": None,
         }
         svc.update(over)
         return self._dev(**svc)
@@ -931,27 +945,16 @@ class TestServiceWorkloadObjects:
         await orch.create_instance(spec)
         return {s.metadata.name: s for s in await kube.list(SERVICE, namespace="tenant-1")}
 
-    async def test_dev_builds_ssh_and_jupyter_services(self):
+    async def test_dev_builds_the_jupyter_service(self):
         created = await self._services(self._dev())
-        assert set(created) == {"inst-1", "inst-1-jupyter"}
-        assert created["inst-1"].spec.ports[0].node_port == 31234
+        assert set(created) == {"inst-1-jupyter"}
+        assert created["inst-1-jupyter"].spec.type == "ClusterIP"
 
-    async def test_service_without_ssh_builds_only_endpoint_service(self):
-        """No NodePort Service without SSH."""
+    async def test_service_builds_only_the_endpoint_service(self):
         created = await self._services(self._svc())
         assert set(created) == {"inst-1-svc"}
         assert created["inst-1-svc"].spec.type == "ClusterIP"
         assert created["inst-1-svc"].spec.ports[0].port == 8000
-
-    async def test_service_with_ssh_builds_both_but_no_jupyter(self):
-        created = await self._services(self._svc(with_ssh=True, ssh_node_port=31500))
-        assert set(created) == {"inst-1", "inst-1-svc"}
-
-    async def test_service_wanting_ssh_without_port_creates_nothing(self):
-        orch, kube = await _tenant_orch()
-        with pytest.raises(RuntimeError, match="node port"):
-            await orch.create_instance(self._svc(with_ssh=True))
-        assert await kube.list(POD) == []
 
     def _pod(self, spec: InstancePodSpec) -> Any:
         return build_instance_pod(spec)

@@ -108,7 +108,6 @@ MATRIX: dict[str, str | frozenset[str]] = {
     "POST /api/admin/v1/node-enrollments/{enrollment_id}/regenerate": _OPS,
     "POST /api/admin/v1/node-enrollments/{enrollment_id}/revoke": _OPS,
     "GET /api/admin/v1/nodes": _OPS_RO,
-    "GET /api/admin/v1/nodes/port-pool": _OPS_RO,
     "POST /api/admin/v1/nodes/{node_name}/cordon": _OPS,
     "POST /api/admin/v1/nodes/{node_name}/decommission": _OPS,
     "GET /api/admin/v1/nodes/{node_name}/metrics": _OPS_RO,

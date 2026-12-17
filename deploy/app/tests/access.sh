@@ -5,9 +5,9 @@
 # platform generates and of the variants they must refuse.
 #
 # Runs against the current kubectl context as cluster-admin, on a cluster with the Gateway API
-# CRDs. Applies both manifests, creates the namespaces, RuntimeClasses and the stand-in egress
-# policy CRD that are missing, and leaves the admission policies and the probe namespace
-# (tenant-probe) in place.
+# CRDs. Applies both manifests, creates the namespaces, RuntimeClasses and the stand-in Cilium
+# CRDs that are missing, and leaves the admission policies and the probe namespace (tenant-probe)
+# in place.
 #
 #   bash deploy/app/tests/access.sh
 set -euo pipefail
@@ -42,6 +42,10 @@ for ns in superdl superdl-prewarm; do
   kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null
 done
 kubectl apply -f "$ROOT/deploy/app/k8s/01-rbac.yaml" >/dev/null
+if ! kubectl get crd ciliumnetworkpolicies.cilium.io >/dev/null 2>&1; then
+  kubectl apply -f "$ROOT/deploy/app/tests/cilium-crds.yaml" >/dev/null
+  kubectl wait --for=condition=Established crd/ciliumnetworkpolicies.cilium.io --timeout=60s >/dev/null
+fi
 
 echo "==> the cluster worker: cluster-wide verbs"
 for verbs in "get namespaces" "list namespaces" "create namespaces" \
@@ -66,7 +70,8 @@ done
 echo "==> the cluster worker: nothing inside a namespace without a binding"
 for ns in kube-system default superdl-unbound; do
   for verbs in "create pods" "delete pods" "get secrets" "create secrets" "create services" \
-    "create networkpolicies" "create persistentvolumeclaims" "patch rolebindings"; do
+    "create networkpolicies" "create ciliumnetworkpolicies.cilium.io" \
+    "create persistentvolumeclaims" "patch rolebindings"; do
     # shellcheck disable=SC2086
     deny "$WORKER" $verbs -n "$ns"
   done
@@ -87,6 +92,8 @@ for verbs in "create pods" "delete pods" "get pods" "create persistentvolumeclai
   "patch services --subresource=status" "get secrets" "create secrets" "patch secrets" \
   "delete secrets" "patch resourcequotas" "create limitranges" "patch limitranges" \
   "create networkpolicies" "patch networkpolicies" "delete networkpolicies" \
+  "create ciliumnetworkpolicies.cilium.io" "patch ciliumnetworkpolicies.cilium.io" \
+  "delete ciliumnetworkpolicies.cilium.io" \
   "create httproutes.gateway.networking.k8s.io" "patch httproutes.gateway.networking.k8s.io" \
   "delete httproutes.gateway.networking.k8s.io" "get rolebindings" "patch rolebindings" \
   "delete rolebindings" "patch namespaces/$PROBE_NS"; do

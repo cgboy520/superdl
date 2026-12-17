@@ -2,7 +2,7 @@
 the operations of the sibling files re-exported — creation.py (admission and the row), lifecycle.py
 (stop / start / restart / release and billing-mode changes), access.py (hostnames, secrets, the
 access view, output). Read-only queries live in queries.py, system-side transitions in
-transitions.py, the port pool in ports.py, the Pod spec in podspec.py.
+transitions.py, mapped ports in ports.py, the Pod spec in podspec.py.
 """
 
 from collections.abc import Sequence
@@ -48,6 +48,7 @@ from app.modules.orchestrator.lifecycle import (
     subscribe_instance,
 )
 from app.modules.orchestrator.models import Instance, InstanceEvent
+from app.modules.orchestrator.ports import set_ports
 from app.modules.orchestrator.queries import admin_get_instance, get_instance
 from app.modules.orchestrator.schemas import InstanceEventOut, InstanceOut, InstanceSubscriptionOut
 from app.modules.publicip import service as publicip_service
@@ -85,6 +86,7 @@ __all__ = [
     "restart_instance",
     "service_endpoint_host",
     "set_instance_auto_renew",
+    "set_ports",
     "start_instance",
     "start_instance_row",
     "stop_instance",

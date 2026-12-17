@@ -108,7 +108,7 @@ Each item below fails silently when misconfigured; after a change confirm the ob
 
 ### Instance side
 
-- Service revision instances default to `with_ssh=false` and **do not enter the SSH port pool**.
+- Service revision instances default to `with_ssh=false` and **take no node port**; a revision instance maps no port of its own.
 - A revision instance that stays not-ready **is not judged faulty** (the reconciler exempts `pod_unready`) and is shown faithfully as the service's `unready`; the matching `startupProbe` grants a 15-minute start-up budget.
 - User env is stored encrypted as a whole with AES-GCM (`instances.env_encrypted`, AAD bound to the instance uuid); secret entries are injected via a per-instance Secret through `secretKeyRef`, **plaintext never enters the Pod spec**.
 - User env key blocklist: the `JUPYTER_` / `SUPERDL_` / `NVIDIA_` prefixes and `AUTHORIZED_KEYS` are rejected; the admission layer `superdl-tenant-pod-baseline` has a CEL rule with the same criterion as a second layer.

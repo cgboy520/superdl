@@ -42,8 +42,6 @@ CAUSES: dict[str, str] = {
     "sell.sold_out": "Every spec of this type is sold out",
     "sell.nodes_offline": "{offline} of {total} nodes are offline",
     "sell.nodes_paused": "Every node of this type is off sale",
-    "ports.exhausted": "No SSH port is free: new instances will fail",
-    "ports.low": "{free} of {total} SSH ports are free",
     "worker.down": "No process has reported for over 90 seconds",
     "worker.never_seen": "No process has reported yet",
     "queue.stuck": "{pending} tasks of {task_type} wait, the oldest for {minutes} minutes",

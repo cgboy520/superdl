@@ -351,6 +351,7 @@ export default interface Resources {
           "m15": "最近 15 分钟"
         }
       },
+      "mappedPorts": "端口映射",
       "market": "计费方式",
       "nodeFilter": "节点 {{name}}",
       "preempt": "回收",
@@ -359,7 +360,6 @@ export default interface Resources {
       "preemptTitle": "回收竞价实例",
       "search": "实例名或 ID",
       "service": "在线服务",
-      "sshPort": "SSH 端口",
       "systemDisk": "系统盘已用",
       "tabInstances": "实例",
       "tabServices": "在线服务",
@@ -547,7 +547,6 @@ export default interface Resources {
         "queue_oldest_age": "任务最久等待",
         "settlement_lag": "待结算账期",
         "signups": "新注册",
-        "ssh_port_pool": "SSH 端口",
         "verification_sends": "验证码发送"
       },
       "range": {
@@ -584,11 +583,6 @@ export default interface Resources {
         "settlement_lag": {
           "daily_disk": "数据盘（按天）",
           "hourly": "按小时"
-        },
-        "ssh_port_pool": {
-          "assigned": "已分配",
-          "blocked": "不可用",
-          "free": "空闲"
         },
         "verification_sends": {
           "failed": "失败",
@@ -2071,6 +2065,9 @@ export default interface Resources {
       "periodNotEnabled": "该规格暂不支持包周期,请选择按量计费",
       "periodOnOnDemand": "按量计费的实例不能带计费周期",
       "periodRequired": "包周期实例必须选择计费周期",
+      "portReserved": "22 是 SSH 端口,已经映射",
+      "portsNotNow": "实例启动中、运行中或已关机时才能修改端口",
+      "portsTooMany": "每台实例最多映射 {{max}} 个端口",
       "preemptNotSpot": "只有竞价实例可以强制回收",
       "realNameRequired": "按监管要求,开通算力前需完成实名认证:请先到「设置 · 实名认证」完成核验",
       "releaseNeedsStopped": "关机后才能释放实例",
@@ -2081,7 +2078,6 @@ export default interface Resources {
       "servicePortReserved": "端口 {{port}} 由平台占用(22 = SSH,8888 = JupyterLab),请把服务改到其他端口",
       "spotNotEnabled": "该规格暂未上竞价档,请选择按量或包周期",
       "sshKeyRequired": "请至少选择一个 SSH 公钥(实例仅支持密钥登录)",
-      "sshPortsExhausted": "当前无可分配的 SSH 端口,请稍后重试或联系客服",
       "startNeedsStopped": "仅已关机的实例可以开机",
       "stateChangedRetry": "实例状态已被其他操作变更,请刷新后重试",
       "stopNeedsRunning": "仅运行中的实例可以关机",
@@ -2447,14 +2443,6 @@ export default interface Resources {
         "action": "排查批量注册，收紧验证。",
         "title": "注册量激增"
       },
-      "SshPortPoolExhausted": {
-        "action": "新实例会创建失败，释放已停机的实例。",
-        "title": "SSH 端口已用完"
-      },
-      "SshPortPoolLow": {
-        "action": "释放长期停机的实例。",
-        "title": "SSH 端口不多了"
-      },
       "SubscriptionUnpaidRunning": {
         "action": "手动停止实例，并检查到期处理任务。",
         "title": "包周期到期后仍在运行"
@@ -2661,6 +2649,7 @@ export default interface Resources {
       "revoke_invitation": "撤回邀请",
       "send_verification_code": "获取验证码",
       "set_auto_renew": "设置自动续费",
+      "set_instance_ports": "修改端口映射",
       "set_member_login": "允许或禁止成员登录",
       "set_warn_threshold": "设置余额提醒",
       "start_instance": "开机",
@@ -2737,8 +2726,6 @@ export default interface Resources {
       "obs_prometheus_unreachable": "连不上监控服务：图表和部分检查看不到数据",
       "obs_prometheus_url_localhost": "监控地址还是本机默认值",
       "payment_no_channel": "没有启用任何支付渠道：用户无法充值",
-      "ports_exhausted": "SSH 端口已用完：新实例会创建失败",
-      "ports_low": "SSH 端口只剩 {{free}} / {{total}} 个",
       "queue_dead": "「{{task_type}}」有 {{dead}} 个任务彻底失败",
       "queue_stuck": "「{{task_type}}」有 {{pending}} 个任务在等，最久 {{minutes}} 分钟",
       "sell_no_ready_node": "这个类型没有在线的节点",
@@ -2774,7 +2761,6 @@ export default interface Resources {
       "jobs_payment": "支付任务",
       "obs_alert_delivery": "告警送达",
       "obs_prometheus": "监控服务",
-      "ports_ssh": "SSH 端口",
       "sell_cpu": "CPU",
       "sell_dedicated": "专用型",
       "sell_shared": "共享型",

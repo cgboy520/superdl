@@ -10,7 +10,12 @@ from sqlalchemy import select
 
 from app.core.components import SPLIT_COMPONENTS, WorkerComponent
 from app.core.locks import Leadership, leader_key
-from app.core.metrics import INSTANCES, SETTLEMENT_LAG, SSH_PORT_POOL, WALLET_NEGATIVE_COUNT
+from app.core.metrics import (
+    INSTANCES,
+    RECONCILE_STUCK_INSTANCES,
+    SETTLEMENT_LAG,
+    WALLET_NEGATIVE_COUNT,
+)
 from app.core.workerstate import ScheduledJobRun
 from app.workers.main import _timed_job
 
@@ -124,7 +129,7 @@ class TestGaugesOfASkippedRound:
             return _timed_job(job_id, body, 60, leads=leads)
 
         INSTANCES.labels(status="running").set(7)
-        SSH_PORT_POOL.labels(state="free").set(3)
+        RECONCILE_STUCK_INSTANCES.labels(status="creating").set(3)
         SETTLEMENT_LAG.labels(kind="hourly").set(4)
         SETTLEMENT_LAG.labels(kind="daily_disk").set(1)
         WALLET_NEGATIVE_COUNT.set(2)
@@ -140,4 +145,4 @@ class TestGaugesOfASkippedRound:
         negative = exported("superdl_wallet_negative_count")
         assert negative is not None and math.isnan(negative)
         # a job that was not skipped is untouched
-        assert exported("superdl_ssh_port_pool_ports", state="free") == 3
+        assert exported("superdl_reconcile_stuck_instances", status="creating") == 3

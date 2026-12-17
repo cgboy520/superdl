@@ -43,6 +43,15 @@ Your instances reach each other on any port and protocol. Other accounts cannot 
 - For SSH from one instance to another, select the same key for both when you create them and connect with agent forwarding: `ssh -A -p <port> root@<host>`, then `ssh root@<internal address>`.
 - Traffic between instances on different servers shares the instance's network bandwidth.
 
+## Port mapping {#ports}
+
+Open a service inside the instance to the outside, for example TensorBoard or a web service of your own.
+
+- Add the instance's TCP ports under **Connect** on the instance page, up to 5 per instance. After saving, each port shows the outside address to use.
+- The service must listen on `0.0.0.0`. A service that listens on `127.0.0.1` only is not reachable from outside.
+- An outside address stays the same across stops and starts. Removing a port and adding it again gives it a new one.
+- Anyone who knows the address can reach a mapped port, so protect the service with a login of its own.
+
 ## Public IP {#public-ip}
 
 A dedicated instance can have a public IP of its own. Others reach the instance at this address, and the instance uses it when it connects to the Internet.

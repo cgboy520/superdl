@@ -358,6 +358,7 @@
         "m15": "Last 15 minutes"
       }
     },
+    "mappedPorts": "Mapped ports",
     "market": "Billing",
     "nodeFilter": "Node {{name}}",
     "preempt": "Reclaim",
@@ -366,7 +367,6 @@
     "preemptTitle": "Reclaim spot instance",
     "search": "Instance name or ID",
     "service": "Service",
-    "sshPort": "SSH port",
     "systemDisk": "System disk used",
     "tabInstances": "Instances",
     "tabServices": "Services",
@@ -555,7 +555,6 @@
       "queue_oldest_age": "Longest task wait",
       "settlement_lag": "Unsettled periods",
       "signups": "Sign-ups",
-      "ssh_port_pool": "SSH ports",
       "verification_sends": "Verification codes"
     },
     "range": {
@@ -592,11 +591,6 @@
       "settlement_lag": {
         "daily_disk": "Data disks (daily)",
         "hourly": "Hourly"
-      },
-      "ssh_port_pool": {
-        "assigned": "Assigned",
-        "blocked": "Unavailable",
-        "free": "Free"
       },
       "verification_sends": {
         "failed": "Failed",

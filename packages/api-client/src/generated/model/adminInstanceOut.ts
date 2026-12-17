@@ -4,6 +4,7 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminInstanceOutNodePorts } from './adminInstanceOutNodePorts';
 import type { AdminInstanceOutSpec } from './adminInstanceOutSpec';
 import type { InstanceSubscriptionOut } from './instanceSubscriptionOut';
 import type { PublicIpOut } from './publicIpOut';
@@ -25,6 +26,10 @@ export interface AdminInstanceOut {
   market: string;
   name: string;
   node_name: string | null;
+  /** Node port of each mapped port (key = the port); a port just mapped appears once the cluster allocated one */
+  node_ports?: AdminInstanceOutNodePorts;
+  /** TCP ports the owner mapped, besides SSH */
+  ports?: number[];
   price_hourly: string;
   /** The public IP bound to the instance, if any */
   public_ip?: PublicIpOut | null;

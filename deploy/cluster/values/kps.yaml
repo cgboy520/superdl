@@ -573,16 +573,6 @@ additionalPrometheusRulesMap:
             expr: increase(superdl_reconcile_leak_aborted_total[15m]) > 0
             labels: {severity: warning}
             annotations: {summary: "Leak reclamation aborted by the circuit breaker (unknown Pod share above threshold): this round reclaimed nothing, check node leftovers by hand"}
-          - alert: SshPortPoolLow
-            expr: max(superdl_ssh_port_pool_ports{state="free"}) < 0.1 * sum(max by (state) (superdl_ssh_port_pool_ports))
-            for: 10m
-            labels: {severity: warning}
-            annotations: {summary: "SSH NodePort pool has {{ $value }} free ports (<10%): clean up long-stopped instances or extend the port range, see docs/reference/limits.md"}
-          - alert: SshPortPoolExhausted
-            expr: max(superdl_ssh_port_pool_ports{state="free"}) < 20
-            for: 5m
-            labels: {severity: critical}
-            annotations: {summary: "SSH NodePort pool about to run out ({{ $value }} free): new instances with SSH will fail, act now"}
           - alert: WalletNegativeExposure
             expr: max(superdl_wallet_negative_sum) > 1000
             for: 30m

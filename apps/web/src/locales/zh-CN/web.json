@@ -1136,6 +1136,17 @@
     "unitWeek": "周",
     "unitYear": "年"
   },
+  "ports": {
+    "add": "添加端口",
+    "edit": "修改端口",
+    "empty": "未映射端口",
+    "invalid": "端口需在 1–65535 之间、不重复,且不能是 22",
+    "port": "实例端口",
+    "remove": "移除端口",
+    "save": "保存",
+    "saved": "端口已更新",
+    "title": "端口映射"
+  },
   "publicIp": {
     "addPort": "添加端口",
     "address": "地址",

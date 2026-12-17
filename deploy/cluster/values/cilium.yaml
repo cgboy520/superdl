@@ -1,4 +1,8 @@
 kubeProxyReplacement: true
+# Node ports of instance port mappings; the same range as service-node-port-range in the rke2 /
+# k3s server-config.yaml.
+nodePort:
+  range: "20000,32767"
 # Kata pods: the guest's packets reach the Pod netns from a tap device, not from a socket, so the
 # socket-level load balancer never rewrites their ClusterIP; keep socket LB in the host netns and
 # let the tc programs translate Pod traffic per packet (Cilium's Kata requirement).

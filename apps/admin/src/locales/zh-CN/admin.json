@@ -349,6 +349,7 @@
         "m15": "最近 15 分钟"
       }
     },
+    "mappedPorts": "端口映射",
     "market": "计费方式",
     "nodeFilter": "节点 {{name}}",
     "preempt": "回收",
@@ -357,7 +358,6 @@
     "preemptTitle": "回收竞价实例",
     "search": "实例名或 ID",
     "service": "在线服务",
-    "sshPort": "SSH 端口",
     "systemDisk": "系统盘已用",
     "tabInstances": "实例",
     "tabServices": "在线服务",
@@ -545,7 +545,6 @@
       "queue_oldest_age": "任务最久等待",
       "settlement_lag": "待结算账期",
       "signups": "新注册",
-      "ssh_port_pool": "SSH 端口",
       "verification_sends": "验证码发送"
     },
     "range": {
@@ -582,11 +581,6 @@
       "settlement_lag": {
         "daily_disk": "数据盘（按天）",
         "hourly": "按小时"
-      },
-      "ssh_port_pool": {
-        "assigned": "已分配",
-        "blocked": "不可用",
-        "free": "空闲"
       },
       "verification_sends": {
         "failed": "失败",

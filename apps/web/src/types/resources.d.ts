@@ -332,6 +332,9 @@ export default interface Resources {
       "periodNotEnabled": "该规格暂不支持包周期,请选择按量计费",
       "periodOnOnDemand": "按量计费的实例不能带计费周期",
       "periodRequired": "包周期实例必须选择计费周期",
+      "portReserved": "22 是 SSH 端口,已经映射",
+      "portsNotNow": "实例启动中、运行中或已关机时才能修改端口",
+      "portsTooMany": "每台实例最多映射 {{max}} 个端口",
       "preemptNotSpot": "只有竞价实例可以强制回收",
       "realNameRequired": "按监管要求,开通算力前需完成实名认证:请先到「设置 · 实名认证」完成核验",
       "releaseNeedsStopped": "关机后才能释放实例",
@@ -342,7 +345,6 @@ export default interface Resources {
       "servicePortReserved": "端口 {{port}} 由平台占用(22 = SSH,8888 = JupyterLab),请把服务改到其他端口",
       "spotNotEnabled": "该规格暂未上竞价档,请选择按量或包周期",
       "sshKeyRequired": "请至少选择一个 SSH 公钥(实例仅支持密钥登录)",
-      "sshPortsExhausted": "当前无可分配的 SSH 端口,请稍后重试或联系客服",
       "startNeedsStopped": "仅已关机的实例可以开机",
       "stateChangedRetry": "实例状态已被其他操作变更,请刷新后重试",
       "stopNeedsRunning": "仅运行中的实例可以关机",
@@ -1930,6 +1932,17 @@ export default interface Resources {
       "unitMonth": "个月",
       "unitWeek": "周",
       "unitYear": "年"
+    },
+    "ports": {
+      "add": "添加端口",
+      "edit": "修改端口",
+      "empty": "未映射端口",
+      "invalid": "端口需在 1–65535 之间、不重复,且不能是 22",
+      "port": "实例端口",
+      "remove": "移除端口",
+      "save": "保存",
+      "saved": "端口已更新",
+      "title": "端口映射"
     },
     "publicIp": {
       "addPort": "添加端口",

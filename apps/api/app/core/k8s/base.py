@@ -51,9 +51,11 @@ GATEWAY_API_GROUP = "gateway.networking.k8s.io"
 GATEWAY_API_VERSION = "v1"
 HTTPROUTE_PLURAL = "httproutes"
 GATEWAY_PLURAL = "gateways"
+#: Namespace of the Envoy data plane: the only source of HTTP traffic into tenant Pods.
+GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
-# Tenant egress: never these destinations, never these TCP ports (shared by the tenant and the
-# gateway NetworkPolicies and by the gateway peer checks).
+# Tenant egress: never these destinations, never these TCP ports (shared by the tenant policy,
+# the gateway NetworkPolicies and the gateway peer checks).
 PRIVATE_CIDRS = [
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -370,7 +372,6 @@ class InstancePodSpec:
     vcpu: int
     mem_gb: int
     system_disk_pvc: str
-    ssh_node_port: int | None
     jupyter_host: str
     env: dict[str, str] = field(default_factory=dict)
     secret_env: dict[str, str] = field(default_factory=dict)
@@ -488,15 +489,6 @@ class PublicIpObserved:
     namespace: str | None = None
     egress_node: str | None = None
     egress_boot: str | None = None
-
-
-class NodePortTaken(Exception):
-    """The requested NodePort is held by another object (apiserver 422); the caller marks it blocked
-    and picks another port."""
-
-    def __init__(self, port: int) -> None:
-        super().__init__(f"node port {port} already allocated")
-        self.port = port
 
 
 @dataclass(frozen=True)

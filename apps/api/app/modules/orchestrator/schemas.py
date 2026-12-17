@@ -147,6 +147,14 @@ class InstanceOut(BaseModel):
     )
     with_ssh: bool
     ssh_port: int | None
+    ports: list[int] = Field(
+        default_factory=list, description="TCP ports the owner mapped, besides SSH"
+    )
+    node_ports: dict[str, int] = Field(
+        default_factory=dict,
+        description="Node port of each mapped port (key = the port); a port just mapped appears"
+        " once the cluster allocated one",
+    )
     service_slug: str | None = None
     service_revision: int | None = None
     data_disk_ids: list[int] = Field(
@@ -220,6 +228,9 @@ class InstanceAccessOut(BaseModel):
     )
     jupyter_url: str | None = None
     endpoint_url: str | None = None
+    port_host: str | None = Field(
+        default=None, description="Host the instance's mapped ports are reached at"
+    )
     internal_ip: str | None = Field(
         default=None,
         description="Address the account's other instances reach this one at, on any port",
@@ -244,9 +255,14 @@ class AdminForceStopRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=256)
 
 
-class PortPoolStatsOut(BaseModel):
-    """SSH port pool level (admin); blocked = ports held by other cluster objects."""
+class InstancePortsIn(BaseModel):
+    """The TCP ports of the instance to map, replacing the current list (SSH has its own)."""
 
-    total: int
-    assigned: int
-    blocked: int
+    ports: list[int] = Field(max_length=16)
+
+    @field_validator("ports")
+    @classmethod
+    def _valid_ports(cls, ports: list[int]) -> list[int]:
+        if any(not 1 <= port <= 65535 for port in ports):
+            raise ValueError("ports must be within 1-65535")
+        return ports

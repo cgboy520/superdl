@@ -119,9 +119,6 @@ class Settings(BaseSettings):
     admin_host: str = "admin.superdl.example.com"
     admin_edge_token: str = ""
     process_role: Literal["api", "worker"] = "api"
-    ssh_port_range_start: int = 30000
-    ssh_port_range_end: int = 32767
-    ssh_port_excluded: set[int] = {30500}
     jupyter_domain_suffix: str = "app.superdl.example.com"
     jupyter_host_prefix: str = ""
     jupyter_url_port: int = 443

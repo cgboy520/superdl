@@ -95,7 +95,7 @@ Mutations other than create share a 60/h per-user bucket. Every write is audited
 
 ### Network boundary
 
-- The tenant NetworkPolicy admits, in both directions, Pods in `superdl-netgw` labelled `superdl.io/tenant=<that namespace>` (set only by the platform, on personal gateways only); without a gateway the rule matches nothing.
+- The tenant policy admits, in both directions, Pods in `superdl-netgw` labelled `superdl.io/tenant=<that namespace>` (set only by the platform, on personal gateways only); without a gateway the rule matches nothing.
 - The gateway NetworkPolicy of a personal gateway admits ingress from its tenant's namespace only (any port); egress to the cluster DNS, to the peer ports on the internet (private ranges excepted), and to its tenant's namespace (instance forwards). A tenant gateway's admits, both ways, only Pods labelled `superdl.io/netgw-l3=<uuid>` in the attached instances' namespaces, on UDP 51820 (no tenant rule at all without attachments); each such namespace adds the matching `netgw-<uuid>` policy for the attached Pods, on top of the unchanged tenant default policy. Decapsulated tenant traffic never crosses the Pod interface, so the platform policies apply to the tunnel's outer packets only.
 - The agent connects forwards and SOCKS only to addresses inside `remote_cidrs` and reverse relays only to the Pod / Service ranges, so the gateway is never an egress proxy for the internet.
 - The gateway only initiates: no public listener, no port pool. Tenants allow the addresses in `SUPERDL_NETGW_EGRESS_IPS` on their side.

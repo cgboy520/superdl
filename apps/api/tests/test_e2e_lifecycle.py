@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.modules.billing.models import BalanceLedger
-from app.modules.orchestrator.models import PortAllocation
+from app.modules.orchestrator.models import Instance
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
@@ -250,12 +250,10 @@ async def test_service_container_drill(client, sm, fake):
     assert svc["status"] == "running" and svc["ready"] is True
 
     async with sm() as session:
-        assigned = (
-            await session.execute(
-                select(PortAllocation).where(PortAllocation.instance_id.is_not(None))
-            )
-        ).scalars()
-        assert list(assigned) == []
+        instance = (
+            await session.execute(select(Instance).where(Instance.uuid == uuid))
+        ).scalar_one()
+        assert instance.node_ports == {}
 
     pod_spec = fake.pods[(f"tenant-{user_id}", uuid)].spec
     assert "hf_drill_secret" not in str(pod_spec.env)

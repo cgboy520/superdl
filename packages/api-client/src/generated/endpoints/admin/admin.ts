@@ -146,7 +146,6 @@ import type {
   PlatformConfigUpdateRequest,
   PoliciesAdminOut,
   PolicyUpdateRequest,
-  PortPoolStatsOut,
   PrewarmEnqueuedOut,
   ReconciliationApiAdminV1ReconciliationGetParams,
   ReconciliationExportApiAdminV1ReconciliationExportGetParams,
@@ -2548,31 +2547,6 @@ export const getAdminListNodesApiAdminV1NodesGetUrl = () => {
 export const adminListNodesApiAdminV1NodesGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<NodeOut[]> => {
 
   return customFetch<NodeOut[]>(getAdminListNodesApiAdminV1NodesGetUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-export const getAdminPortPoolStatsApiAdminV1NodesPortPoolGetUrl = () => {
-
-
-
-
-  return `/api/admin/v1/nodes/port-pool`
-}
-
-/**
- * SSH port pool level: blocked = held by other cluster objects (the periodic re-check returns
- * them).
- * @summary Admin Port Pool Stats
- */
-export const adminPortPoolStatsApiAdminV1NodesPortPoolGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<PortPoolStatsOut> => {
-
-  return customFetch<PortPoolStatsOut>(getAdminPortPoolStatsApiAdminV1NodesPortPoolGetUrl(),
   {
     ...options,
     method: 'GET'

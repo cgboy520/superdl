@@ -11,8 +11,9 @@ from sqlalchemy import func, select
 
 from app.core.config import get_settings
 from app.core.crypto import decrypt_str
+from app.core.k8s.kube import CILIUM_NETWORK_POLICY, SERVICE
 from app.modules.orchestrator import service as orchestrator_service
-from app.modules.orchestrator.models import Instance, PortAllocation
+from app.modules.orchestrator.models import Instance
 from app.modules.orchestrator.reconciler import reconcile_once
 from app.modules.services import service
 from app.modules.services.models import Service
@@ -66,20 +67,30 @@ class TestDeploy:
         assert instance.workload_type == "service"
         assert instance.name == svc["name"] == inst["name"]
 
-    async def test_no_ssh_means_no_port_pool_slot(self, client, sm, fake):
-        """with_ssh=False stays out of the port pool."""
+    async def test_no_ssh_means_no_node_port(self, client, sm, fake):
+        """with_ssh=False maps no port: no NodePort Service, no port policy."""
         _headers, svc, user_id = await provision_service(client, sm, fake)
         uuid = svc["current_instance"]["uuid"]
         instance = await load_instance(sm, uuid)
-        assert instance.with_ssh is False and instance.ssh_port is None
-        async with sm() as session:
-            assert list((await session.execute(select(PortAllocation))).scalars()) == []
+        assert instance.with_ssh is False and instance.node_ports == {}
+        assert fake.cluster.peek(SERVICE, uuid, f"tenant-{user_id}") is None
+        assert fake.cluster.peek(CILIUM_NETWORK_POLICY, uuid, f"tenant-{user_id}") is None
         spec = fake.pods[(f"tenant-{user_id}", uuid)].spec
-        assert spec.with_ssh is False and spec.ssh_node_port is None
+        assert spec.with_ssh is False
         assert spec.authorized_keys == ()
 
-    async def test_with_ssh_still_allocates_port(self, client, sm, fake):
-        """A service with SSH enabled takes a port from the pool."""
+    async def test_a_revision_instance_maps_no_port_of_its_own(self, client, sm, fake):
+        """A port mapped on a revision instance is lost with the next rollout."""
+        headers, svc, _user_id = await provision_service(client, sm, fake)
+        uuid = svc["current_instance"]["uuid"]
+        resp = await client.put(
+            f"/api/v1/instances/{uuid}/ports", json={"ports": [8080]}, headers=headers
+        )
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "orchestrator.serviceInstanceLifecycle"
+
+    async def test_with_ssh_maps_the_ssh_port(self, client, sm, fake):
+        """A service with SSH enabled gets a node port for it."""
         _headers, svc, user_id = await provision_service(
             client, sm, fake, email="u13900000302@test.local", with_ssh=True
         )
@@ -87,7 +98,9 @@ class TestDeploy:
         instance = await load_instance(sm, uuid)
         assert instance.with_ssh is True and instance.ssh_port is not None
         spec = fake.pods[(f"tenant-{user_id}", uuid)].spec
-        assert spec.with_ssh is True and spec.ssh_node_port == instance.ssh_port
+        assert spec.with_ssh is True
+        service = fake.cluster.peek(SERVICE, uuid, f"tenant-{user_id}")
+        assert [(p.port, p.node_port) for p in service.spec.ports] == [(22, instance.ssh_port)]
         assert len(spec.authorized_keys) == 1
         assert svc["container"]["with_ssh"] is True
 
@@ -129,7 +142,7 @@ class TestDeploy:
         assert spec.restart_policy == "Never"
         assert spec.service_port is None and spec.service_host is None
         assert spec.command is None and spec.args is None
-        assert spec.with_ssh is True and spec.ssh_node_port is not None
+        assert spec.with_ssh is True
         assert "JUPYTER_TOKEN" in spec.secret_env and "JUPYTER_ALLOW_ORIGIN" in spec.env
 
     async def test_other_users_service_is_404(self, client, sm, fake):
@@ -397,8 +410,8 @@ class TestLifecycle:
         svc3 = (await client.get(f"/api/v1/services/{slug}", headers=headers)).json()
         assert svc3["status"] == "running" and svc3["desired_state"] == "running"
         assert svc3["current_instance"]["uuid"] == svc["current_instance"]["uuid"]
-        async with sm() as session:
-            assert list((await session.execute(select(PortAllocation))).scalars()) == []
+        instance = await load_instance(sm, svc["current_instance"]["uuid"])
+        assert instance.node_ports == {}
 
     async def test_delete_requires_stopped_then_lands_released(self, client, sm, fake):
         """Cannot delete while running (409); deleting once stopped = release the instance + revoke

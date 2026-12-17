@@ -41,7 +41,6 @@ from app.modules.orchestrator import (
     queries as orchestrator_queries,
     service as orchestrator_service,
 )
-from app.modules.orchestrator.ports import port_pool_stats
 from app.modules.orchestrator.schemas import NON_TERMINAL_STATUSES
 
 #: A snapshot older than this reads unknown (the sweep runs every 60 s).
@@ -102,7 +101,6 @@ async def gather_facts(session: AsyncSession) -> checks.Facts:
     cfg = await get_runtime_config(session)
     cluster = await nodes_service.get_cluster_status(session)
     storage = await nodes_service.storage_status(session)
-    ports = await port_pool_stats(session)
     api_warnings = await _api_warnings(session, cfg, settings.environment)
     return checks.Facts(
         now=now,
@@ -114,8 +112,6 @@ async def gather_facts(session: AsyncSession) -> checks.Facts:
         probed_at=ensure_utc(cluster.probed_at) if cluster else None,
         tiers=await _tier_sales(session, cfg.gpu_node_cpu_instance_vcpu_cap),
         components={c.key: c.state for c in nodes_service.cluster_components(cluster, storage)},
-        ports_total=ports.total,
-        ports_free=ports.total - ports.assigned - ports.blocked,
         liveness=await component_liveness(session, now),
         queue=await task_type_stats(session),
         jobs=await list_job_runs(session),

@@ -12,6 +12,7 @@ import type {
   InstanceCreate,
   InstanceLogsOut,
   InstanceOut,
+  InstancePortsIn,
   InstanceRename,
   InstanceRenew,
   ListExpiringInstancesApiV1InstancesExpiringGetParams,
@@ -342,6 +343,44 @@ export const getInstanceLogsApiV1InstancesUuidLogsGet = async (uuid: string,
     method: 'GET'
 
 
+  }
+);}
+
+
+export const getSetInstancePortsApiV1InstancesUuidPortsPutUrl = (uuid: string,) => {
+
+
+
+
+  return `/api/v1/instances/${uuid}/ports`
+}
+
+/**
+ * @summary Set Instance Ports
+ */
+export const setInstancePortsApiV1InstancesUuidPortsPut = async (uuid: string,
+    instancePortsIn: InstancePortsIn, options?: Parameters<typeof customFetch>[1]): Promise<InstanceOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<InstanceOut>(getSetInstancePortsApiV1InstancesUuidPortsPutUrl(uuid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(instancePortsIn)
   }
 );}
 

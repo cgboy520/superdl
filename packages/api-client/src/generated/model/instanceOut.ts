@@ -4,6 +4,7 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { InstanceOutNodePorts } from './instanceOutNodePorts';
 import type { InstanceOutSpec } from './instanceOutSpec';
 import type { InstanceSubscriptionOut } from './instanceSubscriptionOut';
 import type { PublicIpOut } from './publicIpOut';
@@ -18,6 +19,10 @@ export interface InstanceOut {
   image_ref: string;
   market: string;
   name: string;
+  /** Node port of each mapped port (key = the port); a port just mapped appears once the cluster allocated one */
+  node_ports?: InstanceOutNodePorts;
+  /** TCP ports the owner mapped, besides SSH */
+  ports?: number[];
   price_hourly: string;
   /** The public IP bound to the instance, if any */
   public_ip?: PublicIpOut | null;

@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from kubernetes_asyncio import client as k8s_client
 
-from app.core.config import get_settings
 from app.core.k8s.base import (
     GATEWAY_APP_LISTENER,
     GATEWAY_NAME,
@@ -40,6 +39,7 @@ from app.core.k8s.base import (
     pubip_object_name,
 )
 from app.core.k8s.kube import (
+    CILIUM_NETWORK_POLICY,
     CONFIG_MAP,
     DEPLOYMENT,
     HTTP_ROUTE,
@@ -140,7 +140,7 @@ async def _wait_pvc_gone(orch: Orchestrator, namespace: str, pvc_name: str) -> N
 
 
 async def test_namespace_security_baseline(orch: Orchestrator, namespace: str) -> None:
-    """Tenant namespace PSA, NetworkPolicy, quota and per-disk PVC apply idempotently."""
+    """Tenant namespace PSA, policy, quota and per-disk PVC apply idempotently."""
     await orch.ensure_namespace(namespace)
 
     ns: Any = await orch.kube.get(NAMESPACE, namespace)
@@ -148,20 +148,11 @@ async def test_namespace_security_baseline(orch: Orchestrator, namespace: str) -
     assert ns.metadata.labels["pod-security.kubernetes.io/enforce"] == "privileged"
     assert ns.metadata.labels["pod-security.kubernetes.io/audit"] == "restricted"
 
-    netpol: Any = await orch.kube.get(NETWORK_POLICY, "tenant-default", namespace)
-    spec = netpol.spec
-    assert spec is not None and set(spec.policy_types) == {"Ingress", "Egress"}
-    assert spec.egress is not None and len(spec.egress) == 5
-    tcp_rule = spec.egress[1]
-    assert tcp_rule.ports is not None and any(p.end_port for p in tcp_rule.ports)
-    assert tcp_rule.to is not None and tcp_rule.to[0].ip_block is not None
-    assert set(tcp_rule.to[0].ip_block._except or []) == set(PRIVATE_CIDRS)
-    assert spec.ingress is not None and len(spec.ingress) == 4
-    same_account = spec.egress[4].to[0]
-    assert same_account.pod_selector is not None and same_account.namespace_selector is None
-    ssh_block = spec.ingress[1]._from[0].ip_block
-    assert ssh_block is not None and ssh_block.cidr == "0.0.0.0/0"
-    assert ssh_block._except == [get_settings().tenant_pod_cidr]
+    policy: Any = await orch.kube.get(CILIUM_NETWORK_POLICY, "tenant-default", namespace)
+    assert policy["spec"]["endpointSelector"] == {}
+    assert len(policy["spec"]["egress"]) == 4 and len(policy["spec"]["egressDeny"]) == 2
+    internet = policy["spec"]["egress"][3]["toCIDRSet"][0]
+    assert internet["cidr"] == "0.0.0.0/0" and set(internet["except"]) == set(PRIVATE_CIDRS)
 
     quota: Any = await orch.kube.get(RESOURCE_QUOTA, "tenant-quota", namespace)
     assert quota.spec is not None and "pods" in quota.spec.hard
@@ -284,7 +275,7 @@ async def test_ensure_namespace_under_the_cluster_worker_sa(orch_restricted: Orc
         for kind, name in (
             (RESOURCE_QUOTA, "tenant-quota"),
             (LIMIT_RANGE, "tenant-defaults"),
-            (NETWORK_POLICY, "tenant-default"),
+            (CILIUM_NETWORK_POLICY, "tenant-default"),
         ):
             assert await orch_restricted.kube.get(kind, name, ns) is not None
     finally:
@@ -314,10 +305,11 @@ async def test_instance_and_gateway_writes_under_the_cluster_worker_sa(
             vcpu=1,
             mem_gb=1,
             system_disk_pvc=instance_disk_pvc_name(name),
-            ssh_node_port=31998,
             jupyter_host=f"{name}.app.example.invalid",
             secret_env={"JUPYTER_TOKEN": "smoke"},
         )
+        ports = await orch_restricted.apply_instance_ports(ns, name, {22: None, 8080: None})
+        assert await orch_restricted.apply_instance_ports(ns, name, ports) == ports
         await orch_restricted.create_instance(spec)
         await orch_restricted.create_instance(spec)
         assert (await orch_restricted.get_status(ns, name)).exists
@@ -390,7 +382,6 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
         mem_gb=1,
         node_name=node,
         system_disk_pvc=instance_disk_pvc_name(name),
-        ssh_node_port=31999,
         jupyter_host=f"{name}.app.example.invalid",
         secret_env={"JUPYTER_TOKEN": "smoke"},
         authorized_keys=(
@@ -399,6 +390,7 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     )
     system = _ceph_volume(namespace, instance_disk_pvc_name(name), f"u1-sys-{name}")
     await orch.ensure_ceph_volume(system)
+    ports = await orch.apply_instance_ports(namespace, name, {22: None, 8080: None})
     await orch.create_instance(spec)
     await orch.create_instance(spec)
 
@@ -432,7 +424,10 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     pvc_name = instance_disk_pvc_name(name)
     assert await orch.kube.get(PERSISTENT_VOLUME_CLAIM, pvc_name, namespace) is not None
     svc: Any = await orch.kube.get(SERVICE, name, namespace)
-    assert svc.spec is not None and svc.spec.ports[0].node_port == 31999
+    assert {p.port: p.node_port for p in svc.spec.ports} == ports and len(ports) == 2
+    kept = await orch.apply_instance_ports(namespace, name, {22: ports[22], 6006: None})
+    assert kept[22] == ports[22] and set(kept) == {22, 6006}
+    assert await orch.kube.get(CILIUM_NETWORK_POLICY, name, namespace) is not None
     assert await orch.kube.get(SERVICE, jupyter_service_name(name), namespace) is not None
     route: Any = await orch.kube.get(HTTP_ROUTE, name, namespace)
     parent = route["spec"]["parentRefs"][0]

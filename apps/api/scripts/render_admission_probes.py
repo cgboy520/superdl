@@ -101,7 +101,6 @@ def _instance_spec(name: str, req: GpuRequest) -> InstancePodSpec:
         vcpu=1,
         mem_gb=1,
         system_disk_pvc=f"{name}-root",
-        ssh_node_port=31999,
         jupyter_host=f"{name}.app.example.invalid",
         secret_env={"JUPYTER_TOKEN": "probe"},
         node_selector=req.node_selector,

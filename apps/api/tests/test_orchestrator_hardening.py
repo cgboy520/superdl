@@ -13,7 +13,6 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select, update
 
-from app.core.k8s import NodePortTaken
 from app.core.outbox import OutboxTask
 from app.core.timeutil import (
     billing_day_floor,
@@ -27,7 +26,7 @@ from app.modules.billing.models import BillDailyDisk, BillHourly
 from app.modules.billing.patrol import balance_patrol
 from app.modules.billing.settlement import settle_daily_disks
 from app.modules.nodes.schemas import BootstrapRequest
-from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent, PortAllocation
+from app.modules.orchestrator.models import DataDisk, Instance, InstanceEvent
 from app.modules.orchestrator.reconciler import reconcile_once, retention_pass
 from app.modules.orchestrator.schemas import InstanceCreate
 from app.modules.services.schemas import ServiceSpecIn
@@ -89,61 +88,6 @@ async def _backdate_created(sm, uuid: str, age: timedelta) -> None:
         await session.commit()
 
 
-class TestEnsurePortRace:
-    async def test_concurrent_segment_extension_self_heals(self, sm):
-        """Concurrent range growth on an empty pool: on_conflict_do_nothing + in-function retry, no
-        IntegrityError."""
-        import asyncio
-
-        from app.modules.orchestrator.ports import ensure_port
-
-        async def alloc(owner: int) -> int:
-            async with sm() as session:
-                port = await ensure_port(session, Instance(id=owner))
-                await session.commit()
-                return port
-
-        ports = await asyncio.gather(*(alloc(owner) for owner in range(1, 5)))
-        assert len(set(ports)) == 4
-        async with sm() as session:
-            rows = (await session.execute(select(PortAllocation))).scalars().all()
-        assert {r.port: r.instance_id for r in rows} == {p: o for o, p in enumerate(ports, start=1)}
-
-
-class TestBlockedPortRecheck:
-    async def test_external_occupant_stays_blocked(self, sm, fake):
-        """A port held by an external object (Service without platform labels): the re-check sees
-        the holder and keeps it out of the pool."""
-        from app.modules.orchestrator.models import PortAllocation
-
-        fake.inject_external_port(31234)
-        async with sm() as session:
-            session.add(PortAllocation(port=31234, instance_id=None, blocked=True))
-            await session.commit()
-        counts = await reconcile_once(sm)
-        assert counts["ports_unblocked"] == 0
-        async with sm() as session:
-            row = (
-                await session.execute(select(PortAllocation).where(PortAllocation.port == 31234))
-            ).scalar_one()
-            assert row.blocked is True
-
-    async def test_vacated_port_is_recovered(self, sm, fake):
-        """A blocked port whose holder vanished returns to the pool."""
-        from app.modules.orchestrator.models import PortAllocation
-
-        async with sm() as session:
-            session.add(PortAllocation(port=31235, instance_id=None, blocked=True))
-            await session.commit()
-        counts = await reconcile_once(sm)
-        assert counts["ports_unblocked"] == 1
-        async with sm() as session:
-            row = (
-                await session.execute(select(PortAllocation).where(PortAllocation.port == 31235))
-            ).scalar_one()
-            assert row.blocked is False
-
-
 class TestNamespaceBaseline:
     async def test_full_pass_rewrites_namespaces_on_an_older_baseline(self, sm, fake, monkeypatch):
         """Fails when a changed role binding, policy or quota waits for the account's next
@@ -181,9 +125,6 @@ class TestStartingTimeout:
         await drain(sm)
         assert fake.ceph_volumes[(ns, f"{uuid}-root")] == disk_marker
         assert not ceph.removed
-        async with sm() as session:
-            ports = (await session.execute(select(PortAllocation.instance_id))).scalars().all()
-        assert all(p is None for p in ports)
 
 
 class TestFailedRecovery:
@@ -266,8 +207,8 @@ class TestFailedRecovery:
 
 class TestReadyWithoutPort:
     async def test_ready_pod_without_port_not_promoted(self, client, sm, fake):
-        """Pod Ready but ssh_port not stored: no advance to running, stays creating until the
-        timeout turns it failed."""
+        """Pod Ready but no SSH node port recorded: no advance to running, stays creating until
+        the timeout turns it failed."""
         headers, user_id, key_id = await funded_user(client, sm, "u13900000110@test.local")
         sku_id = await create_test_sku(sm)
         resp = await _raw_create(client, headers, sku_id, key_id)
@@ -275,7 +216,7 @@ class TestReadyWithoutPort:
         await drain(sm)
         async with sm() as session:
             await session.execute(
-                update(Instance).where(Instance.uuid == uuid).values(ssh_port=None)
+                update(Instance).where(Instance.uuid == uuid).values(node_ports={})
             )
             await session.commit()
         fake.mark_ready(f"tenant-{user_id}", uuid)
@@ -784,10 +725,10 @@ class TestSchemaCaps:
             LoginRequest(handle="a@test.local", password="p" * 129)
 
 
-class TestRestartPortConflict:
-    async def test_port_conflict_keeps_tail_bill(self, client, sm, fake, monkeypatch):
-        """Restart hits NodePortTaken while starting again: the edges and the tail bill are
-        committed before provisioning and are not swallowed by its rollback."""
+class TestRestartProvisionFailure:
+    async def test_a_failed_provision_keeps_the_tail_bill(self, client, sm, fake, monkeypatch):
+        """Restart fails while starting again: the edges and the tail bill are committed before
+        provisioning and are not swallowed by its rollback."""
         headers, uuid, user_id = await provision_running(
             client, sm, fake, "u13900000141@test.local"
         )
@@ -798,7 +739,7 @@ class TestRestartPortConflict:
         async def guarded(spec):
             if spec.name == uuid and not fired["hit"]:
                 fired["hit"] = True
-                raise NodePortTaken(spec.ssh_node_port)
+                raise RuntimeError("cluster refused the Pod")
             await original(spec)
 
         monkeypatch.setattr(fake, "create_instance", guarded)

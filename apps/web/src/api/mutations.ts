@@ -78,6 +78,7 @@ import {
   requestHandleCodeApiV1MeHandlesCodePost,
   renewInstanceApiV1InstancesUuidRenewPost,
   resetJupyterTokenApiV1InstancesUuidResetJupyterTokenPost,
+  setInstancePortsApiV1InstancesUuidPortsPut,
   restartInstanceApiV1InstancesUuidRestartPost,
   revokeApiKeyApiV1ServicesSlugApiKeysKeyIdDelete,
   sendVerificationCodeApiV1AuthVerificationCodePost,
@@ -128,6 +129,7 @@ import type {
   HandleConfirmRequest,
   InstanceCreate,
   InstanceOut,
+  InstancePortsIn,
   PublicIpOut,
   PublicIpPortsIn,
   InstanceRenew,
@@ -294,6 +296,12 @@ export const useConvertToOnDemand = (uuid: string, o?: CallerOpts<InstanceOut>) 
 /** Auto-renew switch: only changes the subscription row, the invalidation domain is instances only. */
 export const useSetAutoRenew = (uuid: string, o?: CallerOpts<InstanceOut>) =>
   useApiMutation((enabled: boolean) => setAutoRenewApiV1InstancesUuidAutoRenewPost(uuid, { enabled }), {
+    ...o,
+    invalidates: [keys.instances.all],
+  });
+/** Replace the ports the owner mapped; the outside ports arrive with the next instance reads. */
+export const useSetInstancePorts = (uuid: string, o?: CallerOpts<InstanceOut>) =>
+  useApiMutation((body: InstancePortsIn) => setInstancePortsApiV1InstancesUuidPortsPut(uuid, body), {
     ...o,
     invalidates: [keys.instances.all],
   });

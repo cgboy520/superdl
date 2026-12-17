@@ -34,7 +34,6 @@ from app.core.metrics import (
     RECONCILE_LEAKED_TOTAL,
     RECONCILE_STUCK_INSTANCES,
     SCHEDULE_TIMEOUT_OCCUPIED_TOTAL,
-    SSH_PORT_POOL,
 )
 from app.core.money import hourly_cost, money_label
 from app.core.outbox import enqueue
@@ -49,9 +48,7 @@ from app.modules.orchestrator.models import (
     Instance,
     InstanceEvent,
     NodeAllocation,
-    PortAllocation,
 )
-from app.modules.orchestrator.ports import free_port, port_pool_stats
 from app.modules.orchestrator.transitions import (
     enqueue_converge,
     entered_event,
@@ -92,13 +89,11 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         _reconcile_instances,
         _adopt_cards,
         _reclaim_leaked_pods,
-        _recheck_blocked_ports,
     ):
         try:
             await stage(sm, counts)
         except Exception:
             logger.exception("reconcile_stage_failed", stage=stage.__name__)
-    await _refresh_port_pool_gauge(sm)
     return counts
 
 
@@ -151,22 +146,6 @@ async def _adopt_cards(sm: async_sessionmaker[AsyncSession], counts: dict[str, i
                 continue
             await session.commit()
             counts["cards_adopted"] += 1
-
-
-async def _refresh_port_pool_gauge(sm: async_sessionmaker[AsyncSession]) -> None:
-    """Report the port pool metric; capacity = range length minus excluded ports in range."""
-    settings = get_settings()
-    excluded_in_range = sum(
-        1
-        for p in settings.ssh_port_excluded
-        if settings.ssh_port_range_start <= p <= settings.ssh_port_range_end
-    )
-    capacity = settings.ssh_port_range_end - settings.ssh_port_range_start + 1 - excluded_in_range
-    async with sm() as session:
-        stats = await port_pool_stats(session)
-    SSH_PORT_POOL.labels(state="assigned").set(stats.assigned)
-    SSH_PORT_POOL.labels(state="blocked").set(stats.blocked)
-    SSH_PORT_POOL.labels(state="free").set(max(0, capacity - stats.assigned - stats.blocked))
 
 
 def _status_keys(instances: Iterable[Instance]) -> list[tuple[int, str, Any]]:
@@ -382,7 +361,6 @@ def _new_counts() -> dict[str, int]:
             "cards_adopted",
             "delete_repaired",
             "force_deleted",
-            "ports_unblocked",
         ),
         0,
     )
@@ -476,8 +454,8 @@ async def _reconcile_one(
 async def _reconcile_booting(
     session: AsyncSession, ctx: _Round, instance: Instance, st: PodStatus
 ) -> PostCommit:
-    """creating / starting: Pod Ready (and the SSH port stored) → running; timeout → failed +
-    cleanup."""
+    """creating / starting: Pod Ready (and the SSH node port recorded) → running; timeout →
+    failed + cleanup."""
     ready = st.exists and st.ready
     port_ok = instance.ssh_port is not None or not instance.with_ssh
     if ready and port_ok:
@@ -613,13 +591,12 @@ async def _fail_instance(
     metadata: dict[str, Any] | None = None,
     force_delete: bool = False,
 ) -> PostCommit:
-    """Shared wrap-up of → failed: transition, release the port, count;
+    """Shared wrap-up of → failed: transition, count;
     returns the out-of-transaction Pod/Service/HTTPRoute delete actions
     (404 tolerated; failures are covered by leak reclamation)."""
     await transition(
         session, instance, sm_def.FAILED, reason=reason, actor="system", metadata=metadata
     )
-    await free_port(session, instance.id)
     ctx.counts["to_failed"] += 1
     orch, ns, uuid = ctx.orch, instance.k8s_namespace, instance.uuid
 
@@ -657,7 +634,7 @@ async def _reconcile_terminating(
         actor="system",
     )
     if target == sm_def.RELEASED:
-        await free_port(session, instance.id)
+        instance.node_ports = {}
         enqueue(session, "instance.disk_cleanup", {"instance_id": instance.id})
     ctx.counts[counter] += 1
     if restart and await _restart_continues(session, instance):
@@ -778,34 +755,6 @@ async def _reclaim(
     RECONCILE_LEAKED_TOTAL.inc()
     await orch.delete_instance(ns, name, force=True)
     counts["leaked"] += 1
-
-
-async def _recheck_blocked_ports(
-    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
-) -> None:
-    """Periodic re-check of blocked ports: returned to the pool once the cluster-side holder is
-    gone."""
-    orch = get_orchestrator()
-    try:
-        used = await orch.used_node_ports()
-    except Exception:
-        logger.exception("recheck_blocked_ports_failed")
-        return
-    async with sm() as session:
-        blocked = list(
-            (
-                await session.execute(
-                    select(PortAllocation).where(PortAllocation.blocked.is_(True))
-                )
-            ).scalars()
-        )
-        recovered = [row for row in blocked if row.port not in used]
-        for row in recovered:
-            row.blocked = False
-        if recovered:
-            await session.commit()
-            logger.info("blocked_ports_recovered", count=len(recovered))
-    counts["ports_unblocked"] = len(recovered)
 
 
 async def retention_pass(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:

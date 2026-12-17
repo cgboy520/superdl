@@ -56,7 +56,7 @@ async def _instance(sm, user_id: int, *, status: str = "running", **kw: Any) -> 
             .where(Instance.id == instance_id)
             .values(
                 uuid=uuid,
-                ssh_port=30022,
+                node_ports={"22": 30022},
                 jupyter_token=encrypt_str("tok", aad=f"jupyter-token:{uuid}"),
             )
         )

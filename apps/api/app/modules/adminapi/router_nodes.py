@@ -34,7 +34,6 @@ from app.modules.nodes.schemas import (
     NodeOut,
 )
 from app.modules.orchestrator import (
-    ports as orchestrator_ports,
     queries as orchestrator_queries,
     service as orchestrator_service,
 )
@@ -43,7 +42,6 @@ from app.modules.orchestrator.schemas import (
     AdminInstanceOut,
     InstanceEventOut,
     InstanceOut,
-    PortPoolStatsOut,
 )
 from app.modules.services import service as services_service
 from app.modules.services.schemas import AdminServiceOut
@@ -249,13 +247,6 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
         )
         for r in rows
     ]
-
-
-@router.get("/nodes/port-pool", dependencies=[require_roles("ops", "readonly")])
-async def admin_port_pool_stats(session: DbSession) -> PortPoolStatsOut:
-    """SSH port pool level: blocked = held by other cluster objects (the periodic re-check returns
-    them)."""
-    return await orchestrator_ports.port_pool_stats(session)
 
 
 async def _cluster_status_out(session: DbSession) -> ClusterStatusOut:

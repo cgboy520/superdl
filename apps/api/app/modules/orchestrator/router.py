@@ -17,6 +17,7 @@ from app.modules.orchestrator.schemas import (
     InstanceEventOut,
     InstanceLogsOut,
     InstanceOut,
+    InstancePortsIn,
     InstanceRename,
     InstanceRenew,
     RenewOut,
@@ -98,6 +99,16 @@ async def rename_instance(
     uuid: str, body: InstanceRename, user: CurrentUser, session: DbSession, request: Request
 ) -> InstanceOut:
     instance = await service.rename_instance(session, user.id, uuid, body.name)
+    set_audit_target(request, f"instance:{uuid}")
+    return await service.instance_view(session, instance)
+
+
+@router.put("/instances/{uuid}/ports")
+async def set_instance_ports(
+    uuid: str, body: InstancePortsIn, user: CurrentUser, session: DbSession, request: Request
+) -> InstanceOut:
+    await service.check_lifecycle_rate_limit(user.id)
+    instance = await service.set_ports(session, user.id, uuid, body.ports)
     set_audit_target(request, f"instance:{uuid}")
     return await service.instance_view(session, instance)
 

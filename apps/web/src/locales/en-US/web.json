@@ -1142,6 +1142,17 @@
     "unitWeek": "weeks",
     "unitYear": "years"
   },
+  "ports": {
+    "add": "Add port",
+    "edit": "Edit ports",
+    "empty": "No ports mapped",
+    "invalid": "Ports must be between 1 and 65535, not repeated, and not 22",
+    "port": "Instance port",
+    "remove": "Remove port",
+    "save": "Save",
+    "saved": "Ports updated",
+    "title": "Port mapping"
+  },
   "publicIp": {
     "addPort": "Add port",
     "address": "Address",

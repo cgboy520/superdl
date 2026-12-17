@@ -23,6 +23,7 @@ import { HourlyBillsTable } from "../components/HourlyBillsTable";
 import { EventsTab } from "../components/instance/EventsTab";
 import { LogsTab } from "../components/instance/LogsTab";
 import { MetricsPanel } from "../components/instance/MetricsPanel";
+import { PortMappingCard, portsPending } from "../components/instance/PortMappingCard";
 import { PublicIpCard } from "../components/instance/PublicIpCard";
 import { InstanceStorageCard } from "../components/instance/StorageCard";
 import { InstanceActions } from "../components/InstanceActions";
@@ -42,7 +43,7 @@ export const Route = createFileRoute("/_console/instances_/$uuid")({
   component: InstanceDetail,
 });
 
-/** Connect: the SSH card follows with_ssh, the Jupyter card only for dev boxes; access fields may be empty, render whatever is present. Storage usage sits below in every status. */
+/** Connect: the SSH card follows with_ssh, the Jupyter card only for dev boxes; access fields may be empty, render whatever is present. Port mapping, public IP and storage usage sit below in every status. */
 function AccessTab({ instance, running }: { instance: InstanceOut; running: boolean }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -118,6 +119,7 @@ function AccessTab({ instance, running }: { instance: InstanceOut; running: bool
           )}
         </>
       )}
+      <PortMappingCard instance={instance} host={(running && access?.port_host) || null} />
       <PublicIpCard instance={instance} />
       <InstanceStorageCard instance={instance} />
     </Space>
@@ -148,6 +150,7 @@ function InstanceDetail() {
       const moving =
         data &&
         (isTransientInstanceStatus(data.status) ||
+          portsPending(data) ||
           (data.public_ip != null && isTransientPublicIpState(data.public_ip.state)));
       return moving ? POLL.transient : POLL.steady;
     },

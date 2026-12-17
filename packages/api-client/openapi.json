@@ -1251,6 +1251,22 @@
             ],
             "title": "Node Name"
           },
+          "node_ports": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Node port of each mapped port (key = the port); a port just mapped appears once the cluster allocated one",
+            "title": "Node Ports",
+            "type": "object"
+          },
+          "ports": {
+            "description": "TCP ports the owner mapped, besides SSH",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
           "price_hourly": {
             "title": "Price Hourly",
             "type": "string"
@@ -6520,6 +6536,18 @@
             ],
             "title": "Jupyter Url"
           },
+          "port_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Host the instance's mapped ports are reached at",
+            "title": "Port Host"
+          },
           "public_ssh_command": {
             "anyOf": [
               {
@@ -6937,6 +6965,22 @@
             "title": "Name",
             "type": "string"
           },
+          "node_ports": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Node port of each mapped port (key = the port); a port just mapped appears once the cluster allocated one",
+            "title": "Node Ports",
+            "type": "object"
+          },
+          "ports": {
+            "description": "TCP ports the owner mapped, besides SSH",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
           "price_hourly": {
             "title": "Price Hourly",
             "type": "string"
@@ -7051,6 +7095,24 @@
           "created_at"
         ],
         "title": "InstanceOut",
+        "type": "object"
+      },
+      "InstancePortsIn": {
+        "description": "The TCP ports of the instance to map, replacing the current list (SSH has its own).",
+        "properties": {
+          "ports": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 16,
+            "title": "Ports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ports"
+        ],
+        "title": "InstancePortsIn",
         "type": "object"
       },
       "InstanceRename": {
@@ -9645,7 +9707,7 @@
         "type": "object"
       },
       "NodeSwitchTypeOut": {
-        "description": "Type-switch acceptance receipt: cordon and desired pool are in the inventory; label\nconvergence goes through the outbox, no node-side action needed.",
+        "description": "Type-switch acceptance receipt: cordon and the pool are in the inventory; label\nconvergence goes through the outbox, no node-side action needed.",
         "properties": {
           "from_pool": {
             "title": "From Pool",
@@ -12490,30 +12552,6 @@
           "pool_label"
         ],
         "title": "PoolCoverageOut",
-        "type": "object"
-      },
-      "PortPoolStatsOut": {
-        "description": "SSH port pool level (admin); blocked = ports held by other cluster objects.",
-        "properties": {
-          "assigned": {
-            "title": "Assigned",
-            "type": "integer"
-          },
-          "blocked": {
-            "title": "Blocked",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "assigned",
-          "blocked"
-        ],
-        "title": "PortPoolStatsOut",
         "type": "object"
       },
       "PrewarmEnqueuedOut": {
@@ -21253,33 +21291,6 @@
         ]
       }
     },
-    "/api/admin/v1/nodes/port-pool": {
-      "get": {
-        "description": "SSH port pool level: blocked = held by other cluster objects (the periodic re-check returns\nthem).",
-        "operationId": "admin_port_pool_stats_api_admin_v1_nodes_port_pool_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PortPoolStatsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Admin Port Pool Stats",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/admin/v1/nodes/{node_name}/cordon": {
       "post": {
         "description": "Stop scheduling (runs via outbox, the request path never touches K8s).",
@@ -27240,6 +27251,63 @@
         "summary": "Get Instance Metrics",
         "tags": [
           "metering"
+        ]
+      }
+    },
+    "/api/v1/instances/{uuid}/ports": {
+      "put": {
+        "operationId": "set_instance_ports_api_v1_instances__uuid__ports_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "title": "Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstancePortsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Instance Ports",
+        "tags": [
+          "instances"
         ]
       }
     },

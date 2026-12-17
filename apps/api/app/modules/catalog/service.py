@@ -53,7 +53,7 @@ from app.modules.catalog.schemas import (
 )
 from app.modules.nodes import service as nodes_service
 from app.modules.notify import service as notify_service
-from app.modules.orchestrator import ports as orchestrator_ports, queries as orchestrator_queries
+from app.modules.orchestrator import queries as orchestrator_queries
 
 if TYPE_CHECKING:
     from app.modules.nodes.models import NodeSpec
@@ -633,8 +633,8 @@ async def admin_skus_out(session: AsyncSession) -> list[SkuAdminOut]:
     SKU's own unit (CPU instances, MIG slices, shares of a card, cards)."""
     skus = await admin_list_skus(session)
     specs = await nodes_service.ready_specs(session)
-    sold = await orchestrator_ports.active_gpu_counts_by_sku(session)
-    sold_instances = await orchestrator_ports.active_instance_counts_by_sku(session)
+    sold = await orchestrator_queries.active_gpu_counts_by_sku(session)
+    sold_instances = await orchestrator_queries.active_instance_counts_by_sku(session)
     cap = (await get_runtime_config(session)).gpu_node_cpu_instance_vcpu_cap
     rooms = nodes_service.rooms(specs, side_vcpu_cap=cap)
     demands = await unit_demands(session, skus)

@@ -139,7 +139,6 @@ ignore_imports = [
     "app.modules.** -> app.modules.orchestrator.queries",
     "app.modules.** -> app.modules.orchestrator.transitions",
     "app.modules.** -> app.modules.orchestrator.statemachine",
-    "app.modules.** -> app.modules.orchestrator.ports",
 ]
 unmatched_ignore_imports_alerting = "warn"
 

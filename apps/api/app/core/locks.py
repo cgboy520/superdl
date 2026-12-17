@@ -40,7 +40,6 @@ def leader_key(component: WorkerComponent) -> int:
 #: the job) and with a single value (set to NaN: no comparison matches it, and max / min pass
 #: over it while the leader reports).
 _LABELLED_GAUGES: dict[str, tuple[Gauge, ...]] = {
-    "reconciler": (metrics.SSH_PORT_POOL,),
     "instance_tick": (metrics.RECONCILE_STUCK_INSTANCES,),
     "health_sweep": (metrics.CAPACITY_SLOTS, metrics.INSTANCES),
     "storage_patrol": (metrics.CEPH_GROUP_BYTES,),

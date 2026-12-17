@@ -79,8 +79,6 @@ def build_pod_spec(
     is_service = instance.workload_type == WORKLOAD_SERVICE
     if is_service and (instance.service_slug is None or instance.service_port is None):
         raise RuntimeError(f"service instance {instance.uuid} lacks service snapshot columns")
-    if instance.with_ssh and instance.ssh_port is None:
-        raise RuntimeError("build_pod_spec requires allocated ssh_port")
     plain_env, secret_env = instance_env(instance)
     if is_service:
         env = plain_env
@@ -137,7 +135,6 @@ def build_pod_spec(
         vcpu=instance.spec["vcpu"] * spec_n,
         mem_gb=instance.spec["mem_gb"] * spec_n,
         system_disk_pvc=instance_disk_pvc_name(instance.uuid),
-        ssh_node_port=instance.ssh_port,
         jupyter_host=jupyter_host(instance.uuid, settings),
         env=env,
         secret_env=secrets_,

@@ -20,7 +20,6 @@ from app.core.k8s.base import (
     ADMISSION_POLICIES,
     CEPH_CSI_DRIVER,
     CEPH_CSI_NODEPLUGIN_SUFFIX,
-    EGRESS_BLOCKED_TCP_PORTS,
     FABRIC_INTERFACE,
     FABRIC_SETUP_CONTAINER,
     GATEWAY_API_GROUP,
@@ -44,7 +43,6 @@ from app.core.k8s.base import (
     NETGW_L3_LABEL,
     NETGW_LABEL,
     NETGW_NAMESPACE,
-    NETGW_TENANT_LABEL,
     ORG_MOUNT_LABEL,
     ORG_MOUNT_REV_LABEL,
     POOL_NODE_LABEL,
@@ -71,7 +69,6 @@ from app.core.k8s.base import (
     NetgwSpec,
     NetgwStatus,
     NodeInfo,
-    NodePortTaken,
     PodStatus,
     PrewarmJobStatus,
     PublicIpNode,
@@ -101,6 +98,7 @@ from app.core.k8s.kube import (
     ADMISSION_BINDING,
     ADMISSION_POLICY,
     CERTIFICATE,
+    CILIUM_NETWORK_POLICY,
     CONFIG_MAP,
     CSI_DRIVER,
     DAEMON_SET,
@@ -147,6 +145,7 @@ from app.core.k8s.netgw import (
     build_tenant_services,
     service_shape,
 )
+from app.core.k8s.policy import build_port_policy, build_tenant_policy
 from app.core.k8s.publicip import (
     HOSTNAME_LABEL,
     build_egress_policy,
@@ -162,7 +161,6 @@ from app.core.registry import PULL_SECRET_FINGERPRINT_ANNOTATION, PULL_SECRET_NA
 PREWARM_LABEL = "superdl.io/prewarm"
 #: Fingerprint of the tenant namespace baseline last applied.
 TENANT_BASELINE_ANNOTATION = "superdl.io/baseline"
-GATEWAY_DATAPLANE_NAMESPACE = "envoy-gateway-system"
 
 
 # Enforcement is the tenant Pod baseline admission policy (PSA baseline with a fixed capability
@@ -438,18 +436,6 @@ def _health_probe(spec: InstancePodSpec, *, failure_threshold: int) -> "client.V
         timeout_seconds=3,
         failure_threshold=failure_threshold,
     )
-
-
-def _allowed_tcp_port_ranges() -> list["client.V1NetworkPolicyPort"]:
-    """Allowed range (endPort) of 1-65535 minus the blocked ports."""
-    ports: list[client.V1NetworkPolicyPort] = []
-    lo = 1
-    for blocked in sorted(EGRESS_BLOCKED_TCP_PORTS):
-        if lo < blocked:
-            ports.append(client.V1NetworkPolicyPort(protocol="TCP", port=lo, end_port=blocked - 1))
-        lo = blocked + 1
-    ports.append(client.V1NetworkPolicyPort(protocol="TCP", port=lo, end_port=65535))
-    return ports
 
 
 logger = get_logger(__name__)
@@ -948,9 +934,28 @@ def _assemble_probe(
     )
 
 
-def _node_port_taken(exc: KubeError) -> bool:
-    """The API server refusing an explicit nodePort that another Service holds."""
-    return exc.invalid and "already allocated" in exc.message
+def _port_service(namespace: str, name: str, ports: Mapping[int, int | None]) -> "client.V1Service":
+    """NodePort Service of an instance's mapped ports; a port without a node port gets one from
+    the API server."""
+    return client.V1Service(
+        metadata=client.V1ObjectMeta(
+            name=name, namespace=namespace, labels={INSTANCE_LABEL: name, MANAGED_LABEL: "true"}
+        ),
+        spec=client.V1ServiceSpec(
+            type="NodePort",
+            selector={INSTANCE_LABEL: name},
+            ports=[
+                client.V1ServicePort(
+                    name=f"tcp-{port}",
+                    protocol="TCP",
+                    port=port,
+                    target_port=port,
+                    node_port=ports[port],
+                )
+                for port in sorted(ports)
+            ],
+        ),
+    )
 
 
 class Orchestrator:
@@ -967,7 +972,7 @@ class Orchestrator:
         comes first: every other object is written with the access it grants."""
         baseline: list[tuple[Kind, Any]] = [
             (ROLE_BINDING, self._tenant_role_binding(namespace)),
-            (NETWORK_POLICY, self._tenant_netpol(namespace)),
+            (CILIUM_NETWORK_POLICY, build_tenant_policy(namespace)),
             (
                 RESOURCE_QUOTA,
                 client.V1ResourceQuota(
@@ -1092,94 +1097,6 @@ class Orchestrator:
     async def ensure_fabric_network(self, network: FabricNetwork) -> None:
         await self.kube.apply(NETWORK_ATTACHMENT, fabric_nad_body(network))
 
-    def _tenant_netpol(self, namespace: str) -> "client.V1NetworkPolicy":
-        """Tenant NetworkPolicy. Ingress: other namespaces denied by default, the gateway data
-        plane (any port) and SSH 22 allowed (from excludes the Pod range, not private ranges);
-        egress: the internet minus private / metadata ranges, TCP minus the blocklist, every UDP
-        port, + CoreDNS. Both directions also admit this tenant's own private-network gateways
-        (label set by the platform only; matches nothing without a gateway) and every Pod of the
-        namespace, which holds one account's instances.
-        """
-        same_account = client.V1NetworkPolicyPeer(pod_selector=client.V1LabelSelector())
-        netgw = client.V1NetworkPolicyPeer(
-            namespace_selector=client.V1LabelSelector(
-                match_labels={"kubernetes.io/metadata.name": NETGW_NAMESPACE}
-            ),
-            pod_selector=client.V1LabelSelector(match_labels={NETGW_TENANT_LABEL: namespace}),
-        )
-        return client.V1NetworkPolicy(
-            metadata=client.V1ObjectMeta(name="tenant-default", namespace=namespace),
-            spec=client.V1NetworkPolicySpec(
-                pod_selector=client.V1LabelSelector(),
-                policy_types=["Ingress", "Egress"],
-                ingress=[
-                    client.V1NetworkPolicyIngressRule(
-                        _from=[
-                            client.V1NetworkPolicyPeer(
-                                namespace_selector=client.V1LabelSelector(
-                                    match_labels={
-                                        "kubernetes.io/metadata.name": GATEWAY_DATAPLANE_NAMESPACE
-                                    }
-                                )
-                            )
-                        ],
-                    ),
-                    client.V1NetworkPolicyIngressRule(
-                        _from=self._ssh_ingress_peers(),
-                        ports=[client.V1NetworkPolicyPort(protocol="TCP", port=22)],
-                    ),
-                    client.V1NetworkPolicyIngressRule(_from=[netgw]),
-                    client.V1NetworkPolicyIngressRule(_from=[same_account]),
-                ],
-                egress=[
-                    client.V1NetworkPolicyEgressRule(
-                        to=[
-                            client.V1NetworkPolicyPeer(
-                                namespace_selector=client.V1LabelSelector(
-                                    match_labels={"kubernetes.io/metadata.name": "kube-system"}
-                                ),
-                                pod_selector=client.V1LabelSelector(
-                                    match_labels={"k8s-app": "kube-dns"}
-                                ),
-                            )
-                        ],
-                        ports=[
-                            client.V1NetworkPolicyPort(protocol="UDP", port=53),
-                            client.V1NetworkPolicyPort(protocol="TCP", port=53),
-                        ],
-                    ),
-                    client.V1NetworkPolicyEgressRule(
-                        to=[
-                            client.V1NetworkPolicyPeer(
-                                ip_block=client.V1IPBlock(cidr="0.0.0.0/0", _except=PRIVATE_CIDRS)
-                            )
-                        ],
-                        ports=_allowed_tcp_port_ranges(),
-                    ),
-                    client.V1NetworkPolicyEgressRule(
-                        to=[
-                            client.V1NetworkPolicyPeer(
-                                ip_block=client.V1IPBlock(cidr="0.0.0.0/0", _except=PRIVATE_CIDRS)
-                            )
-                        ],
-                        ports=[client.V1NetworkPolicyPort(protocol="UDP", port=1, end_port=65535)],
-                    ),
-                    client.V1NetworkPolicyEgressRule(to=[netgw]),
-                    client.V1NetworkPolicyEgressRule(to=[same_account]),
-                ],
-            ),
-        )
-
-    def _ssh_ingress_peers(self) -> list[Any]:
-        """Allow IPv4 SSH sources except the configured Pod range; no except with an empty
-        config."""
-        cidr = (self.settings.tenant_pod_cidr or "").strip()
-        return [
-            client.V1NetworkPolicyPeer(
-                ip_block=client.V1IPBlock(cidr="0.0.0.0/0", _except=[cidr] if cidr else None)
-            )
-        ]
-
     async def ensure_pull_secret(
         self, namespace: str, dockerconfigjson: str, fingerprint: str
     ) -> None:
@@ -1205,15 +1122,11 @@ class Orchestrator:
         )
 
     async def create_instance(self, spec: InstancePodSpec) -> None:
-        """Objects of one boot of an instance. The SSH Service belongs to the instance and stays
-        across boots; Secrets, the Jupyter / endpoint Service and the route are owned by the Pod
-        and go with it. An existing Pod is kept; a terminating one raises so the caller retries
-        once it is gone. Raises NodePortTaken when another object holds the SSH port."""
-        if spec.with_ssh and spec.ssh_node_port is None:
-            raise RuntimeError(f"instance {spec.name} wants ssh but has no allocated node port")
+        """Objects of one boot of an instance: Secrets, the Jupyter / endpoint Service and the
+        route are owned by the Pod and go with it. An existing Pod is kept; a terminating one
+        raises so the caller retries once it is gone."""
         if spec.service_port is not None and not spec.service_host:
             raise RuntimeError(f"instance {spec.name} has service_port but no service_host")
-        await self._apply_ssh_service(spec)
         secrets = self._instance_secrets(spec)
         for secret in secrets:
             await self.kube.apply(SECRET, secret)
@@ -1288,30 +1201,30 @@ class Orchestrator:
             ),
         )
 
-    async def _apply_ssh_service(self, spec: InstancePodSpec) -> None:
-        """NodePort Service on the allocated port; NodePortTaken when another object holds it."""
-        if not spec.with_ssh or spec.ssh_node_port is None:
-            return
-        ssh = client.V1Service(
-            metadata=client.V1ObjectMeta(
-                name=spec.name, namespace=spec.namespace, labels=self._instance_labels(spec)
-            ),
-            spec=client.V1ServiceSpec(
-                type="NodePort",
-                selector={INSTANCE_LABEL: spec.name},
-                ports=[
-                    client.V1ServicePort(
-                        name="ssh", port=22, target_port=22, node_port=spec.ssh_node_port
-                    )
-                ],
-            ),
+    async def apply_instance_ports(
+        self, namespace: str, name: str, ports: Mapping[int, int | None]
+    ) -> dict[int, int]:
+        """The instance's mapped ports (port → the node port it holds, None for one to allocate):
+        one NodePort Service and the policy that opens them, both named after the instance and
+        kept across its boots; neither exists without a port. A node port another object took in
+        the meantime is replaced by a new one. Returns the node port of each port."""
+        if not ports:
+            await self.kube.delete(SERVICE, name, namespace)
+            await self.kube.delete(CILIUM_NETWORK_POLICY, name, namespace)
+            return {}
+        await self.kube.apply(
+            CILIUM_NETWORK_POLICY, build_port_policy(namespace, name, sorted(ports))
         )
         try:
-            await self.kube.apply(SERVICE, ssh)
+            service = await self.kube.apply(SERVICE, _port_service(namespace, name, ports))
         except KubeError as exc:
-            if _node_port_taken(exc):
-                raise NodePortTaken(spec.ssh_node_port) from exc
-            raise
+            if not exc.invalid:
+                raise
+            logger.warning("node_port_lost", namespace=namespace, name=name, error=exc.message)
+            service = await self.kube.apply(
+                SERVICE, _port_service(namespace, name, dict.fromkeys(ports))
+            )
+        return {int(p.port): int(p.node_port) for p in service.spec.ports or [] if p.node_port}
 
     def _httproute_body(self, spec: InstancePodSpec) -> dict[str, Any]:
         """Tenant instance HTTPRoute: dev points at Jupyter, service at the user container port.
@@ -1367,9 +1280,10 @@ class Orchestrator:
         await self.kube.delete(POD, name, namespace, grace_seconds=0 if force else None)
 
     async def delete_instance_objects(self, namespace: str, name: str) -> None:
-        """Remove what belongs to a released instance: its SSH Service, and whatever a Pod did not
-        take with it."""
-        for service in (name, jupyter_service_name(name), service_endpoint_service_name(name)):
+        """Remove what belongs to a released instance: its mapped ports, and whatever a Pod did
+        not take with it."""
+        await self.apply_instance_ports(namespace, name, {})
+        for service in (jupyter_service_name(name), service_endpoint_service_name(name)):
             await self.kube.delete(SERVICE, service, namespace)
         for secret in (instance_env_secret_name(name), netgw_attach_secret_name(name)):
             await self.kube.delete(SECRET, secret, namespace)
@@ -1401,16 +1315,6 @@ class Orchestrator:
         prefix = self.settings.k8s_namespace_prefix
         pods = await self.kube.list(POD, labels=MANAGED_LABEL)
         return [self._pod_status(p) for p in pods if p.metadata.namespace.startswith(prefix)]
-
-    async def used_node_ports(self) -> set[int]:
-        ports: set[int] = set()
-        for svc in await self.kube.list(SERVICE):
-            for p in svc.spec.ports or []:
-                if p.node_port:
-                    ports.add(p.node_port)
-            if svc.spec.health_check_node_port:
-                ports.add(svc.spec.health_check_node_port)
-        return ports
 
     @staticmethod
     def batch_container(name: str, image: str, command: list[str], env: list[Any]) -> Any:

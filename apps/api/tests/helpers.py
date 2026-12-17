@@ -844,7 +844,7 @@ def make_instance(**overrides) -> Instance:
         "price_hourly": Decimal("1.0000"),
         "gpu_count": 1,
         "image_ref": "img:latest",
-        "ssh_port": 30022,
+        "node_ports": {"22": 30022},
         "jupyter_token": encode_token("tok", instance_uuid=uuid),
         "authorized_keys": [],
         "k8s_namespace": "tenant-1",

@@ -65,7 +65,7 @@ out  instance Pod → CiliumEgressGatewayPolicy (gateway = the Pod's own node, e
      → node uplink, source = bind address
 ```
 
-Both directions use the Pod's ordinary interface, so the tenant NetworkPolicy, the blocked egress ports, the bandwidth cap and the egress flow log apply unchanged. Destinations in the private ranges (other instances of the account, the platform's registry mirror) are excluded from the egress policy and keep the node's address.
+Both directions use the Pod's ordinary interface, so the tenant policy, the blocked egress ports, the bandwidth cap and the egress flow log apply unchanged. Destinations in the private ranges (other instances of the account, the platform's registry mirror) are excluded from the egress policy and keep the node's address.
 
 ## Objects of one binding
 
@@ -109,4 +109,4 @@ Checks on real hardware: `deploy/cluster/runbooks/cluster-validation.md`, sectio
 - IPv4, dev instances on nodes of the dedicated pool only; single ports, no ranges, no source allow-list.
 - A bind address that is a node's own address is never confirmed by the agent: its bindings stay `applying`.
 - A bound address answers ping from its node, whatever the instance's state.
-- A bind address is a node address and closed to instances (`superdl-tenant-node-egress-deny`). An instance reaches another instance's public address only where the site maps it: the connection leaves the cluster and returns through the mapping.
+- A bind address is a node address and closed to instances (the node deny of the tenant policy). An instance reaches another instance's public address only where the site maps it: the connection leaves the cluster and returns through the mapping.
