@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRequestHandleCode, useSendVerificationCode } from "../api/mutations";
-import { requestCaptchaToken } from "./captcha";
+import { CaptchaDismissedError, requestCaptchaToken } from "./captcha";
 
 const RESEND_SECONDS = 60;
 
@@ -47,8 +47,8 @@ export function useVerificationCode(purpose: CodePurpose, sentText: string) {
       try {
         const captcha_token = await requestCaptchaToken();
         sendPublic.mutate({ handle, purpose, captcha_token });
-      } catch {
-        message.error(t("login.captchaUnavailable"));
+      } catch (err) {
+        if (!(err instanceof CaptchaDismissedError)) message.error(t("login.captchaUnavailable"));
       }
     })();
   };
