@@ -173,13 +173,15 @@ async def find_replay_row(
     instance_id: int | None = None,
     period: str | None = None,
     period_count: int | None = None,
+    renewal: bool = False,
 ) -> Subscription | None:
     """The subscription row for the same (user_id, key) within the idempotency window.
 
     With instance_id/period/period_count all given, the fingerprint is checked against the new
-    subscription action; otherwise lookup by key only.
+    subscription action (the renewal action with renewal=True); otherwise lookup by key only.
     """
     if instance_id is not None and period is not None and period_count is not None:
+        action = _ACT_RENEW if renewal else _ACT_NEW
         return await find_replay(
             session,
             Subscription,
@@ -187,7 +189,7 @@ async def find_replay_row(
             owner_id=user_id,
             key=key,
             window=IDEMPOTENCY_WINDOW,
-            fingerprint=_fingerprint(_ACT_NEW, user_id, instance_id, period, period_count),
+            fingerprint=_fingerprint(action, user_id, instance_id, period, period_count),
         )
     return await find_replay(
         session,

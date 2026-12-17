@@ -187,17 +187,15 @@ for policy in "${POLICIES[@]}"; do
   [[ -z "$warnings" || "$warnings" == "[]" ]] || fail "$policy has expression warnings: $warnings"
 done
 
-kubectl apply -f - >/dev/null <<'YAML'
+for class in nvidia kata-qemu-nvidia-gpu; do
+  kubectl get runtimeclass "$class" >/dev/null 2>&1 && continue
+  kubectl apply -f - >/dev/null <<YAML
 apiVersion: node.k8s.io/v1
 kind: RuntimeClass
-metadata: {name: nvidia}
-handler: runc
----
-apiVersion: node.k8s.io/v1
-kind: RuntimeClass
-metadata: {name: kata-qemu-nvidia-gpu}
+metadata: {name: $class}
 handler: runc
 YAML
+done
 
 privileged_pod() {
   cat <<YAML

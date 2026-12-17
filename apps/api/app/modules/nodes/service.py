@@ -748,12 +748,14 @@ def used_cards(spec: NodeSpec, use: NodeUse | None) -> int:
 
 def rooms(specs: Iterable[NodeSpec], *, side_vcpu_cap: int) -> list[Room]:
     """What each sellable node offers new instances before the allocation ledger is subtracted:
-    Ready, schedulable, in a pool and not removed. A mig node offers slices only once its layout
-    is applied. CPU instances on a GPU node share side_vcpu_cap cores of it, with memory in
-    the same proportion."""
+    Ready, schedulable and not asked to stop selling, in a pool and not removed. A mig node
+    offers slices only once its layout is applied. CPU instances on a GPU node share
+    side_vcpu_cap cores of it, with memory in the same proportion."""
     out: list[Room] = []
     for spec in specs:
-        if spec.status != "Ready" or spec.removed_at is not None or not spec.pool:
+        if spec.status != "Ready" or spec.desired_unschedulable:
+            continue
+        if spec.removed_at is not None or not spec.pool:
             continue
         room = Room(
             node=spec.node_name,
