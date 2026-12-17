@@ -1,9 +1,9 @@
 /** Aliyun Captcha 2.0 popup wiring: the popup opens only after `getInstance` (the SDK initialises
- *  asynchronously), the token comes from `success`, a dismissed popup and an initialisation error
- *  reject at once, and a passed challenge re-initialises the widget. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+ *  asynchronously), the token comes from `success`, a dismissed popup, an initialisation error and
+ *  a stalled initialisation reject, and the next request re-initialises the widget. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { requestAliyunToken } from "./aliyun";
+import { INIT_TIMEOUT_MS, requestAliyunToken } from "./aliyun";
 import { CaptchaDismissedError } from "./dismissed";
 
 type Options = Record<string, (arg?: unknown) => void> & { SceneId?: string };
@@ -72,5 +72,32 @@ describe("requestAliyunToken", () => {
     const err = await requestAliyunToken({ ...cfg, scene_id: "scene3" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(CaptchaDismissedError);
+  });
+
+  it("fails a stalled initialisation and lets the next request re-initialise", async () => {
+    vi.useFakeTimers();
+    try {
+      window.initAliyunCaptcha = (options) => {
+        inits.push(options as Options);
+      };
+      const stalled = requestAliyunToken({ ...cfg, scene_id: "scene4" }).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(INIT_TIMEOUT_MS + 1);
+      expect(await stalled).toBeInstanceOf(Error);
+      window.initAliyunCaptcha = (options) => {
+        const o = options as Options;
+        inits.push(o);
+        setTimeout(() => {
+          ready = true;
+          o.getInstance?.({});
+        }, 20);
+      };
+      onClick = () => inits.at(-1)?.success?.("verify-param-4");
+      const next = requestAliyunToken({ ...cfg, scene_id: "scene4" });
+      await vi.advanceTimersByTimeAsync(50);
+      await expect(next).resolves.toBe("verify-param-4");
+      expect(inits).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

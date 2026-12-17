@@ -9,6 +9,8 @@ import { CaptchaDismissedError } from "./dismissed";
 import { CAPTCHA_TIMEOUT_MS } from "./index";
 
 const SDK_URL = "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js";
+/** Longest wait for the SDK to report its instance; then the request fails and the next one re-initialises. */
+export const INIT_TIMEOUT_MS = 15_000;
 const TRIGGER_ID = "superdl-aliyun-captcha-trigger";
 const BOX_ID = "superdl-aliyun-captcha-box";
 
@@ -90,6 +92,20 @@ async function init(cfg: CaptchaConfigOut): Promise<void> {
   });
   const current = instanceReady;
   current.catch(() => undefined);
+  const forget = () => {
+    if (instanceReady === current) {
+      instanceReady = null;
+      initializedFor = null;
+    }
+  };
+  const timer = setTimeout(() => {
+    forget();
+    failed(new Error("captcha init timeout"));
+  }, INIT_TIMEOUT_MS);
+  current.then(
+    () => clearTimeout(timer),
+    () => clearTimeout(timer),
+  );
   initFn({
     SceneId: cfg.scene_id,
     prefix: cfg.prefix,
@@ -103,8 +119,7 @@ async function init(cfg: CaptchaConfigOut): Promise<void> {
     },
     fail: () => undefined,
     onError: () => {
-      initializedFor = null;
-      instanceReady = null;
+      forget();
       failed(new Error("captcha init failed"));
       settle({ error: new Error("captcha init failed") });
     },
@@ -116,7 +131,7 @@ async function init(cfg: CaptchaConfigOut): Promise<void> {
     language: document.documentElement.lang.startsWith("en") ? "en" : "cn",
     region: "cn",
   });
-  initializedFor = key;
+  if (instanceReady === current) initializedFor = key;
   return current;
 }
 
