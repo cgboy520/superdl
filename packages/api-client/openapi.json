@@ -17461,7 +17461,7 @@
     },
     "/api/admin/v1/audit": {
       "get": {
-        "description": "Operation records, newest first: filter by actor, category, operation, result, request id,\naction or target substring and time range; cursor pages backwards (a full page means older\nrows exist). A row stored without action_key gets the one its method and path match today.",
+        "description": "Operation records, newest first: filter by actor, category, operation, result, request id,\naction or target substring and time range; cursor pages backwards (a full page means older\nrows exist).",
         "operationId": "admin_audit_log_api_admin_v1_audit_get",
         "parameters": [
           {
@@ -27281,7 +27281,7 @@
     },
     "/api/v1/instances/{uuid}/logs": {
       "get": {
-        "description": "Container log (read-only, not audited): non-owner 404; rate limit 20/h/user; running/stopping\nonly, otherwise 409;\ntail_lines default 200, truncated above 2000.",
+        "description": "Container log (read-only, not audited): non-owner 404; rate limit 20/min/user;\nrunning/stopping only, otherwise 409;\ntail_lines default 200, truncated above 2000.",
         "operationId": "get_instance_logs_api_v1_instances__uuid__logs_get",
         "parameters": [
           {
@@ -29161,7 +29161,7 @@
     },
     "/api/v1/netgw/gateways/{uuid}/logs": {
       "get": {
-        "description": "Gateway container log: owner only, 20/h per user, not audited.",
+        "description": "Gateway container log: owner only, 20/min per user, not audited.",
         "operationId": "gateway_logs_api_v1_netgw_gateways__uuid__logs_get",
         "parameters": [
           {
@@ -31021,7 +31021,7 @@
     },
     "/api/v1/org/netgw/gateways/{uuid}/logs": {
       "get": {
-        "description": "Gateway container log: owners and admins, 20/h per user, not audited.",
+        "description": "Gateway container log: owners and admins, 20/min per user, not audited.",
         "operationId": "org_gateway_logs_api_v1_org_netgw_gateways__uuid__logs_get",
         "parameters": [
           {

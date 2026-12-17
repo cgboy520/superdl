@@ -246,12 +246,6 @@ if [[ "$gpu_infra" -eq 0 ]]; then
 else
   miss "$gpu_infra GPU node(s) with node-restriction.kubernetes.io/superdl-pool also carry the infra label: platform components would schedule onto tenant compute nodes (kubectl label node <name> node-restriction.kubernetes.io/superdl-infra-)"
 fi
-legacy_pool=$(kubectl get nodes -l 'superdl.io/pool' -o name 2>/dev/null | grep -c . || true)
-if [[ "$legacy_pool" -eq 0 ]]; then
-  ok "no node carries the legacy pool label superdl.io/pool"
-else
-  miss "$legacy_pool node(s) still carry the legacy pool label superdl.io/pool (the pool label key is now node-restriction.kubernetes.io/superdl-pool, rewritten by the platform patrol; the hami/kata-deploy nodeSelectors accept only the new key; migration order in runbooks/node-type-switch.md, Pool label key migration)"
-fi
 kata_nodes=$(kubectl get nodes -l 'node-restriction.kubernetes.io/superdl-pool=kata' -o name 2>/dev/null | grep -c . || true)
 if [[ "$kata_nodes" -gt 0 ]]; then
   kata_handler=$(kubectl get runtimeclass kata-qemu-nvidia-gpu -o jsonpath='{.handler}' 2>/dev/null || true)

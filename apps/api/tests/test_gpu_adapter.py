@@ -21,7 +21,6 @@ from app.core.k8s.base import (
     GPU_WORKLOAD_CONFIG_LABEL,
     KATA_GPU_RESOURCE,
     KATA_RUNTIME_CLASS,
-    LEGACY_POOL_NODE_LABEL,
     MIG_CONFIG_LABEL,
 )
 from app.core.k8s.health import RuntimeClassRow, kata_runtime_bound
@@ -31,11 +30,10 @@ from tests.helpers import gpu_spec, make_instance
 
 def test_pool_label_lives_under_node_restriction_prefix():
     """The pool label key sits under the NodeRestriction protected prefix, kubelet --node-label
-    cannot set it; the legacy key is deleted on convergence."""
+    cannot set it."""
     assert POOL_NODE_LABEL.startswith("node-restriction.kubernetes.io/")
-    assert LEGACY_POOL_NODE_LABEL == "superdl.io/pool"
     labels = pool_node_labels("hami")
-    assert labels[POOL_NODE_LABEL] == "hami" and labels[LEGACY_POOL_NODE_LABEL] is None
+    assert labels[POOL_NODE_LABEL] == "hami"
     assert labels[GPU_DEPLOY_DEVICE_PLUGIN_LABEL] == "false"
     assert labels[GPU_WORKLOAD_CONFIG_LABEL] is None
     with pytest.raises(ValueError):

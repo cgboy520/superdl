@@ -164,9 +164,9 @@ Invariant: every hop on this path (Envoy data-plane Pod CIDR, front-proxy egress
 | starting  | running / failed (no capacity)                                                                                            |
 | frozen    | stopped (top-up unfreezes) / releasing (grace expired)                                                                    |
 | failed    | stopped (recovery restart, reusing the instance disk) / releasing                                                         |
-| releasing | released (instance-disk LV deleted)                                                                                       |
+| releasing | released (instance disk removed)                                                                                          |
 
-`released` is the only terminal state. Transitions go only through the transition functions in `orchestrator/service.py` (request path) and `orchestrator/transitions.py` (system side: handlers, reconciler, preemption, patrols), both of which write `instance_events` in the same transaction. `stopped` keeps the instance disk (a node-local LV; restarts are pinned to the original node) and data disks keep billing.
+`released` is the only terminal state. Transitions go only through the transition functions in `orchestrator/service.py` (request path) and `orchestrator/transitions.py` (system side: handlers, reconciler, preemption, patrols), both of which write `instance_events` in the same transaction. `stopped` keeps the instance disk (a Ceph subvolume; the next start may land on any node of the pool) and data disks keep billing.
 
 ### 7.2 Creating an instance
 
@@ -180,7 +180,7 @@ Triggered at :02 every hour (advisory lock); the settlement window advances thro
 
 ### 7.4 Arrears and reclamation
 
-The balance patrol runs every 5 minutes: estimated remaining runtime below the warning threshold → SMS and in-app warning; balance exhausted → stop with a tail bill → `frozen` countdown → `releasing` → delete K8s resources → `lvremove` the instance disk → `released`. Data disks follow their own clock: grace (read-only) → frozen → purge. Day counts and disk price are online policy parameters (platform config `policy` group); values in [`reference/billing.md`](./reference/billing.md) and [`reference/disks.md`](./reference/disks.md).
+The balance patrol runs every 5 minutes: estimated remaining runtime below the warning threshold → SMS and in-app warning; balance exhausted → stop with a tail bill → `frozen` countdown → `releasing` → delete K8s resources → `released` → remove the instance disk subvolume. Data disks follow their own clock: grace (read-only) → frozen → purge. Day counts and disk price are online policy parameters (platform config `policy` group); values in [`reference/billing.md`](./reference/billing.md) and [`reference/disks.md`](./reference/disks.md).
 
 ### 7.5 Subscriptions (prepaid)
 

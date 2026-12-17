@@ -72,10 +72,10 @@ class TestInstanceLogs:
         assert resp.status_code == 404
         assert resp.json()["code"] == "NOT_FOUND"
 
-    async def test_rate_limit_per_hour(self, client, sm, fake):
-        """Per-user hourly cap: reads up to the cap are 200, the next is 429."""
+    async def test_rate_limit_per_minute(self, client, sm, fake):
+        """Per-user cap per minute: reads up to the cap are 200, the next is 429."""
         headers, uuid, _user_id = await provision_running(client, sm, fake)
-        for _ in range(orch_service.LOGS_HOURLY_MAX):
+        for _ in range(orch_service.LOGS_PER_MINUTE_MAX):
             resp = await _get_logs(client, headers, uuid)
             assert resp.status_code == 200, resp.text
         resp = await _get_logs(client, headers, uuid)

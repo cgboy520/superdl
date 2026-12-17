@@ -214,7 +214,8 @@ async def handle_release(session: AsyncSession, task: OutboxTask) -> None:
 @outbox_handler("instance.disk_cleanup", retry=RetryPolicy(max_retries=12, backoff_base_seconds=30))
 async def handle_instance_disk_cleanup(session: AsyncSession, task: OutboxTask) -> None:
     """Deferred system-disk reclamation (FAILED after a first_boot failure / RELEASED wrap-up):
-    raise for retry while the Pod still exists; dead letters are re-dispatched by the reconciler.
+    raise for retry while the Pod still exists; dead letters of released instances are
+    re-dispatched by the reconciler.
     A failed instance started again later gets a fresh, empty system disk."""
     instance = await _load(session, task)
     if instance is None or instance.status not in (sm_def.FAILED, sm_def.RELEASED):

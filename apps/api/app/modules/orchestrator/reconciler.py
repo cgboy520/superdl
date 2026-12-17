@@ -90,6 +90,7 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         "ports_unblocked": 0,
         "deprovision_redriven": 0,
         "provision_redriven": 0,
+        "disk_cleanup_redriven": 0,
     }
     async with advisory_lock(sm, LockKey.RECONCILER) as got:
         if not got:
@@ -97,8 +98,9 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
         await _reconcile_instances(sm, counts)
         await _reclaim_leaked_pods(sm, counts)
         await _recheck_blocked_ports(sm, counts)
-        await _redrive_dead_disk_wipes(sm, counts)
-        await _reconcile_disk_quotas(sm, counts)
+        await _redrive_dead_deprovisions(sm, counts)
+        await _redrive_dead_provisions(sm, counts)
+        await _redrive_dead_disk_cleanups(sm, counts)
         await _gc_retention(sm, counts)
         await _refresh_port_pool_gauge(sm)
     return counts
@@ -160,15 +162,16 @@ async def _running_pod_lost_reason(
     node_not_ready: bool | None,
 ) -> str | None:
     """Whether a running instance is gone: returns the transition reason, None = still alive.
-    Not-ready beyond the grace splits: node lost (or node view unavailable) → node_lost, node
-    healthy → pod_unready;
+    A Pod being deleted is node_lost on a NotReady node (the eviction of a lost node) and
+    pod_lost otherwise. Not-ready beyond the grace splits: node lost (or node view unavailable)
+    → node_lost, node healthy → pod_unready;
     service instances are never judged pod_unready. unready_since is reset only in the st.ready
     branch; callers must not reset it on None.
     """
     if not st.exists or st.phase in ("Failed", "Succeeded"):
         return "pod_lost"
     if st.deleting:
-        return "pod_lost"
+        return "node_lost" if node_not_ready else "pod_lost"
     if st.ready:
         if instance.unready_since is not None:
             instance.unready_since = None
@@ -685,16 +688,18 @@ async def _recheck_blocked_ports(
     counts["ports_unblocked"] = len(recovered)
 
 
-async def _redrive_dead_disk_tasks(
+async def _redrive_dead_tasks[T: (DataDisk, Instance)](
     sm: async_sessionmaker[AsyncSession],
     *,
     task_type: str,
+    payload_key: str,
+    model: type[T],
     cooldown: timedelta,
-    should_redrive: Callable[[DataDisk], bool],
+    should_redrive: Callable[[T], bool],
     log_event: str,
 ) -> int:
-    """Re-dispatch data-disk outbox dead letters: the dead row stays, a new task is sent when the
-    disk still needs the action and no task for the disk is in flight.
+    """Re-dispatch outbox dead letters of one task type: the dead row stays, a new task is sent
+    when the row named by payload_key still needs the action and no task for it is in flight.
     cooldown = how long a dead letter rests before re-dispatch (0 = at once). Returns the
     re-dispatched count."""
     async with sm() as session:
@@ -702,7 +707,7 @@ async def _redrive_dead_disk_tasks(
             int(r[0])
             for r in (
                 await session.execute(
-                    select(OutboxTask.payload["disk_id"].as_string()).where(
+                    select(OutboxTask.payload[payload_key].as_string()).where(
                         OutboxTask.type == task_type,
                         OutboxTask.status.in_(("pending", "running")),
                     )
@@ -723,12 +728,12 @@ async def _redrive_dead_disk_tasks(
         )
         redriven = 0
         for task in dead:
-            disk_id = int(task.payload["disk_id"])
-            disk = await session.get(DataDisk, disk_id)
-            if disk is None or disk_id in in_flight_ids or not should_redrive(disk):
+            row_id = int(task.payload[payload_key])
+            row = await session.get(model, row_id)
+            if row is None or row_id in in_flight_ids or not should_redrive(row):
                 continue
-            enqueue(session, task_type, {"disk_id": disk_id})
-            in_flight_ids.add(disk_id)
+            enqueue(session, task_type, {payload_key: row_id})
+            in_flight_ids.add(row_id)
             redriven += 1
         if redriven:
             await session.commit()
@@ -736,27 +741,31 @@ async def _redrive_dead_disk_tasks(
     return redriven
 
 
-async def _redrive_dead_disk_wipes(
+async def _redrive_dead_deprovisions(
     sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
 ) -> None:
     """disk.deprovision dead letters are re-dispatched at once (disk still deleting)."""
-    counts["deprovision_redriven"] = await _redrive_dead_disk_tasks(
+    counts["deprovision_redriven"] = await _redrive_dead_tasks(
         sm,
         task_type="disk.deprovision",
+        payload_key="disk_id",
+        model=DataDisk,
         cooldown=timedelta(0),
         should_redrive=lambda disk: disk.status == "deleting",
         log_event="disk_deprovision_redriven",
     )
 
 
-async def _reconcile_disk_quotas(
+async def _redrive_dead_provisions(
     sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
 ) -> None:
     """disk.provision dead letters older than 1 hour are re-dispatched and counted; only dead
     letters, never by provisioned=false."""
-    redriven = await _redrive_dead_disk_tasks(
+    redriven = await _redrive_dead_tasks(
         sm,
         task_type="disk.provision",
+        payload_key="disk_id",
+        model=DataDisk,
         cooldown=timedelta(hours=1),
         should_redrive=lambda disk: (
             disk.status not in ("deleting", "deleted") and not disk.provisioned
@@ -765,6 +774,24 @@ async def _reconcile_disk_quotas(
     )
     DISK_PROVISION_FAILED_TOTAL.inc(redriven)
     counts["provision_redriven"] = redriven
+
+
+async def _redrive_dead_disk_cleanups(
+    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
+) -> None:
+    """instance.disk_cleanup dead letters are re-dispatched at once while the released instance
+    still holds its instance disk."""
+    counts["disk_cleanup_redriven"] = await _redrive_dead_tasks(
+        sm,
+        task_type="instance.disk_cleanup",
+        payload_key="instance_id",
+        model=Instance,
+        cooldown=timedelta(0),
+        should_redrive=lambda instance: (
+            instance.status == sm_def.RELEASED and instance.system_disk_path is not None
+        ),
+        log_event="instance_disk_cleanup_redriven",
+    )
 
 
 async def _gc_retention(sm: async_sessionmaker[AsyncSession], counts: dict[str, int]) -> None:

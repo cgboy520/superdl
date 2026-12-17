@@ -647,8 +647,7 @@ spec:
         !('node-role.kubernetes.io/etcd' in variables.labels)
       message: "platform SAs may not delete control-plane/etcd nodes (node.decommission only retires GPU worker nodes)"
     - expression: >-
-        !('node-restriction.kubernetes.io/superdl-infra' in variables.labels) &&
-        !('node-role.superdl.io/infra' in variables.labels)
+        !('node-restriction.kubernetes.io/superdl-infra' in variables.labels)
       message: "platform SAs may not delete nodes carrying the infra placement label (the label does not come back when the kubelet re-registers, every platform component would stay Pending)"
 ---
 apiVersion: admissionregistration.k8s.io/v1
