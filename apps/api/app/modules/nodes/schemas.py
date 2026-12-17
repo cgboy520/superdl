@@ -223,7 +223,11 @@ class NodeMigOut(BaseModel):
 
 class NodeOut(BaseModel):
     name: str
-    pool_label: str
+    #: The node's pool; "" without one.
+    pool: str
+    #: The node carries its pool's label and its model label (false while a join or a type
+    #: switch is under way).
+    labels_applied: bool = False
     gpu_model: str
     gpu_total: int
     gpu_used: int
@@ -235,16 +239,13 @@ class NodeOut(BaseModel):
     cuda_version: str = ""
     gpu_model_raw: str = ""
     vram_gb: int = 0
-    unlabeled: bool = False
-    label_synced: bool = False
     last_seen: str = ""
-    desired_pool: str = ""
     active_instances: int = 0
     #: Runs the platform itself (control plane or infra placement): cannot be removed.
     infra: bool = False
-    #: The node's type (from its pinned pool); "" while unlabeled.
+    #: The node's type (from its pool); "" without one.
     tier: str = ""
-    #: The pool the type resolves to for the model today; differs from the pinned pool on drift.
+    #: The pool the type resolves to for the model today; differs from the node's pool on drift.
     expected_pool: str = ""
     type_options: list[NodeTypeOptionOut] = []
     mig: NodeMigOut | None = None

@@ -14,10 +14,10 @@ def _options(node: dict) -> dict[str, tuple[str, str | None]]:
 
 
 async def test_node_list_reports_type_and_switch_options(client: AsyncClient, sm):
-    await seed_node_spec(sm, node_name="gb10-1", gpu_model="GB10", pool_label="hami")
-    await seed_node_spec(sm, node_name="h100-1", gpu_model="H100-80G", pool_label="kata")
-    await seed_node_spec(sm, node_name="rtx-1", gpu_model="RTX4090", pool_label="hami")
-    await seed_node_spec(sm, node_name="mystery-1", gpu_model=None, pool_label="hami")
+    await seed_node_spec(sm, node_name="gb10-1", gpu_model="GB10", pool="hami")
+    await seed_node_spec(sm, node_name="h100-1", gpu_model="H100-80G", pool="kata")
+    await seed_node_spec(sm, node_name="rtx-1", gpu_model="RTX4090", pool="hami")
+    await seed_node_spec(sm, node_name="mystery-1", gpu_model=None, pool="hami")
     ah = await admin_headers(sm, client, role="ops")
     nodes = {n["name"]: n for n in (await client.get("/api/admin/v1/nodes", headers=ah)).json()}
 
@@ -37,8 +37,8 @@ async def test_node_list_reports_type_and_switch_options(client: AsyncClient, sm
 async def test_node_list_reports_mig_layout_and_drift(client: AsyncClient, sm):
     """A mig node shows the observed slice against its model's layout; a shared node pinned to
     hami on a MIG model shows the pool it would resolve to today."""
-    await seed_node_spec(sm, node_name="mig-1", gpu_model="A100-80G", pool_label="mig", gpu_count=4)
-    await seed_node_spec(sm, node_name="drift-1", gpu_model="A100-80G", pool_label="hami")
+    await seed_node_spec(sm, node_name="mig-1", gpu_model="A100-80G", pool="mig", gpu_count=4)
+    await seed_node_spec(sm, node_name="drift-1", gpu_model="A100-80G", pool="hami")
     async with sm() as session:
         session.add(MigLayout(gpu_model="A100-80G", profile="1g.10gb"))
         await session.execute(
@@ -64,5 +64,5 @@ async def test_node_list_reports_mig_layout_and_drift(client: AsyncClient, sm):
         "slices_total": 28,
         "slices_used": 3,
     }
-    assert (nodes["mig-1"]["pool_label"], nodes["mig-1"]["expected_pool"]) == ("mig", "mig")
-    assert (nodes["drift-1"]["pool_label"], nodes["drift-1"]["expected_pool"]) == ("hami", "mig")
+    assert (nodes["mig-1"]["pool"], nodes["mig-1"]["expected_pool"]) == ("mig", "mig")
+    assert (nodes["drift-1"]["pool"], nodes["drift-1"]["expected_pool"]) == ("hami", "mig")

@@ -9,7 +9,6 @@ from app.core.k8s.base import GPU_MODEL_NODE_LABEL, MIG_CONFIG_LABEL, POOL_NODE_
 from app.core.metrics import NODE_MIG_CONFIG_FAILED
 from app.modules.catalog.models import PlatformImage
 from app.modules.nodes.patrol import node_spec_patrol
-from app.modules.nodes.reconciler import reconcile_enrollments_once
 from app.modules.orchestrator.reconciler import reconcile_once
 from tests.helpers import (
     IMAGE_PYTORCH,
@@ -57,7 +56,7 @@ async def _join_shared_a100(client: AsyncClient, sm, fake, ah: dict, *, cards: i
             status="Ready",
         )
     )
-    counts = await reconcile_enrollments_once(sm)
+    counts = await node_spec_patrol(sm)
     assert counts["joined"] == 1
     assert fake.node_labels["a100-1"][POOL_NODE_LABEL] == "mig"
     await node_spec_patrol(sm)
@@ -89,7 +88,7 @@ async def test_shared_mig_node_sells_slices(client: AsyncClient, sm, fake_auto_r
     ah = await admin_headers(sm, client)
     await _join_shared_a100(client, sm, fake, ah)
     node = await _node(client, ah)
-    assert (node["tier"], node["pool_label"], node["gpu_model"]) == ("shared", "mig", "A100-80G")
+    assert (node["tier"], node["pool"], node["gpu_model"]) == ("shared", "mig", "A100-80G")
     assert node["mig"]["state"] == "disabled"
 
     sku_id = await _list_sku(client, ah, SKU_BODY)

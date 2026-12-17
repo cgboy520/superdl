@@ -866,13 +866,9 @@ class TestOverview:
     async def test_exact_counts(self, client, sm, fake):
         """The overview aggregates by exact COUNT."""
         _headers, _uuid, user_id = await provision_running(client, sm, fake)
-        await seed_node_spec(sm, node_name="gpu-a1", pool_label="hami", gpu_count=8)
-        await seed_node_spec(
-            sm, node_name="gpu-b1", pool_label="hami", gpu_count=8, status="NotReady"
-        )
-        await seed_node_spec(
-            sm, node_name="gpu-c1", pool_label="kata", gpu_count=4, status="Missing"
-        )
+        await seed_node_spec(sm, node_name="gpu-a1", pool="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="gpu-b1", pool="hami", gpu_count=8, status="NotReady")
+        await seed_node_spec(sm, node_name="gpu-c1", pool="kata", gpu_count=4, status="Missing")
 
         ah = await admin_headers(sm, client, role="readonly")
         resp = await client.get("/api/admin/v1/overview", headers=ah)

@@ -206,9 +206,6 @@ PLATFORM_RULES: dict[str, AlertRule] = {
     "NodeUnenrolledJoined": _r(
         None, "Unknown node joined", "It was blocked. Check whether the join token leaked."
     ),
-    "NodePoolLabelMismatch": _r(
-        None, "Node changed outside the console", "It stopped selling. Check who changed it."
-    ),
     "PgBackupFailed": _r(JOURNEY_CERTS, "Database backup failed", "Run the backup again now."),
     "PgBackupStale": _r(JOURNEY_CERTS, "No database backup for a day", "Check the backup job."),
     "PgBackupStandaloneStale": _r(

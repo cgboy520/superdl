@@ -1577,68 +1577,59 @@ class Orchestrator:
         ]
         return ".".join(p for p in parts if p)
 
-    async def list_nodes(
-        self, include_unlabeled: bool = False, *, capacity: bool = False
-    ) -> list[NodeInfo]:
-        nodes = await self.kube.list(NODE, labels=None if include_unlabeled else POOL_NODE_LABEL)
-        platform = await self._platform_requests_by_node() if capacity else {}
-        out: list[NodeInfo] = []
-        for node in nodes:
-            labels = node.metadata.labels or {}
-            ready = _ready_condition(node)
-            cordoned = bool(node.spec.unschedulable)
-            cap = node.status.capacity or {}
-            allocatable = node.status.allocatable or {}
-            cards: tuple[GpuCard, ...] = ()
-            if labels.get(POOL_NODE_LABEL) == "hami":
-                cards = parse_hami_devices(
-                    (node.metadata.annotations or {}).get(HAMI_REGISTER_ANNOTATION)
-                )
-                if not cards and ready:
-                    logger.error(
-                        "hami_node_not_registered",
-                        node=node.metadata.name,
-                        hint=f"the shared node carries no cards in {HAMI_REGISTER_ANNOTATION}:"
-                        " it sells nothing until the HAMi device plugin registers them",
-                    )
-            cpu_m, mem_b, disk_b = platform.get(node.metadata.name, (0, 0, 0))
-            out.append(
-                NodeInfo(
-                    name=node.metadata.name,
-                    pool_label=labels.get(POOL_NODE_LABEL, "unknown"),
-                    gpu_total=self._gpu_total(node, cards),
-                    status="Cordoned" if cordoned else ("Ready" if ready else "NotReady"),
-                    vcpu=self._cpu_cores(cap.get("cpu")),
-                    mem_gb=quantity_bytes(cap.get("memory")) // 1024**3,
-                    disk_gb=quantity_bytes(cap.get("ephemeral-storage")) // 1024**3,
-                    gpu_model_label=labels.get("nvidia.com/gpu.product", ""),
-                    model_label_current=labels.get(GPU_MODEL_NODE_LABEL, ""),
-                    driver_version_label=self._gfd_version(labels, "driver")[:32],
-                    cuda_version_label=self._gfd_version(labels, "runtime")[:16],
-                    infra=_node_is_infra(labels),
-                    arch=labels.get("kubernetes.io/arch", "")[:16],
-                    gpu_memory_mib=_label_int(labels.get("nvidia.com/gpu.memory")),
-                    mig_config=labels.get(MIG_CONFIG_LABEL, ""),
-                    mig_state=labels.get(MIG_CONFIG_STATE_LABEL, ""),
-                    mig_slices=self._mig_amounts(allocatable),
-                    gpu_cards=cards,
-                    tenant_cpu_m=max(0, cpu_millis(allocatable.get("cpu")) - cpu_m)
-                    if capacity
-                    else 0,
-                    tenant_mem_mi=max(0, quantity_bytes(allocatable.get("memory")) - mem_b)
-                    // 1024**2
-                    if capacity
-                    else 0,
-                    tenant_disk_gi=max(
-                        0, quantity_bytes(allocatable.get("ephemeral-storage")) - disk_b
-                    )
-                    // 1024**3
-                    if capacity
-                    else 0,
-                    fabric_vfs=self._fabric_vfs(labels, allocatable) if capacity else 0,
-                )
+    async def list_nodes(self, *, capacity: bool = False) -> list[NodeInfo]:
+        """Every node of the cluster. capacity adds what each offers instances (one Pod list)."""
+        nodes = await self.kube.list(NODE)
+        platform = await self._platform_requests_by_node() if capacity else None
+        return [self.node_facts(node, platform) for node in nodes]
+
+    def node_facts(
+        self, node: Any, platform: Mapping[str, Sequence[int]] | None = None
+    ) -> NodeInfo:
+        """One Node object as the platform reads it. platform (node → the requests of the Pods
+        there that are not instances) fills what the node offers instances; without it those
+        fields are 0."""
+        labels = node.metadata.labels or {}
+        ready = _ready_condition(node)
+        cordoned = bool(node.spec.unschedulable)
+        cap = node.status.capacity or {}
+        allocatable = node.status.allocatable or {}
+        cards: tuple[GpuCard, ...] = ()
+        if labels.get(POOL_NODE_LABEL) == "hami":
+            cards = parse_hami_devices(
+                (node.metadata.annotations or {}).get(HAMI_REGISTER_ANNOTATION)
             )
-        return out
+        info = NodeInfo(
+            name=node.metadata.name,
+            pool_label=labels.get(POOL_NODE_LABEL, ""),
+            gpu_total=self._gpu_total(node, cards),
+            status="Cordoned" if cordoned else ("Ready" if ready else "NotReady"),
+            vcpu=self._cpu_cores(cap.get("cpu")),
+            mem_gb=quantity_bytes(cap.get("memory")) // 1024**3,
+            disk_gb=quantity_bytes(cap.get("ephemeral-storage")) // 1024**3,
+            gpu_model_label=labels.get("nvidia.com/gpu.product", ""),
+            model_label_current=labels.get(GPU_MODEL_NODE_LABEL, ""),
+            driver_version_label=self._gfd_version(labels, "driver")[:32],
+            cuda_version_label=self._gfd_version(labels, "runtime")[:16],
+            infra=_node_is_infra(labels),
+            arch=labels.get("kubernetes.io/arch", "")[:16],
+            gpu_memory_mib=_label_int(labels.get("nvidia.com/gpu.memory")),
+            mig_config=labels.get(MIG_CONFIG_LABEL, ""),
+            mig_state=labels.get(MIG_CONFIG_STATE_LABEL, ""),
+            mig_slices=self._mig_amounts(allocatable),
+            gpu_cards=cards,
+        )
+        if platform is None:
+            return info
+        cpu_m, mem_b, disk_b = platform.get(node.metadata.name, (0, 0, 0))
+        return replace(
+            info,
+            tenant_cpu_m=max(0, cpu_millis(allocatable.get("cpu")) - cpu_m),
+            tenant_mem_mi=max(0, quantity_bytes(allocatable.get("memory")) - mem_b) // 1024**2,
+            tenant_disk_gi=max(0, quantity_bytes(allocatable.get("ephemeral-storage")) - disk_b)
+            // 1024**3,
+            fabric_vfs=self._fabric_vfs(labels, allocatable),
+        )
 
     async def probe_component_detail(self, key: str) -> ComponentDetail:
         if key == "nodes":
@@ -1889,7 +1880,7 @@ class Orchestrator:
             out.rows.append(
                 NodeRow(
                     name=str(node.metadata.name or ""),
-                    pool=labels.get(POOL_NODE_LABEL, "unlabeled"),
+                    pool=labels.get(POOL_NODE_LABEL, ""),
                     ready=_ready_condition(node),
                     schedulable=not node.spec.unschedulable,
                     kubelet=str(getattr(node_info, "kubelet_version", "") or ""),

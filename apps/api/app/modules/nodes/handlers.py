@@ -40,9 +40,9 @@ async def handle_node_cordon(session: AsyncSession, task: OutboxTask) -> None:
 
 async def _converge_labels(session: AsyncSession, node_names: frozenset[str]) -> int:
     """Write the next label step of the named nodes from the live node view; later steps (a
-    two-step move out of the mig pool, a layout still being applied) are the patrol's."""
+    two-step move out of the mig pool, a layout still being applied) are the node pass's."""
     orch = get_orchestrator()
-    nodes = await orch.list_nodes(include_unlabeled=True)
+    nodes = await orch.list_nodes()
     written = 0
     for step in await plan_label_steps(session, nodes, only=node_names):
         written += await apply_label_step(orch, step)
@@ -53,18 +53,18 @@ async def _converge_labels(session: AsyncSession, node_names: frozenset[str]) ->
     "node.switch_pool", component=WorkerComponent.CLUSTER, retry=RetryPolicy(timeout_seconds=120)
 )
 async def handle_node_switch_pool(session: AsyncSession, task: OutboxTask) -> None:
-    """From the inventory's desired_pool: stop scheduling first, then write the first label step
-    towards the pool; return without a desired state."""
+    """From the inventory's pool: stop scheduling first, then write the first label step towards
+    the pool; return without a pool."""
     node_name = task.payload["node_name"]
     row = (
         await session.execute(select(NodeSpec).where(NodeSpec.node_name == node_name))
     ).scalar_one_or_none()
-    if row is None or not row.desired_pool:
-        logger.warning("node_switch_pool_no_desired_state", node=node_name, task_id=task.id)
+    if row is None or not row.pool:
+        logger.warning("node_switch_pool_no_pool", node=node_name, task_id=task.id)
         return
     await get_orchestrator().set_node_unschedulable(node_name, True)
     await _converge_labels(session, frozenset({node_name}))
-    logger.warning("node_switch_pool_applied", node=node_name, to_pool=row.desired_pool)
+    logger.warning("node_switch_pool_applied", node=node_name, to_pool=row.pool)
 
 
 @outbox_handler(
@@ -76,7 +76,7 @@ async def handle_node_mig_layout(session: AsyncSession, task: OutboxTask) -> Non
     rows = (
         await session.execute(select(NodeSpec).where(NodeSpec.gpu_model == gpu_model))
     ).scalars()
-    names = frozenset(r.node_name for r in rows if POOL_MIG in (r.desired_pool, r.pool_label))
+    names = frozenset(r.node_name for r in rows if r.pool == POOL_MIG)
     written = await _converge_labels(session, names) if names else 0
     logger.warning(
         "node_mig_layout_applied", gpu_model=gpu_model, nodes=len(names), written=written

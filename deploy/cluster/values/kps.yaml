@@ -618,10 +618,6 @@ additionalPrometheusRulesMap:
             expr: increase(superdl_admin_privilege_change_total[5m]) > 0
             labels: {severity: critical}
             annotations: {summary: "Admin permissions changed ({{ $value }} times): check each against the change ticket, treat unplanned changes as a compromise", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/loki-logging.md#querying"}
-          - alert: NodePoolLabelMismatch
-            expr: increase(superdl_node_pool_label_mismatch_total[10m]) > 0
-            labels: {severity: critical}
-            annotations: {summary: "Node pool label disagrees with the registration ({{ $value }} times): the platform corrected it and stopped scheduling, check who installed the machine and who changed config.yaml", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/gpu-fault-sop.md"}
           - alert: PiiRevealVolumeHigh
             expr: sum by (kind) (increase(superdl_pii_reveal_rows_total[1h])) > 200
             labels: {severity: warning}

@@ -243,7 +243,7 @@ class TestCapacity:
     async def test_cpu_pool_node_yields_slots(self, client: AsyncClient, sm):
         """GPU-less nodes compute sellable instances from the vCPU and memory budgets."""
         await seed_node_spec(
-            sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0, vcpu=32, mem_gb=64
+            sm, node_name="cpu-1", pool="cpu", gpu_model=None, gpu_count=0, vcpu=32, mem_gb=64
         )
         sku_id = await self._cpu_sku(sm)
         market = (await client.get("/api/v1/skus")).json()
@@ -252,7 +252,7 @@ class TestCapacity:
 
     async def test_cpu_on_gpu_node_capped_by_policy(self, client: AsyncClient, sm):
         """A shared GPU node lends only gpu_node_cpu_instance_vcpu_cap cores; 0 = sells none."""
-        await seed_node_spec(sm, node_name="gpu-1", pool_label="hami", vcpu=64, mem_gb=256)
+        await seed_node_spec(sm, node_name="gpu-1", pool="hami", vcpu=64, mem_gb=256)
         sku_id = await self._cpu_sku(sm)
 
         async def free() -> int:
@@ -271,10 +271,10 @@ class TestCapacity:
         """Stock is the GPU-less nodes plus the capped share of shared GPU nodes; dedicated and
         MIG nodes lend nothing, and a spec over the cap counts GPU-less nodes only."""
         await seed_node_spec(
-            sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0, vcpu=32, mem_gb=64
+            sm, node_name="cpu-1", pool="cpu", gpu_model=None, gpu_count=0, vcpu=32, mem_gb=64
         )
         for name, pool in (("gpu-1", "hami"), ("gpu-2", "kata"), ("gpu-3", "mig")):
-            await seed_node_spec(sm, node_name=name, pool_label=pool, vcpu=64, mem_gb=256)
+            await seed_node_spec(sm, node_name=name, pool=pool, vcpu=64, mem_gb=256)
         small = await self._cpu_sku(sm)
         large = await self._cpu_sku(sm, vcpu=32, mem_gb=64)
 
@@ -284,7 +284,7 @@ class TestCapacity:
 
     async def test_no_capacity_rejects_create(self, client: AsyncClient, sm, fake):
         """With cap=0 creation is 409."""
-        await seed_node_spec(sm, node_name="gpu-1", pool_label="hami")
+        await seed_node_spec(sm, node_name="gpu-1", pool="hami")
         sku_id = await self._cpu_sku(sm)
         async with sm() as session:
             await set_platform_settings(
@@ -324,7 +324,7 @@ class TestSellableGate:
         assert resp.status_code == 409, resp.text
         assert resp.json()["message_key"] == "catalog.skuNotSellableCpu"
 
-        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
+        await seed_node_spec(sm, node_name="cpu-1", pool="cpu", gpu_model=None, gpu_count=0)
         resp = await client.patch(
             f"/api/admin/v1/skus/{sku_id}",
             json={"status": "on"},
@@ -337,7 +337,7 @@ class TestFullChain:
     async def test_cpu_instance_creates_bills_and_frees_quota(self, client: AsyncClient, sm, fake):
         """gpu_count=0 end to end: create → Pod without GPU resources → running → non-zero tail
         bill."""
-        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
+        await seed_node_spec(sm, node_name="cpu-1", pool="cpu", gpu_model=None, gpu_count=0)
         async with sm() as session:
             sku = Sku(**{**CPU_SKU, "status": "on"})
             session.add(sku)
@@ -390,7 +390,7 @@ class TestFullChain:
         assert all(b.gpu_count == 0 for b in bills)
 
     async def test_gpu_count_must_be_zero_for_cpu_sku(self, client: AsyncClient, sm, fake):
-        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
+        await seed_node_spec(sm, node_name="cpu-1", pool="cpu", gpu_model=None, gpu_count=0)
         async with sm() as session:
             sku = Sku(**{**CPU_SKU, "status": "on"})
             session.add(sku)
@@ -432,7 +432,7 @@ class TestFullChain:
 class TestVcpuQuota:
     async def test_vcpu_capped_and_freed_on_release(self, client: AsyncClient, sm, fake):
         """max_vcpus_per_user caps the total vCPUs of CPU instances; release returns the slots."""
-        await seed_node_spec(sm, node_name="cpu-1", pool_label="cpu", gpu_model=None, gpu_count=0)
+        await seed_node_spec(sm, node_name="cpu-1", pool="cpu", gpu_model=None, gpu_count=0)
         async with sm() as session:
             sku = Sku(**{**CPU_SKU, "status": "on"})
             session.add(sku)

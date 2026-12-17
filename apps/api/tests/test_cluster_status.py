@@ -65,7 +65,7 @@ async def test_patrol_unreachable_saves_error_skips_nodes(sm, fake_auto_ready):
     await clear_cluster_inventory(sm)
     fake_auto_ready.fail_probe = True
     counts = await node_spec_patrol(sm)
-    assert counts["probe_ok"] == 0 and counts["upserted"] == 0
+    assert counts == {"probe_ok": 0}
     async with sm() as session:
         row = await service.get_cluster_status(session)
         specs = (await session.execute(select(func.count()).select_from(NodeSpec))).scalar()

@@ -135,7 +135,7 @@ def nodes_facts(rows: Sequence[NodeRow], pools_ready: dict[str, int]) -> Compone
     cordoned = sum(1 for r in rows if r.schedulable is False)
     not_ready = total - ready
     state: ComponentState = "down" if ready == 0 else ("ok" if ready == total else "degraded")
-    pools = " · ".join(f"{k} {v}" for k, v in sorted(pools_ready.items()) if k != "unlabeled")
+    pools = " · ".join(f"{k} {v}" for k, v in sorted(pools_ready.items()) if k)
     problems = [r for r in rows if not (r.ready and r.schedulable)]
     return ComponentFacts(
         state=state,

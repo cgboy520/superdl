@@ -199,7 +199,7 @@ async def create_test_sku(sm: async_sessionmaker[AsyncSession], **overrides) -> 
 
 
 async def seed_cluster_inventory(sm: async_sessionmaker[AsyncSession]) -> None:
-    """The node inventory as the node patrol writes it from the fake cluster's own nodes: the
+    """The node inventory as the node pass writes it from the fake cluster's own nodes: the
     baseline every test starts from."""
     from app.core.k8s.fake import FakeOrchestrator
     from app.core.timeutil import now_utc
@@ -209,7 +209,13 @@ async def seed_cluster_inventory(sm: async_sessionmaker[AsyncSession]) -> None:
     now = now_utc()
     async with sm() as session:
         for node in await FakeOrchestrator().list_nodes(capacity=True):
-            row = NodeSpec(node_name=node.name, status=node.status, last_seen=now)
+            row = NodeSpec(
+                node_name=node.name,
+                pool=node.pool_label or None,
+                labels_applied=True,
+                status=node.status,
+                last_seen=now,
+            )
             session.add(row)
             _upsert_node_spec(row, node, {}, now)
         await session.commit()
@@ -234,18 +240,16 @@ async def seed_node_spec(
     sm: async_sessionmaker[AsyncSession],
     *,
     node_name: str = "node-1",
-    pool_label: str = "hami",
+    pool: str | None = "hami",
     gpu_model: str | None = "RTX4090",
     gpu_count: int = 32,
     status: str = "Ready",
     vcpu: int = 1024,
     mem_gb: int = 8192,
-    unlabeled: bool = False,
     gpu_model_raw: str | None = None,
-    label_synced: bool = False,
+    labels_applied: bool = True,
     vram_gb: int = 0,
     disk_gb: int = 4096,
-    desired_pool: str | None = None,
     mig_profile: str | None = None,
     mig_slices: int = 0,
     arch: str | None = None,
@@ -264,15 +268,14 @@ async def seed_node_spec(
         session.add(
             NodeSpec(
                 node_name=node_name,
-                pool_label=pool_label,
-                unlabeled=unlabeled,
+                pool=pool,
+                labels_applied=labels_applied,
                 gpu_model_raw=gpu_model_raw,
                 gpu_model=gpu_model,
-                label_synced=label_synced,
                 gpu_count=gpu_count,
                 gpu_cards=[
                     {"uuid": f"GPU-{node_name}-{index:02d}", "vram_mb": card_mb, "slots": 10}
-                    for index in range(gpu_count if pool_label == "hami" else 0)
+                    for index in range(gpu_count if pool == "hami" else 0)
                 ],
                 vram_gb=vram_gb,
                 vcpu=vcpu,
@@ -287,7 +290,6 @@ async def seed_node_spec(
                 mig_state="success" if mig_profile else None,
                 arch=arch,
                 status=status,
-                desired_pool=desired_pool,
                 last_seen=now_utc(),
             )
         )

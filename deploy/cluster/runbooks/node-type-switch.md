@@ -62,9 +62,9 @@ Switching back to shared goes the other way: reinstall the driver package (`apt-
 ## Steps
 
 1. Admin Nodes → the target node's row "Switch type" → confirm.
-2. Once accepted the node is cordoned at once; the pool label and the GPU operand labels converge through the outbox (seconds, the 60 s patrol as fallback).
+2. Once accepted the node is cordoned at once; the pool label and the GPU operand labels converge through the outbox (seconds; the node pass repeats the step on every node change and at least every 60 s).
    A node leaving the mig pool first gets `nvidia.com/mig.config=all-disabled`; its pool labels move only after mig-manager reports
-   `nvidia.com/mig.config.state=success` (one more patrol round).
+   `nvidia.com/mig.config.state=success` (one more node pass).
 3. Verify item by item (next section). **The platform never uncordons automatically**; resume sale in the admin console once everything is green.
 
 ## Verification
@@ -92,10 +92,10 @@ Start one real instance of the target type end to end, then resume sale.
 
 ## Pitfalls
 
-- **A manual `kubectl label` pool change is reverted**: the desired pool (`node_specs.desired_pool`) is the source of truth, patrol C2 corrects drift,
-  and "label mismatch while the node is still schedulable" counts the critical metric `NodePoolLabelMismatch` and cordons the node automatically. Change types through the admin console.
-- **A manual `nvidia.com/mig.config` is rewritten** to the model's layout on the next patrol round once the node has no instances.
-- **The desired pool is not cleared after the switch.** If the Node object is deleted and recreated, the kubelet comes back without the pool label and C2 fills it in.
+- **A manual `kubectl label` pool change is written back**: the node's pool (`node_specs.pool`) is the source of truth and the node pass
+  rewrites a label that differs from it within seconds, without cordoning the node. Change types through the admin console.
+- **A manual `nvidia.com/mig.config` is rewritten** to the model's layout on the next node pass once the node has no instances.
+- **A recreated Node object gets its labels back.** If the Node object is deleted and recreated, the kubelet comes back without the pool label and the node pass fills it in.
 - gpu-operator **does not overwrite existing values** when deriving `nvidia.com/gpu.deploy.*`; a type switch must delete the leftover keys of the old pool.
   The platform ships the complete set (`core/gpu_adapter.pool_node_labels`); when operating by hand, do not change only half.
 - `kata-deploy` has no cleanup hook (`command: kata-deploy install`, no preStop); kata → another pool leaves an unused

@@ -16,7 +16,7 @@ from app.core.timeutil import now_utc
 from app.modules.nodes import service as nodes_service
 from app.modules.nodes.models import NodeEnrollment, NodeRemoval
 from app.modules.nodes.schemas import EnrollmentCreate
-from tests.helpers import CREATE_BODY, admin_headers, drain, drain_strict
+from tests.helpers import CREATE_BODY, admin_headers, drain, drain_strict, seed_node_spec
 
 GPU = [{"name": "NVIDIA GeForce RTX 4090", "memory_mib": 24564}]
 
@@ -500,14 +500,14 @@ class TestEnrollRouterAnonymous:
         assert statuses[30] == 429
 
 
-class TestEnrollReconciler:
+class TestJoin:
     async def test_platform_labels_node_then_joins(self, client, sm) -> None:
-        """Pool labels are written by the platform at join: the node registers unlabeled and is
-        judged joined only after the reconciler applies the full label set."""
+        """Pool labels are written by the platform at join: the node registers without one, takes
+        the pool its install resolved and is joined only after the full label set is written."""
         from app.core.k8s import set_orchestrator
         from app.core.k8s.base import POOL_NODE_LABEL, NodeInfo
         from app.core.k8s.fake import FakeOrchestrator
-        from app.modules.nodes.reconciler import reconcile_enrollments_once
+        from app.modules.nodes.patrol import node_pass
 
         fake = FakeOrchestrator()
         set_orchestrator(fake)
@@ -535,8 +535,7 @@ class TestEnrollReconciler:
                 headers=progress_bearer,
             )
 
-            counts = await reconcile_enrollments_once(sm)
-            assert counts == {"joined": 0, "failed": 0, "expired": 0, "labeled": 0}
+            assert (await node_pass(sm))["joined"] == 0
 
             fake.inject_node(
                 NodeInfo(
@@ -547,25 +546,63 @@ class TestEnrollReconciler:
                     status="Ready",
                 )
             )
-            counts = await reconcile_enrollments_once(sm)
-            assert counts["labeled"] == 1 and counts["joined"] == 1
+            assert (await node_pass(sm))["joined"] == 1
             labels = fake.node_labels["gpu-b1-02"]
             assert labels[POOL_NODE_LABEL] == "hami"
             assert labels["nvidia.com/gpu.deploy.device-plugin"] == "false"
             rows = (await client.get("/api/admin/v1/node-enrollments", headers=ah)).json()
             assert rows[0]["status"] == "joined" and rows[0]["joined_at"] is not None
-            counts = await reconcile_enrollments_once(sm)
-            assert counts == {"joined": 0, "failed": 0, "expired": 0, "labeled": 0}
+
+            assert (await node_pass(sm))["joined"] == 0
+            nodes = (await client.get("/api/admin/v1/nodes", headers=ah)).json()
+            node = next(n for n in nodes if n["name"] == "gpu-b1-02")
+            assert (node["pool"], node["tier"]) == ("hami", "shared")
+        finally:
+            set_orchestrator(None)
+
+    async def test_a_node_that_is_not_ready_stays_installing(self, client, sm) -> None:
+        """Only a Ready node joins: an install whose node registered but never became Ready is
+        not reported as done."""
+        from app.core.k8s import set_orchestrator
+        from app.core.k8s.base import POOL_NODE_LABEL, NodeInfo
+        from app.core.k8s.fake import FakeOrchestrator
+        from app.modules.nodes.patrol import node_pass
+
+        fake = FakeOrchestrator()
+        set_orchestrator(fake)
+        try:
+            await set_cluster_config(sm)
+            ah = await admin_headers(sm, client, role="ops")
+            created = (
+                await client.post(
+                    "/api/admin/v1/node-enrollments",
+                    json={"tier": "shared", "hostname": "slow-node"},
+                    headers=ah,
+                )
+            ).json()
+            await client.post(
+                "/api/v1/node-enroll/bootstrap",
+                json={"hostname": "slow-node", "gpu_details": GPU},
+                headers={"Authorization": f"Bearer {created['token']}"},
+            )
+            fake.inject_node(
+                NodeInfo(name="slow-node", pool_label="", gpu_total=8, status="NotReady")
+            )
+
+            assert (await node_pass(sm))["joined"] == 0
+            assert fake.node_labels["slow-node"][POOL_NODE_LABEL] == "hami"
+            rows = (await client.get("/api/admin/v1/node-enrollments", headers=ah)).json()
+            assert rows[0]["status"] == "installing"
         finally:
             set_orchestrator(None)
 
     async def test_node_self_declared_pool_is_overwritten(self, client, sm) -> None:
-        """The platform overrides the node pool label from the enrollment; the node joins
+        """The pool the install resolved wins over a label the node arrived with; the node joins
         normally."""
         from app.core.k8s import set_orchestrator
         from app.core.k8s.base import POOL_NODE_LABEL, NodeInfo
         from app.core.k8s.fake import FakeOrchestrator
-        from app.modules.nodes.reconciler import reconcile_enrollments_once
+        from app.modules.nodes.patrol import node_pass
 
         fake = FakeOrchestrator()
         set_orchestrator(fake)
@@ -594,8 +631,7 @@ class TestEnrollReconciler:
                     status="Ready",
                 )
             )
-            counts = await reconcile_enrollments_once(sm)
-            assert counts["failed"] == 0 and counts["joined"] == 1
+            assert (await node_pass(sm))["joined"] == 1
             assert fake.node_labels["wrong-pool-node"][POOL_NODE_LABEL] == "kata"
             rows = (await client.get("/api/admin/v1/node-enrollments", headers=ah)).json()
             assert rows[0]["status"] == "joined"
@@ -651,9 +687,44 @@ class TestEnrollReconciler:
                 await session.commit()
 
             counts = await reconcile_enrollments_once(sm)
-            assert counts["expired"] == 1 and counts["failed"] == 1
+            assert counts == {"expired": 1, "failed": 1}
         finally:
             set_orchestrator(None)
+
+    async def test_a_silent_install_whose_node_is_ready_is_not_timed_out(self, client, sm) -> None:
+        """The heartbeat timeout is for machines that never arrived: a node Ready in the
+        inventory keeps its install open for the join."""
+        from datetime import timedelta
+
+        from sqlalchemy import update
+
+        from app.core.timeutil import now_utc
+        from app.modules.nodes.reconciler import reconcile_enrollments_once
+
+        await set_cluster_config(sm)
+        ah = await admin_headers(sm, client, role="ops")
+        created = (
+            await client.post(
+                "/api/admin/v1/node-enrollments",
+                json={"tier": "shared", "hostname": "quiet-node"},
+                headers=ah,
+            )
+        ).json()
+        await client.post(
+            "/api/v1/node-enroll/bootstrap",
+            json={"hostname": "quiet-node", "gpu_details": GPU},
+            headers={"Authorization": f"Bearer {created['token']}"},
+        )
+        await seed_node_spec(sm, node_name="quiet-node", pool="hami", status="Ready")
+        async with sm() as session:
+            await session.execute(
+                update(NodeEnrollment)
+                .where(NodeEnrollment.id == created["enrollment"]["id"])
+                .values(last_report_at=now_utc() - timedelta(hours=3))
+            )
+            await session.commit()
+
+        assert await reconcile_enrollments_once(sm) == {"expired": 0, "failed": 0}
 
     async def test_skip_locked_row_never_clobbers_concurrent_revoke(self, client, sm) -> None:
         """Reconciler FOR UPDATE SKIP LOCKED: a locked row is skipped this round; a committed
@@ -695,11 +766,11 @@ class TestEnrollReconciler:
                 ).scalar_one()
                 row.status = "revoked"
                 counts = await reconcile_enrollments_once(sm)
-                assert counts == {"joined": 0, "failed": 0, "expired": 0, "labeled": 0}
+                assert counts == {"failed": 0, "expired": 0}
                 await locker.commit()
 
             counts = await reconcile_enrollments_once(sm)
-            assert counts == {"joined": 0, "failed": 0, "expired": 0, "labeled": 0}
+            assert counts == {"failed": 0, "expired": 0}
             rows = (await client.get("/api/admin/v1/node-enrollments", headers=ah)).json()
             assert rows[0]["status"] == "revoked"
         finally:
@@ -815,7 +886,7 @@ class TestNodeDecommission:
         the machine's guard token."""
         from app.core.k8s import get_orchestrator
         from app.core.k8s.base import NodeInfo
-        from app.modules.nodes.reconciler import reconcile_enrollments_once
+        from app.modules.nodes.patrol import node_pass
 
         await set_cluster_config(sm)
         ah = await admin_headers(sm, client, role="ops")
@@ -840,7 +911,7 @@ class TestNodeDecommission:
                 status="Ready",
             )
         )
-        await reconcile_enrollments_once(sm)
+        await node_pass(sm)
         return {
             "headers": ah,
             "progress_token": boot.json()["progress_token"],

@@ -48,7 +48,7 @@ for verbs in "get namespaces" "list namespaces" "create namespaces" \
   "bind clusterroles/superdl-tenant" "watch pods --all-namespaces" "list pods --all-namespaces" \
   "list services --all-namespaces" "list persistentvolumeclaims --all-namespaces" \
   "get persistentvolumes" "list persistentvolumes" "create persistentvolumes" \
-  "delete persistentvolumes" "get nodes" "list nodes" "patch nodes" "delete nodes" \
+  "delete persistentvolumes" "get nodes" "list nodes" "watch nodes" "patch nodes" "delete nodes" \
   "list validatingadmissionpolicies.admissionregistration.k8s.io" \
   "list validatingadmissionpolicybindings.admissionregistration.k8s.io"; do
   # shellcheck disable=SC2086
@@ -130,6 +130,7 @@ echo "==> the other accounts"
 need "$SA:superdl-api" list pods --all-namespaces
 need "$SA:superdl-api" list nodes
 deny "$SA:superdl-api" watch pods --all-namespaces
+deny "$SA:superdl-api" watch nodes
 for sa in superdl-api superdl-worker superdl-image-ops; do
   for verbs in "create pods -n $PROBE_NS" "get secrets -n $PROBE_NS" "get secrets -n superdl" \
     "list secrets --all-namespaces" "create namespaces" "create rolebindings -n $PROBE_NS" \

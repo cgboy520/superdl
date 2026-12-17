@@ -18,7 +18,6 @@ async def seed_4090_node(
         sm,
         node_name=node_name,
         gpu_model_raw="NVIDIA GeForce RTX 4090",
-        label_synced=True,
         gpu_count=gpu_count,
         vram_gb=24,
         vcpu=64,
@@ -151,9 +150,7 @@ class TestCapacityPreview:
         from app.modules.nodes.models import MigLayout
         from tests.helpers import make_sku
 
-        await seed_node_spec(
-            sm, node_name="mig-1", pool_label="mig", gpu_model="H100-80G", gpu_count=4
-        )
+        await seed_node_spec(sm, node_name="mig-1", pool="mig", gpu_model="H100-80G", gpu_count=4)
         headers = await admin_headers(sm, client)
 
         async def preview(profile: str) -> dict:

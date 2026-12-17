@@ -306,7 +306,7 @@ JOBS: dict[str, str] = {
     "custom_image_patrol": "Check user images",
     "image_size_patrol": "Measure image sizes",
     "node_spec_patrol": "Refresh node inventory",
-    "node_enroll_reconciler": "Follow node joins",
+    "node_enroll_reconciler": "Time out stalled node installs",
     "subscription_patrol": "Renew and expire subscriptions",
     "public_ip_renewal": "Renew public IPs",
     "health_sweep": "Check platform status",

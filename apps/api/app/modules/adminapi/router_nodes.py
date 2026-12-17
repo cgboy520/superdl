@@ -217,8 +217,8 @@ async def admin_node_metrics(
 
 @router.get("/nodes", dependencies=[require_roles("ops", "readonly")])
 async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
-    """Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included;
-    gpu_used is the cards the allocation ledger holds on the node."""
+    """Node view (inventory, written by the node pass): Missing nodes and nodes without a pool
+    included; gpu_used is the cards the allocation ledger holds on the node."""
     rows = await nodes_service.list_node_specs(session)
     active = await orchestrator_queries.count_active_instances_by_node(session)
     used = await orchestrator_queries.usage_by_node(session)
@@ -226,7 +226,8 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
     return [
         NodeOut(
             name=r.node_name,
-            pool_label=r.pool_label or "",
+            pool=r.pool or "",
+            labels_applied=r.labels_applied,
             gpu_model=r.gpu_model or "GPU",
             gpu_total=r.gpu_count,
             gpu_used=nodes_service.used_cards(r, used.get(r.node_name)),
@@ -238,10 +239,7 @@ async def admin_list_nodes(session: DbSession) -> list[NodeOut]:
             cuda_version=r.cuda_version or "",
             gpu_model_raw=r.gpu_model_raw or "",
             vram_gb=r.vram_gb,
-            unlabeled=r.unlabeled,
-            label_synced=r.label_synced,
             last_seen=r.last_seen.isoformat() if r.last_seen else "",
-            desired_pool=r.desired_pool or "",
             active_instances=active.get(r.node_name, 0),
             infra=r.infra,
             tier=nodes_service.node_tier(r) or "",
@@ -370,7 +368,7 @@ class NodeSwitchTypeRequest(BaseModel):
 
 
 class NodeSwitchTypeOut(BaseModel):
-    """Type-switch acceptance receipt: cordon and desired pool are in the inventory; label
+    """Type-switch acceptance receipt: cordon and the pool are in the inventory; label
     convergence goes through the outbox, no node-side action needed."""
 
     node_name: str

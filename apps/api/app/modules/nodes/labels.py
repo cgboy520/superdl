@@ -1,107 +1,110 @@
-"""Label convergence of nodes: the pinned pool and the model's MIG layout.
+"""Labels of nodes: every label the platform writes on a node is planned and written here.
 
-One planner (core/gpu_adapter.plan_node_labels) decides the next write per node; the patrol runs
-it for every node each round, the node.switch_pool and node.mig_layout tasks run it for theirs.
+The pool comes from the inventory row, the MIG layout from the node's model, the model label from
+the canonical model. A label another writer changed is written again. The node pass runs the
+planner for every node, the node.switch_pool and node.mig_layout tasks for theirs.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.gpu_adapter import POOL_MIG, LabelPlan, plan_node_labels
+from app.core.gpu_adapter import POOL_MIG, plan_node_labels
 from app.core.k8s import Orchestrator
-from app.core.k8s.base import NodeInfo
+from app.core.k8s.base import GPU_MODEL_NODE_LABEL, POOL_NODE_LABEL, NodeInfo
 from app.core.logging import get_logger
-from app.modules.nodes.models import MigLayout, NodeEnrollment, NodeSpec
+from app.modules.nodes.models import MigLayout, NodeSpec
 from app.modules.orchestrator import queries as orchestrator_queries
 
 logger = get_logger(__name__)
 
-POOL_AUTHORITY_STATUSES = ("joined", "failed")
-
 
 @dataclass(frozen=True)
 class LabelStep:
-    """The next label write of one node. tampered: the node carries another pool label that no
-    switch explains."""
+    """The next label write of one node. applied: the node carries its pool's label and its
+    model label (the MIG layout has its own state); blocked: the MIG layout must change but
+    instances still run there. observed is the pool label the node carries now."""
 
     node: str
-    wanted_pool: str
-    observed_pool: str
-    plan: LabelPlan
-    tampered: bool = False
+    pool: str
+    observed: str
+    labels: dict[str, str | None] = field(default_factory=dict)
+    applied: bool = True
+    blocked: bool = False
+
+    @property
+    def writes_pool(self) -> bool:
+        return self.labels.get(POOL_NODE_LABEL) == self.pool != ""
 
 
-async def enrolled_pools(session: AsyncSession) -> dict[str, str]:
-    """Node name → enrolled pool (source of truth for pool label reconciliation), covering joined
-    and failed rows that resolved one; with several rows per hostname the largest id wins."""
-    rows = (
-        await session.execute(
-            select(NodeEnrollment)
-            .where(NodeEnrollment.status.in_(POOL_AUTHORITY_STATUSES))
-            .order_by(NodeEnrollment.id)
+def plan_step(row: NodeSpec, n: NodeInfo, *, wanted_profile: str | None, busy: int) -> LabelStep:
+    """The labels row's node lacks: the pool's set and MIG layout, and the model label."""
+    labels: dict[str, str | None] = {}
+    blocked = False
+    if row.pool:
+        plan = plan_node_labels(
+            observed_pool=n.pool_label or None,
+            wanted_pool=row.pool,
+            mig_config=n.mig_config or None,
+            mig_state=n.mig_state or None,
+            wanted_profile=wanted_profile if row.pool == POOL_MIG else None,
+            node_empty=busy == 0,
         )
-    ).scalars()
-    return {r.node_name: r.pool for r in rows if r.node_name and r.pool}
-
-
-def _observed(pool_label: str | None) -> str:
-    return "" if pool_label in (None, "", "unknown") else str(pool_label)
+        labels.update(plan.labels)
+        blocked = plan.blocked
+    model_current = not row.gpu_model or n.model_label_current == row.gpu_model
+    if not model_current:
+        labels[GPU_MODEL_NODE_LABEL] = row.gpu_model
+    applied = n.pool_label == (row.pool or "") and model_current
+    return LabelStep(n.name, row.pool or "", n.pool_label, labels, applied, blocked)
 
 
 async def plan_label_steps(
     session: AsyncSession, nodes: Iterable[NodeInfo], *, only: frozenset[str] | None = None
 ) -> list[LabelStep]:
-    """One step per observed node that has a pinned pool (desired pool, else enrollment), from the
-    inventory rows as the session sees them; `only` restricts the nodes."""
+    """One step per observed node that has an inventory row, from the rows as the session sees
+    them; `only` restricts the nodes."""
     rows = {r.node_name: r for r in (await session.execute(select(NodeSpec))).scalars()}
-    enrolled = await enrolled_pools(session)
     layouts = {r.gpu_model: r.profile for r in (await session.execute(select(MigLayout))).scalars()}
     busy = await orchestrator_queries.count_active_instances_by_node(session)
     steps: list[LabelStep] = []
     for n in nodes:
-        if only is not None and n.name not in only:
-            continue
         row = rows.get(n.name)
-        wanted = (row.desired_pool if row else None) or enrolled.get(n.name)
-        if not wanted:
+        if row is None or (only is not None and n.name not in only):
             continue
-        observed = _observed(n.pool_label)
-        plan = plan_node_labels(
-            observed_pool=observed or None,
-            wanted_pool=wanted,
-            mig_config=n.mig_config or None,
-            mig_state=n.mig_state or None,
-            wanted_profile=layouts.get(row.gpu_model or "") if row and wanted == POOL_MIG else None,
-            node_empty=busy.get(n.name, 0) == 0,
+        steps.append(
+            plan_step(
+                row, n, wanted_profile=layouts.get(row.gpu_model or ""), busy=busy.get(n.name, 0)
+            )
         )
-        tampered = bool(
-            observed
-            and observed != wanted
-            and (row is None or row.desired_unschedulable is not True)
-        )
-        steps.append(LabelStep(n.name, wanted, observed, plan, tampered))
     return steps
 
 
 async def apply_label_step(orch: Orchestrator, step: LabelStep) -> bool:
     """Write the step's labels; False when there is nothing to write or the write failed. A
     blocked step (the layout must change under running instances) is only logged."""
-    if step.plan.blocked:
+    if step.blocked:
         logger.error(
             "node_mig_layout_blocked",
             node=step.node,
-            pool=step.wanted_pool,
+            pool=step.pool,
             hint="the node's MIG layout differs from its model's and instances still run there;"
             " it converges once they are released",
         )
-    if not step.plan.labels:
+    if not step.labels:
         return False
     try:
-        await orch.set_node_labels(step.node, step.plan.labels)
+        await orch.set_node_labels(step.node, step.labels)
     except Exception:
-        logger.warning("node_label_write_failed", node=step.node, pool=step.wanted_pool)
+        logger.warning("node_label_write_failed", node=step.node, pool=step.pool)
         return False
+    logger.info(
+        "node_labels_written",
+        node=step.node,
+        pool=step.pool,
+        observed=step.observed,
+        keys=sorted(step.labels),
+    )
     return True

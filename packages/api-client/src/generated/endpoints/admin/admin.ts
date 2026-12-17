@@ -2541,8 +2541,8 @@ export const getAdminListNodesApiAdminV1NodesGetUrl = () => {
 }
 
 /**
- * Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included;
- * gpu_used is the cards the allocation ledger holds on the node.
+ * Node view (inventory, written by the node pass): Missing nodes and nodes without a pool
+ * included; gpu_used is the cards the allocation ledger holds on the node.
  * @summary Admin List Nodes
  */
 export const adminListNodesApiAdminV1NodesGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<NodeOut[]> => {

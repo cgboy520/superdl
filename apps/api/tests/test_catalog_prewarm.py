@@ -6,13 +6,14 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.k8s.base import PREWARM_NAMESPACE
+from app.core.k8s.base import PREWARM_NAMESPACE, NodeInfo
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
 from app.core.timeutil import now_utc
 from app.modules.catalog.models import ImageNodeCache, PlatformImage
 from app.modules.catalog.prewarm import prewarm_patrol
 from app.modules.catalog.schemas import prewarm_error_code
+from app.modules.nodes.patrol import node_pass
 from tests.helpers import IMAGE_PYTORCH, admin_headers, drain, drain_strict
 
 pytestmark = pytest.mark.usefixtures("fake")
@@ -69,22 +70,22 @@ class TestPrewarmFullChain:
         )
         assert not any(n.startswith("fake-cpu-") for n in nodes), nodes
 
-    async def test_patrol_lists_nodes_without_capacity(
+    async def test_patrol_takes_its_nodes_from_the_inventory(
         self, sm, fake: FakeOrchestrator, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Fails when the patrol asks for node capacity: that needs a cluster-wide Pod list the
-        prewarm SA cannot do."""
+        """Fails when the patrol lists the cluster's nodes itself: the node pass is the one
+        reader, every other job works from the inventory it writes."""
         seen: list[bool] = []
-        original = fake.list_nodes
 
-        async def spy(include_unlabeled: bool = False, *, capacity: bool = False):
+        async def spy(*, capacity: bool = False):
             seen.append(capacity)
-            return await original(include_unlabeled, capacity=capacity)
+            return []
 
         monkeypatch.setattr(fake, "list_nodes", spy)
         await make_image(sm)
-        await prewarm_patrol(sm)
-        assert seen == [False]
+        counts = await prewarm_patrol(sm)
+        assert seen == []
+        assert counts["planned"] == 3
 
     async def test_plan_pull_converge_to_cached(self, sm, fake: FakeOrchestrator) -> None:
         """Create image → patrol seeds rows (= node count) → drain sets pulling → patrol converges
@@ -233,11 +234,13 @@ class TestPrewarmLifecycle:
         await make_image(sm)
         await prewarm_patrol(sm)
         assert len(await cache_rows(sm)) == 3
-        fake.pool_capacity["kata2"] = 8
+        fake.inject_node(NodeInfo(name="kata-2", pool_label="kata", gpu_total=8, status="Ready"))
+        await node_pass(sm)
         counts = await prewarm_patrol(sm)
         assert counts["planned"] == 1
         assert len(await cache_rows(sm)) == 4
-        del fake.pool_capacity["kata2"]
+        fake.extra_nodes.clear()
+        await node_pass(sm)
         counts = await prewarm_patrol(sm)
         assert counts["removed"] == 1
         assert len(await cache_rows(sm)) == 3

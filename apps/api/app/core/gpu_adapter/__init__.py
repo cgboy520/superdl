@@ -42,6 +42,7 @@ TIER_CPU = "cpu"
 TIERS = (TIER_DEDICATED, TIER_SHARED, TIER_CPU)
 
 GPU_POOLS: tuple[str, ...] = (POOL_KATA, POOL_HAMI, POOL_MIG)
+POOLS: tuple[str, ...] = (*GPU_POOLS, POOL_CPU)
 #: Types a GPU node can be switched between.
 GPU_TIERS: tuple[str, ...] = (TIER_DEDICATED, TIER_SHARED)
 
@@ -73,7 +74,7 @@ def resolve_pool(tier: str, model: str | None) -> str:
 
 
 def tier_of_pool(pool: str | None) -> str | None:
-    """The type a pool serves; None for unlabeled or unknown pools."""
+    """The type a pool serves; None without a pool."""
     return _POOL_TIER.get(pool or "")
 
 
@@ -189,7 +190,7 @@ def build_gpu_request(
 def pool_node_labels(pool_label: str) -> dict[str, str | None]:
     """The complete desired set of pool labels (None = delete); unknown pools raise ValueError.
     Pool labels are written by the platform only."""
-    if pool_label not in (POOL_KATA, POOL_HAMI, POOL_MIG, POOL_CPU):
+    if pool_label not in POOLS:
         raise ValueError(f"unknown pool: {pool_label}")
     return {
         POOL_NODE_LABEL: pool_label,
@@ -218,7 +219,7 @@ def plan_node_labels(
     wanted_profile: str | None,
     node_empty: bool,
 ) -> LabelPlan:
-    """The next label write that moves a node towards its pinned pool and its model's MIG layout.
+    """The next label write that moves a node towards its pool and its model's MIG layout.
 
     Leaving mig is two-step: disable MIG (nvidia.com/mig.config=all-disabled), wait for
     mig-manager to report success, only then write the target pool's labels. nvidia.com/mig.config

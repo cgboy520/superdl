@@ -9516,11 +9516,6 @@
             "title": "Cuda Version",
             "type": "string"
           },
-          "desired_pool": {
-            "default": "",
-            "title": "Desired Pool",
-            "type": "string"
-          },
           "disk_gb": {
             "title": "Disk Gb",
             "type": "integer"
@@ -9557,9 +9552,9 @@
             "title": "Infra",
             "type": "boolean"
           },
-          "label_synced": {
+          "labels_applied": {
             "default": false,
-            "title": "Label Synced",
+            "title": "Labels Applied",
             "type": "boolean"
           },
           "last_seen": {
@@ -9585,8 +9580,8 @@
             "title": "Name",
             "type": "string"
           },
-          "pool_label": {
-            "title": "Pool Label",
+          "pool": {
+            "title": "Pool",
             "type": "string"
           },
           "status": {
@@ -9606,11 +9601,6 @@
             "title": "Type Options",
             "type": "array"
           },
-          "unlabeled": {
-            "default": false,
-            "title": "Unlabeled",
-            "type": "boolean"
-          },
           "vcpu": {
             "title": "Vcpu",
             "type": "integer"
@@ -9623,7 +9613,7 @@
         },
         "required": [
           "name",
-          "pool_label",
+          "pool",
           "gpu_model",
           "gpu_total",
           "gpu_used",
@@ -21234,7 +21224,7 @@
     },
     "/api/admin/v1/nodes": {
       "get": {
-        "description": "Node view (inventory, refreshed by the 60 s patrol): Missing / unlabeled nodes included;\ngpu_used is the cards the allocation ledger holds on the node.",
+        "description": "Node view (inventory, written by the node pass): Missing nodes and nodes without a pool\nincluded; gpu_used is the cards the allocation ledger holds on the node.",
         "operationId": "admin_list_nodes_api_admin_v1_nodes_get",
         "responses": {
           "200": {

@@ -274,7 +274,7 @@ class TestRooms:
     def _spec(**over) -> NodeSpec:
         base = {
             "node_name": "n1",
-            "pool_label": "hami",
+            "pool": "hami",
             "gpu_model": "RTX4090",
             "gpu_count": 2,
             "gpu_cards": [
@@ -296,7 +296,7 @@ class TestRooms:
             self._spec(node_name="ok"),
             self._spec(node_name="down", status="NotReady"),
             self._spec(node_name="cordoned", status="Cordoned"),
-            self._spec(node_name="bare", pool_label=None),
+            self._spec(node_name="bare", pool=None),
             self._spec(node_name="gone", removed_at=now_utc()),
         ]
         assert [r.node for r in nodes_service.rooms(specs, side_vcpu_cap=16)] == ["ok"]
@@ -310,14 +310,14 @@ class TestRooms:
         assert (room.side_cpu_m, room.side_mem_mi) == (16_000, 64 * 1024)
 
     def test_mig_node_sells_slices_only_once_the_layout_is_applied(self):
-        spec = self._spec(pool_label="mig", gpu_cards=[], mig_profile="1g.10gb", mig_slices=14)
+        spec = self._spec(pool="mig", gpu_cards=[], mig_profile="1g.10gb", mig_slices=14)
         for state, slices in (("success", 14), ("pending", 0), ("failed", 0), (None, 0)):
             spec.mig_state = state
             [room] = nodes_service.rooms([spec], side_vcpu_cap=0)
             assert (room.gpus, room.mig_profile) == (slices, "1g.10gb")
 
     def test_gpu_less_node_offers_the_whole_machine(self):
-        spec = self._spec(pool_label="cpu", gpu_model=None, gpu_count=0, gpu_cards=[])
+        spec = self._spec(pool="cpu", gpu_model=None, gpu_count=0, gpu_cards=[])
         [room] = nodes_service.rooms([spec], side_vcpu_cap=16)
         assert (room.side_cpu_m, room.cpu_m, room.gpus) == (None, 64_000, 0)
 
@@ -353,8 +353,8 @@ class TestLedger:
     async def test_creation_binds_the_pod_to_its_place(self, client, sm, fake):
         """Fails when the Pod may land anywhere but the node the ledger charged."""
         sku_id = await _dedicated_sku(sm)
-        await seed_node_spec(sm, node_name="k-1", pool_label="kata", gpu_count=1)
-        await seed_node_spec(sm, node_name="k-2", pool_label="kata", gpu_count=0)
+        await seed_node_spec(sm, node_name="k-1", pool="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="k-2", pool="kata", gpu_count=0)
         headers, user_id, key_id = await funded_user(client, sm, "u13955500001@test.local")
         data = await create_instance_api(client, headers, sku_id, key_id)
         await drain(sm)
@@ -366,7 +366,7 @@ class TestLedger:
     async def test_last_card_is_sold_once_under_concurrency(self, client, sm, fake):
         """Fails when two requests racing for the last card both pass admission."""
         sku_id = await _dedicated_sku(sm)
-        await seed_node_spec(sm, node_name="k-1", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="k-1", pool="kata", gpu_count=1)
         buyers = [
             await funded_user(client, sm, f"u1395550001{i}@test.local", "500.00") for i in range(3)
         ]
@@ -400,7 +400,7 @@ class TestLedger:
 
     async def test_start_is_refused_when_nothing_is_free(self, client, sm, fake):
         sku_id = await _dedicated_sku(sm)
-        await seed_node_spec(sm, node_name="k-1", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="k-1", pool="kata", gpu_count=1)
         headers, user_id, key_id = await funded_user(
             client, sm, "u13955500020@test.local", "500.00"
         )

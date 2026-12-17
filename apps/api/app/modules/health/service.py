@@ -59,7 +59,7 @@ async def _tier_sales(session: AsyncSession, cap: int) -> dict[str, checks.TierS
     for tier in checks.TIERS:
         mine = [s for s in skus if s.tier == tier]
         pools = sorted({p for s in mine for p in catalog_service.placement_pools(s, cap)})
-        nodes = [n for n in specs if n.pool_label in pools]
+        nodes = [n for n in specs if n.pool in pools]
         out[tier] = checks.TierSale(
             on_sale=bool(mine),
             pools=tuple(pools),

@@ -42,7 +42,9 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
             nodes_ready += 1
         elif r.status == "Missing":
             nodes_missing += 1
-        pool = pools.setdefault(r.pool_label or "", {"gpu_total": 0, "gpu_used": 0, "ready": 0})
+        if not r.pool:
+            continue
+        pool = pools.setdefault(r.pool, {"gpu_total": 0, "gpu_used": 0, "ready": 0})
         pool["gpu_total"] += r.gpu_count
         pool["gpu_used"] += nodes_service.used_cards(r, used.get(r.node_name))
         if r.status == "Ready":
@@ -60,7 +62,7 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
         "nodes_missing": nodes_missing,
         "pools": [
             {
-                "pool": name or "unlabeled",
+                "pool": name,
                 "gpu_total": p["gpu_total"],
                 "gpu_used": p["gpu_used"],
                 "gpu_spot_used": min(spot_by_pool.get(name, 0), p["gpu_used"]),

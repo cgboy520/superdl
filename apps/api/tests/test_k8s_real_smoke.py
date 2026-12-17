@@ -55,6 +55,7 @@ from app.core.k8s.kube import (
     SERVICE,
     Kind,
     KubeError,
+    name_of,
 )
 from app.core.k8s.kube_real import RealKube
 from app.core.k8s.orchestrator import MANAGED_LABEL, PREWARM_LABEL, PRIVATE_CIDRS, Orchestrator
@@ -195,6 +196,27 @@ async def test_pod_watch_under_the_cluster_worker_sa(orch_restricted: Orchestrat
         await stream.aclose()
 
 
+async def test_node_watch_under_the_cluster_worker_sa(orch_restricted: Orchestrator) -> None:
+    """Fails when the API server refuses the worker's Node watch, or a watched Node reads
+    differently from a listed one: the node pass would wait for the 60 s patrol, or run on every
+    heartbeat."""
+    name = (await orch_restricted.list_nodes())[0].name
+    marker = "superdl.io/smoke-watch"
+    version = await orch_restricted.kube.resource_version(NODE)
+    await orch_restricted.set_node_labels(name, {marker: uuid.uuid4().hex[:8]})
+    stream = orch_restricted.kube.watch(NODE, resource_version=version)
+    try:
+        while True:
+            event = await asyncio.wait_for(anext(stream), timeout=10)
+            if name_of(event.obj) == name and marker in (event.obj.metadata.labels or {}):
+                break
+        listed = {n.name: n for n in await orch_restricted.list_nodes()}
+        assert orch_restricted.node_facts(event.obj) == listed[name]
+    finally:
+        await stream.aclose()
+        await orch_restricted.set_node_labels(name, {marker: None})
+
+
 async def test_a_namespace_never_created_reads_as_empty(orch_restricted: Orchestrator) -> None:
     """Fails when a sweep over an account that never had an instance is refused instead of
     finding nothing: the task would retry for ever."""
@@ -221,7 +243,7 @@ async def test_writes_outside_tenant_namespaces_are_refused(orch_restricted: Orc
 async def test_prewarm_job_under_the_cluster_worker_sa(orch_restricted: Orchestrator) -> None:
     """Fails when the cluster worker cannot run a prewarm Job in its namespace, or Pod Security
     refuses the Job's Pod there."""
-    node = (await orch_restricted.list_nodes(include_unlabeled=True))[0].name
+    node = (await orch_restricted.list_nodes())[0].name
     image = f"registry.invalid/prewarm/{uuid.uuid4().hex[:8]}:1"
     await orch_restricted.ensure_pull_secret(PREWARM_NAMESPACE, "{}", "smoke")
     await orch_restricted.prewarm_image(node, image, image_pull_secret=PULL_SECRET_NAME)
@@ -346,7 +368,7 @@ async def test_removed_node_bar_round_trip(orch: Orchestrator) -> None:
 async def test_node_capacity_is_read_from_the_cluster(orch: Orchestrator) -> None:
     """Fails when the node read behind the allocation ledger does not hold against a real API
     server: allocatable minus the platform's own Pods leaves every node a budget."""
-    nodes = await orch.list_nodes(include_unlabeled=True, capacity=True)
+    nodes = await orch.list_nodes(capacity=True)
     assert nodes
     for node in nodes:
         assert node.tenant_cpu_m > 0 and node.tenant_mem_mi > 0 and node.tenant_disk_gi > 0
@@ -356,7 +378,7 @@ async def test_instance_lifecycle_and_disk_reclaim(orch: Orchestrator, namespace
     """Full instance lifecycle: create (idempotent) → hardening assertions → delete the instance,
     keep the disk → reclaim the disk explicitly."""
     name = f"smoke-{uuid.uuid4().hex[:12]}"
-    node = (await orch.list_nodes(include_unlabeled=True))[0].name
+    node = (await orch.list_nodes())[0].name
     spec = InstancePodSpec(
         namespace=namespace,
         name=name,

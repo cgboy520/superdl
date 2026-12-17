@@ -459,7 +459,7 @@ class TestSweepAndRoutes:
         from app.modules.metering import prom
 
         prom.set_client(prom_mock(fail=True))
-        await seed_node_spec(sm, node_name="shared-1", pool_label="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="shared-1", pool="hami", gpu_count=8)
         await write_heartbeats(
             sm, instance_id="api-1", role="api", components=("api",), started_at=now_utc()
         )
@@ -517,7 +517,7 @@ class TestSweepAndRoutes:
     async def test_overview_carries_inventory_and_sale_state_per_type(
         self, client: AsyncClient, sm, fake
     ):
-        await seed_node_spec(sm, node_name="d-1", pool_label="kata", gpu_count=8)
+        await seed_node_spec(sm, node_name="d-1", pool="kata", gpu_count=8)
         await seed_instance(
             sm,
             status="running",
@@ -525,8 +525,8 @@ class TestSweepAndRoutes:
             node_name="d-1",
             spec={"tier": "dedicated", "pool_label": "kata", "vcpu": 8, "mem_gb": 32},
         )
-        await seed_node_spec(sm, node_name="s-1", pool_label="hami", gpu_count=8)
-        await seed_node_spec(sm, node_name="s-2", pool_label="hami", gpu_count=8, status="NotReady")
+        await seed_node_spec(sm, node_name="s-1", pool="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="s-2", pool="hami", gpu_count=8, status="NotReady")
         ops = await admin_headers(sm, client, role="ops")
         tiers = (await client.get("/api/admin/v1/overview", headers=ops)).json()["tiers"]
         by_tier = {t["tier"]: t for t in tiers}

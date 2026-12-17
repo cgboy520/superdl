@@ -258,7 +258,6 @@ class FakeOrchestrator(Orchestrator):
         self.fail_next_netgw = False
         self.netgw_deleted: list[str] = []
         self.extra_nodes: list[NodeInfo] = []
-        self.unlabeled_nodes: list[NodeInfo] = []
         self.node_labels: dict[str, dict[str, str]] = {}
         self.cordoned_nodes: set[str] = set()
         self.deleted_nodes: set[str] = set()
@@ -690,13 +689,13 @@ class FakeOrchestrator(Orchestrator):
         nodes = [
             NodeRow(
                 name=n.name,
-                pool=n.pool_label if n.pool_label not in ("", "unknown") else "unlabeled",
+                pool=n.pool_label,
                 ready=n.status != "NotReady",
                 schedulable=n.status != "Cordoned",
                 kubelet=self.probe_k8s_version,
                 reason="" if n.status == "Ready" else n.status,
             )
-            for n in await self.list_nodes(include_unlabeled=True)
+            for n in await self.list_nodes()
         ]
         _, pools_ready = health.pool_counts(nodes)
         gpu_nodes = sum(v for k, v in pools_ready.items() if k in ("hami", "kata", "mig"))
@@ -767,13 +766,11 @@ class FakeOrchestrator(Orchestrator):
 
     # --- nodes (simulated state) --------------------------------------------------------------
 
-    async def list_nodes(
-        self, include_unlabeled: bool = False, *, capacity: bool = False
-    ) -> list[NodeInfo]:
-        """Node view (Fake: one large node synthesised per pool; include_unlabeled adds unlabeled
-        nodes). A pool label written through set_node_labels replaces the node's own; a mig node
-        with an applied layout advertises slices instead of whole cards; a shared node registers
-        one card per unit of its capacity."""
+    async def list_nodes(self, *, capacity: bool = False) -> list[NodeInfo]:
+        """Node view (Fake: one large node synthesised per pool, plus the injected ones). A pool
+        label written through set_node_labels replaces the node's own; a mig node with an
+        applied layout advertises slices instead of whole cards; a shared node registers one
+        card per unit of its capacity."""
         models = {"kata": "RTX4090", "hami": "RTX4090", "mig": "H100-80G"}
         nodes = [
             NodeInfo(
@@ -789,8 +786,6 @@ class FakeOrchestrator(Orchestrator):
             )
             for pool, cap in self.pool_capacity.items()
         ]
-        if include_unlabeled:
-            nodes.extend(self.unlabeled_nodes)
         nodes.extend(self.extra_nodes)
         return [self._observe(n, capacity) for n in nodes if n.name not in self.deleted_nodes]
 

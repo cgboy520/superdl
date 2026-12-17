@@ -28,8 +28,8 @@ The image matrix, version selection rules, per-image tags, mandatory Jupyter pac
 - `is_prewarmed` on the public `GET /api/v1/images` is computed: `prewarm_enabled AND` at least one cache row `AND` cached rows ≥ `prewarm_min_coverage_pct` of them. With `?sku_id=` only the rows of that SKU's pool count (cache rows are joined to `node_specs.pool_label` by node name) and a CPU SKU is never reported prewarmed; without it every target node counts. No target node means not prewarmed, so the console never promises a fast start that no node can deliver.
 - `download_bytes` on the public list is what a cold start downloads: with `?sku_id=` the largest measured size among the Ready node architectures of the SKU's placement pools, otherwise the largest measured one; null until measured or while the sizes belong to an earlier `image_ref`. The image size patrol (image-ops, 5 min) reads them from the registry for every image whose `download_ref` differs from `image_ref` (manifest or index; attestation entries skipped; the pull robot is sent only to the configured `registry_host`, other registries are read anonymously); a failed read is retried next round.
 - Policy parameters (ops-adjustable): `prewarm_min_coverage_pct` and `prewarm_recheck_hours`; defaults in [limits.md](./limits.md).
-- Prewarming is driven by the `image.prewarm` outbox handler (idempotent) plus the `prewarm_patrol` (60 s) that seeds rows, converges and re-checks; node additions and removals are discovered by the patrol. The executor is a per-node pinned Job in the namespace `superdl-prewarm` (PSA `restricted`, no traffic in or out), which holds nothing but the pull Secret. The patrol lists nodes without their capacity (`list_nodes()`, no Pod list).
-- The cpu pool is not prewarmed (the patrol's `target_nodes` excludes `pool_label == cpu`): a CPU SKU pulls its image on first start, and the create page shows the download size instead of a fast start.
+- Prewarming is driven by the `image.prewarm` outbox handler (idempotent) plus the `prewarm_patrol` (60 s) that seeds rows, converges and re-checks; node additions and removals are discovered by the patrol. The executor is a per-node pinned Job in the namespace `superdl-prewarm` (PSA `restricted`, no traffic in or out), which holds nothing but the pull Secret. The patrol takes its nodes from the inventory (`nodes/service.pool_nodes`: the nodes in the cluster that have a pool), never from the cluster.
+- The cpu pool is not prewarmed (the patrol's `target_nodes` excludes `pool == cpu`): a CPU SKU pulls its image on first start, and the create page shows the download size instead of a fast start.
 - Deleting an image does not affect running instances: instances store an image_ref snapshot.
 - An instance's image_ref snapshot never changes: stop / start / restart all use it; there is no "change image" endpoint; image fixes apply to new instances only.
 - The in-cluster P2P cache is the distribution's embedded registry mirror (Spegel); `latest` tags do not take part in P2P, platform images always pin a version tag.
@@ -45,7 +45,7 @@ Users upload their own Docker images as `docker save` archives; the platform imp
 ### Data model
 
 - `custom_images`: uuid, user_id, name, tag (unique per user while the row lives), description, shared_with_org, filename, archive_format (tar / tar.gz / zip), upload_bytes, chunk_bytes (8 MiB), chunks_total, received_bitmap (bit i = chunk i), first_chunk_sha256, upload_expires_at (24 h), status (uploading / importing / ready / failed / deleting), progress_bytes, image_ref, size_bytes, unpacked_bytes, architecture, os, entrypoint / cmd / exposed_ports, dev_ready, layers, error_key / error_detail
-- `node_specs.arch`: each node's `kubernetes.io/arch` label, written by the node patrol
+- `node_specs.arch`: each node's `kubernetes.io/arch` label, written by the node pass
 
 ### Contract
 

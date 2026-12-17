@@ -1,16 +1,18 @@
-"""Node spec patrol: read K8s, converge the inventory in one transaction, isolate unenrolled nodes,
-then converge labels and cordon.
+"""Node pass: read every node once and converge everything that follows from it.
 
-Model: the first source that canonicalises (enrollment nvidia-smi, GFD label, existing); driver /
-CUDA versions prefer the GFD label. A mig node counts cards from its advertised slices.
-Pinned pool: desired_pool > enrollment; labels converge through nodes/labels.py. A pool the type
-would resolve to differently today is only reported (drift).
-Unenrolled isolation: non-infra nodes without an enrollment row, desired pool or pool label get a
-cordon request.
-Removed nodes: the cluster's refusal list is converged to node_removals every round.
+Inventory: one row per node, the model from the first source that canonicalises (enrollment
+nvidia-smi, GFD label, the row itself); a mig node counts cards from its advertised slices.
+Pool: a node without one takes the pool of the install under way on it, else the pool of the
+label it carries; installs on known nodes and type switches set it through the service. Labels
+follow the pool (nodes/labels.py), an install is joined once its Ready node carries the label.
+Unenrolled isolation: non-infra nodes without an enrollment and without a pool get a cordon
+request. A pool the type would resolve to differently today is only reported (drift).
+The pass runs on every node change the worker watches and inside the 60 s patrol, which also
+probes the cluster components and converges the refusal list of removed nodes.
 """
 
-from dataclasses import dataclass, field, replace
+import asyncio
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -18,16 +20,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
-from app.core.gpu_adapter import MIG_STATE_FAILED, POOL_MIG
+from app.core.gpu_adapter import MIG_STATE_FAILED, POOL_HAMI, POOL_MIG, POOLS
 from app.core.gpu_models import canonical_gpu_model, default_vram_gb, mig_profile, qualify_gpu_model
 from app.core.k8s import Orchestrator, get_orchestrator, health
-from app.core.k8s.base import GPU_MODEL_NODE_LABEL, ClusterProbe, NodeInfo
+from app.core.k8s.base import ClusterProbe, NodeInfo
 from app.core.logging import get_logger
 from app.core.metrics import (
     LIGHT_DISTRO_IN_PROD,
     NODE_MIG_CONFIG_FAILED,
     NODE_POOL_DRIFT,
-    NODE_POOL_LABEL_MISMATCH_TOTAL,
     NODE_UNENROLLED,
 )
 from app.core.timeutil import now_utc
@@ -40,11 +41,18 @@ logger = get_logger(__name__)
 
 MISSING_RETENTION = timedelta(days=7)
 REMOVAL_GRACE = timedelta(minutes=10)
+#: Enrollment statuses whose machine is being installed: its node joins when it turns Ready.
+JOINING_STATUSES = ("installing", "rebooting", "joining")
+
+UNENROLLED_CORDON_REASON = (
+    "unenrolled node joined the cluster; scheduling stopped automatically pending review"
+)
+
+_pass_lock = asyncio.Lock()
 
 
 async def _enrollment_specs(session: AsyncSession) -> dict[str, dict[str, Any]]:
-    """Spec snapshot from the enrollment (model / VRAM / driver / CUDA), joined rows only; pool
-    membership goes through nodes/labels.enrolled_pools."""
+    """Spec snapshot from the enrollment (model / VRAM / driver / CUDA), joined rows only."""
     rows = (
         await session.execute(select(NodeEnrollment).where(NodeEnrollment.status == "joined"))
     ).scalars()
@@ -63,6 +71,18 @@ async def _enrollment_specs(session: AsyncSession) -> dict[str, dict[str, Any]]:
     return out
 
 
+async def _install_pools(session: AsyncSession) -> dict[str, str]:
+    """Node name → the pool resolved by the install under way on it (the newest when several)."""
+    rows = (
+        await session.execute(
+            select(NodeEnrollment)
+            .where(NodeEnrollment.status.in_(JOINING_STATUSES))
+            .order_by(NodeEnrollment.id)
+        )
+    ).scalars()
+    return {r.node_name: r.pool for r in rows if r.node_name and r.pool}
+
+
 async def _enrolled_node_names(session: AsyncSession) -> set[str]:
     """Node names with an enrollment row in any status; bootstrap already stores node_name, so nodes
     still installing are included."""
@@ -74,58 +94,49 @@ async def _enrolled_node_names(session: AsyncSession) -> set[str]:
     return {name for name in rows if name}
 
 
-def _unlabeled(pool_label: str | None) -> bool:
-    return pool_label in (None, "", "unknown")
-
-
-UNENROLLED_CORDON_REASON = (
-    "unenrolled node joined the cluster; scheduling stopped automatically pending review"
-)
-
-
-@dataclass
-class _Plan:
-    """Model label work items are (node, model); steps are the pool and MIG label writes."""
-
-    labels: list[tuple[str, str]] = field(default_factory=list)
-    steps: list[LabelStep] = field(default_factory=list)
-
-
 async def node_spec_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """One patrol round, returns action counts."""
+    """One patrol round, returns action counts: the cluster probe, the node pass and the refusal
+    list of removed nodes."""
+    orch = get_orchestrator()
+    probe = await orch.probe_cluster()
+    if probe.api_reachable:
+        probe = await _merge_prometheus_facts(probe)
+        _report_light_distro(probe)
+    async with sm() as session:
+        await service.save_cluster_probe(session, probe)
+        await session.commit()
+    if not probe.api_reachable:
+        logger.warning("cluster_probe_unreachable", error=probe.error)
+        return {"probe_ok": 0}
+    counts = {"probe_ok": 1, **await node_pass(sm)}
+    await _converge_bars(sm, orch, counts)
+    return counts
+
+
+async def node_pass(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
+    """Read the cluster's nodes once and converge inventory, pools, labels, joins, isolation and
+    cordon from that one view; returns action counts. One pass at a time in a process."""
     counts = {
         "upserted": 0,
         "missing": 0,
         "removed": 0,
-        "labeled": 0,
+        "adopted": 0,
+        "labels_written": 0,
         "label_failed": 0,
-        "probe_ok": 0,
+        "joined": 0,
         "cordon_converged": 0,
-        "pool_label_corrected": 0,
-        "pool_mismatch_cordoned": 0,
         "unenrolled_cordoned": 0,
         "mig_failed": 0,
         "pool_drift": 0,
-        "bar_converged": 0,
     }
-    orch = get_orchestrator()
-    probe = await orch.probe_cluster()
-    if not probe.api_reachable:
-        async with sm() as session:
-            await service.save_cluster_probe(session, probe)
-            await session.commit()
-        logger.warning("cluster_probe_unreachable", error=probe.error)
-        return counts
-    counts["probe_ok"] = 1
-    probe = await _merge_prometheus_facts(probe)
-    _report_light_distro(probe)
-    nodes = await orch.list_nodes(include_unlabeled=True, capacity=True)
-    plan = await _converge_ledger(sm, probe, nodes, counts)
-    await _quarantine_unenrolled(sm, nodes, counts)
-    await _sync_model_labels(sm, orch, plan.labels, counts)
-    await _fix_pool_labels(sm, orch, plan.steps, counts)
-    await _converge_cordon(sm, orch, nodes, counts)
-    await _converge_bars(sm, orch, counts)
+    async with _pass_lock:
+        orch = get_orchestrator()
+        nodes = await orch.list_nodes(capacity=True)
+        steps = await _converge_inventory(sm, nodes, counts)
+        await _quarantine_unenrolled(sm, nodes, counts)
+        labelled = await _apply_labels(orch, steps, counts)
+        await _mark_joined(sm, nodes, labelled, counts)
+        await _converge_cordon(sm, orch, nodes, counts)
     return counts
 
 
@@ -181,20 +192,16 @@ def _report_light_distro(probe: ClusterProbe) -> None:
         )
 
 
-async def _converge_ledger(
-    sm: async_sessionmaker[AsyncSession],
-    probe: ClusterProbe,
-    nodes: list[NodeInfo],
-    counts: dict[str, int],
-) -> _Plan:
-    """Converge the probe cache and inventory in one transaction, return the K8s write work items;
+async def _converge_inventory(
+    sm: async_sessionmaker[AsyncSession], nodes: list[NodeInfo], counts: dict[str, int]
+) -> list[LabelStep]:
+    """Converge the inventory in one transaction and return the label work of every node;
     vanished nodes become Missing or are deleted past retention, removed ones are deleted at once.
     A removed node still in the cluster after the grace, or installed again, is listed again."""
-    plan = _Plan()
     now = now_utc()
     async with sm() as session:
-        await service.save_cluster_probe(session, probe)
         enroll = await _enrollment_specs(session)
+        install_pools = await _install_pools(session)
         rows = {r.node_name: r for r in (await session.execute(select(NodeSpec))).scalars()}
         seen: set[str] = set()
         for n in nodes:
@@ -204,15 +211,11 @@ async def _converge_ledger(
                 row = NodeSpec(node_name=n.name, status=n.status, last_seen=now)
                 session.add(row)
                 rows[n.name] = row
-            canonical = _upsert_node_spec(row, n, enroll.get(n.name, {}), now)
+            _upsert_node_spec(row, n, enroll.get(n.name, {}), now)
             counts["upserted"] += 1
             if row.removed_at and (n.name in enroll or now - row.removed_at > REMOVAL_GRACE):
                 row.removed_at = None
-            if canonical and n.model_label_current != canonical:
-                row.label_synced = False
-                plan.labels.append((n.name, canonical))
-            else:
-                row.label_synced = bool(canonical)
+            counts["adopted"] += _settle_pool(row, n, install_pools.get(n.name))
         for name, row in list(rows.items()):
             if name in seen:
                 continue
@@ -224,19 +227,45 @@ async def _converge_ledger(
                 row.status = "Missing"
                 counts["missing"] += 1
         await session.flush()
-        plan.steps = await plan_label_steps(session, nodes)
+        steps = await plan_label_steps(session, nodes)
+        for step in steps:
+            rows[step.node].labels_applied = step.applied
         _report_node_conditions([rows[name] for name in seen], counts)
         await session.commit()
-    return plan
+    return steps
+
+
+def _settle_pool(row: NodeSpec, n: NodeInfo, install_pool: str | None) -> int:
+    """Give a node without a pool the one that is due: the pool the install under way on it
+    resolved, else the pool of the label it carries (the label's prefix is writable by the
+    platform and cluster admins only). Returns 1 for the latter."""
+    if row.pool is not None:
+        return 0
+    if install_pool:
+        service.assign_pool(row, install_pool)
+        return 0
+    if n.pool_label in POOLS:
+        service.assign_pool(row, n.pool_label)
+        logger.warning("node_pool_adopted", node=n.name, pool=n.pool_label)
+        return 1
+    return 0
+
+
+def _sells_no_card(row: NodeSpec) -> bool:
+    """A Ready shared node that carries its labels and still registered no card."""
+    return (
+        row.pool == POOL_HAMI and row.labels_applied and row.status == "Ready" and not row.gpu_cards
+    )
 
 
 def _report_node_conditions(rows: list[NodeSpec], counts: dict[str, int]) -> None:
-    """Standing metrics + logs: mig nodes whose layout mig-manager failed to apply, and nodes
-    whose type would resolve to another pool today (reported, never switched)."""
+    """Standing metrics + logs: mig nodes whose layout mig-manager failed to apply, shared nodes
+    that registered no card, and nodes whose type would resolve to another pool today (reported,
+    never switched)."""
     NODE_MIG_CONFIG_FAILED.clear()
     drifted = 0
     for row in rows:
-        if row.pool_label == POOL_MIG and row.mig_state == MIG_STATE_FAILED:
+        if row.pool == POOL_MIG and row.mig_state == MIG_STATE_FAILED:
             NODE_MIG_CONFIG_FAILED.labels(node=row.node_name).set(1)
             counts["mig_failed"] += 1
             logger.error(
@@ -246,11 +275,17 @@ def _report_node_conditions(rows: list[NodeSpec], counts: dict[str, int]) -> Non
                 hint="mig-manager could not apply the layout; the node sells nothing until it"
                 " reports success (see the nodes runbook)",
             )
-        pinned = row.desired_pool or row.pool_label
+        if _sells_no_card(row):
+            logger.error(
+                "hami_node_not_registered",
+                node=row.node_name,
+                hint="the shared node registered no card: it sells nothing until the HAMi"
+                " device plugin registers them",
+            )
         expected = service.expected_pool(row)
-        if pinned and expected and expected != pinned:
+        if row.pool and expected and expected != row.pool:
             drifted += 1
-            logger.warning("node_pool_drift", node=row.node_name, pinned=pinned, expected=expected)
+            logger.warning("node_pool_drift", node=row.node_name, pool=row.pool, expected=expected)
     counts["pool_drift"] = drifted
     NODE_POOL_DRIFT.set(drifted)
 
@@ -260,11 +295,8 @@ async def _quarantine_unenrolled(
     nodes: list[NodeInfo],
     counts: dict[str, int],
 ) -> None:
-    """Unenrolled isolation: non-infra, no enrollment row, no desired pool and no pool label →
-    request cordon (not repeated once requested);
-    a pool label without an enrollment only warns (the protected prefix is writable by the platform
-    /
-    admins only). The metric is reset every round."""
+    """Unenrolled isolation: non-infra, no enrollment row and no pool → request cordon (not
+    repeated once requested). The metric is reset every round."""
     async with sm() as session:
         enrolled = await _enrolled_node_names(session)
         rows = {r.node_name: r for r in (await session.execute(select(NodeSpec))).scalars()}
@@ -272,10 +304,7 @@ async def _quarantine_unenrolled(
         to_cordon: list[str] = []
         for n in nodes:
             row = rows.get(n.name)
-            if n.infra or n.name in enrolled or (row is not None and row.desired_pool):
-                continue
-            if not _unlabeled(n.pool_label):
-                logger.warning("node_pool_label_without_enrollment", node=n.name, pool=n.pool_label)
+            if n.infra or n.name in enrolled or (row is not None and row.pool):
                 continue
             unenrolled.append(n.name)
             if row is None or row.desired_unschedulable is not True:
@@ -326,15 +355,10 @@ def _mig_observation(n: NodeInfo, canonical: str | None) -> tuple[str | None, in
     return profile, slices, slices // found.slices_per_gpu
 
 
-def _upsert_node_spec(
-    row: NodeSpec, n: NodeInfo, enrolled: dict[str, Any], now: datetime
-) -> str | None:
-    """Merge the K8s node view and the enrollment into the inventory row; returns the canonical
-    model (None when unknown)."""
+def _upsert_node_spec(row: NodeSpec, n: NodeInfo, enrolled: dict[str, Any], now: datetime) -> None:
+    """Merge the K8s node view and the enrollment into the inventory row (everything but the
+    pool)."""
     canonical, raw, vram = _node_model(row, n, enrolled)
-    unlabeled = not n.pool_label or n.pool_label == "unknown"
-    row.pool_label = None if unlabeled else n.pool_label
-    row.unlabeled = unlabeled
     row.gpu_model_raw = raw
     row.gpu_model = canonical
     profile, slices, cards = _mig_observation(n, canonical)
@@ -359,75 +383,53 @@ def _upsert_node_spec(
     row.infra = n.infra
     row.status = n.status
     row.last_seen = now
-    return canonical
 
 
-async def _sync_model_labels(
-    sm: async_sessionmaker[AsyncSession],
-    orch: Orchestrator,
-    labels: list[tuple[str, str]],
-    counts: dict[str, int],
-) -> None:
-    """Write the canonical model label per node, marking label_synced on success; a failure does not
-    block the next node."""
-    for name, canonical in labels:
-        try:
-            await orch.set_node_labels(name, {GPU_MODEL_NODE_LABEL: canonical})
-        except Exception:
-            counts["label_failed"] += 1
-            logger.warning("node_label_sync_failed", node=name, model=canonical)
-            continue
-        async with sm() as session:
-            row = (
-                await session.execute(select(NodeSpec).where(NodeSpec.node_name == name))
-            ).scalar_one_or_none()
-            if row is not None:
-                row.label_synced = True
-                await session.commit()
-        counts["labeled"] += 1
-
-
-async def _fix_pool_labels(
-    sm: async_sessionmaker[AsyncSession],
-    orch: Orchestrator,
-    steps: list[LabelStep],
-    counts: dict[str, int],
-) -> None:
-    """Write each node's next pool / MIG label step; tampered nodes request cordon first,
-    unlabeled nodes only get their labels."""
+async def _apply_labels(
+    orch: Orchestrator, steps: list[LabelStep], counts: dict[str, int]
+) -> set[str]:
+    """Write each node's next label step; a failure does not block the next node. Returns the
+    nodes that carry their pool's label once the round's writes are done."""
+    labelled: set[str] = set()
     for step in steps:
-        if step.tampered:
-            NODE_POOL_LABEL_MISMATCH_TOTAL.inc()
-            async with sm() as session:
-                row = (
-                    await session.execute(select(NodeSpec).where(NodeSpec.node_name == step.node))
-                ).scalar_one_or_none()
-                if row is not None and row.desired_unschedulable is not True:
-                    await service.request_cordon(
-                        session,
-                        step.node,
-                        unschedulable=True,
-                        reason=(
-                            f"pool label changed manually (node has {step.observed_pool}, platform"
-                            f" expects {step.wanted_pool}), scheduling stopped automatically"
-                            " pending review"
-                        ),
-                    )
-                    counts["pool_mismatch_cordoned"] += 1
-        if not await apply_label_step(orch, step):
-            continue
-        counts["pool_label_corrected"] += 1
-        if not step.tampered:
-            logger.info("node_pool_label_applied", node=step.node, pool=step.wanted_pool)
-            continue
-        logger.warning(
-            "node_pool_label_corrected",
-            node=step.node,
-            pool=step.wanted_pool,
-            observed=step.observed_pool,
-            hint="the pool label was changed by a writer other than the platform; reset to the"
-            " desired pool and cordoned; find out who has Node write access",
-        )
+        if step.labels:
+            if await apply_label_step(orch, step):
+                counts["labels_written"] += 1
+            else:
+                counts["label_failed"] += 1
+                continue
+        if step.pool and (step.writes_pool or step.observed == step.pool):
+            labelled.add(step.node)
+    return labelled
+
+
+async def _mark_joined(
+    sm: async_sessionmaker[AsyncSession],
+    nodes: list[NodeInfo],
+    labelled: set[str],
+    counts: dict[str, int],
+) -> None:
+    """An install is joined once its node is Ready and carries its pool's label; without the
+    label the next pass tries again."""
+    ready = {n.name for n in nodes if n.status == "Ready"} & labelled
+    if not ready:
+        return
+    async with sm() as session:
+        rows = (
+            await session.execute(
+                select(NodeEnrollment)
+                .where(
+                    NodeEnrollment.status.in_(JOINING_STATUSES),
+                    NodeEnrollment.node_name.in_(ready),
+                )
+                .with_for_update(skip_locked=True)
+            )
+        ).scalars()
+        for row in rows:
+            service.transition_enrollment(row, "joined", phase="joined")
+            counts["joined"] += 1
+            logger.info("node_joined", node=row.node_name, pool=row.pool)
+        await session.commit()
 
 
 async def _converge_cordon(

@@ -168,10 +168,6 @@
       "action": "The node sells nothing. See the help page for shared nodes.",
       "title": "Card could not be split"
     },
-    "NodePoolLabelMismatch": {
-      "action": "It stopped selling. Check who changed it.",
-      "title": "Node changed outside the console"
-    },
     "NodeUnenrolledJoined": {
       "action": "It was blocked. Check whether the join token leaked.",
       "title": "Unknown node joined"
@@ -655,7 +651,7 @@
     "instance_retention": "Release instances past retention",
     "instance_tick": "Check instances in transition",
     "netgw_patrol": "Check private network gateways",
-    "node_enroll_reconciler": "Follow node joins",
+    "node_enroll_reconciler": "Time out stalled node installs",
     "node_spec_patrol": "Refresh node inventory",
     "outbox_metrics": "Report queue levels",
     "outbox_reaper": "Recover interrupted tasks",

@@ -669,7 +669,7 @@
       "hardwareValue": "{{vcpu}} cores / {{mem}} G / {{disk}} G",
       "heartbeat": "Last heartbeat",
       "labelPending": "Not synced, retried on the next patrol",
-      "labelSync": "Model label",
+      "labelSync": "Node labels",
       "labelSynced": "Synced",
       "mech": {
         "cpu": "No cards",

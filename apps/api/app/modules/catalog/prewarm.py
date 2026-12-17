@@ -16,6 +16,7 @@ from app.core.outbox import OutboxTask, RetryPolicy, enqueue, outbox_handler
 from app.core.platform_config import get_runtime_config
 from app.core.timeutil import now_utc
 from app.modules.catalog.models import ImageNodeCache, PlatformImage
+from app.modules.nodes import service as nodes_service
 
 logger = get_logger(__name__)
 
@@ -56,13 +57,12 @@ async def prewarm_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     """One patrol round, returns action counts. The pull credentials of the platform's own
     namespace follow the registry settings here."""
     counts = {"planned": 0, "cached": 0, "failed": 0, "requeued": 0, "removed": 0}
-    orch = get_orchestrator()
     async with sm() as session:
         await ensure_registry_pull_secret(session, get_settings().k8s_platform_namespace)
-    nodes = await orch.list_nodes()
-    known_nodes = {n.name for n in nodes}
+        nodes = await nodes_service.pool_nodes(session)
+    known_nodes = {n.node_name for n in nodes}
     target_nodes = {
-        n.name for n in nodes if n.status in TARGET_NODE_STATUSES and n.pool_label != POOL_CPU
+        n.node_name for n in nodes if n.status in TARGET_NODE_STATUSES and n.pool != POOL_CPU
     }
 
     ref_by_id = await _plan(sm, known_nodes, target_nodes, counts)

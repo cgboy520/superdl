@@ -659,7 +659,7 @@
       "hardwareValue": "{{vcpu}} 核 / {{mem}} G / {{disk}} G",
       "heartbeat": "最近心跳",
       "labelPending": "未同步，下轮巡检重试",
-      "labelSync": "型号标签",
+      "labelSync": "节点标签",
       "labelSynced": "已同步",
       "mech": {
         "cpu": "无显卡",

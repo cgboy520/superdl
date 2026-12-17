@@ -494,7 +494,7 @@ def _k8s_node(
 
 
 class TestListNodesInfra:
-    """infra flag and pool-label selector of the node view."""
+    """infra flag and pool label of the node view."""
 
     @pytest.mark.parametrize(
         ("labels", "expected"),
@@ -510,9 +510,9 @@ class TestListNodesInfra:
     def test_node_is_infra(self, labels, expected):
         assert _node_is_infra(labels) is expected
 
-    async def test_list_nodes_marks_infra_and_selects_by_pool_label(self):
-        """Only the pool label key selects nodes by default; the infra flag follows the
-        control-plane role / placement labels."""
+    async def test_list_nodes_reads_every_node_and_only_the_protected_pool_label(self):
+        """Every node is listed; only the pool label key in the protected prefix names a pool;
+        the infra flag follows the control-plane role / placement labels."""
         orch = _bare()
         for node in (
             _k8s_node("cp-1", {"node-role.kubernetes.io/control-plane": "true"}),
@@ -520,15 +520,31 @@ class TestListNodesInfra:
             _k8s_node("rogue-1", {"superdl.io/pool": "hami"}),
         ):
             cast(MemoryKube, orch.kube).put(NODE, node)
-        out = {n.name: n for n in await orch.list_nodes(include_unlabeled=True)}
-        assert out["cp-1"].infra is True and out["cp-1"].pool_label == "unknown"
+        out = {n.name: n for n in await orch.list_nodes()}
+        assert out["cp-1"].infra is True and out["cp-1"].pool_label == ""
         assert out["gpu-1"].infra is False and out["gpu-1"].pool_label == "hami"
-        assert out["rogue-1"].infra is False and out["rogue-1"].pool_label == "unknown"
-        assert [n.name for n in await orch.list_nodes()] == ["gpu-1"]
+        assert out["rogue-1"].infra is False and out["rogue-1"].pool_label == ""
+
+    async def test_one_node_reads_the_same_alone_as_in_the_list(self):
+        """The watch reduces each Node event with node_facts and compares it with the listed
+        view: a difference would run the node pass on every heartbeat."""
+        orch = _bare()
+        node = _k8s_node(
+            "gpu-1",
+            {POOL_NODE_LABEL: "hami", "nvidia.com/gpu.product": "NVIDIA-GeForce-RTX-4090"},
+            annotations={
+                "hami.io/node-nvidia-register": "GPU-a,10,24564,100,NVIDIA-NVIDIA GeForce RTX"
+                " 4090,0,true:"
+            },
+        )
+        cast(MemoryKube, orch.kube).put(NODE, node)
+        [listed] = await orch.list_nodes()
+        assert orch.node_facts(node) == listed
+        assert listed.gpu_cards
 
     async def test_list_nodes_reads_pods_only_for_capacity(self):
-        """Fails when the plain node view lists Pods: the prewarm SA has no cluster-wide pods
-        RBAC (403 every round)."""
+        """Fails when the plain node view lists Pods: only what a node offers instances needs
+        the cluster-wide Pod list."""
 
         class NoPods(MemoryKube):
             async def list(self, kind: Any, **kwargs: Any) -> Any:

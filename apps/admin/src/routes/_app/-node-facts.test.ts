@@ -64,17 +64,16 @@ describe("offlineSince", () => {
 });
 
 describe("switch state", () => {
-  it("a node is switching until it reports the pinned mechanism", () => {
-    expect(isSwitching({ pool_label: "hami", desired_pool: "kata" })).toBe(true);
-    expect(isSwitching({ pool_label: "kata", desired_pool: "kata" })).toBe(false);
-    expect(isSwitching({ pool_label: "hami", desired_pool: "" })).toBe(false);
+  it("a node is switching until it carries its mechanism's labels", () => {
+    expect(isSwitching({ pool: "kata", labels_applied: false })).toBe(true);
+    expect(isSwitching({ pool: "kata", labels_applied: true })).toBe(false);
+    expect(isSwitching({ pool: "", labels_applied: false })).toBe(false);
   });
 
-  it("drift compares today's suggestion with the pinned mechanism, not the one still being replaced", () => {
-    expect(mechanismDrift({ pool_label: "hami", desired_pool: "", expected_pool: "mig" })).toBe(true);
-    expect(mechanismDrift({ pool_label: "hami", desired_pool: "", expected_pool: "hami" })).toBe(false);
-    expect(mechanismDrift({ pool_label: "hami", desired_pool: "mig", expected_pool: "mig" })).toBe(false);
-    expect(mechanismDrift({ pool_label: "", desired_pool: "", expected_pool: "" })).toBe(false);
+  it("drift compares today's suggestion with the node's mechanism", () => {
+    expect(mechanismDrift({ pool: "hami", expected_pool: "mig" })).toBe(true);
+    expect(mechanismDrift({ pool: "hami", expected_pool: "hami" })).toBe(false);
+    expect(mechanismDrift({ pool: "", expected_pool: "" })).toBe(false);
   });
 });
 

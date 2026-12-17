@@ -14,7 +14,6 @@ One list_instance_pods per round is the status source, no per-instance get_statu
 Two stuck levels for stopping/releasing: first re-send the delete via outbox, then force delete.
 """
 
-import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -43,6 +42,7 @@ from app.core.pricing import MARKET_SUBSCRIPTION
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import ensure_utc, now_utc
 from app.modules.billing import service as billing_service
+from app.modules.nodes import service as nodes_service
 from app.modules.notify import service as notify_service
 from app.modules.orchestrator import placement, statemachine as sm_def
 from app.modules.orchestrator.models import (
@@ -79,7 +79,7 @@ class _Round:
     orch: Orchestrator
     settings: Settings
     entered_at: dict[int, datetime]
-    not_ready_by_node: dict[str, bool] | None
+    not_ready_by_node: dict[str, bool]
     counts: dict[str, int]
     stuck: dict[str, int]
 
@@ -283,20 +283,14 @@ def _statuses_from_listing(rows: Sequence[Any], listing: list[PodStatus]) -> lis
     return [by_key.get((ns, uuid), _MISSING_POD) for _id, _status, ns, uuid, _created in rows]
 
 
-async def _node_readiness() -> dict[str, bool] | None:
-    """Node → whether NotReady; None when the node view is unavailable."""
-    try:
-        nodes = await get_orchestrator().list_nodes()
-    except Exception:
-        logger.exception("reconcile_list_nodes_failed")
-        return None
-    return {n.name: n.status != "Ready" for n in nodes}
+async def _node_readiness(sm: async_sessionmaker[AsyncSession]) -> dict[str, bool]:
+    """Node → whether it is not Ready, from the node inventory; a node left out is unknown."""
+    async with sm() as session:
+        return await nodes_service.nodes_not_ready(session)
 
 
 #: Statuses a Pod event or the clock can move: everything that waits for the cluster.
 TRANSITIONAL_STATUSES = (sm_def.CREATING, sm_def.STARTING, sm_def.STOPPING, sm_def.RELEASING)
-NODE_VIEW_SECONDS = 20.0
-_node_view: tuple[float, dict[str, bool] | None] | None = None
 
 #: (id, status, namespace, uuid, created_at) of an instance.
 _Row = Any
@@ -308,22 +302,12 @@ def _active_rows() -> Any:
     )
 
 
-async def _cached_node_readiness() -> dict[str, bool] | None:
-    """Node readiness for observations outside the full pass, read at most every
-    NODE_VIEW_SECONDS."""
-    global _node_view
-    now = time.monotonic()
-    if _node_view is None or now - _node_view[0] > NODE_VIEW_SECONDS:
-        _node_view = (now, await _node_readiness())
-    return _node_view[1]
-
-
 async def _observe_rows(
     sm: async_sessionmaker[AsyncSession],
     rows: Sequence[_Row],
     statuses: Sequence[PodStatus],
     counts: dict[str, int],
-    not_ready_by_node: dict[str, bool] | None,
+    not_ready_by_node: dict[str, bool],
 ) -> dict[str, int]:
     """Converge the given instances from the Pod status seen for each: one transaction each, a
     failure does not take the rest down; K8s cleanup runs after commit. Returns the stuck counts
@@ -382,7 +366,7 @@ async def _reconcile_instances(
         logger.exception("reconcile_list_pods_failed")
         return
     await _observe_rows(
-        sm, rows, _statuses_from_listing(rows, listing), counts, await _node_readiness()
+        sm, rows, _statuses_from_listing(rows, listing), counts, await _node_readiness(sm)
     )
 
 
@@ -430,7 +414,7 @@ async def tick(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
         return counts
     orch = get_orchestrator()
     statuses = [await orch.get_status(row[2], row[3]) for row in rows]
-    _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness()))
+    _report_stuck(await _observe_rows(sm, rows, statuses, counts, await _node_readiness(sm)))
     return counts
 
 
@@ -451,7 +435,7 @@ async def observe_pod(sm: async_sessionmaker[AsyncSession], namespace: str, name
     if not rows:
         return
     status = await get_orchestrator().get_status(namespace, name)
-    await _observe_rows(sm, rows, [status], _new_counts(), await _cached_node_readiness())
+    await _observe_rows(sm, rows, [status], _new_counts(), await _node_readiness(sm))
 
 
 async def _reconcile_one(
@@ -589,11 +573,7 @@ async def _reconcile_running(
 ) -> PostCommit:
     """running: Pod gone / abnormal / not-ready past the grace → failed (node_lost force-deletes and
     notifies)."""
-    node_not_ready = (
-        None
-        if ctx.not_ready_by_node is None or instance.node_name is None
-        else ctx.not_ready_by_node.get(instance.node_name)
-    )
+    node_not_ready = ctx.not_ready_by_node.get(instance.node_name or "")
     unready_timeout = timedelta(seconds=ctx.settings.running_unready_timeout_seconds)
     lost = await _running_pod_lost_reason(session, instance, st, unready_timeout, node_not_ready)
     if lost is None:

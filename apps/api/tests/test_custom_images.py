@@ -260,7 +260,7 @@ class TestUseAndDelete:
     async def test_architecture_must_exist_in_the_pool(self, client, sm, registry):
         headers, uid = await user_headers_with_id(client, "img-8@test.local")
         ready = await _upload(client, sm, headers, classic([layer_tar(9)]))
-        await seed_node_spec(sm, node_name="arm-1", pool_label="hami", gpu_count=8)
+        await seed_node_spec(sm, node_name="arm-1", pool="hami", gpu_count=8)
         from sqlalchemy import update
 
         from app.modules.nodes.models import NodeSpec

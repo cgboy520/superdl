@@ -661,7 +661,7 @@ export default interface Resources {
         "hardwareValue": "{{vcpu}} 核 / {{mem}} G / {{disk}} G",
         "heartbeat": "最近心跳",
         "labelPending": "未同步，下轮巡检重试",
-        "labelSync": "型号标签",
+        "labelSync": "节点标签",
         "labelSynced": "已同步",
         "mech": {
           "cpu": "无显卡",
@@ -2331,10 +2331,6 @@ export default interface Resources {
         "action": "该节点暂不可售，参见共享型节点的帮助。",
         "title": "显卡切分失败"
       },
-      "NodePoolLabelMismatch": {
-        "action": "该节点已停售，查明是谁改的。",
-        "title": "节点在后台之外被改动"
-      },
       "NodeUnenrolledJoined": {
         "action": "已拦截。检查加入令牌是否泄露。",
         "title": "有未登记的节点加入"
@@ -2818,7 +2814,7 @@ export default interface Resources {
       "instance_retention": "回收超过保留期的实例",
       "instance_tick": "检查变更中的实例",
       "netgw_patrol": "检查私网网关",
-      "node_enroll_reconciler": "跟进节点加入",
+      "node_enroll_reconciler": "处理超时的节点安装",
       "node_spec_patrol": "刷新节点信息",
       "outbox_metrics": "上报队列情况",
       "outbox_reaper": "恢复中断的任务",

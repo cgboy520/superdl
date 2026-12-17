@@ -84,7 +84,7 @@ class TestSpotPricing:
         from app.core.platform_config import get_runtime_config
 
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-spot-1", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-spot-1", pool="kata")
         _, uuid, _ = await running_spot(client, sm, fake, "u13922200001@test.local", sku_id)
         async with sm() as s:
             inst = (await s.execute(select(Instance).where(Instance.uuid == uuid))).scalar_one()
@@ -117,7 +117,7 @@ class TestVictimSelection:
     async def test_newest_first(self, client, sm, fake):
         """Fails when an older spot instance is reclaimed while a newer one could make the room."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-v1", pool_label="kata", gpu_count=2)
+        await seed_node_spec(sm, node_name="node-v1", pool="kata", gpu_count=2)
         _, older, _ = await running_spot(client, sm, fake, "u13922200003@test.local", sku_id)
         _, newer, _ = await running_spot(client, sm, fake, "u13922200004@test.local", sku_id)
         headers, _uid, key_id = await funded_user(client, sm, "u13922200005@test.local", "5000.00")
@@ -130,7 +130,7 @@ class TestVictimSelection:
     async def test_all_or_nothing(self, client, sm, fake):
         """Fails when spot instances are reclaimed for a request that still does not fit."""
         sku_id = await spot_sku(sm, max_gpus_per_instance=2)
-        await seed_node_spec(sm, node_name="node-v2", pool_label="kata", gpu_count=2)
+        await seed_node_spec(sm, node_name="node-v2", pool="kata", gpu_count=2)
         _, spot, _ = await running_spot(client, sm, fake, "u13922200006@test.local", sku_id)
         keeper, _uid, keeper_key = await funded_user(
             client, sm, "u13922200007@test.local", "5000.00"
@@ -147,8 +147,8 @@ class TestVictimSelection:
         """Fails when a spot instance of another pool, or an on-demand instance, is reclaimed."""
         sku_id = await spot_sku(sm)
         shared_sku = await spot_sku(sm, tier="shared", gpu_cores_pct=50, vram_gb=8)
-        await seed_node_spec(sm, node_name="node-v3", pool_label="kata", gpu_count=1)
-        await seed_node_spec(sm, node_name="node-v4", pool_label="hami", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-v3", pool="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-v4", pool="hami", gpu_count=1)
         _, shared_spot, _ = await running_spot(
             client, sm, fake, "u13922200030@test.local", shared_sku
         )
@@ -165,12 +165,12 @@ class TestVictimSelection:
     async def test_takes_the_node_that_costs_the_fewest_instances(self, client, sm, fake):
         """Fails when two instances are reclaimed on one node while one on another would do."""
         sku_id = await spot_sku(sm, max_gpus_per_instance=2)
-        await seed_node_spec(sm, node_name="node-v5", pool_label="kata", gpu_count=2)
+        await seed_node_spec(sm, node_name="node-v5", pool="kata", gpu_count=2)
         small = [
             (await running_spot(client, sm, fake, f"u1392220005{i}@test.local", sku_id))[1]
             for i in range(2)
         ]
-        await seed_node_spec(sm, node_name="node-v6", pool_label="kata", gpu_count=2)
+        await seed_node_spec(sm, node_name="node-v6", pool="kata", gpu_count=2)
         _, large, _ = await running_spot(
             client, sm, fake, "u13922200053@test.local", sku_id, cards=2
         )
@@ -184,7 +184,7 @@ class TestPreemptionFlow:
     async def test_on_demand_request_preempts_and_gets_capacity(self, client, sm, fake):
         """A full pool: an on-demand request triggers preemption and gets its capacity."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-p1", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-p1", pool="kata", gpu_count=1)
         _, victim_uuid, _victim_uid = await running_spot(
             client, sm, fake, "u13922200010@test.local", sku_id
         )
@@ -214,7 +214,7 @@ class TestPreemptionFlow:
         """Inside the grace window the Pod still exists: notification sent, status changed, the
         delete task is claimable only when due and the reconciler leaves the Pod alone."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-p2", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-p2", pool="kata", gpu_count=1)
         _, victim_uuid, victim_uid = await running_spot(
             client, sm, fake, "u13922200012@test.local", sku_id
         )
@@ -244,7 +244,7 @@ class TestPreemptionFlow:
     async def test_victim_is_billed_for_actual_seconds_only(self, client, sm, fake):
         """A preempted instance is tail-billed by actual seconds run, the grace window excluded."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-p3", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-p3", pool="kata", gpu_count=1)
         _, victim_uuid, _victim_uid = await running_spot(
             client, sm, fake, "u13922200014@test.local", sku_id
         )
@@ -276,7 +276,7 @@ class TestPreemptionFlow:
     async def test_spot_request_never_preempts(self, client, sm, fake):
         """A spot request does not trigger preemption."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-p4", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-p4", pool="kata", gpu_count=1)
         _, victim_uuid, _ = await running_spot(client, sm, fake, "u13922200016@test.local", sku_id)
         headers, _uid, key_id = await funded_user(client, sm, "u13922200017@test.local", "5000.00")
         body = await create(client, headers, sku_id, key_id, market=MARKET_SPOT, expect=409)
@@ -290,7 +290,7 @@ class TestPreemptionFlow:
     async def test_failed_order_rolls_back_the_preemption(self, client, sm, fake):
         """The requester fails later (insufficient balance): the reclamation rolls back with it."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-p5", pool_label="kata", gpu_count=1)
+        await seed_node_spec(sm, node_name="node-p5", pool="kata", gpu_count=1)
         _, victim_uuid, _ = await running_spot(client, sm, fake, "u13922200018@test.local", sku_id)
         headers, uid, key_id = await create_user_with_key(client, "u13922200019@test.local")
         await fund_wallet(sm, uid, "0.50")
@@ -308,7 +308,7 @@ class TestConvertToOnDemand:
         """Convert to on-demand: unit price restored to the list price, market flipped to on-demand,
         Pod untouched."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-c1", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-c1", pool="kata")
         headers, uuid, user_id = await running_spot(
             client, sm, fake, "u13922200020@test.local", sku_id
         )
@@ -325,7 +325,7 @@ class TestConvertToOnDemand:
     async def test_repeat_is_idempotent(self, client, sm, fake):
         """Already on-demand, pressed again: returned unchanged with 200."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-c2", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-c2", pool="kata")
         headers, uuid, _ = await running_spot(client, sm, fake, "u13922200021@test.local", sku_id)
         await client.post(f"/api/v1/instances/{uuid}/to-on-demand", headers=headers)
         again = await client.post(f"/api/v1/instances/{uuid}/to-on-demand", headers=headers)
@@ -338,7 +338,7 @@ class TestConvertToOnDemand:
         from app.modules.billing.settlement import bill_amount
 
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-c3", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-c3", pool="kata")
         headers, uuid, user_id = await running_spot(
             client, sm, fake, "u13922200022@test.local", sku_id
         )
@@ -378,7 +378,7 @@ class TestConvertToOnDemand:
         from app.modules.billing.models import SettlementWatermark
 
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-c4", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-c4", pool="kata")
         headers, uuid, _user_id = await running_spot(
             client, sm, fake, "u13922200024@test.local", sku_id
         )
@@ -430,7 +430,7 @@ class TestAdminPreempt:
         """Admin force reclaim shares the path with automatic preemption (same reason, grace window
         and notification)."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-a1", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-a1", pool="kata")
         _, uuid, _user_id = await running_spot(client, sm, fake, "u13922200030@test.local", sku_id)
         admin_headers = await make_admin_headers(sm, client, "ops")
 
@@ -483,7 +483,7 @@ class TestPreemptedBillingEqualsNormalStop:
         most
         one second."""
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-twin", pool_label="kata", gpu_count=2)
+        await seed_node_spec(sm, node_name="node-twin", pool="kata", gpu_count=2)
         _, victim_uuid, _victim_uid = await running_spot(
             client, sm, fake, "u13922200040@test.local", sku_id
         )
@@ -539,7 +539,7 @@ class TestPreemptedBillingEqualsNormalStop:
         from app.modules.billing.settlement import bill_amount, reprice_current_hour
 
         sku_id = await spot_sku(sm)
-        await seed_node_spec(sm, node_name="node-c4", pool_label="kata")
+        await seed_node_spec(sm, node_name="node-c4", pool="kata")
         _, uuid, user_id = await running_spot(client, sm, fake, "u13922200024@test.local", sku_id)
         async with sm() as s:
             inst = (await s.execute(select(Instance).where(Instance.uuid == uuid))).scalar_one()

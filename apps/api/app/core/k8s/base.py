@@ -746,7 +746,8 @@ class NodeInfo:
     passthrough cards of a dedicated node, the registered cards of a shared node (gpu_cards),
     the discovery count anywhere else. tenant_* is what the kubelet offers Pods minus the
     requests of the Pods that are not instances; fabric_vfs the fabric VFs the node advertises.
-    Both are filled only by list_nodes(capacity=True)."""
+    Both are filled only by list_nodes(capacity=True). pool_label is the pool label the node
+    carries, "" without one."""
 
     name: str
     pool_label: str

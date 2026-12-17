@@ -90,10 +90,10 @@ rules:
     resources: ["clusterroles"]
     resourceNames: ["superdl-tenant"]
     verbs: ["bind"]
-  # Instance Pods are followed by one watch; node ports, gateway and public IP Services and the
-  # claims of organization storage are found by label across namespaces.
+  # Instance Pods and Nodes are each followed by one watch; node ports, gateway and public IP
+  # Services and the claims of organization storage are found by label across namespaces.
   - apiGroups: [""]
-    resources: ["pods"]
+    resources: ["pods", "nodes"]
     verbs: ["watch"]
   - apiGroups: [""]
     resources: ["services", "persistentvolumeclaims"]
