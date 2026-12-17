@@ -324,9 +324,6 @@
       "action": "核对提醒里列出的钱包。",
       "title": "资金对不上"
     },
-    "legacy": {
-      "title": "提醒"
-    },
     "policy_large_move": {
       "action": "确认新的值是有意设置的。",
       "title": "计费参数大幅变动"

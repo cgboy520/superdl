@@ -44,7 +44,7 @@ def test_every_shipped_rule_is_named_and_every_named_rule_is_shipped(kps):
     assert set(_rules(kps)) == set(alert_catalog.PLATFORM_RULES)
     assert not set(alert_catalog.PLATFORM_RULES) & set(alert_catalog.CLUSTER_RULES)
     for name, entry in alert_catalog.CATALOG.items():
-        assert entry.title and (entry.action or name == alert_catalog.NOTICE_LEGACY), name
+        assert entry.title and entry.action, name
         assert entry.journey is None or entry.journey in alert_catalog.JOURNEYS, name
 
 
