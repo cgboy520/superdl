@@ -324,9 +324,6 @@
       "action": "Check the wallets listed in the notice.",
       "title": "Funds do not reconcile"
     },
-    "legacy": {
-      "title": "Notice"
-    },
     "node_boot_failed": {
       "action": "Check the node's GPUs and container runtime; stop selling it if it keeps failing.",
       "title": "Instance could not start on a node"

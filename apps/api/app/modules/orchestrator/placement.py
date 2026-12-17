@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.core.gpu_adapter import POOL_HAMI, TIER_CPU
+from app.core.gpu_adapter import TIER_CPU
 from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.placement import Demand, Hold, Room, build_demand, choose, fit, give, take, units
@@ -243,14 +243,10 @@ async def _reclaim_spot(
 
 
 def _still_there(row: NodeAllocation, room: Room | None) -> bool:
-    """The node still sells in the row's pool and still has the row's cards, one for each card
-    of a shared instance."""
+    """The node still sells in the row's pool and still has the row's cards."""
     if room is None or room.pool != row.pool:
         return False
-    cards = set(row.cards or ())
-    if row.pool == POOL_HAMI and len(cards) != row.gpus:
-        return False
-    return cards <= {card.uuid for card in room.cards}
+    return set(row.cards or ()) <= {card.uuid for card in room.cards}
 
 
 async def ensure(session: AsyncSession, instance: Instance, *, preempt: bool = True) -> None:

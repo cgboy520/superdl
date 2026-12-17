@@ -38,7 +38,6 @@ In-app notifications, admin alerts (the Alertmanager webhook and platform notice
   | `admin.mfa_bound`                              | warning            | an admin binds two-step verification                                                                                              | every role |
   | `billing.adjustment`                           | info               | a balance adjustment is made ([billing.md](./billing.md))                                                                         | `admin`    |
   | `node.boot_failed`                             | warning            | a Pod ended before its workspace container started, once per node and day, target the node ([orchestrator.md](./orchestrator.md)) | every role |
-  | `legacy`                                       | as stored          | platform alert rows the migration moved out of `notifications`; the console shows the stored title                                | every role |
 
 - A row with an `audience` is visible to that admin role only, in lists, groups, counts and acknowledgement (404 for the others).
 - Lists and counts: `state=open` = firing rows; groups (`/alerts/groups`, by rule and severity, most severe first) and the summary (`/alerts/summary`, critical / warning) count open rows only, each with its unacknowledged share. Resolved rows are deleted 90 days after `resolved_at`.

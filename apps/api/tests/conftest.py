@@ -78,17 +78,17 @@ async def engine(pg_url: str) -> AsyncIterator[AsyncEngine]:
 
 
 def _audit_log_prune_ddl() -> str:
-    """create_all runs no migrations; the audit cleanup function DDL is taken straight from its
-    migration file, the same as production."""
+    """create_all runs no migrations; the audit cleanup function DDL is taken straight from the
+    baseline migration, the same as production."""
     import importlib.util
     from pathlib import Path
 
-    path = next(Path(__file__).parent.parent.glob("alembic/versions/*_audit_log_prune_fn.py"))
-    spec = importlib.util.spec_from_file_location("audit_log_prune_migration", path)
+    path = next(Path(__file__).parent.parent.glob("alembic/versions/*_baseline.py"))
+    spec = importlib.util.spec_from_file_location("baseline_migration", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return str(module._FN)
+    return str(module.AUDIT_LOG_PRUNE_FN)
 
 
 async def _seed_baseline(smaker: async_sessionmaker[AsyncSession]) -> None:

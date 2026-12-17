@@ -26,7 +26,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode
-from app.core.gpu_adapter import POOL_HAMI
 from app.core.k8s import Orchestrator, PodStatus, get_orchestrator
 from app.core.logging import get_logger
 from app.core.metrics import (
@@ -48,7 +47,6 @@ from app.modules.orchestrator import placement, statemachine as sm_def
 from app.modules.orchestrator.models import (
     Instance,
     InstanceEvent,
-    NodeAllocation,
 )
 from app.modules.orchestrator.transitions import (
     enqueue_converge,
@@ -88,7 +86,6 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     for stage in (
         _converge_namespaces,
         _reconcile_instances,
-        _adopt_cards,
         _reclaim_leaked_pods,
     ):
         try:
@@ -105,48 +102,6 @@ async def _converge_namespaces(
     binding, policy, quota or limit range reaches the namespaces that exist)."""
     del sm
     counts["namespaces_converged"] += await get_orchestrator().converge_tenant_namespaces()
-
-
-async def _adopt_cards(sm: async_sessionmaker[AsyncSession], counts: dict[str, int]) -> None:
-    """A shared-pool ledger row without cards gets them: the cards the scheduler gave its Pod,
-    or, once the cards of every Pod are known, free cards for an instance that has no Pod."""
-    async with sm() as session:
-        rows = (
-            await session.execute(
-                select(NodeAllocation, Instance)
-                .join(Instance, Instance.id == NodeAllocation.instance_id)
-                .where(
-                    NodeAllocation.pool == POOL_HAMI,
-                    NodeAllocation.gpus > 0,
-                    func.jsonb_array_length(NodeAllocation.cards) == 0,
-                )
-                .order_by(NodeAllocation.instance_id)
-            )
-        ).all()
-        idle: list[int] = []
-        unread = 0
-        for row, instance in rows:
-            if instance.status not in sm_def.POD_STATUSES:
-                idle.append(instance.id)
-                continue
-            status = await get_orchestrator().get_status(instance.k8s_namespace, instance.uuid)
-            if status.gpu_uuids:
-                row.cards = list(status.gpu_uuids)
-                counts["cards_adopted"] += 1
-            else:
-                unread += 1
-        await session.commit()
-    if unread:
-        return
-    for instance_id in idle:
-        async with sm() as session:
-            instance = await session.get_one(Instance, instance_id)
-            try:
-                await placement.ensure(session, instance, preempt=False)
-            except AppError:
-                continue
-            await session.commit()
-            counts["cards_adopted"] += 1
 
 
 def _status_keys(instances: Iterable[Instance]) -> list[tuple[int, str, Any]]:
@@ -359,7 +314,6 @@ def _new_counts() -> dict[str, int]:
             "to_released",
             "leaked",
             "namespaces_converged",
-            "cards_adopted",
             "delete_repaired",
             "force_deleted",
         ),

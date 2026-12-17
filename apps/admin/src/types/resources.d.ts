@@ -2481,9 +2481,6 @@ export default interface Resources {
         "action": "核对提醒里列出的钱包。",
         "title": "资金对不上"
       },
-      "legacy": {
-        "title": "提醒"
-      },
       "node_boot_failed": {
         "action": "检查该节点的显卡和容器运行时；持续失败就停售该节点。",
         "title": "实例在某个节点上未能启动"

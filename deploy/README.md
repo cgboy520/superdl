@@ -34,7 +34,8 @@ Before releasing, set `FORWARDED_ALLOW_IPS` in `app/k8s/00-namespace-config.yaml
 ### Release and migration conventions
 
 - **Stop-the-world releases**: migrations and code share one tag. Stop and drain all application writers before `alembic upgrade head`, then replace code and restart. Old Pods answering 503 does not stop background work or in-flight transactions; Pod termination is required.
-- **No release rollback**: fix forward; the baseline migration's downgrade always raises.
+- **No release rollback**: fix forward; every migration's downgrade raises.
+- **The migration chain starts at the baseline `f9bafdffecdd`**: a database at an earlier revision is first upgraded with the last release that carries that revision; this code's migration Job stops on it with `Can't locate revision`.
 - **Application before cluster**: when a release also changes `cluster/` (alert rules, Alertmanager routing, the log path), run `scripts/release.sh` first and `cluster/apply.sh` second; what the admin status page reads in between is in `cluster/README.md`.
 - Migrations need no forward compatibility and destructive DDL is allowed (the commit message states the data impact); the migration Job carries `PGOPTIONS` (`lock_timeout=3s` / `statement_timeout=60s`), large-table changes beyond that budget run by hand in a maintenance window.
 

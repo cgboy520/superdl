@@ -310,7 +310,6 @@ NOTICE_ADMIN_MFA_BOUND = "admin.mfa_bound"
 NOTICE_POLICY_MOVE = "policy.large_move"
 NOTICE_ADJUSTMENT = "billing.adjustment"
 NOTICE_NODE_BOOT_FAILED = "node.boot_failed"
-NOTICE_LEGACY = "legacy"
 
 NOTICE_RULES: dict[str, AlertRule] = {
     NOTICE_TICKET_STALE: _r(None, "Ticket waiting over 24 hours", "Reply to the ticket."),
@@ -333,7 +332,6 @@ NOTICE_RULES: dict[str, AlertRule] = {
         "Instance could not start on a node",
         "Check the node's GPUs and container runtime; stop selling it if it keeps failing.",
     ),
-    NOTICE_LEGACY: _r(None, "Notice", ""),
 }
 
 WATCHDOG_RULE = "Watchdog"
