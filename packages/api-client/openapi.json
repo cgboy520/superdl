@@ -19537,7 +19537,7 @@
     },
     "/api/admin/v1/instances/{uuid}/events": {
       "get": {
-        "description": "Admin instance event timeline: the same implementation as the user side, descending cursor\npagination; any tenant.",
+        "description": "Admin instance event timeline: the same implementation as the user side with the operator\nmetadata kept, descending cursor pagination; any tenant.",
         "operationId": "admin_list_instance_events_api_admin_v1_instances__uuid__events_get",
         "parameters": [
           {

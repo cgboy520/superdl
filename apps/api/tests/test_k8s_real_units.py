@@ -5,6 +5,7 @@
 import json
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -26,9 +27,11 @@ from app.core.k8s.base import (
     POOL_NODE_LABEL,
     PRIVATE_CIDRS,
     TENANT_CAPABILITIES,
+    WORKSPACE_CONTAINER,
     CephVolumeSpec,
     GpuCard,
     InstancePodSpec,
+    PodStatus,
     PodVolumeMount,
 )
 from app.core.k8s.health import (
@@ -71,6 +74,7 @@ from app.core.k8s.orchestrator import (
     quantity_bytes,
 )
 from app.core.k8s.policy import build_port_policy, build_tenant_policy
+from app.core.timeutil import now_utc
 
 
 def _bare() -> Orchestrator:
@@ -290,6 +294,82 @@ class TestInstanceSecretHandling:
         await orch.delete_instance("tenant-1", "inst-1")
         with pytest.raises(RuntimeError, match="terminating"):
             await orch.create_instance(self._spec())
+
+
+class TestPodStatus:
+    """What the platform reads from a Pod the node could not run."""
+
+    @staticmethod
+    async def _status(pod_status: k8s_client.V1PodStatus) -> PodStatus:
+        orch, kube = await _tenant_orch()
+        kube.put(
+            POD,
+            k8s_client.V1Pod(
+                metadata=k8s_client.V1ObjectMeta(
+                    name="inst-1", namespace="tenant-1", creation_timestamp=now_utc()
+                ),
+                spec=k8s_client.V1PodSpec(containers=[], node_name="gpu-1"),
+                status=pod_status,
+            ),
+        )
+        return await orch.get_status("tenant-1", "inst-1")
+
+    @staticmethod
+    def _refused(name: str = WORKSPACE_CONTAINER) -> k8s_client.V1ContainerStatus:
+        """A container the runtime could not start: the start time it reports is zero."""
+        ended = k8s_client.V1ContainerStateTerminated(
+            exit_code=128,
+            reason="StartError",
+            message="failed to create task:\n nvml error: unknown error",
+            started_at=datetime.fromtimestamp(0, UTC),
+            finished_at=now_utc(),
+        )
+        return k8s_client.V1ContainerStatus(
+            name=name,
+            ready=False,
+            restart_count=3,
+            image="",
+            image_id="",
+            state=k8s_client.V1ContainerState(
+                waiting=k8s_client.V1ContainerStateWaiting(reason="CrashLoopBackOff")
+            ),
+            last_state=k8s_client.V1ContainerState(terminated=ended),
+        )
+
+    async def test_container_the_runtime_could_not_start_never_started(self):
+        """Fails when the runtime's zero start time counts as a start: a service that could
+        not start would be billed as occupied since 1970."""
+        st = await self._status(
+            k8s_client.V1PodStatus(phase="Running", container_statuses=[self._refused()])
+        )
+        assert st.started_at is None
+        assert (st.ended, st.failure) == (False, None)
+
+    async def test_ended_pod_says_which_container_failed_and_why(self):
+        """Fails when the operators' notice about a node cannot say what the kubelet reported."""
+        refused = self._refused()
+        refused.state = refused.last_state
+        st = await self._status(
+            k8s_client.V1PodStatus(phase="Failed", container_statuses=[refused])
+        )
+        assert st.ended and st.started_at is None
+        assert st.failure == (
+            "workspace: StartError (exit 128) failed to create task: nvml error: unknown error"
+        )
+
+    async def test_reason_of_the_pod_itself_comes_first(self):
+        """A Pod the kubelet refused (a device request it could not serve) has no container
+        status at all."""
+        st = await self._status(
+            k8s_client.V1PodStatus(
+                phase="Failed",
+                reason="UnexpectedAdmissionError",
+                message="Allocate failed due to no healthy devices present",
+            )
+        )
+        assert st.failure == (
+            "UnexpectedAdmissionError: Allocate failed due to no healthy devices present"
+        )
 
 
 def _ceph_spec(**over: Any) -> CephVolumeSpec:

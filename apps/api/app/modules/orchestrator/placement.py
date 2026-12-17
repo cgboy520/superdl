@@ -8,10 +8,14 @@ failed or was released, it stopped without an active subscription, or the platfo
 for another instance (spot preemption, the replaced revision of a service). A stopped instance
 with an active subscription keeps its row, so its start is not refused for capacity.
 
+A node that could not start an instance's Pod is the last choice for SUSPECT_FOR: the failure
+event names it, and nothing else about the node changes.
+
 Lock order: the placement lock, then the wallets of reclaimed spot instances, then the buyer's.
 """
 
 from collections.abc import Iterable, Mapping
+from datetime import timedelta
 from typing import Any
 
 from fastapi import status as http_status
@@ -25,6 +29,7 @@ from app.core.logging import get_logger
 from app.core.placement import Demand, Hold, Room, build_demand, choose, fit, give, take, units
 from app.core.platform_config import get_runtime_config
 from app.core.pricing import MARKET_SPOT, MARKET_SUBSCRIPTION
+from app.core.timeutil import now_utc
 from app.modules.billing import service as billing_service
 from app.modules.fabric import service as fabric_service
 from app.modules.nodes import service as nodes_service
@@ -33,6 +38,9 @@ from app.modules.orchestrator.models import Instance, InstanceEvent, NodeAllocat
 from app.modules.orchestrator.transitions import register_transition_listener
 
 logger = get_logger(__name__)
+
+#: How long a node that could not start a Pod is chosen last.
+SUSPECT_FOR = timedelta(hours=1)
 
 
 async def lock(session: AsyncSession) -> None:
@@ -115,6 +123,21 @@ def _no_capacity(spec: Mapping[str, Any]) -> AppError:
     )
 
 
+async def suspect_nodes(session: AsyncSession) -> frozenset[str]:
+    """The nodes named by the boot failures of the last SUSPECT_FOR."""
+    node = InstanceEvent.event_metadata[sm_def.META_FAILED_NODE].astext
+    rows = await session.execute(
+        select(node)
+        .where(
+            InstanceEvent.to_status == sm_def.FAILED,
+            InstanceEvent.created_at > now_utc() - SUSPECT_FOR,
+            node.is_not(None),
+        )
+        .distinct()
+    )
+    return frozenset(rows.scalars())
+
+
 async def reserve(
     session: AsyncSession,
     *,
@@ -127,13 +150,13 @@ async def reserve(
 ) -> Hold:
     """Find the place of an instance under the placement lock, which is held until the
     transaction ends; record() writes it. 409 NO_CAPACITY when no node takes it. The places of
-    the instances in freeing (the one it replaces, its own stale place) count as free. A request
-    other than spot that needs cards may reclaim running spot instances (preempt=False never
-    does)."""
+    the instances in freeing (the one it replaces, its own stale place) count as free. A node
+    that lately could not start a Pod is taken only when no other fits. A request other than
+    spot that needs cards may reclaim running spot instances (preempt=False never does)."""
     await lock(session)
     demand = await demand_for(session, spec=spec, gpu_count=gpu_count, user_id=user_id)
     rooms, rows = await free_rooms(session, without=freeing)
-    hold = choose(rooms.values(), demand)
+    hold = choose(rooms.values(), demand, last=await suspect_nodes(session))
     if hold is None and preempt and market != MARKET_SPOT and demand.gpus > 0:
         hold = await _reclaim_spot(session, demand, rooms, rows, requested_by=user_id)
     if hold is None:

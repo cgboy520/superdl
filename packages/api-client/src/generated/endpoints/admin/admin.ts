@@ -1783,8 +1783,8 @@ export const getAdminListInstanceEventsApiAdminV1InstancesUuidEventsGetUrl = (uu
 }
 
 /**
- * Admin instance event timeline: the same implementation as the user side, descending cursor
- * pagination; any tenant.
+ * Admin instance event timeline: the same implementation as the user side with the operator
+ * metadata kept, descending cursor pagination; any tenant.
  * @summary Admin List Instance Events
  */
 export const adminListInstanceEventsApiAdminV1InstancesUuidEventsGet = async (uuid: string,

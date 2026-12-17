@@ -126,10 +126,12 @@ async def admin_list_instance_events(
     cursor: str | None = Cursor,
     limit: int | None = Limit,
 ) -> Page[InstanceEventOut]:
-    """Admin instance event timeline: the same implementation as the user side, descending cursor
-    pagination; any tenant."""
+    """Admin instance event timeline: the same implementation as the user side with the operator
+    metadata kept, descending cursor pagination; any tenant."""
     instance = await orchestrator_service.admin_get_instance(session, uuid)
-    return await orchestrator_service.list_events(session, instance.id, cursor=cursor, limit=limit)
+    return await orchestrator_service.list_events(
+        session, instance.id, cursor=cursor, limit=limit, operator=True
+    )
 
 
 class EnrollmentRegenerateRequest(BaseModel):

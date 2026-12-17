@@ -1252,7 +1252,7 @@ class TestUnstartedPrepay:
                 await s.execute(
                     select(Notification).where(
                         Notification.user_id == user_id,
-                        Notification.dedup_key.like(f"schedule_timeout:{inst.id}:%"),
+                        Notification.dedup_key.like(f"boot_failed:{inst.id}:%"),
                     )
                 )
             ).scalar_one()
