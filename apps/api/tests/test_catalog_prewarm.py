@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.k8s.base import PREWARM_NAMESPACE
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.outbox import OutboxTask
 from app.core.timeutil import now_utc
@@ -347,7 +348,8 @@ class TestPrewarmPullSecret:
         self, sm, fake: FakeOrchestrator
     ) -> None:
         """Prewarm Jobs share the credential chain of instance Pods: the Secret is managed and
-        referenced only with a robot configured."""
+        referenced only with a robot configured. The Jobs' namespace gets it from the task, the
+        platform namespace (the platform's own Pods pull with it) from the patrol."""
         from app.core.config import get_settings
         from app.core.platform_config import set_platform_settings
         from app.core.registry import PULL_SECRET_NAME
@@ -375,4 +377,4 @@ class TestPrewarmPullSecret:
         ref = "harbor.example.com/superdl/tensorflow:2.20-cu128"
         used = {v for (node, r), v in fake.prewarm_pull_secrets.items() if r == ref}
         assert used == {PULL_SECRET_NAME}, (image_id, fake.prewarm_pull_secrets)
-        assert get_settings().k8s_platform_namespace in fake.pull_secrets
+        assert set(fake.pull_secrets) == {PREWARM_NAMESPACE, get_settings().k8s_platform_namespace}

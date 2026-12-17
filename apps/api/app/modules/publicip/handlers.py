@@ -71,7 +71,7 @@ async def _release(session: AsyncSession, binding: PublicIpBinding) -> None:
     logger.info("public_ip_released", binding_uuid=binding.uuid, address=binding.address)
 
 
-@outbox_handler(service.APPLY_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
+@outbox_handler(service.APPLY_TASK, component=WorkerComponent.CLUSTER, retry=_RETRY)
 async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     """Render the current rows (not those at enqueue time). The egress policy is written only
     after the node confirmed the address, and removed before the address moves or leaves; a
@@ -99,7 +99,7 @@ async def handle_apply(session: AsyncSession, task: OutboxTask) -> None:
     logger.info("public_ip_applied", binding_uuid=binding.uuid, address=binding.address, node=node)
 
 
-@outbox_handler(service.RELEASE_TASK, component=WorkerComponent.TENANT_MGR, retry=_RETRY)
+@outbox_handler(service.RELEASE_TASK, component=WorkerComponent.CLUSTER, retry=_RETRY)
 async def handle_release(session: AsyncSession, task: OutboxTask) -> None:
     binding = await _binding(session, task.payload["binding_id"])
     if binding is None or binding.status == BINDING_RELEASED:

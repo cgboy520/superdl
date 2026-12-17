@@ -64,6 +64,16 @@ PRIVATE_CIDRS = [
 ]
 EGRESS_BLOCKED_TCP_PORTS = (23, 25, 135, 139, 445, 3389)
 
+# Image prewarm Jobs run in a namespace of their own, away from the platform's Secrets.
+PREWARM_NAMESPACE = "superdl-prewarm"
+
+# The admission policies of deploy/cluster/admission/tenant-restrictions.yaml, each bound as Deny.
+ADMISSION_POLICIES = (
+    "superdl-tenant-pod-baseline",
+    "superdl-dataplane-pod-baseline",
+    "superdl-node-registration",
+)
+
 NETGW_NAMESPACE = "superdl-netgw"
 NETGW_LABEL = "superdl.io/netgw"
 NETGW_TENANT_LABEL = "superdl.io/tenant"
@@ -667,7 +677,7 @@ class PrewarmJobStatus:
 
 GPU_MODEL_NODE_LABEL = "superdl.io/gpu-model"
 # The pool label lives under the node-restriction.kubernetes.io/ prefix: the kubelet cannot set it,
-# only the platform SA can, through the allow-list of admission policy 3.
+# the cluster worker writes it.
 POOL_NODE_LABEL = "node-restriction.kubernetes.io/superdl-pool"
 # ConfigMap in the platform namespace whose keys are the node names refused at registration
 # (admission policy superdl-node-registration); shipped empty by deploy/app/k8s/01-rbac.yaml.

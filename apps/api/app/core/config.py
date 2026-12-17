@@ -50,9 +50,7 @@ def decode_master_key(raw: str, *, label: str) -> bytes:
 _WORKER_SECRET_DOMAINS: dict[str, frozenset[str]] = {
     "all": frozenset({"crypto", "cloud", "payment", "registry"}),
     "core": frozenset({"crypto", "cloud", "payment"}),
-    "tenant-mgr": frozenset({"crypto", "registry"}),
-    "node-mgr": frozenset({"crypto"}),
-    "prewarm": frozenset({"crypto", "registry"}),
+    "cluster": frozenset({"crypto", "registry"}),
     "image-ops": frozenset({"crypto", "registry"}),
 }
 
@@ -462,7 +460,7 @@ class Settings(BaseSettings):
         if self.netgw_image and not _NETGW_IMAGE_RE.fullmatch(self.netgw_image):
             out.append(
                 "netgw_image must be <registry>/<project>/superdl-netgw@sha256:<digest> in prod"
-                " (admission policy 4 admits no other gateway image)"
+                " (the admission policy admits no other gateway image)"
             )
         return out
 

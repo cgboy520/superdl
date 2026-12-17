@@ -10,6 +10,7 @@ from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.gpu_adapter import POOL_CPU
 from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
+from app.core.k8s.base import PREWARM_NAMESPACE
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, enqueue, outbox_handler
 from app.core.platform_config import get_runtime_config
@@ -24,7 +25,7 @@ TARGET_NODE_STATUSES = ("Ready", "Cordoned")
 
 
 @outbox_handler(
-    "image.prewarm", component=WorkerComponent.PREWARM, retry=RetryPolicy(timeout_seconds=120)
+    "image.prewarm", component=WorkerComponent.CLUSTER, retry=RetryPolicy(timeout_seconds=120)
 )
 async def handle_image_prewarm(session: AsyncSession, task: OutboxTask) -> None:
     """Idempotent: row already cached / deleted, image deleted / disabled → skip; K8s errors raise
@@ -43,7 +44,7 @@ async def handle_image_prewarm(session: AsyncSession, task: OutboxTask) -> None:
     image = await session.get(PlatformImage, image_id)
     if image is None or not image.prewarm_enabled:
         return
-    pull_secret = await ensure_registry_pull_secret(session, get_settings().k8s_platform_namespace)
+    pull_secret = await ensure_registry_pull_secret(session, PREWARM_NAMESPACE)
     await get_orchestrator().prewarm_image(
         node_name, image.image_ref, image_pull_secret=pull_secret
     )
@@ -52,9 +53,12 @@ async def handle_image_prewarm(session: AsyncSession, task: OutboxTask) -> None:
 
 
 async def prewarm_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """One patrol round, returns action counts."""
+    """One patrol round, returns action counts. The pull credentials of the platform's own
+    namespace follow the registry settings here."""
     counts = {"planned": 0, "cached": 0, "failed": 0, "requeued": 0, "removed": 0}
     orch = get_orchestrator()
+    async with sm() as session:
+        await ensure_registry_pull_secret(session, get_settings().k8s_platform_namespace)
     nodes = await orch.list_nodes()
     known_nodes = {n.name for n in nodes}
     target_nodes = {

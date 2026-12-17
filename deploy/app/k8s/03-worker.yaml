@@ -78,23 +78,27 @@ spec:
         - {name: tmp, emptyDir: {}}
         - {name: db-ca, configMap: {name: superdl-db-ca, optional: true}}
 ---
+# Everything that talks to the cluster: instances, volumes, nodes, gateways, public IPs and image
+# prewarm (Kubernetes API through the superdl-cluster account, Ceph, registry).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: superdl-worker-tenant-mgr
+  name: superdl-worker-cluster
   namespace: superdl
-  labels: {app: superdl-worker, superdl.io/component: tenant-mgr}
+  labels: {app: superdl-worker, superdl.io/component: cluster}
 spec:
   replicas: 2
   strategy:
     type: RollingUpdate
   selector:
-    matchLabels: {app: superdl-worker, superdl.io/component: tenant-mgr}
+    matchLabels: {app: superdl-worker, superdl.io/component: cluster}
   template:
     metadata:
-      labels: {app: superdl-worker, superdl.io/component: tenant-mgr}
+      labels: {app: superdl-worker, superdl.io/component: cluster}
     spec:
-      serviceAccountName: superdl-tenant-mgr
+      serviceAccountName: superdl-cluster
+      imagePullSecrets:
+        - {name: superdl-registry-pull}
       priorityClassName: system-cluster-critical
       nodeSelector:
         node-restriction.kubernetes.io/superdl-infra: "true"
@@ -105,12 +109,12 @@ spec:
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
-            matchLabels: {app: superdl-worker, superdl.io/component: tenant-mgr}
+            matchLabels: {app: superdl-worker, superdl.io/component: cluster}
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
-            matchLabels: {app: superdl-worker, superdl.io/component: tenant-mgr}
+            matchLabels: {app: superdl-worker, superdl.io/component: cluster}
       terminationGracePeriodSeconds: 660
       securityContext:
         runAsNonRoot: true
@@ -130,7 +134,7 @@ spec:
           env:
             - {name: SUPERDL_PROCESS_ROLE, value: worker}
             - {name: SUPERDL_WORKER_HEARTBEAT, value: /tmp/superdl-worker-heartbeat}
-            - {name: SUPERDL_WORKER_COMPONENT, value: tenant-mgr}
+            - {name: SUPERDL_WORKER_COMPONENT, value: cluster}
           ports:
             - {containerPort: 9000, name: metrics}
           livenessProbe:
@@ -156,137 +160,6 @@ spec:
       volumes:
         # The per-command Ceph keyrings land here: memory-backed, never on the node's disk.
         - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
-        - {name: db-ca, configMap: {name: superdl-db-ca, optional: true}}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: superdl-worker-node-mgr
-  namespace: superdl
-  labels: {app: superdl-worker, superdl.io/component: node-mgr}
-spec:
-  replicas: 1
-  strategy:
-    type: RollingUpdate
-  selector:
-    matchLabels: {app: superdl-worker, superdl.io/component: node-mgr}
-  template:
-    metadata:
-      labels: {app: superdl-worker, superdl.io/component: node-mgr}
-    spec:
-      serviceAccountName: superdl-node-mgr
-      priorityClassName: system-cluster-critical
-      nodeSelector:
-        node-restriction.kubernetes.io/superdl-infra: "true"
-      tolerations:
-        - {key: CriticalAddonsOnly, operator: Exists, effect: NoExecute}
-      terminationGracePeriodSeconds: 660
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        seccompProfile: {type: RuntimeDefault}
-      containers:
-        - name: worker
-          image: CHANGE_IMAGE_PREFIX/superdl-api:CHANGE_TAG
-          imagePullPolicy: IfNotPresent
-          command: ["python", "-m", "app.workers.main"]
-          envFrom:
-            - configMapRef: {name: superdl-api-config}
-            - secretRef: {name: superdl-db}
-            - secretRef: {name: superdl-crypto}
-            - secretRef: {name: superdl-metrics}
-          env:
-            - {name: SUPERDL_PROCESS_ROLE, value: worker}
-            - {name: SUPERDL_WORKER_HEARTBEAT, value: /tmp/superdl-worker-heartbeat}
-            - {name: SUPERDL_WORKER_COMPONENT, value: node-mgr}
-          ports:
-            - {containerPort: 9000, name: metrics}
-          livenessProbe:
-            exec:
-              command:
-                - sh
-                - -c
-                - test $(( $(date +%s) - $(stat -c %Y /tmp/superdl-worker-heartbeat) )) -lt 120
-            initialDelaySeconds: 30
-            periodSeconds: 30
-          resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: 100m, memory: 256Mi}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: ["ALL"]}
-          volumeMounts:
-            - {name: tmp, mountPath: /tmp}
-            - {name: db-ca, mountPath: /etc/superdl/db-ca, readOnly: true}
-      volumes:
-        - {name: tmp, emptyDir: {}}
-        - {name: db-ca, configMap: {name: superdl-db-ca, optional: true}}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: superdl-worker-prewarm
-  namespace: superdl
-  labels: {app: superdl-worker, superdl.io/component: prewarm}
-spec:
-  replicas: 1
-  strategy:
-    type: RollingUpdate
-  selector:
-    matchLabels: {app: superdl-worker, superdl.io/component: prewarm}
-  template:
-    metadata:
-      labels: {app: superdl-worker, superdl.io/component: prewarm}
-    spec:
-      serviceAccountName: superdl-prewarm
-      priorityClassName: system-cluster-critical
-      nodeSelector:
-        node-restriction.kubernetes.io/superdl-infra: "true"
-      tolerations:
-        - {key: CriticalAddonsOnly, operator: Exists, effect: NoExecute}
-      terminationGracePeriodSeconds: 660
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        seccompProfile: {type: RuntimeDefault}
-      containers:
-        - name: worker
-          image: CHANGE_IMAGE_PREFIX/superdl-api:CHANGE_TAG
-          imagePullPolicy: IfNotPresent
-          command: ["python", "-m", "app.workers.main"]
-          envFrom:
-            - configMapRef: {name: superdl-api-config}
-            - secretRef: {name: superdl-db}
-            - secretRef: {name: superdl-crypto}
-            - secretRef: {name: superdl-metrics}
-            - secretRef: {name: superdl-registry}
-          env:
-            - {name: SUPERDL_PROCESS_ROLE, value: worker}
-            - {name: SUPERDL_WORKER_HEARTBEAT, value: /tmp/superdl-worker-heartbeat}
-            - {name: SUPERDL_WORKER_COMPONENT, value: prewarm}
-          ports:
-            - {containerPort: 9000, name: metrics}
-          livenessProbe:
-            exec:
-              command:
-                - sh
-                - -c
-                - test $(( $(date +%s) - $(stat -c %Y /tmp/superdl-worker-heartbeat) )) -lt 120
-            initialDelaySeconds: 30
-            periodSeconds: 30
-          resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: 100m, memory: 256Mi}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: ["ALL"]}
-          volumeMounts:
-            - {name: tmp, mountPath: /tmp}
-            - {name: db-ca, mountPath: /etc/superdl/db-ca, readOnly: true}
-      volumes:
-        - {name: tmp, emptyDir: {}}
         - {name: db-ca, configMap: {name: superdl-db-ca, optional: true}}
 ---
 # Uploaded image import: reads the staged archive chunks, verifies and recompresses the layers and

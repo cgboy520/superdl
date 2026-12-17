@@ -194,9 +194,7 @@ JOURNEYS: dict[str, str] = {
 PROCESSES: dict[str, str] = {
     "api": "API",
     "core": "Billing and notifications",
-    "tenant-mgr": "Instances",
-    "node-mgr": "Nodes",
-    "prewarm": "Image prewarm",
+    "cluster": "Instances and nodes",
     "image-ops": "Images",
 }
 
@@ -212,6 +210,7 @@ COMPONENTS: dict[str, str] = {
     "gateway": "Instance entry",
     "cert_manager": "Certificates",
     "monitoring": "Monitoring",
+    "admission": "Admission policies",
     "logging": "Log collection",
 }
 

@@ -1505,6 +1505,7 @@ export default interface Resources {
         },
         "commands": "排查命令",
         "criterion": {
+          "admission": "平台的准入策略全部存在，且绑定为 Deny",
           "cert_manager": "cert-manager 的控制器、webhook、cainjector 均就绪",
           "dcgm": "dcgm-exporter DaemonSet 的就绪数等于期望数",
           "gateway": "Gateway superdl 的 Programmed 为 True，listener 逐个判断",
@@ -1546,6 +1547,8 @@ export default interface Resources {
           "operandCount": "operand 数",
           "podsNotReady": "未就绪",
           "podsTotal": "对象总数",
+          "policies": "生效策略",
+          "policiesMissing": "未生效",
           "poolNodes": "池内就绪节点",
           "pools": "池分布",
           "present": "RuntimeClass",
@@ -1584,6 +1587,7 @@ export default interface Resources {
       "history": "最近变化",
       "historyEmpty": "最近没有变化",
       "impact": {
+        "admission": "实例启动时不再经过平台的安全检查，已移除的节点可以重新加入。",
         "cert_manager": "证书无法签发和续期。",
         "dcgm": "节点和实例的显卡曲线没有数据。",
         "gateway": "用户打不开实例的网页入口。",
@@ -2781,6 +2785,7 @@ export default interface Resources {
       "signup_requests": "登录请求"
     },
     "component": {
+      "admission": "准入策略",
       "cert_manager": "证书",
       "dcgm": "显卡指标",
       "gateway": "实例入口",
@@ -2837,11 +2842,9 @@ export default interface Resources {
     },
     "process": {
       "api": "接口服务",
+      "cluster": "实例与节点",
       "core": "计费与通知",
-      "image-ops": "镜像",
-      "node-mgr": "节点",
-      "prewarm": "镜像预热",
-      "tenant-mgr": "实例"
+      "image-ops": "镜像"
     },
     "pull": {
       "denied": "镜像仓库拒绝拉取",

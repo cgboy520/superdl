@@ -1,129 +1,10 @@
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: superdl-platform-sa-scope
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["*"]
-        apiVersions: ["*"]
-        # "*/*" = every resource and its subresources (the apiserver rejects it alongside "*")
-        resources: ["*/*"]
-        operations: ["CREATE", "UPDATE", "DELETE"]
-        scope: "*"
-  matchConditions:
-    - name: platform-sa-only
-      expression: "request.userInfo.username.startsWith('system:serviceaccount:superdl:')"
-  validations:
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'pods' && has(request.subResource) &&
-          request.subResource in ['exec', 'attach', 'portforward', 'ephemeralcontainers'])
-      message: "platform SAs may not use pods/exec, pods/attach, pods/portforward or pods/ephemeralcontainers"
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'namespaces') ||
-        (request.operation == 'DELETE'
-          ? oldObject.metadata.name.startsWith('tenant-')
-          : object.metadata.name.startsWith('tenant-'))
-      message: "platform SAs may only create/delete tenant-* namespaces"
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'namespaces') ||
-        request.operation != 'CREATE' ||
-        (has(object.metadata.labels) && 'superdl.io/managed' in object.metadata.labels &&
-         object.metadata.labels['superdl.io/managed'] == 'true')
-      message: "creating a tenant-* namespace requires the superdl.io/managed=true label (the Pod baseline anchor)"
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'namespaces') ||
-        request.operation != 'UPDATE' ||
-        !oldObject.metadata.name.startsWith('tenant-') ||
-        (has(object.metadata.labels) && 'superdl.io/managed' in object.metadata.labels &&
-         object.metadata.labels['superdl.io/managed'] == 'true')
-      message: "the superdl.io/managed=true label of a tenant-* namespace cannot be removed"
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'namespaces') ||
-        request.operation == 'DELETE' || !has(object.metadata.annotations) ||
-        object.metadata.annotations.all(k, !k.startsWith('io.cilium') && !k.contains('cilium.io/'))
-      message: "platform SAs may not put Cilium annotations on a namespace (they delegate datapath overrides, such as source-address verification, to its Pods)"
-    - expression: >-
-        (request.resource.group == '' && request.resource.resource == 'namespaces') ||
-        (has(request.namespace) &&
-         (request.namespace in ['superdl', 'superdl-netgw'] || request.namespace.startsWith('tenant-'))) ||
-        (has(request.namespace) && request.namespace == 'superdl-pubip' && request.operation == 'UPDATE' &&
-         request.resource.group == '' && request.resource.resource == 'configmaps' && request.name == 'desired') ||
-        (!has(request.namespace) && request.resource.group == '' &&
-         request.resource.resource in ['nodes', 'persistentvolumes']) ||
-        (!has(request.namespace) && request.resource.group == 'cilium.io' &&
-         request.resource.resource == 'ciliumegressgatewaypolicies')
-      message: "platform SA writes are limited to the superdl/superdl-netgw/tenant-* namespaces, the desired ConfigMap of superdl-pubip, nodes, persistentvolumes and ciliumegressgatewaypolicies"
-    # An egress gateway policy steers Pod traffic through a node of its choice: only the shape of a
-    # public IP binding is writable (one instance of a tenant namespace, one node, one address).
-    - expression: >-
-        !(request.resource.group == 'cilium.io' && request.resource.resource == 'ciliumegressgatewaypolicies') ||
-        (request.operation == 'DELETE'
-          ? oldObject.metadata.name.startsWith('superdl-pubip-')
-          : (object.metadata.name.startsWith('superdl-pubip-') &&
-             has(object.spec.selectors) && object.spec.selectors.size() == 1 &&
-             object.spec.selectors.all(s,
-               !has(s.namespaceSelector) && has(s.podSelector) &&
-               !has(s.podSelector.matchExpressions) && has(s.podSelector.matchLabels) &&
-               s.podSelector.matchLabels.size() == 2 &&
-               'superdl.io/instance' in s.podSelector.matchLabels &&
-               'io.kubernetes.pod.namespace' in s.podSelector.matchLabels &&
-               s.podSelector.matchLabels['io.kubernetes.pod.namespace'].startsWith('tenant-')) &&
-             has(object.spec.egressGateway) && has(object.spec.egressGateway.egressIP) &&
-             !has(object.spec.egressGateway.interface) &&
-             has(object.spec.egressGateway.nodeSelector) &&
-             !has(object.spec.egressGateway.nodeSelector.matchExpressions) &&
-             has(object.spec.egressGateway.nodeSelector.matchLabels) &&
-             object.spec.egressGateway.nodeSelector.matchLabels.size() == 1 &&
-             'kubernetes.io/hostname' in object.spec.egressGateway.nodeSelector.matchLabels &&
-             (!has(object.spec.egressGateways) || object.spec.egressGateways.size() == 0)))
-      message: "platform SAs may only write superdl-pubip-* egress gateway policies that select one instance of a tenant-* namespace and pin one node and one egress address"
-    # Tenant volumes are static PVs of the external CephFS cluster; a PV is the one cluster-scoped
-    # object that could hand a tenant Pod host storage or another namespace's Secret, so only this
-    # exact shape is writable.
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'persistentvolumes') ||
-        request.operation == 'DELETE' ||
-        (has(object.spec.csi) && object.spec.csi.driver == 'cephfs.csi.ceph.com' &&
-         has(object.spec.csi.volumeAttributes) &&
-         'staticVolume' in object.spec.csi.volumeAttributes &&
-         object.spec.csi.volumeAttributes['staticVolume'] == 'true' &&
-         has(object.spec.csi.nodeStageSecretRef) &&
-         object.spec.csi.nodeStageSecretRef.namespace.startsWith('tenant-') &&
-         !has(object.spec.csi.nodePublishSecretRef) && !has(object.spec.csi.controllerPublishSecretRef) &&
-         !has(object.spec.csi.controllerExpandSecretRef) && !has(object.spec.csi.nodeExpandSecretRef) &&
-         has(object.spec.claimRef) && object.spec.claimRef.namespace == object.spec.csi.nodeStageSecretRef.namespace &&
-         has(object.spec.persistentVolumeReclaimPolicy) && object.spec.persistentVolumeReclaimPolicy == 'Retain')
-      message: "platform SAs may only write static CephFS PVs (cephfs.csi.ceph.com, Retain) whose node-stage Secret and claim live in the same tenant-* namespace"
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'persistentvolumes') ||
-        request.operation != 'DELETE' ||
-        (has(oldObject.metadata.labels) && 'superdl.io/managed' in oldObject.metadata.labels &&
-         oldObject.metadata.labels['superdl.io/managed'] == 'true')
-      message: "platform SAs may only delete PVs labelled superdl.io/managed=true"
-    - expression: >-
-        !(request.resource.group == 'rbac.authorization.k8s.io' &&
-          (request.resource.resource == 'roles' || request.resource.resource == 'rolebindings')) ||
-        (has(request.namespace) && request.namespace.startsWith('tenant-'))
-      message: "platform SAs may write roles/rolebindings only in tenant-* namespaces"
-    - expression: >-
-        !(request.resource.group == '' && request.resource.resource == 'secrets') ||
-        request.operation == 'DELETE' ||
-        !has(object.type) ||
-        object.type != 'kubernetes.io/service-account-token'
-      message: "platform SAs may not create/update Secrets of type kubernetes.io/service-account-token"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: superdl-platform-sa-scope
-spec:
-  policyName: superdl-platform-sa-scope
-  validationActions: [Deny]
-
+# Admission policies of the platform, all Deny:
+#   superdl-tenant-pod-baseline     what a Pod in a tenant namespace may be
+#   superdl-dataplane-pod-baseline  what a Pod in superdl-netgw / superdl-pubip may be
+#   superdl-node-registration       removed nodes stay out
+# The platform's own service accounts are limited by RBAC alone (deploy/app/k8s/01-rbac.yaml).
+# A missing policy or binding admits everything: the cluster patrol reports it as the cluster
+# component admission, preflight.sh and the release script refuse to go on.
 ---
 # Tenant namespaces run PSA enforce=privileged (audit / warn restricted): this policy is the
 # enforced Pod baseline. Shared-kernel Pods get PSA baseline with a fixed capability list plus the
@@ -291,92 +172,23 @@ metadata:
 spec:
   policyName: superdl-tenant-pod-baseline
   validationActions: [Deny]
-
 ---
+# The two namespaces whose Pods need more than Pod Security admits (NET_ADMIN gateways in
+# superdl-netgw, the host-network address agent in superdl-pubip) run PSA privileged: this policy
+# is their Pod baseline. Each runs one digest-pinned image of the platform, never privileged,
+# without host paths, and mounts only what is its own.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: superdl-node-field-scope
+  name: superdl-dataplane-pod-baseline
 spec:
   failurePolicy: Fail
   matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: ["*"]
-        resources: ["nodes"]
-        operations: ["UPDATE"]
-        scope: "Cluster"
-  matchConditions:
-    - name: superdl-sa-only
-      expression: "request.userInfo.username.startsWith('system:serviceaccount:superdl:')"
-  variables:
-    - name: taintsSame
-      expression: >-
-        (!has(object.spec.taints) && !has(oldObject.spec.taints)) ||
-        (has(object.spec.taints) && has(oldObject.spec.taints) && object.spec.taints == oldObject.spec.taints)
-    - name: podCIDRSame
-      expression: >-
-        (!has(object.spec.podCIDR) && !has(oldObject.spec.podCIDR)) ||
-        (has(object.spec.podCIDR) && has(oldObject.spec.podCIDR) && object.spec.podCIDR == oldObject.spec.podCIDR)
-    - name: podCIDRsSame
-      expression: >-
-        (!has(object.spec.podCIDRs) && !has(oldObject.spec.podCIDRs)) ||
-        (has(object.spec.podCIDRs) && has(oldObject.spec.podCIDRs) && object.spec.podCIDRs == oldObject.spec.podCIDRs)
-    - name: providerIDSame
-      expression: >-
-        (!has(object.spec.providerID) && !has(oldObject.spec.providerID)) ||
-        (has(object.spec.providerID) && has(oldObject.spec.providerID) && object.spec.providerID == oldObject.spec.providerID)
-    - name: gpuOperandKeys
-      expression: "['nvidia.com/gpu.workload.config', 'nvidia.com/gpu.deploy.device-plugin', 'nvidia.com/mig.config']"
-    - name: poolKey
-      expression: "'node-restriction.kubernetes.io/superdl-pool'"
-    - name: annotationsSame
-      expression: >-
-        (!has(object.metadata.annotations) && !has(oldObject.metadata.annotations)) ||
-        (has(object.metadata.annotations) && has(oldObject.metadata.annotations) &&
-         object.metadata.annotations == oldObject.metadata.annotations)
-    - name: finalizersSame
-      expression: >-
-        (!has(object.metadata.finalizers) && !has(oldObject.metadata.finalizers)) ||
-        (has(object.metadata.finalizers) && has(oldObject.metadata.finalizers) &&
-         object.metadata.finalizers == oldObject.metadata.finalizers)
-  validations:
-    - expression: "variables.taintsSame && variables.podCIDRSame && variables.podCIDRsSame && variables.providerIDSame"
-      message: "platform SAs may only change unschedulable (cordon) in the Node spec; taints/podCIDR/providerID are locked"
-    - expression: >-
-        has(object.metadata.labels) && has(oldObject.metadata.labels) &&
-        object.metadata.labels.all(k, k.startsWith('superdl.io/') || k == variables.poolKey || k in variables.gpuOperandKeys ||
-          (k in oldObject.metadata.labels && object.metadata.labels[k] == oldObject.metadata.labels[k])) &&
-        oldObject.metadata.labels.all(k, k.startsWith('superdl.io/') || k == variables.poolKey || k in variables.gpuOperandKeys ||
-          (k in object.metadata.labels && oldObject.metadata.labels[k] == object.metadata.labels[k]))
-      message: "platform SAs may only change superdl.io/*, the pool label node-restriction.kubernetes.io/superdl-pool, the GPU operand placement keys and the MIG layout nvidia.com/mig.config on Node labels (the superdl-infra placement key and nvidia.com/mig.config.state are not among them)"
-    - expression: "variables.annotationsSame && variables.finalizersSame"
-      message: "platform SAs may not change Node annotations/finalizers"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: superdl-node-field-scope
-spec:
-  policyName: superdl-node-field-scope
-  validationActions: [Deny]
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: superdl-global-pod-guard
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    # Exempt: cluster components installed by the operator (helm), never written by platform SAs.
-    # nvidia-network-operator (R9): Multus, CNI plugins, NVIDIA IPAM, SR-IOV config daemon and device
-    # plugin run privileged with host paths on the fabric nodes.
     namespaceSelector:
       matchExpressions:
         - key: kubernetes.io/metadata.name
-          operator: NotIn
-          values: ["kube-system", "gpu-operator", "monitoring", "envoy-gateway-system", "topolvm-system", "ceph-csi-cephfs", "nvidia-network-operator"]
+          operator: In
+          values: ["superdl-netgw", "superdl-pubip"]
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["*"]
@@ -388,12 +200,6 @@ spec:
       expression: "request.namespace == 'superdl-netgw'"
     - name: pubip
       expression: "request.namespace == 'superdl-pubip'"
-    # Workspace of a Kata Pod in a tenant namespace: privileged inside its VM.
-    - name: kataTenant
-      expression: >-
-        has(namespaceObject.metadata.labels) && 'superdl.io/managed' in namespaceObject.metadata.labels &&
-        namespaceObject.metadata.labels['superdl.io/managed'] == 'true' &&
-        has(object.spec.runtimeClassName) && object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu')
     - name: allContainers
       expression: >-
         object.spec.containers +
@@ -401,31 +207,15 @@ spec:
         (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
   validations:
     - expression: >-
-        !object.spec.containers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged &&
-          !(variables.kataTenant && c.name == 'workspace')) &&
-        (!has(object.spec.initContainers) || !object.spec.initContainers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)) &&
-        (!has(object.spec.ephemeralContainers) || !object.spec.ephemeralContainers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged))
-      message: "non-exempt namespaces may not run privileged containers (only the workspace container of a Kata Pod in a tenant namespace may)"
+        !variables.allContainers.exists(c, has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)
+      message: "superdl-netgw and superdl-pubip Pods may not run privileged containers"
     - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
-      message: "non-exempt namespaces may not use hostPath volumes"
+      message: "superdl-netgw and superdl-pubip Pods may not use hostPath volumes"
     - expression: >-
         (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false || variables.pubip) &&
         (!has(object.spec.hostPID) || object.spec.hostPID == false) &&
         (!has(object.spec.hostIPC) || object.spec.hostIPC == false)
-      message: "non-exempt namespaces may not use hostNetwork/hostPID/hostIPC (only the address agent in superdl-pubip runs on the host network)"
-    - expression: "!has(object.spec.hostUsers) || object.spec.hostUsers == false"
-      message: "non-exempt namespaces may not set hostUsers: true explicitly (an absent field passes; tenant namespaces are additionally forced to hostUsers: false by superdl-tenant-pod-baseline)"
-    - expression: >-
-        !has(object.spec.nodeName) ||
-        (request.operation == 'UPDATE' && has(oldObject.spec.nodeName) && object.spec.nodeName == oldObject.spec.nodeName) ||
-        (request.namespace == 'superdl' && has(object.metadata.labels) &&
-         'superdl.io/prewarm' in object.metadata.labels &&
-         object.metadata.labels['superdl.io/prewarm'] == 'true')
-      message: "setting spec.nodeName to bypass the scheduler is forbidden (only the platform prewarm Job is allowed)"
-    - expression: >-
-        !has(object.spec.runtimeClassName) ||
-        (object.spec.runtimeClassName == 'nvidia' || object.spec.runtimeClassName.startsWith('kata-qemu-nvidia-gpu'))
-      message: "runtimeClassName may only be nvidia or a kata-qemu-nvidia-gpu* (Kata NVIDIA guest) class"
+      message: "superdl-netgw and superdl-pubip Pods may not use hostPID/hostIPC, and only the address agent in superdl-pubip runs on the host network"
     - expression: >-
         !variables.netgw || variables.allContainers.all(c,
           c.image.matches('^[^@]+/superdl-netgw@sha256:[0-9a-f]{64}$') &&
@@ -466,200 +256,13 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: superdl-global-pod-guard
+  name: superdl-dataplane-pod-baseline
 spec:
-  policyName: superdl-global-pod-guard
-  validationActions: [Deny]
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: superdl-platform-pod-secret-scope
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: ["*"]
-        resources: ["pods", "pods/ephemeralcontainers"]
-        operations: ["CREATE", "UPDATE"]
-        scope: "Namespaced"
-  matchConditions:
-    - name: superdl-namespace-only
-      expression: "request.namespace == 'superdl'"
-    - name: platform-sa-or-job-controller
-      expression: >-
-        request.userInfo.username.startsWith('system:serviceaccount:superdl:') ||
-        request.userInfo.username == 'system:serviceaccount:kube-system:job-controller'
-  variables:
-    - name: strict
-      expression: "request.userInfo.username.startsWith('system:serviceaccount:superdl:')"
-  validations:
-    - expression: >-
-        !variables.strict ||
-        ((!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default') &&
-         has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false)
-      message: "Pods created by platform SAs in the superdl namespace may not set a serviceAccountName other than default and must set automountServiceAccountToken: false"
-    - expression: >-
-        !has(object.spec.imagePullSecrets) ||
-        object.spec.imagePullSecrets.all(s,
-          has(s.name) &&
-          (s.name == 'superdl-registry-pull' ||
-           (!variables.strict && !s.name.startsWith('superdl-'))))
-      message: "Pods created by the platform / Jobs in the superdl namespace may only use imagePullSecrets: superdl-registry-pull"
-    - expression: >-
-        object.spec.containers.all(c, !has(c.env) || c.env.all(e,
-          !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
-          (has(e.valueFrom.secretKeyRef.name) &&
-           !variables.strict && !e.valueFrom.secretKeyRef.name.startsWith('superdl-')))) &&
-        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.env) || c.env.all(e,
-          !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
-          (has(e.valueFrom.secretKeyRef.name) &&
-           !variables.strict && !e.valueFrom.secretKeyRef.name.startsWith('superdl-'))))) &&
-        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.env) || c.env.all(e,
-          !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
-          (has(e.valueFrom.secretKeyRef.name) &&
-           !variables.strict && !e.valueFrom.secretKeyRef.name.startsWith('superdl-')))))
-      message: "platform Pods in the superdl namespace may not reference superdl-* secrets through secretKeyRef"
-    - expression: >-
-        object.spec.containers.all(c, !has(c.envFrom) || c.envFrom.all(f,
-          !has(f.secretRef) ||
-          (!variables.strict && has(f.secretRef.name) &&
-           (f.secretRef.name in ['superdl-db-migrate', 'superdl-pg-backup'] ||
-            !f.secretRef.name.startsWith('superdl-'))))) &&
-        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.envFrom) || c.envFrom.all(f,
-          !has(f.secretRef) ||
-          (!variables.strict && has(f.secretRef.name) &&
-           (f.secretRef.name in ['superdl-db-migrate', 'superdl-pg-backup'] ||
-            !f.secretRef.name.startsWith('superdl-')))))) &&
-        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.envFrom) || c.envFrom.all(f,
-          !has(f.secretRef) ||
-          (!variables.strict && has(f.secretRef.name) &&
-           (f.secretRef.name in ['superdl-db-migrate', 'superdl-pg-backup'] ||
-            !f.secretRef.name.startsWith('superdl-'))))))
-      message: "envFrom.secretRef in the superdl namespace is limited to superdl-db-migrate and superdl-pg-backup of the migration / backup Jobs"
-    - expression: >-
-        !has(object.spec.volumes) || object.spec.volumes.all(v,
-          (!has(v.secret) ||
-           (!variables.strict && has(v.secret.secretName) && !v.secret.secretName.startsWith('superdl-'))) &&
-          (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s,
-            !has(s.secret) ||
-            (!variables.strict && has(s.secret.name) && !s.secret.name.startsWith('superdl-')))) &&
-          (!has(v.csi) || !has(v.csi.nodePublishSecretRef) ||
-           (!variables.strict && has(v.csi.nodePublishSecretRef.name) &&
-            !v.csi.nodePublishSecretRef.name.startsWith('superdl-'))))
-      message: "mounting platform Secrets (superdl-*) into Pods in the superdl namespace is forbidden (secret / projected / csi volumes)"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: superdl-platform-pod-secret-scope
-spec:
-  policyName: superdl-platform-pod-secret-scope
-  validationActions: [Deny]
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: superdl-platform-job-secret-scope
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["batch"]
-        apiVersions: ["*"]
-        resources: ["jobs"]
-        operations: ["CREATE", "UPDATE"]
-        scope: "Namespaced"
-  matchConditions:
-    - name: superdl-namespace-only
-      expression: "request.namespace == 'superdl'"
-    - name: platform-sa-only
-      expression: "request.userInfo.username.startsWith('system:serviceaccount:superdl:')"
-  variables:
-    - name: podSpec
-      expression: "object.spec.template.spec"
-  validations:
-    - expression: >-
-        (!has(variables.podSpec.serviceAccountName) || variables.podSpec.serviceAccountName == 'default') &&
-        has(variables.podSpec.automountServiceAccountToken) && variables.podSpec.automountServiceAccountToken == false
-      message: "Job templates created by platform SAs may not set a serviceAccountName other than default and must set automountServiceAccountToken: false"
-    - expression: >-
-        !has(variables.podSpec.imagePullSecrets) ||
-        variables.podSpec.imagePullSecrets.all(s, has(s.name) && s.name == 'superdl-registry-pull')
-      message: "Jobs created by platform SAs may only use imagePullSecrets: superdl-registry-pull (prewarm Job)"
-    - expression: >-
-        variables.podSpec.containers.all(c, !has(c.env) || c.env.all(e,
-          !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
-          (has(e.valueFrom.secretKeyRef.name) &&
-           !e.valueFrom.secretKeyRef.name.startsWith('superdl-')))) &&
-        (!has(variables.podSpec.initContainers) || variables.podSpec.initContainers.all(c, !has(c.env) || c.env.all(e,
-          !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
-          (has(e.valueFrom.secretKeyRef.name) &&
-           !e.valueFrom.secretKeyRef.name.startsWith('superdl-')))))
-      message: "Jobs created by platform SAs may not reference superdl-* secrets through secretKeyRef"
-    - expression: >-
-        variables.podSpec.containers.all(c, !has(c.envFrom) || c.envFrom.all(f, !has(f.secretRef))) &&
-        (!has(variables.podSpec.initContainers) ||
-          variables.podSpec.initContainers.all(c, !has(c.envFrom) || c.envFrom.all(f, !has(f.secretRef))))
-      message: "Jobs created by platform SAs may not use envFrom.secretRef (whole-Secret injection)"
-    - expression: >-
-        !has(variables.podSpec.volumes) || variables.podSpec.volumes.all(v,
-          !has(v.secret) &&
-          (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.secret))) &&
-          (!has(v.csi) || !has(v.csi.nodePublishSecretRef)))
-      message: "Jobs created by platform SAs may not mount Secret volumes (secret / projected / csi)"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: superdl-platform-job-secret-scope
-spec:
-  policyName: superdl-platform-job-secret-scope
-  validationActions: [Deny]
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: superdl-node-delete-scope
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: ["*"]
-        resources: ["nodes"]
-        operations: ["DELETE"]
-        scope: "Cluster"
-  matchConditions:
-    - name: platform-sa-only
-      expression: "request.userInfo.username.startsWith('system:serviceaccount:superdl:')"
-  variables:
-    - name: labels
-      expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
-  validations:
-    - expression: >-
-        !('node-role.kubernetes.io/control-plane' in variables.labels) &&
-        !('node-role.kubernetes.io/master' in variables.labels) &&
-        !('node-role.kubernetes.io/etcd' in variables.labels)
-      message: "platform SAs may not delete control-plane/etcd nodes (node.decommission only retires GPU worker nodes)"
-    - expression: >-
-        !('node-restriction.kubernetes.io/superdl-infra' in variables.labels)
-      message: "platform SAs may not delete nodes carrying the infra placement label (the label does not come back when the kubelet re-registers, every platform component would stay Pending)"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: superdl-node-delete-scope
-spec:
-  policyName: superdl-node-delete-scope
+  policyName: superdl-dataplane-pod-baseline
   validationActions: [Deny]
 ---
 # Removed nodes stay out: the platform lists the names it removed as keys of the ConfigMap
-# superdl/superdl-removed-nodes (written by superdl-node-mgr only), and a Node object of a listed
+# superdl/superdl-removed-nodes (written by the cluster worker only), and a Node object of a listed
 # name cannot be created by anyone, the kubelet included. A new install command run on the machine
 # takes the name off the list. A cluster without the ConfigMap admits every name.
 apiVersion: admissionregistration.k8s.io/v1

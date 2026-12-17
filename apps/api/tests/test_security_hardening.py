@@ -276,7 +276,7 @@ class TestProdConfigValidation:
         worker = {**self._complete_prod_kwargs(), "process_role": "worker"}
         domains = {
             name: Settings(**{**worker, "worker_component": name}).secret_domains()
-            for name in ("core", "tenant-mgr", "node-mgr", "prewarm", "image-ops")
+            for name in ("core", "cluster", "image-ops")
         }
         assert [name for name, mounted in domains.items() if "cloud" in mounted] == ["core"]
         assert "cloud" in Settings(**self._complete_prod_kwargs()).secret_domains()
@@ -333,12 +333,12 @@ class TestProdConfigValidation:
         worker.pop("jwt_secret", None)
         worker.pop("admin_edge_token", None)
         assert Settings(**worker).process_role == "worker"
-        tenant_mgr = {**worker, "worker_component": "tenant-mgr", "payment_mock": True}
-        assert Settings(**tenant_mgr).worker_component == "tenant-mgr"
+        cluster = {**worker, "worker_component": "cluster", "payment_mock": True}
+        assert Settings(**cluster).worker_component == "cluster"
         with pytest.raises(ValidationError, match="k8s_backend"):
-            Settings(**{**tenant_mgr, "k8s_backend": "fake"})
+            Settings(**{**cluster, "k8s_backend": "fake"})
         with pytest.raises(ValidationError, match="config_encryption_key"):
-            Settings(**{**tenant_mgr, "config_encryption_key": None})
+            Settings(**{**cluster, "config_encryption_key": None})
         with pytest.raises(ValidationError, match="admin_edge_token"):
             Settings(**{**self._complete_prod_kwargs(), "admin_edge_token": ""})
 

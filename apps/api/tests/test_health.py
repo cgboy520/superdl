@@ -35,7 +35,7 @@ from tests.helpers import (
 
 APP = Path(__file__).resolve().parents[1] / "app"
 NOW = now_utc()
-ALIVE = {"tenant-mgr": ComponentLiveness(alive=1, last_seen_at=NOW)}
+ALIVE = {"cluster": ComponentLiveness(alive=1, last_seen_at=NOW)}
 ALL_CLEAR: dict[str, str | None] = dict.fromkeys(("kata", "hami", "mig", "cpu", "storage"))
 
 
@@ -192,7 +192,7 @@ class TestOtherChecks:
             )
         }
         by_key = {r.key: r for r in checks.worker_checks(_facts(queue=queue))}
-        causes = by_key["queue.tenant-mgr"].causes
+        causes = by_key["queue.cluster"].causes
         assert [(c.code, c.params["task_type"]) for c in causes] == [
             ("queue.stuck", "instance.converge"),
             ("queue.dead", "instance.converge"),
@@ -206,7 +206,7 @@ class TestOtherChecks:
             "down",
             "worker.down",
         )
-        assert by_key["worker.prewarm"].state == "unknown"
+        assert by_key["worker.image-ops"].state == "unknown"
         assert by_key["api"].causes[0].code == "api.never_seen"
 
 

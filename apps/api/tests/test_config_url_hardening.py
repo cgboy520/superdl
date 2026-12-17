@@ -131,8 +131,8 @@ class TestNetgwSettings:
         assert ok.parsed_netgw_egress_ips() == ("203.0.113.7", "198.51.100.1")
 
     def test_prod_requires_the_digest_pinned_gateway_image(self):
-        """Fails when prod could start gateways from a movable tag or another repository (admission
-        policy 4 would refuse their Pods)."""
+        """Fails when prod could start gateways from a movable tag or another repository (the
+        admission policy would refuse their Pods)."""
         for bad in (
             "harbor.example.cn/superdl/superdl-netgw:1.0",
             "harbor.example.cn/superdl/other@sha256:" + "a" * 64,

@@ -40,9 +40,9 @@ class TestQueryBuilder:
                 ' | json component="component" | component="core"',
             ),
             (
-                {"source": "worker", "component": "prewarm", "level": "error"},
+                {"source": "worker", "component": "image-ops", "level": "error"},
                 '{namespace="superdl", container="worker"}'
-                ' | json component="component" | component="prewarm"'
+                ' | json component="component" | component="image-ops"'
                 ' | json level="level" | level="error"',
             ),
             ({"source": "api", "component": "core"}, '{namespace="superdl", container="api"}'),

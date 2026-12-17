@@ -7,8 +7,7 @@ IMAGE_PREFIX="${SUPERDL_IMAGE_PREFIX:?SUPERDL_IMAGE_PREFIX missing (Harbor proje
 K8S_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../deploy/app/k8s" && pwd)"
 NS=superdl
 IMAGES=(api web admin)
-WRITERS=(superdl-api superdl-worker superdl-worker-tenant-mgr superdl-worker-node-mgr
-  superdl-worker-prewarm superdl-worker-image-ops)
+WRITERS=(superdl-api superdl-worker superdl-worker-cluster superdl-worker-image-ops)
 WRITER_SELECTOR='app in (superdl-api,superdl-worker)'
 CHECKPOINT=superdl-release-maintenance
 STOP_TIMEOUT="${SUPERDL_RELEASE_STOP_TIMEOUT:-900}"
@@ -105,11 +104,9 @@ render_checked() {
   printf '%s\n' "$out"
 }
 
-echo "==> preflight: the eight VAP admission policies must exist in the cluster as Deny"
+echo "==> preflight: the admission policies must exist in the cluster as Deny"
 vap_missing=0
-for b in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-field-scope \
-  superdl-global-pod-guard superdl-platform-pod-secret-scope superdl-platform-job-secret-scope \
-  superdl-node-delete-scope superdl-node-registration; do
+for b in superdl-tenant-pod-baseline superdl-dataplane-pod-baseline superdl-node-registration; do
   actions="$(kubectl get validatingadmissionpolicybinding "$b" \
     -o jsonpath='{.spec.validationActions[*]}' 2> /dev/null || true)"
   if [[ -z "$actions" ]]; then
@@ -123,11 +120,23 @@ for b in superdl-platform-sa-scope superdl-tenant-pod-baseline superdl-node-fiel
     vap_missing=1
   fi
 done
+# A policy under the platform's name prefix that this release does not ship keeps denying what the
+# new workers write.
+vap_live="$(kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding -o name)"
+while IFS= read -r b; do
+  case "$b" in
+    "" | superdl-tenant-pod-baseline | superdl-dataplane-pod-baseline | superdl-node-registration) ;;
+    *)
+      echo "::error::admission policy $b is not part of this release (run deploy/cluster/apply.sh first)" >&2
+      vap_missing=1
+      ;;
+  esac
+done < <(sed -n 's#^.*/\(superdl-.*\)$#\1#p' <<< "$vap_live")
 if [[ "$vap_missing" -ne 0 ]]; then
   echo "::error::admission policies incomplete, aborting the release (deploy/cluster/admission/tenant-restrictions.yaml)" >&2
   exit 1
 fi
-echo "all eight admission policy Bindings are Deny"
+echo "every admission policy Binding is Deny"
 
 echo "==> preflight: namespace and platform image pull Secret"
 # First install bootstraps the namespace and Secrets out of band, before any dry-run.
@@ -178,7 +187,7 @@ if [[ -n "$checkpoint" && "${SUPERDL_RELEASE_RESUME:-}" != yes ]]; then
 fi
 
 declare -A REPLICAS=() EXISTS=()
-defaults=(2 2 2 1 1 1)
+defaults=(2 2 2 1)
 for i in "${!WRITERS[@]}"; do
   d="${WRITERS[$i]}"
   live="$(kubectl -n "$NS" get deployment "$d" --ignore-not-found \
@@ -194,6 +203,16 @@ for i in "${!WRITERS[@]}"; do
   [[ "$replicas" =~ ^[0-9]+$ ]] || fail "invalid/missing saved replica count for $d"
   REPLICAS[$d]="$replicas"
 done
+
+# Writer Deployments in the cluster that this release does not ship: they run the old code, so
+# they are deleted with the stop and none outlives the migration.
+RETIRED=()
+live_writers="$(kubectl -n "$NS" get deployments -l "$WRITER_SELECTOR" \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')"
+while IFS= read -r d; do
+  [[ -z "$d" || " ${WRITERS[*]} " == *" $d "* ]] || RETIRED+=("$d")
+done <<< "$live_writers"
+[[ "${#RETIRED[@]}" -eq 0 ]] || echo "this release removes the writer Deployments it no longer ships: ${RETIRED[*]}"
 
 # Freeze both versions locally before the first cluster write. Kustomize's replica
 # transformer avoids line-based YAML rewriting and keeps new writers at zero too.
@@ -239,7 +258,7 @@ for file in config stopped started; do
 done
 kubectl create --dry-run=server -f "$work/migrate.yaml" >/dev/null
 
-echo '==> stop: save replicas, scale API and all five workers to zero, wait for old Pods'
+echo '==> stop: save replicas, scale API and every worker to zero, wait for old Pods'
 if [[ -z "$checkpoint" ]]; then
   literals=()
   for d in "${WRITERS[@]}"; do literals+=("--from-literal=$d=${REPLICAS[$d]}"); done
@@ -249,6 +268,9 @@ fi
 stopping=yes
 for d in "${WRITERS[@]}"; do
   [[ -z "${EXISTS[$d]}" ]] || kubectl -n "$NS" scale "deployment/$d" --replicas=0
+done
+for d in "${RETIRED[@]}"; do
+  kubectl -n "$NS" delete deployment "$d" --ignore-not-found
 done
 
 assert_zero_desired() {

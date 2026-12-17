@@ -88,6 +88,7 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
     """One full reconciliation round, returns action counts."""
     counts = _new_counts()
     for stage in (
+        _converge_namespaces,
         _reconcile_instances,
         _adopt_cards,
         _reclaim_leaked_pods,
@@ -99,6 +100,15 @@ async def reconcile_once(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
             logger.exception("reconcile_stage_failed", stage=stage.__name__)
     await _refresh_port_pool_gauge(sm)
     return counts
+
+
+async def _converge_namespaces(
+    sm: async_sessionmaker[AsyncSession], counts: dict[str, int]
+) -> None:
+    """Tenant namespaces whose baseline is not the current one are rewritten (a changed role
+    binding, policy, quota or limit range reaches the namespaces that exist)."""
+    del sm
+    counts["namespaces_converged"] += await get_orchestrator().converge_tenant_namespaces()
 
 
 async def _adopt_cards(sm: async_sessionmaker[AsyncSession], counts: dict[str, int]) -> None:
@@ -384,6 +394,7 @@ def _new_counts() -> dict[str, int]:
             "to_stopped",
             "to_released",
             "leaked",
+            "namespaces_converged",
             "cards_adopted",
             "delete_repaired",
             "force_deleted",

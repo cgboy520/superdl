@@ -622,6 +622,7 @@
     "signup_requests": "登录请求"
   },
   "component": {
+    "admission": "准入策略",
     "cert_manager": "证书",
     "dcgm": "显卡指标",
     "gateway": "实例入口",
@@ -678,11 +679,9 @@
   },
   "process": {
     "api": "接口服务",
+    "cluster": "实例与节点",
     "core": "计费与通知",
-    "image-ops": "镜像",
-    "node-mgr": "节点",
-    "prewarm": "镜像预热",
-    "tenant-mgr": "实例"
+    "image-ops": "镜像"
   },
   "pull": {
     "denied": "镜像仓库拒绝拉取",

@@ -343,6 +343,34 @@ class TestClusterEndpoints:
             for f in [*c["facts"], c["headline"] or {"value": ""}]:
                 assert not any("\u4e00" <= ch <= "\u9fff" for ch in f["value"]), f
 
+    async def test_admission_policies_are_a_checked_item(self, sm, fake_auto_ready, client):
+        """Fails when a missing admission policy stays invisible: without it the cluster admits
+        every Pod and nothing else reports that."""
+        from app.modules.nodes.patrol import node_spec_patrol
+
+        headers = await admin_headers(sm, client, role="readonly")
+
+        async def admission() -> dict:
+            await node_spec_patrol(sm)
+            body = (await client.get("/api/admin/v1/cluster/status", headers=headers)).json()
+            return next(c for c in body["components"] if c["key"] == "admission")
+
+        item = await admission()
+        assert item["state"] == "ok" and item["headline"]["value"] == "3/3"
+        assert item["facts"] == [] and item["fix_hint"] is None
+
+        fake_auto_ready.probe_admission_missing = {"superdl-tenant-pod-baseline"}
+        item = await admission()
+        assert item["state"] == "down" and item["headline"]["value"] == "2/3"
+        assert item["facts"] == [
+            {"key": "policiesMissing", "value": "superdl-tenant-pod-baseline", "tone": "bad"}
+        ]
+        assert "admission/tenant-restrictions.yaml" in item["fix_hint"]
+
+    def test_admission_policies_not_read_are_unknown(self):
+        """Fails when an unreadable policy list reads as either verdict."""
+        assert health.admission_facts([]).state == "unknown"
+
     async def test_status_empty_cache_shows_checklist(self, sm, client):
         """Without a probe cache the component state is unknown and the install commands are still
         returned."""

@@ -128,6 +128,7 @@ ComponentKey = Literal[
     "gateway",
     "cert_manager",
     "monitoring",
+    "admission",
 ]
 
 

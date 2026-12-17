@@ -104,11 +104,11 @@ describe("background tasks", () => {
 
   it("a process's queue is the sum and the longest wait of its own task types", () => {
     const types = [
-      queue("instance.converge", "tenant-mgr", { pending: 2, oldest_pending_age_seconds: 40 }),
-      queue("instance.disk_cleanup", "tenant-mgr", { pending: 1, oldest_pending_age_seconds: 90 }),
-      queue("image.prewarm", "prewarm", { pending: 7, oldest_pending_age_seconds: 5 }),
+      queue("instance.converge", "cluster", { pending: 2, oldest_pending_age_seconds: 40 }),
+      queue("instance.disk_cleanup", "cluster", { pending: 1, oldest_pending_age_seconds: 90 }),
+      queue("custom_image.import", "image-ops", { pending: 7, oldest_pending_age_seconds: 5 }),
     ];
-    expect(processQueue("tenant-mgr", types)).toEqual({ pending: 3, oldest: 90 });
+    expect(processQueue("cluster", types)).toEqual({ pending: 3, oldest: 90 });
     expect(processQueue("core", types)).toEqual({ pending: 0, oldest: 0 });
   });
 

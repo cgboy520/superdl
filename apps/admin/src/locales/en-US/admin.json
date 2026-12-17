@@ -1525,6 +1525,7 @@
       },
       "commands": "Diagnostic commands",
       "criterion": {
+        "admission": "Every admission policy of the platform exists and is bound as Deny",
         "cert_manager": "The cert-manager controller, webhook and cainjector are ready",
         "dcgm": "The dcgm-exporter DaemonSet is fully rolled out",
         "gateway": "Gateway superdl has Programmed=True; each listener is judged separately",
@@ -1566,6 +1567,8 @@
         "operandCount": "Operands",
         "podsNotReady": "Not ready",
         "podsTotal": "Objects",
+        "policies": "Policies in force",
+        "policiesMissing": "Not in force",
         "poolNodes": "Ready nodes in pool",
         "pools": "Pools",
         "present": "RuntimeClass",
@@ -1605,6 +1608,7 @@
     "history": "Recent changes",
     "historyEmpty": "No recent changes",
     "impact": {
+      "admission": "Instances start without the platform's security checks, and removed nodes can join again.",
       "cert_manager": "Certificates cannot be issued or renewed.",
       "dcgm": "GPU charts of nodes and instances have no data.",
       "gateway": "Users cannot open the web entry of their instances.",

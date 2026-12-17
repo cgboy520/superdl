@@ -1,6 +1,6 @@
-"""Single-row storage status written by the storage patrol (tenant-mgr): reachability of the Ceph
-cluster and the subvolume group's usage. The dispatch gate and the admin cluster page read it,
-never Ceph itself."""
+"""Single-row storage status written by the storage patrol (cluster worker): reachability of the
+Ceph cluster and the subvolume group's usage. The dispatch gate and the admin cluster page read
+it, never Ceph itself."""
 
 from datetime import datetime, timedelta
 

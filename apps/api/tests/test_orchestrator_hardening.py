@@ -144,6 +144,19 @@ class TestBlockedPortRecheck:
             assert row.blocked is False
 
 
+class TestNamespaceBaseline:
+    async def test_full_pass_rewrites_namespaces_on_an_older_baseline(self, sm, fake, monkeypatch):
+        """Fails when a changed role binding, policy or quota waits for the account's next
+        instance: after an upgrade the worker cannot reach the instances that already run."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
+        await fake.ensure_namespace("tenant-7")
+        assert (await reconcile_once(sm))["namespaces_converged"] == 0
+        monkeypatch.setitem(orchestrator_mod.TENANT_QUOTA, "pods", "7")
+        assert (await reconcile_once(sm))["namespaces_converged"] == 1
+        assert (await reconcile_once(sm))["namespaces_converged"] == 0
+
+
 class TestStartingTimeout:
     async def test_starting_timeout_fails_and_keeps_disk(self, client, sm, fake, ceph):
         """starting timeout takes the starting→failed edge: Pod cleared, port returned, instance

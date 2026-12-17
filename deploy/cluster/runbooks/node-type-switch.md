@@ -9,8 +9,8 @@ GPU-less nodes do not take part.
 (`kata-deploy` follows `node-restriction.kubernetes.io/superdl-pool=kata`, the HAMi device plugin follows
 `node-restriction.kubernetes.io/superdl-pool=hami`, gpu-operator's vfio-manager and sandbox plugin follow
 `nvidia.com/gpu.deploy.*`); binding and unbinding for whole-card passthrough is done at runtime by vfio-manager. IOMMU is part of the install baseline and does not change with the pool.
-The pool label key carries the `node-restriction.kubernetes.io/` prefix: the NodeRestriction admission plugin forbids kubelets to set or change it, only the platform SA
-(admission policy ③ allows exactly this key) may write it; the `superdl-infra` placement key shares the prefix but even the platform SA cannot touch it.
+The pool label key carries the `node-restriction.kubernetes.io/` prefix: the NodeRestriction admission plugin forbids kubelets to set or change it, only the cluster worker
+writes it; the `superdl-infra` placement key shares the prefix and the platform never writes it.
 Endpoints and invariants are in [`docs/reference/nodes.md`](../../../docs/reference/nodes.md).
 
 ## Prerequisites

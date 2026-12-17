@@ -622,6 +622,7 @@
     "signup_requests": "Sign-in requests"
   },
   "component": {
+    "admission": "Admission policies",
     "cert_manager": "Certificates",
     "dcgm": "GPU metrics",
     "gateway": "Instance entry",
@@ -678,11 +679,9 @@
   },
   "process": {
     "api": "API",
+    "cluster": "Instances and nodes",
     "core": "Billing and notifications",
-    "image-ops": "Images",
-    "node-mgr": "Nodes",
-    "prewarm": "Image prewarm",
-    "tenant-mgr": "Instances"
+    "image-ops": "Images"
   },
   "pull": {
     "denied": "The registry refused the pull",

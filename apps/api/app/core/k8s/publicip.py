@@ -88,8 +88,8 @@ def build_public_ip_netpol(spec: PublicIpSpec) -> "client.V1NetworkPolicy":
 
 
 def build_egress_policy(spec: PublicIpSpec, *, node: str, boot_id: str) -> dict[str, Any]:
-    """The shape admission policy 1 pins: one instance of one tenant namespace, one node by host
-    name, one egress address. Private destinations keep the node's address."""
+    """One instance of one tenant namespace, one node by host name, one egress address. Private
+    destinations keep the node's address."""
     return {
         "apiVersion": f"{EGRESS_POLICY_GROUP}/{EGRESS_POLICY_VERSION}",
         "kind": "CiliumEgressGatewayPolicy",

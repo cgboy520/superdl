@@ -3990,7 +3990,8 @@
               "storage",
               "gateway",
               "cert_manager",
-              "monitoring"
+              "monitoring",
+              "admission"
             ],
             "title": "Key",
             "type": "string"
@@ -4251,7 +4252,8 @@
               "storage",
               "gateway",
               "cert_manager",
-              "monitoring"
+              "monitoring",
+              "admission"
             ],
             "title": "Key",
             "type": "string"

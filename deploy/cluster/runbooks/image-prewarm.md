@@ -8,7 +8,7 @@ Three layers:
 
 ## Pull credentials (never on nodes)
 
-- Before creating an instance Pod / prewarm Job the platform writes the robot credentials from the effective configuration as `superdl-registry-pull` (`kubernetes.io/dockerconfigjson`) into the platform namespace and the tenant's namespace (skipped when the annotation fingerprint matches); Pods / Jobs reference it through `imagePullSecrets`; with a public project nothing is generated or referenced.
+- Before creating an instance Pod / prewarm Job the platform writes the robot credentials from the effective configuration as `superdl-registry-pull` (`kubernetes.io/dockerconfigjson`) into the tenant's namespace, `superdl-prewarm` and the platform namespace (skipped when the annotation fingerprint matches); Pods / Jobs reference it through `imagePullSecrets`; with a public project nothing is generated or referenced.
 - The platform's own images (api / web / admin): at first install create the Secret of the same name by hand following `deploy/README.md` "Production release flow"; once the robot is entered in the configuration centre the worker overwrites it by fingerprint.
 - **Rotation**: generate a new Secret in Harbor → save under admin "Image registry" → create one instance and confirm the pull succeeds → revoke the old Secret in Harbor; nodes are not touched.
 - The node `registries.yaml` (generated on GPU nodes by node-join.sh from the platform configuration; distributed to server nodes by ansible from `deploy/cluster/rke2/registries.yaml`) only carries Spegel / proxy cache mirrors / the self-signed CA, no auth.

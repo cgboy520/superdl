@@ -19,7 +19,7 @@ RETIRE_TASK_TYPE = "service.retire"
 _RETIRE_RETRY = RetryPolicy(max_retries=30, backoff_base_seconds=20)
 
 
-@outbox_handler(RETIRE_TASK_TYPE, component=WorkerComponent.TENANT_MGR, retry=_RETIRE_RETRY)
+@outbox_handler(RETIRE_TASK_TYPE, component=WorkerComponent.CLUSTER, retry=_RETIRE_RETRY)
 async def handle_retire(session: AsyncSession, task: OutboxTask) -> None:
     """Lock the old instance first, then read the service; when it is not current and in
     stopping/stopped/frozen/failed, call the release primitive.

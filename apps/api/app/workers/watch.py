@@ -1,4 +1,4 @@
-"""Pod watch of the tenant-mgr worker: an instance moves the moment its Pod changes, instead of
+"""Pod watch of the cluster worker: an instance moves the moment its Pod changes, instead of
 waiting for the next pass of the reconciler."""
 
 import asyncio
@@ -23,7 +23,7 @@ STANDBY_SECONDS = 15.0
 async def watch_instance_pods(
     sm: async_sessionmaker[AsyncSession], leads: Callable[[], Awaitable[bool]]
 ) -> None:
-    """Runs until cancelled. While this process leads the tenant-mgr component it follows the
+    """Runs until cancelled. While this process leads the cluster component it follows the
     instance Pods and converges the instance of every event."""
     while True:
         leading = await leads()

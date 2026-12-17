@@ -59,8 +59,8 @@ Enter the same single-operator maintenance window as a release: suspend GitOps, 
 
 ```bash
 kubectl -n superdl scale deploy superdl-api --replicas=0
-kubectl -n superdl scale deploy superdl-worker superdl-worker-tenant-mgr \
-  superdl-worker-node-mgr superdl-worker-prewarm superdl-worker-image-ops --replicas=0
+kubectl -n superdl scale deploy superdl-worker superdl-worker-cluster \
+  superdl-worker-image-ops --replicas=0
 
 ```
 
@@ -72,7 +72,7 @@ kubectl -n superdl wait --for=delete pod \
 kubectl -n superdl get pods -l 'app in (superdl-api,superdl-worker)' -o name
 ```
 
-Once the API and all 5 worker Deployments have stopped writing, restore into a new database; **never overwrite the production database in place**. Readiness failure alone is not evidence of stopped writers.
+Once the API and every worker Deployment have stopped writing, restore into a new database; **never overwrite the production database in place**. Readiness failure alone is not evidence of stopped writers.
 
 ```bash
 createdb superdl_restore
@@ -93,9 +93,8 @@ kubectl -n superdl scale deploy superdl-api --replicas=2
 After the API `/readyz` and the business smoke pass, restore every worker to its recorded replica count and update the GitOps source before resuming reconciliation/autoscaling. The following shows the defaults from `03-worker.yaml` (use the recorded counts if different):
 
 ```bash
-kubectl -n superdl scale deploy superdl-worker superdl-worker-tenant-mgr --replicas=2
-kubectl -n superdl scale deploy superdl-worker-node-mgr superdl-worker-prewarm \
-  superdl-worker-image-ops --replicas=1
+kubectl -n superdl scale deploy superdl-worker superdl-worker-cluster --replicas=2
+kubectl -n superdl scale deploy superdl-worker-image-ops --replicas=1
 ```
 
 Announce the restore point to users; recharges after the restore point follow the channel statements and are credited one by one through the admin "Backfill".

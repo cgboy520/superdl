@@ -316,8 +316,8 @@ async def main() -> None:
         asyncio.create_task(heartbeat_loop(worker_id, components)),
         asyncio.create_task(leadership.run()),
     ]
-    if WorkerComponent.TENANT_MGR.value in components:
-        leads = partial(leadership.confirm, WorkerComponent.TENANT_MGR)
+    if WorkerComponent.CLUSTER.value in components:
+        leads = partial(leadership.confirm, WorkerComponent.CLUSTER)
         background.append(asyncio.create_task(watch_instance_pods(get_sessionmaker(), leads)))
     try:
         await outbox_loop(worker_id, task_types_for(component))

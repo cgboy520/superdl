@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.gpu_models import canonical_gpu_model, default_vram_gb, mig_profile
 from app.core.k8s import health
 from app.core.k8s.base import (
+    ADMISSION_POLICIES,
     CEPH_CSI_DRIVER,
     GPU_MODEL_NODE_LABEL,
     INSTANCE_LABEL,
@@ -26,6 +27,7 @@ from app.core.k8s.base import (
     NETGW_LABEL,
     NETGW_NAMESPACE,
     POOL_NODE_LABEL,
+    PREWARM_NAMESPACE,
     PUBIP_NAMESPACE,
     REMOVED_NODES_CONFIGMAP,
     WORKSPACE_CONTAINER,
@@ -48,6 +50,7 @@ from app.core.k8s.base import (
     netgw_object_name,
 )
 from app.core.k8s.health import (
+    AdmissionRow,
     CsiDriverRow,
     ListenerRow,
     NodeRow,
@@ -147,7 +150,12 @@ class FakeCluster(MemoryKube):
         self.schedulable: Callable[[Any], bool] = lambda _pod: True
         self.removed_claims: list[tuple[str, str]] = []
         settings = get_settings()
-        for namespace in ("kube-system", settings.k8s_platform_namespace, NETGW_NAMESPACE):
+        for namespace in (
+            "kube-system",
+            settings.k8s_platform_namespace,
+            NETGW_NAMESPACE,
+            PREWARM_NAMESPACE,
+        ):
             self.put(NAMESPACE, client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace)))
         self.put(NAMESPACE, client.V1Namespace(metadata=client.V1ObjectMeta(name=PUBIP_NAMESPACE)))
         self.put(
@@ -259,6 +267,8 @@ class FakeOrchestrator(Orchestrator):
         self.probe_gpu_operand_ready: int | None = None
         self.probe_unprogrammed_listeners: tuple[str, ...] = ()
         self.probe_ceph_csi_ready = True
+        #: Admission policies the probe reports as not in force.
+        self.probe_admission_missing: set[str] = set()
         self.detail_pods: dict[str, tuple[ComponentObject, ...]] = {}
         self.detail_events: dict[str, tuple[ComponentObject, ...]] = {}
         self.probe_k8s_version = _FAKE_K8S_VERSION
@@ -553,7 +563,7 @@ class FakeOrchestrator(Orchestrator):
     def set_prewarm_state(self, node_name: str, image_ref: str, state: str) -> None:
         """Set the prewarm Job status directly (running / succeeded / failed), creating the Job
         when the platform has not."""
-        namespace = self.settings.k8s_platform_namespace
+        namespace = PREWARM_NAMESPACE
         name = self._prewarm_job_name(node_name, image_ref)
         job = self.cluster.peek(JOB, name, namespace)
         if job is None:
@@ -743,6 +753,14 @@ class FakeOrchestrator(Orchestrator):
                 for name, port, proto in _FAKE_LISTENERS
             ],
             gateway_reason="",
+            admission=[
+                AdmissionRow(
+                    name,
+                    present=name not in self.probe_admission_missing,
+                    bound=name not in self.probe_admission_missing,
+                )
+                for name in ADMISSION_POLICIES
+            ],
             allocatable_gpu=sum(self.pool_capacity.values()),
             driver_version="580.173.02",
         )

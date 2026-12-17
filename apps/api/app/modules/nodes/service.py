@@ -1090,6 +1090,7 @@ def _helmfile(distro: str | None, release: str) -> str:
 
 
 _NVIDIA_RC_FIX = "install nvidia-container-toolkit on the node, then restart k3s/rke2"
+_ADMISSION_FIX = "kubectl apply -f deploy/cluster/admission/tenant-restrictions.yaml"
 
 _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     ("nodes", None, f"kubectl get node -o wide -L {POOL_NODE_LABEL}"),
@@ -1111,6 +1112,11 @@ _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     ("gateway", "envoy-gateway", "kubectl -n superdl get gateway superdl -o yaml"),
     ("cert_manager", "cert-manager", "kubectl -n superdl get certificate"),
     ("monitoring", "kube-prometheus-stack", "kubectl -n monitoring get sts,ds"),
+    (
+        "admission",
+        None,
+        "kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding",
+    ),
 )
 
 
@@ -1213,6 +1219,8 @@ def _component_out(
 def _fix_hint(key: ComponentKey, release: str | None, distro: str | None) -> str | None:
     if key == "nvidia_runtimeclass":
         return _NVIDIA_RC_FIX
+    if key == "admission":
+        return _ADMISSION_FIX
     return _helmfile(distro, release) if release else None
 
 

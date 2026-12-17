@@ -5,6 +5,7 @@ Instance Pod, SSH Service and HTTPRoute use the instance name; the Jupyter and s
 Services carry suffixes.
 """
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Mapping, Sequence
@@ -16,6 +17,7 @@ from kubernetes_asyncio import client
 from app.core.config import get_settings
 from app.core.k8s import health
 from app.core.k8s.base import (
+    ADMISSION_POLICIES,
     CEPH_CSI_DRIVER,
     CEPH_CSI_NODEPLUGIN_SUFFIX,
     EGRESS_BLOCKED_TCP_PORTS,
@@ -46,6 +48,7 @@ from app.core.k8s.base import (
     ORG_MOUNT_LABEL,
     ORG_MOUNT_REV_LABEL,
     POOL_NODE_LABEL,
+    PREWARM_NAMESPACE,
     PRIVATE_CIDRS,
     PUBIP_APPLIED_CONFIGMAP,
     PUBIP_BOOT_ANNOTATION,
@@ -87,6 +90,7 @@ from app.core.k8s.base import (
     service_endpoint_service_name,
 )
 from app.core.k8s.health import (
+    AdmissionRow,
     CsiDriverRow,
     ListenerRow,
     NodeRow,
@@ -94,6 +98,8 @@ from app.core.k8s.health import (
     WorkloadRow,
 )
 from app.core.k8s.kube import (
+    ADMISSION_BINDING,
+    ADMISSION_POLICY,
     CERTIFICATE,
     CONFIG_MAP,
     CSI_DRIVER,
@@ -394,9 +400,12 @@ TENANT_QUOTA = {
 }
 TENANT_LIMIT_DEFAULT_REQUEST = {"cpu": "100m", "memory": "256Mi", "ephemeral-storage": "1Gi"}
 TENANT_LIMIT_DEFAULT = {"cpu": "8", "memory": "32Gi", "ephemeral-storage": "64Gi"}
-TENANT_MGR_ROLE_NAME = "superdl-tenant-mgr-secrets"
-TENANT_SECRETS_CLUSTER_ROLE = "superdl-tenant-secrets"
-TENANT_MGR_SA_NAME = "superdl-tenant-mgr"
+# Tenant namespaces: the cluster worker holds its namespaced write access only through the
+# RoleBinding ensure_namespace writes there, to the ClusterRole of 01-rbac.yaml.
+TENANT_ROLE_BINDING = "superdl-tenant"
+TENANT_CLUSTER_ROLE = "superdl-tenant"
+CLUSTER_WORKER_SA = "superdl-cluster"
+BINDING_SETTLE_SECONDS = (0.2, 0.5, 1.0, 2.0)
 
 TENANT_EPHEMERAL_REQUEST = f"{INSTANCE_SCRATCH_GI}Gi"
 TENANT_EPHEMERAL_LIMIT = "64Gi"
@@ -881,6 +890,7 @@ def _assemble_probe(
     rcs: list[RuntimeClassRow],
     drivers: list[CsiDriverRow],
     nodes: "_NodeProbe",
+    admission: list[AdmissionRow],
     *,
     error: str | None,
 ) -> ClusterProbe:
@@ -905,6 +915,7 @@ def _assemble_probe(
             gateway_programmed=gw.programmed,
             gateway_address=gw.address,
             listeners=gw.listeners,
+            admission=admission,
             gateway_reason=gw.reason,
             allocatable_gpu=nodes.allocatable_gpu,
             driver_version=nodes.driver_version,
@@ -949,9 +960,11 @@ class Orchestrator:
         self.kube = kube
         self.settings = get_settings()
 
-    async def ensure_namespace(self, namespace: str) -> None:
-        """Tenant namespace with its role binding, default policy, quota and limit range. The set
-        is applied when its fingerprint differs from the one recorded on the namespace."""
+    def _tenant_baseline(
+        self, namespace: str
+    ) -> tuple[dict[str, str], list[tuple[Kind, Any]], str]:
+        """Labels, objects and fingerprint of a tenant namespace's baseline. The role binding
+        comes first: every other object is written with the access it grants."""
         baseline: list[tuple[Kind, Any]] = [
             (ROLE_BINDING, self._tenant_role_binding(namespace)),
             (NETWORK_POLICY, self._tenant_netpol(namespace)),
@@ -982,46 +995,95 @@ class Orchestrator:
         ]
         labels = {MANAGED_LABEL: "true", **TENANT_NS_PSA_LABELS}
         wire = json.dumps([labels, *(to_dict(obj) for _kind, obj in baseline)], sort_keys=True)
-        fingerprint = hashlib.sha256(wire.encode()).hexdigest()[:32]
+        return labels, baseline, hashlib.sha256(wire.encode()).hexdigest()[:32]
+
+    async def ensure_namespace(self, namespace: str) -> None:
+        """Tenant namespace with its role binding, default policy, quota and limit range. The set
+        is applied when its fingerprint differs from the one recorded on the namespace."""
+        labels, baseline, fingerprint = self._tenant_baseline(namespace)
         existing = await self.kube.get(NAMESPACE, namespace)
-        if (
-            existing is not None
-            and annotations_of(existing).get(TENANT_BASELINE_ANNOTATION) == fingerprint
-        ):
+        if existing is None:
+            await self._create_missing(
+                NAMESPACE,
+                client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace, labels=labels)),
+            )
+        elif annotations_of(existing).get(TENANT_BASELINE_ANNOTATION) == fingerprint:
             return
-        await self.kube.apply(
-            NAMESPACE,
-            client.V1Namespace(metadata=client.V1ObjectMeta(name=namespace, labels=labels)),
-        )
-        for kind, obj in baseline:
-            await self.kube.apply(kind, obj)
-        await self.kube.apply(
+        await self._apply_baseline(namespace, labels, baseline, fingerprint)
+
+    async def _apply_baseline(
+        self, namespace: str, labels: dict[str, str], baseline: list[tuple[Kind, Any]], mark: str
+    ) -> None:
+        """Write the baseline of an existing namespace and record its fingerprint. The binding is
+        created (the worker holds create across the cluster, everything else through the binding);
+        one that exists is rewritten through the access it grants."""
+        (_kind, binding), *rest = baseline
+        try:
+            await self.kube.create(ROLE_BINDING, binding)
+        except KubeError as exc:
+            if not exc.conflict:
+                raise
+            await self.kube.apply(ROLE_BINDING, binding)
+        for kind, obj in rest:
+            await self._apply_once_bound(kind, obj)
+        await self._apply_once_bound(
             NAMESPACE,
             client.V1Namespace(
                 metadata=client.V1ObjectMeta(
                     name=namespace,
                     labels=labels,
-                    annotations={TENANT_BASELINE_ANNOTATION: fingerprint},
+                    annotations={TENANT_BASELINE_ANNOTATION: mark},
                 )
             ),
         )
 
+    async def _apply_once_bound(self, kind: Kind, obj: Any) -> None:
+        """Apply, waiting out the moment the API server needs to see a role binding just written
+        (403 until then)."""
+        for delay in BINDING_SETTLE_SECONDS:
+            try:
+                await self.kube.apply(kind, obj)
+            except KubeError as exc:
+                if exc.status != 403:
+                    raise
+                await asyncio.sleep(delay)
+            else:
+                return
+        await self.kube.apply(kind, obj)
+
+    async def converge_tenant_namespaces(self) -> int:
+        """Bring every tenant namespace whose recorded baseline differs to the current one (a
+        changed binding, policy, quota or limit range reaches the namespaces that already
+        exist). Returns how many were rewritten."""
+        prefix = self.settings.k8s_namespace_prefix
+        rewritten = 0
+        for ns in await self.kube.list(NAMESPACE, labels=f"{MANAGED_LABEL}=true"):
+            name = str(ns.metadata.name)
+            if not name.startswith(prefix) or deleting(ns):
+                continue
+            labels, baseline, fingerprint = self._tenant_baseline(name)
+            if annotations_of(ns).get(TENANT_BASELINE_ANNOTATION) == fingerprint:
+                continue
+            await self._apply_baseline(name, labels, baseline, fingerprint)
+            rewritten += 1
+        return rewritten
+
     def _tenant_role_binding(self, namespace: str) -> "client.V1RoleBinding":
-        """Binds the pre-created ClusterRole superdl-tenant-secrets (01-rbac.yaml, no cluster-level
-        binding) to tenant-mgr in the tenant namespace."""
+        """Binds the ClusterRole superdl-tenant (01-rbac.yaml, no cluster-level binding) to the
+        cluster worker in the tenant namespace."""
         return client.V1RoleBinding(
             metadata=client.V1ObjectMeta(
-                name=TENANT_MGR_ROLE_NAME, namespace=namespace, labels={MANAGED_LABEL: "true"}
+                name=TENANT_ROLE_BINDING, namespace=namespace, labels={MANAGED_LABEL: "true"}
             ),
             role_ref=client.V1RoleRef(
                 api_group="rbac.authorization.k8s.io",
                 kind="ClusterRole",
-                name=TENANT_SECRETS_CLUSTER_ROLE,
+                name=TENANT_CLUSTER_ROLE,
             ),
             subjects=[
                 client.RbacV1Subject(
                     kind="ServiceAccount",
-                    name=TENANT_MGR_SA_NAME,
+                    name=CLUSTER_WORKER_SA,
                     namespace=self.settings.k8s_platform_namespace,
                 )
             ],
@@ -1735,6 +1797,7 @@ class Orchestrator:
         runtime_classes = await step("runtimeclasses", self._runtime_class_rows(), [])
         csi_drivers = await step("csidrivers", self._csi_driver_rows(), [])
         nodes = await step("nodes", self._probe_nodes(), _NodeProbe())
+        admission = await step("admission", self._admission_rows(), [])
         return _assemble_probe(
             git_version or None,
             workloads,
@@ -1742,8 +1805,22 @@ class Orchestrator:
             runtime_classes,
             csi_drivers,
             nodes,
+            admission,
             error="; ".join(errors) or None,
         )
+
+    async def _admission_rows(self) -> list[AdmissionRow]:
+        """The platform's admission policies: present, and bound by a binding that denies."""
+        present = {name_of(p) for p in await self.kube.list(ADMISSION_POLICY)}
+        denying = {
+            str((b.get("spec") or {}).get("policyName") or "")
+            for b in await self.kube.list(ADMISSION_BINDING)
+            if "Deny" in ((b.get("spec") or {}).get("validationActions") or [])
+        }
+        return [
+            AdmissionRow(name, present=name in present, bound=name in denying)
+            for name in ADMISSION_POLICIES
+        ]
 
     async def _probe_workloads(self) -> "_Workloads":
         """List Deployments, DaemonSets and StatefulSets separately, grouped by health-check
@@ -2030,7 +2107,7 @@ class Orchestrator:
     ) -> None:
         """Start a pull Job pinned by nodeName and return at once (completion is converged by
         prewarm_patrol via get_prewarm_status); skipped when the name exists."""
-        namespace = self.settings.k8s_platform_namespace
+        namespace = PREWARM_NAMESPACE
         job_name = self._prewarm_job_name(node_name, image_ref)
         if await self.kube.get(JOB, job_name, namespace) is not None:
             return
@@ -2040,7 +2117,7 @@ class Orchestrator:
 
     async def get_prewarm_status(self, node_name: str, image_ref: str) -> PrewarmJobStatus:
         job_name = self._prewarm_job_name(node_name, image_ref)
-        job = await self.kube.get(JOB, job_name, self.settings.k8s_platform_namespace)
+        job = await self.kube.get(JOB, job_name, PREWARM_NAMESPACE)
         if job is None:
             return PrewarmJobStatus(state="absent")
         status = job.status
@@ -2055,7 +2132,7 @@ class Orchestrator:
         summary when unavailable."""
         try:
             pods = await self.kube.list(
-                POD, namespace=self.settings.k8s_platform_namespace, labels=f"job-name={job_name}"
+                POD, namespace=PREWARM_NAMESPACE, labels=f"job-name={job_name}"
             )
         except KubeError as exc:
             logger.warning("prewarm_failure_reason_unavailable", job=job_name, status=exc.status)
@@ -2074,13 +2151,13 @@ class Orchestrator:
         await self.kube.delete(
             JOB,
             self._prewarm_job_name(node_name, image_ref),
-            self.settings.k8s_platform_namespace,
+            PREWARM_NAMESPACE,
             propagation="Background",
         )
 
 
 def build_prewarm_job(
-    platform_namespace: str,
+    namespace: str,
     job_name: str,
     node_name: str,
     image_ref: str,
@@ -2094,7 +2171,7 @@ def build_prewarm_job(
     return client.V1Job(
         metadata=client.V1ObjectMeta(
             name=job_name,
-            namespace=platform_namespace,
+            namespace=namespace,
             labels={PREWARM_LABEL: "true"},
             annotations={"superdl.io/node": node_name, "superdl.io/image": image_ref},
         ),

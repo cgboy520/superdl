@@ -26,7 +26,7 @@ import {
 } from "./-logsModel";
 
 /** Task processes a worker query can be narrowed to. */
-const WORKER_PROCESSES = ["core", "tenant-mgr", "node-mgr", "prewarm", "image-ops"] as const;
+const WORKER_PROCESSES = ["core", "cluster", "image-ops"] as const;
 
 const LEVEL_COLOR: Record<string, string | undefined> = {
   critical: "red",

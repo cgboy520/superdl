@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 import yaml
 from kubernetes_asyncio import client as k8s_client
+from kubernetes_asyncio.client.exceptions import ApiException
 
 from app.core.k8s.base import (
     INFRA_NODE_LABEL,
@@ -49,9 +50,12 @@ from app.core.k8s.kube import (
 from app.core.k8s.kube_memory import MemoryKube
 from app.core.k8s.kube_real import RealKube
 from app.core.k8s.orchestrator import (
+    CLUSTER_WORKER_SA,
     EGRESS_BLOCKED_TCP_PORTS,
     GATEWAY_DATAPLANE_NAMESPACE,
     PRIVATE_CIDRS,
+    TENANT_CLUSTER_ROLE,
+    TENANT_ROLE_BINDING,
     Orchestrator,
     _node_is_infra,
     build_ceph_pv,
@@ -341,6 +345,54 @@ class TestCephVolumeObjects:
         assert await orch.pvc_exists(spec.namespace, spec.pvc_name)
         with pytest.raises(RuntimeError, match="terminating"):
             await orch.ensure_ceph_volume(spec)
+
+
+class _RefusingApi:
+    """An API client that answers 403 inside a namespace, as the API server does for an account
+    bound per namespace, and 404 or 200 for the namespace itself."""
+
+    def __init__(self, *, namespace_exists: bool) -> None:
+        self.namespace_exists = namespace_exists
+
+    async def call_api(self, path: str, _method: str, **_kwargs: Any) -> Any:
+        if re.fullmatch(r"/api/v1/namespaces/[^/]+", path):
+            if self.namespace_exists:
+                return {}
+            raise ApiException(status=404, reason="Not Found")
+        raise ApiException(status=403, reason="Forbidden")
+
+
+class TestNamespaceThatDoesNotExist:
+    """Sweeps reach accounts that never had an instance: their namespace was never created."""
+
+    @staticmethod
+    def _kube(monkeypatch: pytest.MonkeyPatch, *, namespace_exists: bool) -> RealKube:
+        kube = RealKube(connect_timeout=1, read_timeout=1)
+        api = _RefusingApi(namespace_exists=namespace_exists)
+
+        async def client() -> Any:
+            return api
+
+        monkeypatch.setattr(kube, "_client", client)
+        return kube
+
+    async def test_reads_as_empty_and_absent(self, monkeypatch):
+        """Fails when a refusal inside a missing namespace is reported as an error: clean-up
+        tasks of an account without a namespace retry without end."""
+        kube = self._kube(monkeypatch, namespace_exists=False)
+        assert await kube.list(POD, namespace="tenant-none") == []
+        assert await kube.get(SECRET, "x", "tenant-none") is None
+        await kube.delete(SECRET, "x", "tenant-none")
+
+    async def test_a_refusal_in_a_namespace_that_exists_stays_a_refusal(self, monkeypatch):
+        """Fails when missing access is reported as "nothing there": a namespace without its
+        binding would look empty and its instances would be judged gone."""
+        kube = self._kube(monkeypatch, namespace_exists=True)
+        with pytest.raises(KubeError) as raised:
+            await kube.list(POD, namespace="tenant-1")
+        assert raised.value.status == 403
+        with pytest.raises(KubeError):
+            await kube.get(SECRET, "x", "tenant-1")
 
 
 async def test_list_follows_continue_tokens(monkeypatch):
@@ -705,22 +757,105 @@ class TestTenantNamespace:
         assert (await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-1")).spec.hard["pods"] == "7"
 
     async def test_role_binding_points_at_the_cluster_role_only(self):
-        """Secret permissions in tenant namespaces go only through RoleBinding → ClusterRole
-        superdl-tenant-secrets; no Role is written."""
-        from app.core.k8s.orchestrator import TENANT_MGR_ROLE_NAME, TENANT_SECRETS_CLUSTER_ROLE
-
+        """The worker's access to a tenant namespace is one RoleBinding → ClusterRole
+        superdl-tenant; no Role is written."""
         orch, kube = await _tenant_orch("tenant-a")
         await orch.ensure_namespace("tenant-a")
-        binding = await kube.get(ROLE_BINDING, TENANT_MGR_ROLE_NAME, "tenant-a")
+        binding = await kube.get(ROLE_BINDING, TENANT_ROLE_BINDING, "tenant-a")
         assert (binding.role_ref.kind, binding.role_ref.name) == (
             "ClusterRole",
-            TENANT_SECRETS_CLUSTER_ROLE,
+            TENANT_CLUSTER_ROLE,
         )
-        assert (binding.subjects[0].name, binding.subjects[0].namespace) == (
-            "superdl-tenant-mgr",
-            orch.settings.k8s_platform_namespace,
-        )
+        assert [(s.name, s.namespace) for s in binding.subjects] == [
+            (CLUSTER_WORKER_SA, orch.settings.k8s_platform_namespace)
+        ]
         assert kube.objects(ROLE) == []
+
+    async def test_a_new_namespace_is_bound_before_anything_is_written_inside(self, monkeypatch):
+        """The worker holds no verb inside a namespace until its binding exists: writing the
+        policy or the quota first fails the first instance of every account with 403."""
+        orch = Orchestrator(MemoryKube())
+        kube = cast(MemoryKube, orch.kube)
+        writes: list[tuple[str, str]] = []
+        for verb in ("create", "apply"):
+            original = getattr(kube, verb)
+
+            def recording(original: Any = original, verb: str = verb) -> Any:
+                async def call(kind: Any, obj: Any) -> Any:
+                    writes.append((verb, kind.kind))
+                    return await original(kind, obj)
+
+                return call
+
+            monkeypatch.setattr(kube, verb, recording())
+        await orch.ensure_namespace("tenant-new")
+        assert writes[:2] == [("create", "Namespace"), ("create", "RoleBinding")]
+        assert writes[-1] == ("apply", "Namespace")
+        assert {kind for _verb, kind in writes[2:-1]} == {
+            "NetworkPolicy",
+            "ResourceQuota",
+            "LimitRange",
+        }
+
+    async def test_writes_wait_until_the_new_binding_is_in_force(self, monkeypatch):
+        """The API server refuses for a moment after the binding is written; that refusal is
+        waited out, any other error is raised."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
+        monkeypatch.setattr(orchestrator_mod, "BINDING_SETTLE_SECONDS", (0, 0))
+        orch = Orchestrator(MemoryKube())
+        kube = cast(MemoryKube, orch.kube)
+        original = kube.apply
+        refusals = {"left": 2}
+
+        async def settling(kind: Any, obj: Any) -> Any:
+            if refusals["left"]:
+                refusals["left"] -= 1
+                raise KubeError(403, "Forbidden", "not yet")
+            return await original(kind, obj)
+
+        monkeypatch.setattr(kube, "apply", settling)
+        await orch.ensure_namespace("tenant-new")
+        assert await kube.get(RESOURCE_QUOTA, "tenant-quota", "tenant-new") is not None
+
+        async def broken(_kind: Any, _obj: Any) -> Any:
+            raise KubeError(500, "InternalError", "boom")
+
+        monkeypatch.setattr(kube, "apply", broken)
+        with pytest.raises(KubeError, match="boom"):
+            await orch.ensure_namespace("tenant-other")
+
+    async def test_existing_namespaces_take_a_changed_baseline(self, monkeypatch):
+        """Fails when a new binding, policy or quota only reaches namespaces created afterwards:
+        after an upgrade the worker has no access inside the namespaces that already exist."""
+        from app.core.k8s import orchestrator as orchestrator_mod
+
+        orch = Orchestrator(MemoryKube())
+        kube = cast(MemoryKube, orch.kube)
+        await orch.ensure_namespace("tenant-1")
+        managed = {"superdl.io/managed": "true"}
+        kube.put(
+            NAMESPACE,
+            k8s_client.V1Namespace(
+                metadata=k8s_client.V1ObjectMeta(name="tenant-old", labels=managed)
+            ),
+        )
+        kube.put(
+            NAMESPACE,
+            k8s_client.V1Namespace(
+                metadata=k8s_client.V1ObjectMeta(name="other-team", labels=managed)
+            ),
+        )
+        assert await orch.converge_tenant_namespaces() == 1
+        assert await kube.get(ROLE_BINDING, TENANT_ROLE_BINDING, "tenant-old") is not None
+        assert await kube.get(ROLE_BINDING, TENANT_ROLE_BINDING, "other-team") is None
+        assert await orch.converge_tenant_namespaces() == 0
+
+        monkeypatch.setitem(orchestrator_mod.TENANT_QUOTA, "pods", "7")
+        assert await orch.converge_tenant_namespaces() == 2
+        for namespace in ("tenant-1", "tenant-old"):
+            quota = await kube.get(RESOURCE_QUOTA, "tenant-quota", namespace)
+            assert quota.spec.hard["pods"] == "7"
 
 
 class TestServiceWorkloadObjects:

@@ -1,6 +1,6 @@
 """CephFS volumes of instances and data disks: every system disk and every data disk is one
 subvolume of the external cluster with its own cephx key, bound into the owner's tenant namespace
-as a static PV + PVC. Worker side only (tenant-mgr runs every volume task);
+as a static PV + PVC. Worker side only (the cluster worker runs every volume task);
 the request path reads the stored path and usage, never Ceph.
 
 Provisioning order: subvolume (quota) → key grant → path → K8s objects → the row remembers the

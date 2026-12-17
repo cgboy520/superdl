@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # RBAC and admission surface of public IPs, by `auth can-i` and server-side dry-run against the
 # current kubectl context: a cluster carrying deploy/app/k8s/01-rbac.yaml and the admission
-# policies. Installs what is missing: the agent manifest, and on a cluster without Cilium the
-# stand-in egress policy CRD.
+# policies. Installs what is missing: the agent manifest, the probe tenant namespace with the
+# cluster worker's binding, and on a cluster without Cilium the stand-in egress policy CRD.
 #
 #   bash deploy/pubip/tests/admission.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-TM=system:serviceaccount:superdl:superdl-tenant-mgr
+WORKER=system:serviceaccount:superdl:superdl-cluster
 AGENT=system:serviceaccount:superdl-pubip:superdl-pubip-agent
 DAEMONSETS=system:serviceaccount:kube-system:daemon-set-controller
 PINNED="registry.invalid/superdl/superdl-pubip@sha256:$(printf '0%.0s' $(seq 64))"
@@ -24,6 +24,10 @@ if ! kubectl get crd "$CRD" >/dev/null 2>&1; then
   kubectl wait --for=condition=Established "crd/$CRD" --timeout=60s >/dev/null
 fi
 kubectl get namespace superdl-pubip >/dev/null 2>&1 || kubectl apply -f "$ROOT/deploy/pubip/agent.yaml" >/dev/null
+kubectl get namespace tenant-probe >/dev/null 2>&1 || kubectl create namespace tenant-probe >/dev/null
+kubectl -n tenant-probe get rolebinding superdl-tenant >/dev/null 2>&1 ||
+  kubectl -n tenant-probe create rolebinding superdl-tenant --clusterrole=superdl-tenant \
+    --serviceaccount=superdl:superdl-cluster >/dev/null
 
 need() {
   kubectl auth can-i --as="$1" "${@:2}" >/dev/null 2>&1 || fail "$1 lacks: ${*:2}"
@@ -32,21 +36,22 @@ deny() {
   ! kubectl auth can-i --as="$1" "${@:2}" >/dev/null 2>&1 || fail "$1 holds: ${*:2}"
 }
 
-need "$TM" get configmaps/desired -n superdl-pubip
-need "$TM" patch configmaps/desired -n superdl-pubip
-need "$TM" get configmaps/applied -n superdl-pubip
-need "$TM" patch services --subresource=status -n tenant-probe
+need "$WORKER" get configmaps/desired -n superdl-pubip
+need "$WORKER" patch configmaps/desired -n superdl-pubip
+need "$WORKER" get configmaps/applied -n superdl-pubip
+need "$WORKER" patch services --subresource=status -n tenant-probe
 for verb in get list create patch delete; do
-  need "$TM" "$verb" "$CRD"
+  need "$WORKER" "$verb" "$CRD"
 done
-deny "$TM" patch configmaps/applied -n superdl-pubip
-deny "$TM" create configmaps -n superdl-pubip
-deny "$TM" delete configmaps/desired -n superdl-pubip
-deny "$TM" get secrets -n superdl-pubip
+deny "$WORKER" patch configmaps/applied -n superdl-pubip
+deny "$WORKER" create configmaps -n superdl-pubip
+deny "$WORKER" delete configmaps/desired -n superdl-pubip
+deny "$WORKER" get secrets -n superdl-pubip
+deny "$WORKER" create pods -n superdl-pubip
 for verb in create update patch delete; do
-  deny "$TM" "$verb" daemonsets.apps -n superdl-pubip
+  deny "$WORKER" "$verb" daemonsets.apps -n superdl-pubip
 done
-for sa in superdl-api superdl-worker superdl-node-mgr superdl-prewarm superdl-image-ops; do
+for sa in superdl-api superdl-worker superdl-image-ops; do
   deny "system:serviceaccount:superdl:$sa" create "$CRD"
   deny "system:serviceaccount:superdl:$sa" patch configmaps/desired -n superdl-pubip
   deny "system:serviceaccount:superdl:$sa" patch services --subresource=status -n tenant-probe
@@ -119,13 +124,10 @@ agent_pod 'p["spec"]["hostPID"] = True' |
   denied "an agent Pod in the host PID namespace" "$DAEMONSETS"
 agent_pod 'p["spec"]["volumes"].append({"name": "host", "hostPath": {"path": "/"}})' |
   denied "an agent Pod mounting a host path" "$DAEMONSETS"
-agent_pod 'p["metadata"]["namespace"] = "default"; p["spec"]["serviceAccountName"] = "default"' |
-  denied "a host-network Pod outside superdl-pubip" "$DAEMONSETS"
-agent_pod "" | denied "tenant-mgr creating a Pod in superdl-pubip" "$TM"
 
-# One binding's egress policy as the tenant worker writes it, after the given sed expression.
+# One binding's egress policy as the cluster worker writes it.
 egress_policy() {
-  sed -e "$1" <<'YAML'
+  cat <<'YAML'
 apiVersion: cilium.io/v2
 kind: CiliumEgressGatewayPolicy
 metadata:
@@ -146,19 +148,5 @@ spec:
 YAML
 }
 
-egress_policy "" | allowed "the egress policy of a binding" "$TM"
-egress_policy 's/name: superdl-pubip-probe/name: probe/' |
-  denied "an egress policy without the superdl-pubip- prefix" "$TM"
-egress_policy 's/pod.namespace: tenant-probe/pod.namespace: kube-system/' |
-  denied "an egress policy selecting Pods outside tenant namespaces" "$TM"
-egress_policy '/io.kubernetes.pod.namespace/d' |
-  denied "an egress policy selecting Pods of every namespace" "$TM"
-egress_policy 's/superdl.io\/instance: probe/superdl.io\/managed: "true"/' |
-  denied "an egress policy selecting more than one instance" "$TM"
-egress_policy 's/    egressIP: 10.24.2.5/    interface: eth0/' |
-  denied "an egress policy leaving through an interface instead of a bound address" "$TM"
-egress_policy 's/kubernetes.io\/hostname: probe-node/node-role: any/' |
-  denied "an egress policy not pinned to one node" "$TM"
-egress_policy '/egressIP: 10.24.2.5/a\  egressGateways:\n    - nodeSelector: {matchLabels: {kubernetes.io/hostname: other}}\n      egressIP: 10.24.2.6' |
-  denied "an egress policy with a gateway list" "$TM"
+egress_policy | allowed "the egress policy of a binding" "$WORKER"
 echo "PASS"

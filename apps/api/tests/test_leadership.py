@@ -14,24 +14,24 @@ from app.core.metrics import INSTANCES, SETTLEMENT_LAG, SSH_PORT_POOL, WALLET_NE
 from app.core.workerstate import ScheduledJobRun
 from app.workers.main import _timed_job
 
-CORE, TENANT_MGR = WorkerComponent.CORE, WorkerComponent.TENANT_MGR
+CORE, CLUSTER = WorkerComponent.CORE, WorkerComponent.CLUSTER
 
 
 class TestLeadership:
     async def test_one_process_leads_and_a_standby_takes_over(self, sm):
         """Two leaders of one component would run its settlement and patrols twice; no leader
         after the first one is gone would stop them for good."""
-        first, second = Leadership((CORE, TENANT_MGR)), Leadership((CORE, TENANT_MGR))
+        first, second = Leadership((CORE, CLUSTER)), Leadership((CORE, CLUSTER))
         try:
             await first.campaign()
             await second.campaign()
-            assert (await first.confirm(CORE), await first.confirm(TENANT_MGR)) == (True, True)
-            assert (second.leads(CORE), await second.confirm(TENANT_MGR)) == (False, False)
+            assert (await first.confirm(CORE), await first.confirm(CLUSTER)) == (True, True)
+            assert (second.leads(CORE), await second.confirm(CLUSTER)) == (False, False)
 
             await first.resign()
             assert await first.confirm(CORE) is False
             await second.campaign()
-            assert (await second.confirm(CORE), await second.confirm(TENANT_MGR)) == (True, True)
+            assert (await second.confirm(CORE), await second.confirm(CLUSTER)) == (True, True)
         finally:
             await first.resign()
             await second.resign()
@@ -39,12 +39,12 @@ class TestLeadership:
     async def test_components_are_led_independently(self, sm):
         """Split deployments run one process per component: leading one must not hold the
         others."""
-        core, tenant = Leadership((CORE,)), Leadership((TENANT_MGR,))
+        core, tenant = Leadership((CORE,)), Leadership((CLUSTER,))
         try:
             await core.campaign()
             await tenant.campaign()
-            assert await core.confirm(CORE) and await tenant.confirm(TENANT_MGR)
-            assert not core.leads(TENANT_MGR)
+            assert await core.confirm(CORE) and await tenant.confirm(CLUSTER)
+            assert not core.leads(CLUSTER)
         finally:
             await core.resign()
             await tenant.resign()

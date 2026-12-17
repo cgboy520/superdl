@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import json
+import re
 from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal
 
@@ -24,6 +25,11 @@ _MERGE = "application/merge-patch+json"
 _PAGE_SIZE = 500
 #: The server ends a watch after this long; the caller lists and watches again.
 WATCH_SECONDS = 300
+
+
+_NAMESPACED_PATH = re.compile(r"/namespaces/([^/]+)/")
+#: KubeError.reason of a call into a namespace that does not exist.
+_NO_NAMESPACE = "NamespaceNotFound"
 
 
 def _error(exc: ApiException) -> KubeError:
@@ -97,9 +103,36 @@ class RealKube:
                 _request_timeout=self._timeout(self._read_timeout),
             )
         except ApiException as exc:
-            raise _error(exc) from exc
+            error = _error(exc)
+            if error.status == 403 and await self._namespace_missing(path):
+                raise KubeError(404, _NO_NAMESPACE, error.message) from exc
+            raise error from exc
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise KubeError(0, type(exc).__name__, str(exc)) from exc
+
+    async def _namespace_missing(self, path: str) -> bool:
+        """True when path names an object inside a namespace that does not exist. Access inside
+        a tenant namespace comes from a binding in it, so the API server refuses (403) where it
+        would otherwise answer not found."""
+        match = _NAMESPACED_PATH.search(path)
+        if match is None:
+            return False
+        api = await self._client()
+        try:
+            await api.call_api(
+                f"/api/v1/namespaces/{match.group(1)}",
+                "GET",
+                header_params={"Accept": "application/json"},
+                response_types_map={200: "object"},
+                auth_settings=["BearerToken"],
+                _return_http_data_only=True,
+                _request_timeout=self._timeout(self._read_timeout),
+            )
+        except ApiException as exc:
+            return exc.status == 404
+        except (aiohttp.ClientError, TimeoutError):
+            return False
+        return False
 
     @staticmethod
     def _body(kind: Kind, obj: Any) -> Any:
@@ -168,12 +201,17 @@ class RealKube:
                 query.append(("fieldSelector", fields))
             if cont:
                 query.append(("continue", cont))
-            page = await self._call(
-                "GET",
-                kind.path(namespace),
-                query=query,
-                response_type=f"{kind.model}List" if kind.model else "object",
-            )
+            try:
+                page = await self._call(
+                    "GET",
+                    kind.path(namespace),
+                    query=query,
+                    response_type=f"{kind.model}List" if kind.model else "object",
+                )
+            except KubeError as exc:
+                if exc.reason == _NO_NAMESPACE:
+                    return items
+                raise
             if kind.model:
                 items.extend(page.items or [])
                 cont = getattr(page.metadata, "_continue", None)

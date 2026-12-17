@@ -1,9 +1,12 @@
+# Service accounts of the platform. Tenants hold no cluster credentials; everything written to the
+# cluster is written by superdl-cluster (the cluster worker).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: superdl-api
   namespace: superdl
 ---
+# Core worker (billing, notifications, payments): no Role or RoleBinding.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -13,19 +16,7 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: superdl-tenant-mgr
-  namespace: superdl
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: superdl-node-mgr
-  namespace: superdl
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: superdl-prewarm
+  name: superdl-cluster
   namespace: superdl
 ---
 # Image import worker: no Role or RoleBinding (it talks to PostgreSQL and Harbor only).
@@ -36,16 +27,14 @@ metadata:
   namespace: superdl
 automountServiceAccountToken: false
 ---
+# Cluster state both the API (admin pages, readiness) and the cluster worker read.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: superdl-cluster-readonly
 rules:
   - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["nodes"]
+    resources: ["pods", "nodes", "events"]
     verbs: ["get", "list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "daemonsets", "statefulsets"]
@@ -59,11 +48,12 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["gateways"]
     verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["events"]
-    verbs: ["get", "list"]
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates"]
+    verbs: ["get", "list"]
+  # The cluster patrol checks that the admission policies and their bindings are in place.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
     verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -79,60 +69,44 @@ subjects:
     name: superdl-api
     namespace: superdl
   - kind: ServiceAccount
-    name: superdl-node-mgr
+    name: superdl-cluster
     namespace: superdl
 ---
+# What the cluster worker holds across the cluster: the cluster-scoped objects it manages, the
+# reads that span namespaces, and the two verbs that open a tenant namespace (create it, bind
+# superdl-tenant in it). Everything inside a namespace comes from a Role bound there.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: superdl-tenant-mgr
+  name: superdl-cluster
 rules:
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["get", "create", "patch"]
+    verbs: ["get", "list", "create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["superdl-tenant"]
+    verbs: ["bind"]
+  # Instance Pods are followed by one watch; node ports, gateway and public IP Services and the
+  # claims of organization storage are found by label across namespaces.
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch", "create", "delete"]
+    verbs: ["watch"]
   - apiGroups: [""]
-    resources: ["persistentvolumeclaims"]
-    verbs: ["get", "list", "create", "delete"]
-  # Static CephFS PVs of system / data disks and organization storage (shape pinned by admission
-  # policy 1).
+    resources: ["services", "persistentvolumeclaims"]
+    verbs: ["list"]
+  # Static CephFS PVs of system / data disks and organization storage.
   - apiGroups: [""]
     resources: ["persistentvolumes"]
     verbs: ["get", "list", "create", "delete"]
+  # Pool and placement labels, cordon, removal.
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["services", "resourcequotas", "limitranges"]
-    verbs: ["get", "list", "create", "delete", "patch"]
-  # Secrets access in tenant namespaces: the preset ClusterRole superdl-tenant-secrets is bound into the ns with a RoleBinding,
-  # bind restricted to that ClusterRole name; no verb on roles.
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["rolebindings"]
-    verbs: ["get", "create", "patch", "delete"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["clusterroles"]
-    resourceNames: ["superdl-tenant-secrets"]
-    verbs: ["bind"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["get", "create", "delete", "patch"]
-  # R9 fabric: one NetworkAttachmentDefinition per tenant namespace (the account's VLAN; writes are
-  # limited to tenant-* by admission policy 1). Only used where the fabric is enabled.
-  - apiGroups: ["k8s.cni.cncf.io"]
-    resources: ["network-attachment-definitions"]
-    verbs: ["get", "create", "patch"]
-  - apiGroups: ["gateway.networking.k8s.io"]
-    resources: ["httproutes"]
-    verbs: ["get", "list", "create", "patch", "delete"]
-  # Public IPs: the platform writes the address of a binding's LoadBalancer Service itself, and one
-  # egress gateway policy per binding (shape pinned by admission policy 1). Its access to the
-  # address agent's namespace ships with the agent (deploy/pubip/agent.yaml).
-  - apiGroups: [""]
-    resources: ["services/status"]
-    verbs: ["get", "patch"]
+    verbs: ["patch", "delete"]
+  # Public IPs: one egress gateway policy per binding.
   - apiGroups: ["cilium.io"]
     resources: ["ciliumegressgatewaypolicies"]
     verbs: ["get", "list", "create", "patch", "delete"]
@@ -140,28 +114,56 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: superdl-tenant-mgr
+  name: superdl-cluster
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: superdl-tenant-mgr
+  name: superdl-cluster
 subjects:
   - kind: ServiceAccount
-    name: superdl-tenant-mgr
+    name: superdl-cluster
     namespace: superdl
 ---
-# No ClusterRoleBinding: effective only through the RoleBinding tenant-mgr creates in every tenant-* ns (core/k8s/orchestrator.py::ensure_namespace)
+# A tenant namespace as the cluster worker sees it. No ClusterRoleBinding: effective only through
+# the RoleBinding the worker writes into each tenant namespace
+# (core/k8s/orchestrator.py::ensure_namespace).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: superdl-tenant-secrets
+  name: superdl-tenant
 rules:
+  # The namespace object itself (labels and the baseline fingerprint).
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "resourcequotas", "limitranges"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  # Public IPs: the platform writes the address of a binding's LoadBalancer Service itself.
+  - apiGroups: [""]
+    resources: ["services/status"]
+    verbs: ["get", "patch"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "create", "patch", "delete"]
+  # R9 fabric: one NetworkAttachmentDefinition per tenant namespace (the account's VLAN).
+  - apiGroups: ["k8s.cni.cncf.io"]
+    resources: ["network-attachment-definitions"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "create", "patch", "delete"]
 ---
-# Private-network gateways: tenant-mgr converges gateway Deployments and their spec Secrets in
-# superdl-netgw only (Services / NetworkPolicies / Pods come from the superdl-tenant-mgr ClusterRole).
+# Private-network gateways: Deployment, spec Secret, Services and NetworkPolicy of each gateway.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -174,6 +176,12 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "create", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -186,120 +194,57 @@ roleRef:
   name: superdl-netgw
 subjects:
   - kind: ServiceAccount
-    name: superdl-tenant-mgr
+    name: superdl-cluster
     namespace: superdl
 ---
+# Image prewarm: one pull Job per (node, image) and the pull credentials they use.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
-  name: superdl-node-mgr
+  name: superdl-prewarm
+  namespace: superdl-prewarm
 rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "delete"]
   - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["get", "list", "patch", "delete"]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
-  name: superdl-node-mgr
+  name: superdl-prewarm
+  namespace: superdl-prewarm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: superdl-node-mgr
+  kind: Role
+  name: superdl-prewarm
 subjects:
   - kind: ServiceAccount
-    name: superdl-node-mgr
+    name: superdl-cluster
     namespace: superdl
 ---
 # Names of removed nodes, one key each, read by the admission policy superdl-node-registration.
-# Shipped without data: the node worker owns the keys, an apply of this file leaves them alone.
+# Shipped without data: the cluster worker owns the keys, an apply of this file leaves them alone.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: superdl-removed-nodes
   namespace: superdl
 ---
+# The two objects the cluster worker writes in the platform's own namespace: the removed-node
+# list and the pull credentials of the platform's images (kept equal to the registry settings).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: superdl-removed-nodes
+  name: superdl-cluster
   namespace: superdl
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["superdl-removed-nodes"]
     verbs: ["get", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: superdl-removed-nodes
-  namespace: superdl
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: superdl-removed-nodes
-subjects:
-  - kind: ServiceAccount
-    name: superdl-node-mgr
-    namespace: superdl
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: superdl-prewarm
-rules:
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["get", "list"]
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["get", "list", "create", "delete"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: superdl-prewarm
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: superdl-prewarm
-subjects:
-  - kind: ServiceAccount
-    name: superdl-prewarm
-    namespace: superdl
----
-# Failure reason of a prewarm Job: its Pods' container states.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: superdl-prewarm-pods
-  namespace: superdl
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: superdl-prewarm-pods
-  namespace: superdl
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: superdl-prewarm-pods
-subjects:
-  - kind: ServiceAccount
-    name: superdl-prewarm
-    namespace: superdl
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: superdl-pull-secret
-  namespace: superdl
-rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["superdl-registry-pull"]
@@ -311,13 +256,13 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: superdl-pull-secret
+  name: superdl-cluster
   namespace: superdl
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: superdl-pull-secret
+  name: superdl-cluster
 subjects:
   - kind: ServiceAccount
-    name: superdl-prewarm
+    name: superdl-cluster
     namespace: superdl

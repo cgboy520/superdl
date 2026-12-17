@@ -154,8 +154,8 @@ class TestCleanup:
         now = now_utc()
         async with sm() as session:
             for instance_id, component, age in (
-                ("gone-old", "prewarm", timedelta(days=3)),
-                ("gone-last", "prewarm", timedelta(days=2)),
+                ("gone-old", "image-ops", timedelta(days=3)),
+                ("gone-last", "image-ops", timedelta(days=2)),
                 ("gone-core", "core", timedelta(days=2)),
                 ("live-core", "core", timedelta(seconds=5)),
             ):
@@ -179,5 +179,5 @@ class TestCleanup:
             )
             liveness = await component_liveness(session, now)
         assert left == {"gone-last", "live-core"}
-        assert liveness["prewarm"].alive == 0
-        assert liveness["prewarm"].last_seen_at is not None
+        assert liveness["image-ops"].alive == 0
+        assert liveness["image-ops"].last_seen_at is not None

@@ -62,11 +62,9 @@ def _daily_local(hour: int, minute: int) -> dict[str, Any]:
     return {"trigger": "cron", "hour": hour, "minute": minute, "timezone": billing_zone()}
 
 
-CORE, TENANT_MGR, NODE_MGR, PREWARM, IMAGE_OPS = (
+CORE, CLUSTER, IMAGE_OPS = (
     WorkerComponent.CORE,
-    WorkerComponent.TENANT_MGR,
-    WorkerComponent.NODE_MGR,
-    WorkerComponent.PREWARM,
+    WorkerComponent.CLUSTER,
     WorkerComponent.IMAGE_OPS,
 )
 
@@ -75,27 +73,23 @@ JOBS: tuple[ScheduledJob, ...] = (
         "outbox_reaper", reap_stuck_running, CORE, 300, _interval(minutes=5), coalesce=False
     ),
     ScheduledJob("outbox_metrics", report_pending_metrics, CORE, 60, _interval(seconds=60)),
+    ScheduledJob("reconciler", reconcile_once, CLUSTER, 300, _interval(minutes=5), max_instances=1),
     ScheduledJob(
-        "reconciler", reconcile_once, TENANT_MGR, 300, _interval(minutes=5), max_instances=1
-    ),
-    ScheduledJob(
-        "instance_tick", instance_tick, TENANT_MGR, 30, _interval(seconds=30), max_instances=1
+        "instance_tick", instance_tick, CLUSTER, 30, _interval(seconds=30), max_instances=1
     ),
     ScheduledJob(
         "instance_retention",
         retention_pass,
-        TENANT_MGR,
+        CLUSTER,
         3600,
         _interval(hours=1),
         max_instances=1,
     ),
-    ScheduledJob(
-        "netgw_patrol", netgw_patrol, TENANT_MGR, 30, _interval(seconds=30), max_instances=1
-    ),
+    ScheduledJob("netgw_patrol", netgw_patrol, CLUSTER, 30, _interval(seconds=30), max_instances=1),
     ScheduledJob(
         "public_ip_patrol",
         public_ip_patrol,
-        TENANT_MGR,
+        CLUSTER,
         30,
         _interval(seconds=30),
         max_instances=1,
@@ -103,7 +97,7 @@ JOBS: tuple[ScheduledJob, ...] = (
     ScheduledJob(
         "storage_patrol",
         storage_patrol,
-        TENANT_MGR,
+        CLUSTER,
         60,
         _interval(seconds=60),
         max_instances=1,
@@ -165,7 +159,7 @@ JOBS: tuple[ScheduledJob, ...] = (
         "balance_patrol", balance_patrol, CORE, 300, _interval(minutes=5), max_instances=1
     ),
     ScheduledJob(
-        "prewarm_patrol", prewarm_patrol, PREWARM, 60, _interval(seconds=60), max_instances=1
+        "prewarm_patrol", prewarm_patrol, CLUSTER, 60, _interval(seconds=60), max_instances=1
     ),
     ScheduledJob(
         "custom_image_patrol",
@@ -186,7 +180,7 @@ JOBS: tuple[ScheduledJob, ...] = (
     ScheduledJob(
         "node_spec_patrol",
         node_spec_patrol,
-        NODE_MGR,
+        CLUSTER,
         60,
         _interval(seconds=60),
         max_instances=1,
@@ -195,7 +189,7 @@ JOBS: tuple[ScheduledJob, ...] = (
     ScheduledJob(
         "node_enroll_reconciler",
         reconcile_enrollments_once,
-        NODE_MGR,
+        CLUSTER,
         30,
         _interval(seconds=30),
         max_instances=1,

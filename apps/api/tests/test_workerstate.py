@@ -71,8 +71,8 @@ class TestJobRuns:
         async def job() -> None:
             seen.append(dict(structlog.contextvars.get_contextvars()))
 
-        await workers_main._timed_job("reconciler", job, 30, component="tenant-mgr")()
-        assert seen == [{"component": "tenant-mgr"}]
+        await workers_main._timed_job("reconciler", job, 30, component="cluster")()
+        assert seen == [{"component": "cluster"}]
         assert "component" not in structlog.contextvars.get_contextvars()
 
     async def test_record_failure_does_not_break_the_job(self, sm, monkeypatch):
@@ -140,7 +140,7 @@ class TestHeartbeats:
     async def test_liveness_counts_fresh_rows_per_component(self, sm):
         now = now_utc()
         await write_heartbeats(
-            sm, instance_id="w-1", role="worker", components=("core", "prewarm"), started_at=now
+            sm, instance_id="w-1", role="worker", components=("core", "image-ops"), started_at=now
         )
         await write_heartbeats(
             sm, instance_id="w-2", role="worker", components=("core",), started_at=now
@@ -153,8 +153,8 @@ class TestHeartbeats:
             )
             await session.commit()
             liveness = await component_liveness(session, now)
-        assert (liveness["core"].alive, liveness["prewarm"].alive) == (1, 0)
-        assert "node-mgr" not in liveness
+        assert (liveness["core"].alive, liveness["image-ops"].alive) == (1, 0)
+        assert "cluster" not in liveness
 
     async def test_repeat_heartbeat_updates_the_same_row(self, sm):
         started = now_utc()
@@ -232,7 +232,7 @@ class TestTaskErrors:
             updated_at=now,
         )
         out = dead_task_out(task)
-        assert out.component == "tenant-mgr"
+        assert out.component == "cluster"
         assert out.subject is not None and (out.subject.kind, out.subject.id) == ("instance", "42")
         assert (out.error_kind, out.error_summary) == ("timeout", "handler exceeded 300s")
         assert out.request_id == "req-abc"
@@ -250,12 +250,12 @@ class TestRoutes:
             startup_warnings=[{"code": "alertmanager_token_missing", "params": {}}],
         )
         await write_heartbeats(
-            sm, instance_id="w-1", role="worker", components=("core", "prewarm"), started_at=now
+            sm, instance_id="w-1", role="worker", components=("core", "image-ops"), started_at=now
         )
         async with sm() as session:
             await session.execute(
                 update(ServiceHeartbeat)
-                .where(ServiceHeartbeat.component == "prewarm")
+                .where(ServiceHeartbeat.component == "image-ops")
                 .values(last_seen_at=now - timedelta(minutes=5))
             )
             await session.commit()
@@ -275,10 +275,8 @@ class TestRoutes:
         assert states == {
             "api": ("ok", 1),
             "core": ("ok", 1),
-            "tenant-mgr": ("never_seen", 0),
-            "node-mgr": ("never_seen", 0),
-            "prewarm": ("down", 0),
-            "image-ops": ("never_seen", 0),
+            "cluster": ("never_seen", 0),
+            "image-ops": ("down", 0),
         }
         api = next(c for c in body["components"] if c["component"] == "api")
         assert api["instances"][0]["startup_warnings"] == [
@@ -312,7 +310,7 @@ class TestRoutes:
         by_type = {t["type"]: t for t in body["types"]}
         create = by_type["instance.converge"]
         assert (create["component"], create["pending"], create["state"]) == (
-            "tenant-mgr",
+            "cluster",
             2,
             "stuck",
         )

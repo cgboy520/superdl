@@ -459,9 +459,7 @@ additionalPrometheusRulesMap:
             expr: >-
               (time() - max by (component) (superdl_worker_heartbeat_timestamp_seconds)) > 120
               or absent(superdl_worker_heartbeat_timestamp_seconds{component="core"})
-              or absent(superdl_worker_heartbeat_timestamp_seconds{component="tenant-mgr"})
-              or absent(superdl_worker_heartbeat_timestamp_seconds{component="node-mgr"})
-              or absent(superdl_worker_heartbeat_timestamp_seconds{component="prewarm"})
+              or absent(superdl_worker_heartbeat_timestamp_seconds{component="cluster"})
               or absent(superdl_worker_heartbeat_timestamp_seconds{component="image-ops"})
             for: 5m
             labels: {severity: critical}
@@ -565,7 +563,7 @@ additionalPrometheusRulesMap:
           - alert: OutboxTaskStalled
             expr: increase(superdl_outbox_stalled_total[30m]) > 0
             labels: {severity: warning}
-            annotations: {summary: "A storage task that must complete keeps failing ({{ $labels.task_type }}; retried without end): unready disks cannot be mounted and released data stays in Ceph, check the tenant-mgr worker logs and the Ceph cluster", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/ceph-storage.md#unreachable"}
+            annotations: {summary: "A storage task that must complete keeps failing ({{ $labels.task_type }}; retried without end): unready disks cannot be mounted and released data stays in Ceph, check the cluster worker logs and the Ceph cluster", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/ceph-storage.md#unreachable"}
           - alert: ReconcileStuckInstances
             expr: max(superdl_reconcile_stuck_instances) > 0
             for: 15m
