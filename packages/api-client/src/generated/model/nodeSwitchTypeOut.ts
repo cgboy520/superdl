@@ -6,7 +6,7 @@
  */
 
 /**
- * Type-switch acceptance receipt: cordon and desired pool are in the inventory; label
+ * Type-switch acceptance receipt: cordon and the pool are in the inventory; label
  * convergence goes through the outbox, no node-side action needed.
  */
 export interface NodeSwitchTypeOut {

@@ -9645,7 +9645,7 @@
         "type": "object"
       },
       "NodeSwitchTypeOut": {
-        "description": "Type-switch acceptance receipt: cordon and desired pool are in the inventory; label\nconvergence goes through the outbox, no node-side action needed.",
+        "description": "Type-switch acceptance receipt: cordon and the pool are in the inventory; label\nconvergence goes through the outbox, no node-side action needed.",
         "properties": {
           "from_pool": {
             "title": "From Pool",
