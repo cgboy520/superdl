@@ -399,10 +399,10 @@ additionalPrometheusRulesMap:
             labels: {severity: critical}
             annotations: {summary: "Certificate {{ $labels.name }} ({{ $labels.namespace }}) expires within 48 hours: intervene now", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
           - alert: CertManagerMetricsMissing
-            expr: absent(certmanager_certificate_expiration_timestamp_seconds)
+            expr: absent(certmanager_clock_time_seconds_gauge)
             for: 1h
             labels: {severity: warning}
-            annotations: {summary: "cert-manager metrics missing for 1 hour: ServiceMonitor / component broken, certificate expiry would go unwarned", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
+            annotations: {summary: "cert-manager controller metrics missing for 1 hour: ServiceMonitor / component broken, certificate expiry would go unwarned", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
           - alert: PlatformCertExpiringSoon
             expr: (superdl_cert_not_after_seconds - time()) < 14 * 24 * 3600
             for: 1h
