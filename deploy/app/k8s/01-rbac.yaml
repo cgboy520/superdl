@@ -159,10 +159,11 @@ rules:
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies"]
     verbs: ["get", "create", "patch", "delete"]
-  # R9 fabric: one NetworkAttachmentDefinition per tenant namespace (the account's VLAN).
+  # R9 fabric: the account's network definitions in its namespace (its VLAN), deleted when the
+  # account leaves the fabric.
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
-    verbs: ["get", "create", "patch"]
+    verbs: ["get", "create", "patch", "delete"]
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
     verbs: ["get", "list", "create", "patch", "delete"]

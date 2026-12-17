@@ -633,6 +633,7 @@
     "custom_image_patrol": "Check user images",
     "daily_disk_settlement": "Daily disk settlement",
     "deletion_patrol": "Process account deletions",
+    "fabric_patrol": "Free unused high-speed network addresses",
     "fund_reconcile": "Reconcile funds",
     "health_sweep": "Check platform status",
     "hourly_settlement": "Hourly settlement",

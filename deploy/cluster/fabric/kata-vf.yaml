@@ -1,9 +1,10 @@
-# superdl R9, Kata (dedicated) fabric nodes (label superdl.io/fabric=roce-vm): the VFs are made and bound to vfio-pci
-# by the host at boot (runbook r9-fabric.md, "Kata fabric nodes"); this DaemonSet
-# advertises them as superdl.io/net-pci in CDI mode (Kata cold plug resolves `<resource name>=<device id>` as a CDI
-# id, so the resource name must equal the plugin's CDI kind `<prefix>/net-pci`) and installs sriov-cni (VLAN, VLAN
-# priority, spoof check, trust, rate cap set on the PF per Pod). The host rewrites the plugin's legacy VFIO nodes to
-# the iommufd cdev (superdl-fabric-cdi.path). The SR-IOV Network Operator does not touch these nodes.
+# R9 fabric, Kata (dedicated) fabric nodes (label superdl.io/fabric=roce-vm): the host makes the
+# VFs at boot and binds them to vfio-pci (../runbooks/r9-fabric.md, "Kata fabric nodes"); this
+# DaemonSet advertises them as superdl.io/net-pci in CDI mode (Kata cold plug resolves
+# `<resource name>=<device id>` as a CDI id, so the resource name must equal the plugin's CDI kind
+# `<prefix>/net-pci`) and installs sriov-cni (VLAN, VLAN priority, spoof check, trust and rate cap
+# set on the PF per Pod). The host rewrites the plugin's legacy VFIO nodes to the iommufd cdev
+# (superdl-fabric-cdi.path). The SR-IOV Network Operator does not touch these nodes.
 apiVersion: v1
 kind: ConfigMap
 metadata:

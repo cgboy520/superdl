@@ -47,6 +47,11 @@ if ! kubectl get crd ciliumnetworkpolicies.cilium.io ciliumpodippools.cilium.io 
   kubectl wait --for=condition=Established crd/ciliumnetworkpolicies.cilium.io \
     crd/ciliumpodippools.cilium.io --timeout=60s >/dev/null
 fi
+if ! kubectl get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1; then
+  kubectl apply -f "$ROOT/deploy/app/tests/fabric-crd.yaml" >/dev/null
+  kubectl wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io \
+    --timeout=60s >/dev/null
+fi
 
 echo "==> the cluster worker: cluster-wide verbs"
 for verbs in "get namespaces" "list namespaces" "create namespaces" \
@@ -98,6 +103,9 @@ for verbs in "create pods" "delete pods" "get pods" "create persistentvolumeclai
   "create networkpolicies" "patch networkpolicies" "delete networkpolicies" \
   "create ciliumnetworkpolicies.cilium.io" "patch ciliumnetworkpolicies.cilium.io" \
   "delete ciliumnetworkpolicies.cilium.io" \
+  "create network-attachment-definitions.k8s.cni.cncf.io" \
+  "patch network-attachment-definitions.k8s.cni.cncf.io" \
+  "delete network-attachment-definitions.k8s.cni.cncf.io" \
   "create httproutes.gateway.networking.k8s.io" "patch httproutes.gateway.networking.k8s.io" \
   "delete httproutes.gateway.networking.k8s.io" "get rolebindings" "patch rolebindings" \
   "delete rolebindings" "patch namespaces/$PROBE_NS"; do

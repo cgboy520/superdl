@@ -108,6 +108,10 @@ kubectl get node <node> -o jsonpath='{.status.allocatable}' | tr ',' '\n' | grep
 2. GPU busy or reset failed: a process outside the platform holds the card. Stop it, or reboot the node; some driver / model combinations need a full reboot to change MIG mode.
 3. After the cause is removed, make mig-manager run again by clearing its state: `kubectl label node <node> nvidia.com/mig.config.state-`. This key is outside the platform's allow-list on purpose and needs cluster-admin. The alert clears once the state reads `success`.
 
+## High-speed fabric (optional)
+
+The release `network-operator` (NVIDIA Network Operator: Multus, the CNI plugins, the SR-IOV Network Operator) and the manifests in `fabric/` are off unless the environment file sets `networkOperator: {enabled: true}`; node, switch and platform steps are in [`runbooks/r9-fabric.md`](./runbooks/r9-fabric.md), the platform side in [`docs/reference/fabric.md`](../../docs/reference/fabric.md).
+
 ## Platform component placement label
 
 The `nodeSelector` anchor of every platform component (api / 3 workers / frontends / Envoy data plane) is `node-restriction.kubernetes.io/superdl-infra=true`, **applied to the control-plane nodes by `../ansible/site.yml` with admin credentials after install**, not through the distribution's `node-label`. The `node-restriction.kubernetes.io/` prefix is blocked by the NodeRestriction admission plugin (pinned explicitly in the `kube-apiserver-arg` of `rke2/server-config.yaml` and `k3s/server-config.yaml`), so kubelets can neither set nor change it. The platform never writes it: on Node labels it writes only `superdl.io/*`, the pool label key `node-restriction.kubernetes.io/superdl-pool` (same prefix, kubelets cannot set it; the hami / kata-deploy nodeSelectors use it) and the named GPU operand keys (`nvidia.com/gpu.workload.config`, `nvidia.com/gpu.deploy.device-plugin`, which the admin pool switch converges together with the pool label, see [`runbooks/node-type-switch.md`](./runbooks/node-type-switch.md)).

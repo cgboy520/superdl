@@ -55,7 +55,8 @@ GPU resource request syntax is centralised in `app/core/gpu_adapter`; moving to 
 ```
 apps/api/app/
 ├─ core/            # config, DB, JWT, audit, error body, money, time, outbox, rate limits, policies and platform config,
-│  │                # process heartbeats and job run records (workerstate), Loki client (loki), operator copy catalogue (opscopy)
+│  │                # process heartbeats and job run records (workerstate), Loki client (loki), operator copy catalogue (opscopy),
+│  │                # advisory locks and worker leadership (locks), lowest-free allocation of addresses and VLANs (allocation)
 │  ├─ gpu_adapter/  # GPU resource request abstraction
 │  └─ k8s/          # kube (generic access: real / in-memory) / orchestrator (builders and operations) / fake (dev and tests)
 ├─ modules/
@@ -66,6 +67,7 @@ apps/api/app/
 │  ├─ orchestrator/ # instance state machine, K8s orchestration, reconciler, mapped ports, data disks and Ceph volumes
 │  ├─ services/     # online-service aggregate: deploy / stop / delete / keys, gateway auth callback, derived state
 │  ├─ netgw/        # private-network gateways: tenant VPN tunnels, forwards, SOCKS, L3 attachments, gateway patrol
+│  ├─ fabric/       # high-speed fabric: account VLANs, instance addresses, the fabric side of a Pod, reclaim patrol
 │  ├─ publicip/     # public IPs of dedicated instances: address pool, bindings, monthly prepayment, convergence and renewal patrols
 │  ├─ billing/      # wallet, ledger, hourly settlement, daily disk settlement, balance patrol, payment channels and callbacks, fund reconciliation
 │  ├─ metering/     # Prometheus proxy queries, admin monitoring panels, usage_hourly aggregation
@@ -90,7 +92,7 @@ OpenAPI-first: the FastAPI schema is exported to `openapi.json` and orval genera
 
 **Nodes.** One node pass reads the cluster's nodes and writes the node inventory: each node's pool (one column, set by an install or a type switch), its labels (always rewritten from the pool), what it offers instances, and the installs waiting to join. A watch on the Nodes runs the pass when a node changes, the node patrol every 60 s; every other job reads the inventory ([reference/nodes.md](./reference/nodes.md)).
 
-Other scheduled worker jobs: stuck-outbox reaping, hourly settlement, daily disk settlement, fund reconciliation, usage aggregation, balance patrol, subscription expiry patrol, payment lookup and order expiry, image prewarm patrol, image size patrol (registry download size of platform images), node patrol and enrollment clock, storage patrol (Ceph reachability and volume usage), uploaded-image patrol, stale-ticket patrol, deletion patrol (account deletion requests past their cooling-off), health sweep (the platform verdict, every 60 s), outbox metrics, data cleanup. A job runs on the process that leads its worker component (one session advisory lock per component, `core/locks.py`), so it runs on one instance; the list and periods are in `apps/api/app/workers/jobs.py` (every job declares its worker component). Every run is recorded in `scheduled_job_runs`, and the API and every worker process write `service_heartbeats` (`core/workerstate.py`, [reference/observability.md](./reference/observability.md)).
+Other scheduled worker jobs: stuck-outbox reaping, hourly settlement, daily disk settlement, fund reconciliation, usage aggregation, balance patrol, subscription expiry patrol, payment lookup and order expiry, image prewarm patrol, image size patrol (registry download size of platform images), node patrol and enrollment clock, storage patrol (Ceph reachability and volume usage), uploaded-image patrol, fabric patrol (addresses and VLANs given back), stale-ticket patrol, deletion patrol (account deletion requests past their cooling-off), health sweep (the platform verdict, every 60 s), outbox metrics, data cleanup. A job runs on the process that leads its worker component (one session advisory lock per component, `core/locks.py`), so it runs on one instance; the list and periods are in `apps/api/app/workers/jobs.py` (every job declares its worker component). Every run is recorded in `scheduled_job_runs`, and the API and every worker process write `service_heartbeats` (`core/workerstate.py`, [reference/observability.md](./reference/observability.md)).
 
 ## 5. Access layer
 
@@ -133,6 +135,7 @@ Invariant: every hop on this path (Envoy data-plane Pod CIDR, front-proxy egress
 | orchestrator | `instances` `instance_events` `node_allocations` `data_disks`                                                                                                                                                                     |
 | services     | `services` `service_api_keys`                                                                                                                                                                                                     |
 | netgw        | `net_gateways` `net_gateway_forwards` `net_gateway_attachments`                                                                                                                                                                   |
+| fabric       | `fabric_accounts` `fabric_addresses`                                                                                                                                                                                              |
 | publicip     | `public_ips` `public_ip_bindings`                                                                                                                                                                                                 |
 | billing      | `wallets` `balance_ledger` `bills_hourly` `bills_daily_disk` `bills_public_ip` `subscriptions` `settlement_watermarks` `settlement_gaps` `reconcile_checkpoints` `orders` `invoice_requests` `refund_requests` `billing_identity` |
 | metering     | `usage_hourly`                                                                                                                                                                                                                    |

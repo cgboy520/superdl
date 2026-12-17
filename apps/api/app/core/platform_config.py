@@ -14,7 +14,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import create_model
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import String, Text, delete, func, select, text
+from sqlalchemy import String, Text, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
@@ -23,7 +23,7 @@ from app.core import crypto
 from app.core.compliance import ComplianceProfile, profile_for
 from app.core.config import get_settings
 from app.core.db import Base
-from app.core.locks import LockKey
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.metrics import PLATFORM_CONFIG_WRITE_TOTAL
 from app.core.money import as_amount, minor_units, platform_currency
@@ -1212,9 +1212,7 @@ async def set_platform_settings(
     transaction-scoped advisory lock so concurrent writers cannot commit an invalid pair.
     """
     if updates.keys() & _CROSS_KEY_INVARIANT_KEYS:
-        await session.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(LockKey.PLATFORM_CONFIG_WRITE)}
-        )
+        await xact_lock(session, LockKey.PLATFORM_CONFIG_WRITE)
     for key, raw in updates.items():
         spec = SETTING_SPECS.get(key)
         if spec is None or (allowed_groups is not None and spec.group not in allowed_groups):

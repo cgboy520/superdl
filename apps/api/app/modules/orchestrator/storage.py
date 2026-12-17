@@ -19,7 +19,6 @@ from app.core.ceph import (
     load_ceph,
     system_subvolume,
 )
-from app.core.config import get_settings
 from app.core.k8s import get_orchestrator
 from app.core.k8s.base import (
     CEPH_VOLUME_LABEL,
@@ -33,16 +32,13 @@ from app.core.k8s.base import (
     instance_disk_pvc_name,
     org_mount_claim_name,
     org_mount_pv_name,
+    tenant_namespace,
 )
 from app.core.logging import get_logger
 from app.modules.orchestrator.models import DataDisk, Instance
 from app.modules.orgs import service as orgs_service
 
 logger = get_logger(__name__)
-
-
-def tenant_namespace(user_id: int) -> str:
-    return f"{get_settings().k8s_namespace_prefix}{user_id}"
 
 
 def _volume_spec(

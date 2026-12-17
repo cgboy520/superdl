@@ -1,7 +1,7 @@
-"""Gateway patrol (30 s): tunnel state from Pod readiness, re-apply on a missing Deployment or an
-image other than SUPERDL_NETGW_IMAGE, attachments of released instances (and of non-members on
-organization gateways) dropped, personal gateways of deleted accounts and gateways of dissolved
-organizations torn down, Deployments without a row deleted."""
+"""Gateway patrol (30 s): tunnel state from Pod readiness, re-apply (when no apply is pending) on
+a missing Deployment or an image other than SUPERDL_NETGW_IMAGE, attachments of released
+instances (and of non-members on organization gateways) dropped, personal gateways of deleted
+accounts and gateways of dissolved organizations torn down, Deployments without a row deleted."""
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -20,10 +20,8 @@ from app.modules.orgs import service as orgs_service
 logger = get_logger(__name__)
 
 
-def _needs_apply(gw: NetGateway, obs: NetgwStatus | None, image: str) -> bool:
-    """Only when nothing is pending: a missing Deployment, or an image drift with the feature on."""
-    if gw.applied_generation < gw.generation:
-        return False
+def _needs_apply(obs: NetgwStatus | None, image: str) -> bool:
+    """A missing Deployment, or an image drift with the feature on."""
     return obs is None or bool(image and obs.image != image)
 
 
@@ -42,6 +40,7 @@ async def _converge(session: AsyncSession, observed: dict[str, NetgwStatus]) -> 
     if pruned:
         logger.info("netgw_attachments_pruned", count=pruned)
     image = get_settings().netgw_image
+    in_flight = await service.applying(session)
     now = now_utc()
     for gw in rows:
         obs = observed.get(gw.uuid)
@@ -55,8 +54,7 @@ async def _converge(session: AsyncSession, observed: dict[str, NetgwStatus]) -> 
             gw.status = STATUS_DELETING
             enqueue(session, service.DELETE_TASK, {"gateway_id": gw.id})
             continue
-        if _needs_apply(gw, obs, image):
-            gw.generation += 1
+        if gw.id not in in_flight and _needs_apply(obs, image):
             enqueue(session, service.APPLY_TASK, {"gateway_id": gw.id})
         up = obs is not None and obs.ready
         if up != gw.tunnel_up:

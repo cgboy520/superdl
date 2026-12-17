@@ -1,9 +1,9 @@
 """Private-network gateways: CRUD, forwards, L3 attachments, views, the render input for the apply
 handler and the instance side of an attachment for the instance Pod.
 
-Every change bumps `generation` and enqueues netgw.apply in the same transaction; the handler
-records `applied_generation`. Secrets are AES-GCM encrypted (AAD bound to the gateway uuid, or to
-the instance uuid for attachment keys) and never returned.
+Every change enqueues netgw.apply in the same transaction; a gateway is `applying` while one is
+pending or running. Secrets are AES-GCM encrypted (AAD bound to the gateway uuid, or to the
+instance uuid for attachment keys) and never returned.
 
 Owner scopes: a personal gateway (org_id null) is reached only through its user's personal scope;
 an organization gateway only through the organization scope (owners and admins, organization row
@@ -17,6 +17,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import islice
 from typing import Any
 from uuid import uuid4
 
@@ -28,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import logquery, loki
+from app.core.allocation import lowest_free
 from app.core.config import get_settings
 from app.core.crypto import decrypt_str, encrypt_str
 from app.core.errors import AppError, ErrorCode, conflict, not_found
@@ -46,9 +48,11 @@ from app.core.k8s.base import (
     NetgwAttach,
     netgw_hub_host,
     netgw_object_name,
+    tenant_namespace,
 )
+from app.core.locks import LockKey
 from app.core.logging import get_logger
-from app.core.outbox import enqueue
+from app.core.outbox import OutboxTask, enqueue
 from app.core.ratelimit import check_rate_limit
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import now_utc
@@ -96,10 +100,6 @@ APPLY_TASK = "netgw.apply"
 DELETE_TASK = "netgw.delete"
 LOGS_PER_MINUTE_MAX = 20
 _SECRET_FIELDS = ("preshared_key", "psk", "config", "password")
-
-
-def tenant_namespace(user_id: int) -> str:
-    return f"{get_settings().k8s_namespace_prefix}{user_id}"
 
 
 @dataclass(frozen=True)
@@ -358,9 +358,19 @@ async def _require_name_free(
         raise conflict(key=key, params={"name": name})
 
 
-def _bump(session: AsyncSession, gw: NetGateway) -> None:
-    gw.generation += 1
+def _changed(session: AsyncSession, gw: NetGateway) -> None:
+    """The gateway's row, forwards or attachments changed: the worker renders them again."""
     enqueue(session, APPLY_TASK, {"gateway_id": gw.id})
+
+
+async def applying(session: AsyncSession) -> set[int]:
+    """Ids of the gateways with a pending or running netgw.apply task."""
+    rows = await session.scalars(
+        select(OutboxTask.payload["gateway_id"].as_integer()).where(
+            OutboxTask.type == APPLY_TASK, OutboxTask.status.in_(("pending", "running"))
+        )
+    )
+    return set(rows)
 
 
 async def create_gateway(
@@ -520,7 +530,7 @@ async def _update(
             v.check_intranet_target(fw.target_host, remote)
     gw.config = config
     gw.secrets_encrypted = _encode_secrets(secrets, gw.uuid)
-    _bump(session, gw)
+    _changed(session, gw)
     await session.commit()
     await session.refresh(gw)
     return gw
@@ -600,7 +610,7 @@ async def add_forward(
             target_port=body.target_port,
         )
     session.add(fw)
-    _bump(session, gw)
+    _changed(session, gw)
     await session.commit()
     await session.refresh(gw)
     return gw
@@ -619,7 +629,7 @@ async def delete_forward(
     if fw is None:
         raise not_found(key="netgw.forwardNotFound")
     await session.delete(fw)
-    _bump(session, gw)
+    _changed(session, gw)
     await session.commit()
     await session.refresh(gw)
     return gw
@@ -635,18 +645,6 @@ async def _attachments_of(session: AsyncSession, gateway_id: int) -> list[NetGat
             )
         ).all()
     )
-
-
-def _free_address(cidr: str, taken: set[str]) -> str | None:
-    net = ipaddress.IPv4Network(cidr)
-    hosts = net.hosts()
-    next(hosts)
-    for i, ip in enumerate(hosts):
-        if i >= v.l3_capacity(net):
-            break
-        if str(ip) not in taken:
-            return str(ip)
-    return None
 
 
 def _userns_tier(instance: Any) -> bool:
@@ -687,8 +685,9 @@ def _check_attachable(instance: Any) -> None:
 
 
 async def _attach(session: AsyncSession, gw: NetGateway, instance: Any) -> bool:
-    """Insert the attachment (owned by the instance's user) and bump, no commit; False when the
-    instance is already attached to this gateway."""
+    """Insert the attachment (owned by the instance's user: the lowest free address after the
+    hub's) and enqueue the apply, no commit; False when the instance is already attached to this
+    gateway."""
     _check_l3_gateway(gw)
     _check_attachable(instance)
     existing = await session.scalar(
@@ -698,8 +697,13 @@ async def _attach(session: AsyncSession, gw: NetGateway, instance: Any) -> bool:
         if existing.gateway_id == gw.id:
             return False
         raise conflict(key="netgw.instanceAttached")
-    address = _free_address(
-        gw.config["l3"]["cidr"], {a.address for a in await _attachments_of(session, gw.id)}
+    net = ipaddress.IPv4Network(gw.config["l3"]["cidr"])
+    address = await lowest_free(
+        session,
+        LockKey.NETGW_L3,
+        gw.id,
+        (str(ip) for ip in islice(net.hosts(), 1, 1 + v.l3_capacity(net))),
+        select(NetGatewayAttachment.address).where(NetGatewayAttachment.gateway_id == gw.id),
     )
     if address is None:
         raise conflict(key="netgw.l3Full")
@@ -719,7 +723,7 @@ async def _attach(session: AsyncSession, gw: NetGateway, instance: Any) -> bool:
     except IntegrityError:
         await session.rollback()
         raise conflict(key="netgw.instanceAttached") from None
-    _bump(session, gw)
+    _changed(session, gw)
     logger.info("netgw_attached", gateway_uuid=gw.uuid, instance_uuid=instance.uuid)
     return True
 
@@ -734,7 +738,7 @@ async def _detach(session: AsyncSession, gw: NetGateway, instance_id: int) -> No
     if att is None:
         raise not_found(key="netgw.attachmentNotFound")
     await session.delete(att)
-    _bump(session, gw)
+    _changed(session, gw)
     logger.info("netgw_detached", gateway_uuid=gw.uuid, instance_id=instance_id)
 
 
@@ -992,7 +996,7 @@ async def _drop_members(session: AsyncSession, org_id: int, user_ids: set[int]) 
     for att in atts:
         await session.delete(att)
     for gateway_id in {a.gateway_id for a in atts}:
-        _bump(session, by_id[gateway_id])
+        _changed(session, by_id[gateway_id])
     await session.flush()
 
 
@@ -1051,7 +1055,7 @@ async def prune_attachments(session: AsyncSession, gws: Sequence[NetGateway]) ->
     for att in gone:
         await session.delete(att)
     for gateway_id in {a.gateway_id for a in gone}:
-        _bump(session, by_gw[gateway_id])
+        _changed(session, by_gw[gateway_id])
     return len(gone)
 
 
@@ -1095,10 +1099,10 @@ async def instance_attach(session: AsyncSession, instance: Any) -> NetgwAttach |
     )
 
 
-def _state(gw: NetGateway) -> str:
+def _state(gw: NetGateway, in_flight: set[int]) -> str:
     if gw.status == STATUS_DELETING:
         return "deleting"
-    if gw.applied_generation < gw.generation:
+    if gw.id in in_flight:
         return "applying"
     return "connected" if gw.tunnel_up else "disconnected"
 
@@ -1168,7 +1172,7 @@ class _ViewParts:
 
 async def _view_parts(session: AsyncSession, gws: Sequence[NetGateway]) -> list[_ViewParts]:
     """Batch: one forwards query, one attachments query, one instance query, one Pod-build
-    query, one member-label query per organization."""
+    query, one pending-apply query, one member-label query per organization."""
     ids = [g.id for g in gws]
     forwards: dict[int, list[NetGatewayForward]] = {i: [] for i in ids}
     attachments: dict[int, list[NetGatewayAttachment]] = {i: [] for i in ids}
@@ -1196,6 +1200,7 @@ async def _view_parts(session: AsyncSession, gws: Sequence[NetGateway]) -> list[
         for i in await orchestrator_queries.instances_by_ids(session, instance_ids | attached_ids)
     }
     pod_builds = await orchestrator_queries.last_pod_builds(session, attached_ids)
+    in_flight = await applying(session) if ids else set()
     labels: dict[int, dict[int, Any]] = {}
     for org_id in {g.org_id for g in gws if g.org_id is not None}:
         users = {a.user_id for g in gws if g.org_id == org_id for a in attachments[g.id]}
@@ -1228,7 +1233,7 @@ async def _view_parts(session: AsyncSession, gws: Sequence[NetGateway]) -> list[
             "uuid": gw.uuid,
             "name": gw.name,
             "protocol": gw.protocol,
-            "state": _state(gw),
+            "state": _state(gw, in_flight),
             "tunnel_up": gw.tunnel_up,
             "tunnel_changed_at": gw.tunnel_changed_at,
             "checked_at": gw.checked_at,

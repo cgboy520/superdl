@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.components import WorkerComponent
 from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
+from app.core.k8s.base import tenant_namespace
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
 from app.modules.fabric import service as fabric_service
@@ -17,7 +18,6 @@ from app.modules.orchestrator.storage import (
     ensure_system_volume,
     release_data_volume,
     release_system_volume,
-    tenant_namespace,
 )
 from app.modules.orchestrator.transitions import in_stop_grace
 from app.modules.publicip import service as publicip_service

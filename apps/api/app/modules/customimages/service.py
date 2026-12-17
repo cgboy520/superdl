@@ -9,7 +9,7 @@ import hashlib
 import math
 from uuid import uuid4
 
-from sqlalchemy import ColumnElement, func, select, text, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode, conflict, not_found
@@ -19,6 +19,7 @@ from app.core.idempotency import (
     insert_idempotent,
     request_fingerprint,
 )
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.outbox import enqueue
 from app.core.platform_config import RuntimeConfig, get_runtime_config
@@ -196,9 +197,7 @@ async def create_upload(
     if archive_format is None:
         raise AppError(ErrorCode.VALIDATION_ERROR, key="customImages.formatUnsupported")
     cfg = await get_runtime_config(session)
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"custom-images:{user_id}"}
-    )
+    await xact_lock(session, LockKey.CUSTOM_IMAGES, user_id)
     if await session.scalar(
         select(CustomImage.id).where(
             CustomImage.user_id == user_id,

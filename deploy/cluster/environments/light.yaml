@@ -1,5 +1,6 @@
 cilium: {enabled: true}
 gpuOperator: {enabled: true}
+networkOperator: {enabled: false}
 hami: {enabled: true}
 kataDeploy: {enabled: true}
 kps: {enabled: true}

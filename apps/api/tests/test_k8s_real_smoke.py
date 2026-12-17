@@ -11,6 +11,8 @@ import pytest
 from kubernetes_asyncio import client as k8s_client
 
 from app.core.k8s.base import (
+    FABRIC_NAD_NAME,
+    FABRIC_VM_NAD_NAME,
     GATEWAY_APP_LISTENER,
     GATEWAY_NAME,
     IP_POOL_SKIP_MASQUERADE_ANNOTATION,
@@ -21,6 +23,7 @@ from app.core.k8s.base import (
     PUBIP_NAMESPACE,
     TENANT_CAPABILITIES,
     CephVolumeSpec,
+    FabricNetwork,
     InstancePodSpec,
     NetgwInstanceForward,
     NetgwIntranetForward,
@@ -43,6 +46,7 @@ from app.core.k8s.kube import (
     HTTP_ROUTE,
     LIMIT_RANGE,
     NAMESPACE,
+    NETWORK_ATTACHMENT,
     NETWORK_POLICY,
     NODE,
     PERSISTENT_VOLUME,
@@ -633,4 +637,37 @@ async def test_public_ip_objects_under_the_cluster_worker_sa(
     finally:
         await orch.delete_public_ip_pool(bind)
         await orch.write_public_ip_addresses({})
+        await orch.kube.delete(NAMESPACE, ns)
+
+
+async def test_fabric_networks_under_the_cluster_worker_sa(
+    orch: Orchestrator, orch_restricted: Orchestrator
+) -> None:
+    """Fails when the cluster worker's identity cannot write an account's fabric network
+    definitions or take them away again (the fabric patrol would never free a VLAN). Needs the
+    NetworkAttachmentDefinition CRD in the cluster."""
+    ns = f"tenant-fabric-{uuid.uuid4().hex[:8]}"
+    network = FabricNetwork(
+        namespace=ns,
+        vlan=2001,
+        vlan_qos=3,
+        max_tx_mbps=50000,
+        mtu=9000,
+        vf_resource="nvidia.com/roce_vf",
+    )
+    await orch_restricted.ensure_namespace(ns)
+    try:
+        for vlan in (2001, 2002):
+            await orch_restricted.ensure_fabric_network(replace(network, vlan=vlan))
+        await orch_restricted.ensure_fabric_network(
+            replace(network, vf_resource="superdl.io/net-pci", vm=True)
+        )
+        shared: Any = await orch.kube.get(NETWORK_ATTACHMENT, FABRIC_NAD_NAME, ns)
+        assert '"vlan": 2002' in shared["spec"]["config"]
+        assert await orch.kube.get(NETWORK_ATTACHMENT, FABRIC_VM_NAD_NAME, ns) is not None
+        for _ in range(2):
+            await orch_restricted.delete_fabric_networks(ns)
+        for name in (FABRIC_NAD_NAME, FABRIC_VM_NAD_NAME):
+            assert await orch.kube.get(NETWORK_ATTACHMENT, name, ns) is None
+    finally:
         await orch.kube.delete(NAMESPACE, ns)

@@ -633,6 +633,7 @@
     "custom_image_patrol": "检查用户镜像",
     "daily_disk_settlement": "每日磁盘结算",
     "deletion_patrol": "处理注销申请",
+    "fabric_patrol": "回收闲置的高速网地址",
     "fund_reconcile": "资金对账",
     "health_sweep": "检查平台状态",
     "hourly_settlement": "每小时结算",

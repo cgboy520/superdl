@@ -290,6 +290,7 @@ JOBS: dict[str, str] = {
     "instance_tick": "Check instances in transition",
     "instance_retention": "Release instances past retention",
     "netgw_patrol": "Check private network gateways",
+    "fabric_patrol": "Free unused high-speed network addresses",
     "public_ip_patrol": "Check public IPs",
     "storage_patrol": "Check storage",
     "hourly_settlement": "Hourly settlement",

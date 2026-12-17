@@ -1,0 +1,30 @@
+# NVIDIA Network Operator for the R9 high-speed fabric (runbooks/r9-fabric.md): Multus, the CNI
+# plugins and the SR-IOV Network Operator. The cluster already runs NFD (gpu-operator); the
+# controllers sit on the control plane.
+nfd:
+  enabled: false
+  deployNodeFeatureRules: false
+maintenanceOperator:
+  enabled: false
+operator:
+  admissionController:
+    enabled: false
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: "true"
+sriovNetworkOperator:
+  enabled: true
+sriov-network-operator:
+  operator:
+    admissionControllers:
+      enabled: false
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: "true"
+  # The config daemon runs on shared-tier fabric nodes only, never drains a node and never writes
+  # NIC firmware (the mellanox plugin stays off: SR-IOV is enabled in the firmware by hand).
+  sriovOperatorConfig:
+    deploy: true
+    configDaemonNodeSelector:
+      superdl.io/fabric: roce
+    disableDrain: true
+    disablePlugins:
+      - mellanox

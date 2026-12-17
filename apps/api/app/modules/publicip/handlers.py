@@ -5,14 +5,13 @@ wait for it."""
 
 from typing import Any
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.components import WorkerComponent
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.k8s import get_orchestrator
-from app.core.locks import LockKey
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, RetryPolicy, outbox_handler
 from app.core.timeutil import now_utc
@@ -31,10 +30,7 @@ RESTART_CAUSE = "public_ip_released"
 
 
 async def _binding(session: AsyncSession, binding_id: int) -> PublicIpBinding | None:
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:space, :id)"),
-        {"space": int(LockKey.PUBLIC_IP_BINDING), "id": binding_id},
-    )
+    await xact_lock(session, LockKey.PUBLIC_IP_BINDING, binding_id)
     return await session.get(PublicIpBinding, binding_id)
 
 
@@ -42,10 +38,7 @@ async def sync_addresses() -> None:
     """Rewrite ConfigMap `desired` from the committed rows, one writer at a time across workers:
     a table read earlier never overwrites one read later."""
     async with get_sessionmaker()() as session:
-        await session.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"),
-            {"key": int(LockKey.PUBLIC_IP_ADDRESS_TABLE)},
-        )
+        await xact_lock(session, LockKey.PUBLIC_IP_ADDRESS_TABLE)
         table = await service.address_table(session)
         await get_orchestrator().write_public_ip_addresses(table)
 

@@ -442,6 +442,11 @@ class FakeOrchestrator(Orchestrator):
         await super().ensure_fabric_network(network)
         self.fabric_networks[(network.namespace, network.nad_name)] = network
 
+    async def delete_fabric_networks(self, namespace: str) -> None:
+        await super().delete_fabric_networks(namespace)
+        for key in [k for k in self.fabric_networks if k[0] == namespace]:
+            del self.fabric_networks[key]
+
     async def ensure_ceph_volume(self, spec: CephVolumeSpec) -> None:
         if self.fail_next_volume:
             self.fail_next_volume = False

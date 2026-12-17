@@ -102,6 +102,11 @@ IP_POOL_SKIP_MASQUERADE_ANNOTATION = "ipam.cilium.io/skip-masquerade"
 CLUSTER_DOMAIN = "cluster.local"
 
 
+def tenant_namespace(user_id: int) -> str:
+    """The namespace that holds everything of one account."""
+    return f"{get_settings().k8s_namespace_prefix}{user_id}"
+
+
 def jupyter_service_name(instance_name: str) -> str:
     """Name of Jupyter's ClusterIP Service (separate from the SSH NodePort Service)."""
     return f"{instance_name}-jupyter"

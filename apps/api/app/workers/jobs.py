@@ -18,6 +18,7 @@ from app.modules.billing.subscriptions import subscription_patrol
 from app.modules.catalog.prewarm import prewarm_patrol
 from app.modules.catalog.sizes import image_size_patrol
 from app.modules.customimages.patrol import custom_image_patrol
+from app.modules.fabric.patrol import fabric_patrol
 from app.modules.health.patrol import health_sweep
 from app.modules.metering.service import aggregate_previous_hour
 from app.modules.netgw.patrol import netgw_patrol
@@ -86,6 +87,9 @@ JOBS: tuple[ScheduledJob, ...] = (
         max_instances=1,
     ),
     ScheduledJob("netgw_patrol", netgw_patrol, CLUSTER, 30, _interval(seconds=30), max_instances=1),
+    ScheduledJob(
+        "fabric_patrol", fabric_patrol, CLUSTER, 300, _interval(minutes=5), max_instances=1
+    ),
     ScheduledJob(
         "public_ip_patrol",
         public_ip_patrol,

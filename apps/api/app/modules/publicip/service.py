@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
-from sqlalchemy import ColumnElement, exists, func, select, text
+from sqlalchemy import ColumnElement, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
@@ -20,7 +20,7 @@ from app.core.errors import AppError, ErrorCode, conflict, not_found
 from app.core.gpu_adapter import POOL_KATA
 from app.core.idempotency import IDEMPOTENCY_WINDOW, find_replay, request_fingerprint
 from app.core.k8s.base import PublicIpSpec
-from app.core.locks import LockKey
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.money import as_amount, money_label
 from app.core.outbox import OutboxTask, enqueue
@@ -78,9 +78,7 @@ def _live() -> ColumnElement[bool]:
 async def _pool_lock(session: AsyncSession) -> None:
     """One transaction at a time hands out or withdraws addresses: the next one reads the pool
     after this one committed."""
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(LockKey.PUBLIC_IP_POOL)}
-    )
+    await xact_lock(session, LockKey.PUBLIC_IP_POOL)
 
 
 def _free_addresses() -> ColumnElement[bool]:

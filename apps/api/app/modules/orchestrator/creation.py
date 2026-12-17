@@ -11,7 +11,6 @@ from uuid import uuid4
 from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode, conflict
 from app.core.gpu_adapter import TIER_CPU, cpu_placement_pools
 from app.core.gpu_models import canonical_gpu_model
@@ -21,6 +20,7 @@ from app.core.idempotency import (
     insert_idempotent,
     request_fingerprint,
 )
+from app.core.k8s.base import tenant_namespace
 from app.core.logging import get_logger
 from app.core.money import hourly_cost, money_str
 from app.core.placement import Hold
@@ -432,7 +432,7 @@ def _build_row(
         market=req.market,
         image_ref=req.image_ref,
         status=sm_def.CREATING,
-        k8s_namespace=f"{get_settings().k8s_namespace_prefix}{user_id}",
+        k8s_namespace=tenant_namespace(user_id),
         jupyter_token=encode_token(secrets.token_urlsafe(24), instance_uuid=instance_uuid),
         authorized_keys=authorized_keys,
         data_disk_ids=disk_ids,

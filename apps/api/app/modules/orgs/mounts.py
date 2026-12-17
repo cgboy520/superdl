@@ -20,6 +20,7 @@ from app.core.config import get_settings
 from app.core.crypto import decrypt_str, encrypt_str
 from app.core.errors import conflict, not_found
 from app.core.k8s import get_orchestrator
+from app.core.k8s.base import tenant_namespace
 from app.core.logging import get_logger
 from app.core.outbox import OutboxTask, enqueue, outbox_handler
 from app.core.platform_config import get_runtime_config
@@ -68,10 +69,6 @@ def mount_path_of(name: str) -> str:
 
 def _aad(uuid: str) -> str:
     return f"org-mount:{uuid}"
-
-
-def _namespace(user_id: int) -> str:
-    return f"{get_settings().k8s_namespace_prefix}{user_id}"
 
 
 #: How the stored text of a failed check starts (`core/ceph/pathcheck.py`, `core/ceph/cli.py`).
@@ -298,7 +295,9 @@ async def on_members_removed(session: AsyncSession, org_id: int, user_ids: set[i
     if not uuids:
         return
     for uid in sorted(user_ids):
-        enqueue(session, MOUNT_SWEEP_TASK, {"namespace": _namespace(uid), "mount_uuids": uuids})
+        enqueue(
+            session, MOUNT_SWEEP_TASK, {"namespace": tenant_namespace(uid), "mount_uuids": uuids}
+        )
 
 
 async def on_org_dissolved(session: AsyncSession, org_id: int) -> None:

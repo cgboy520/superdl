@@ -1,5 +1,5 @@
-"""R9 fabric: settings, the NetworkAttachmentDefinition, account / address allocation and the Pod
-spec of an instance on the fabric."""
+"""R9 fabric: settings, the NetworkAttachmentDefinition, account / address allocation and
+reclaim, and the Pod spec of an instance on the fabric."""
 
 import dataclasses
 import json
@@ -11,6 +11,8 @@ from typing import Any, cast
 import pytest
 import yaml
 from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.k8s.base import (
@@ -28,6 +30,8 @@ from app.core.k8s.base import (
 )
 from app.modules.fabric import service as fabric_service
 from app.modules.fabric.models import FabricAccount, FabricAddress
+from app.modules.fabric.patrol import fabric_patrol
+from app.modules.orchestrator.models import Instance
 from app.modules.orchestrator.podspec import build_pod_spec
 from tests.helpers import gpu_spec, make_instance, provision_running, seed_node_spec
 
@@ -177,35 +181,45 @@ class TestEligibility:
 @pytest.mark.usefixtures("fabric_on")
 class TestAllocation:
     async def test_accounts_get_the_lowest_free_vlan_once(self, sm):
+        """Fails when two accounts share a VLAN or an account's second instance opens another."""
         async with sm() as session:
-            a = await fabric_service.ensure_account(session, 1)
-            b = await fabric_service.ensure_account(session, 2)
-            again = await fabric_service.ensure_account(session, 1)
+            mine = [make_instance(uuid=f"inst-fab-a{i}") for i in range(2)]
+            other = make_instance(uuid="inst-fab-b", user_id=2, k8s_namespace="tenant-2")
+            session.add_all([*mine, other])
+            await session.flush()
+            attached = [await fabric_service.instance_attach(session, i) for i in (*mine, other)]
             await session.commit()
-        assert (a.vlan, a.subnet) == (2001, "172.24.0.0/24")
-        assert (b.vlan, b.subnet) == (2002, "172.24.1.0/24")
-        assert again.vlan == 2001
+        networks = [a.network.vlan for a in attached if a is not None]
+        assert networks == [2001, 2001, 2002]
+        async with sm() as session:
+            slots = {r.user_id: r.subnet for r in await session.scalars(select(FabricAccount))}
+        assert slots == {1: "172.24.0.0/24", 2: "172.24.1.0/24"}
 
-    async def test_addresses_are_kept_and_reclaimed_from_released_instances(self, sm):
+    async def test_an_address_is_kept_until_the_instance_is_released(self, sm):
+        """Fails when a restart moves an instance, when two instances share an address, or when
+        the address of a released instance is never handed out again."""
         async with sm() as session:
             first = make_instance(uuid="inst-fab-1")
             second = make_instance(uuid="inst-fab-2")
             session.add_all([first, second])
             await session.flush()
-            account = await fabric_service.ensure_account(session, 1)
-            a1 = await fabric_service.instance_address(session, first, account)
-            a2 = await fabric_service.instance_address(session, second, account)
-            assert (a1, a2) == ("172.24.0.1/24", "172.24.0.2/24")
-            assert await fabric_service.instance_address(session, first, account) == a1
+            a1 = await _address(session, first)
+            assert (a1, await _address(session, second)) == ("172.24.0.1/24", "172.24.0.2/24")
+            assert await _address(session, first) == a1
             first.status = "released"
             third = make_instance(uuid="inst-fab-3")
             session.add(third)
             await session.flush()
-            assert await fabric_service.instance_address(session, third, account) == a1
+            assert await _address(session, third) == "172.24.0.3/24"
+            assert await fabric_service.free_released(session) == 1
+            fourth = make_instance(uuid="inst-fab-4a")
+            session.add(fourth)
+            await session.flush()
+            assert await _address(session, fourth) == a1
             await session.commit()
         async with sm() as session:
-            rows = {r.instance_id: r.address for r in (await session.scalars(_all_addresses()))}
-        assert rows == {second.id: "172.24.0.2", third.id: "172.24.0.1"}
+            rows = {r.instance_id: r.address for r in await session.scalars(select(FabricAddress))}
+        assert rows == {second.id: "172.24.0.2", third.id: "172.24.0.3", fourth.id: "172.24.0.1"}
 
     async def test_instance_attach_allocates_and_leaves_the_cluster_to_the_caller(self, sm, fake):
         """Allocation must not write to the cluster: resolving a Pod spec would create objects."""
@@ -264,10 +278,61 @@ class TestAllocation:
         assert fake.fabric_networks == {}
 
 
-def _all_addresses():
-    from sqlalchemy import select
+async def _address(session: AsyncSession, instance: Instance) -> str:
+    attach = await fabric_service.instance_attach(session, instance)
+    assert attach is not None
+    return attach.address
 
-    return select(FabricAddress)
+
+@pytest.mark.usefixtures("fabric_on")
+class TestPatrol:
+    async def test_an_account_without_instances_gives_its_slot_back(self, sm, fake):
+        """Fails when a VLAN stays taken after its account's last instance is released (the range
+        runs out) or when the network definitions of the old VLAN stay in the namespace."""
+        async with sm() as session:
+            inst = make_instance(uuid="inst-fab-p1")
+            session.add(inst)
+            await session.flush()
+            await fake.ensure_namespace(inst.k8s_namespace)
+            attach = await fabric_service.instance_attach(session, inst)
+            assert attach is not None
+            await fake.ensure_fabric_network(attach.network)
+            await session.commit()
+        assert await fabric_patrol(sm) == {"addresses_freed": 0, "accounts_released": 0}
+        assert ("tenant-1", FABRIC_NAD_NAME) in fake.fabric_networks
+        async with sm() as session:
+            row = await session.get(Instance, inst.id)
+            assert row is not None
+            row.status = "released"
+            await session.commit()
+        assert await fabric_patrol(sm) == {"addresses_freed": 1, "accounts_released": 1}
+        assert fake.fabric_networks == {}
+        async with sm() as session:
+            assert await session.get(FabricAccount, 1) is None
+            other = make_instance(uuid="inst-fab-p2", user_id=2, k8s_namespace="tenant-2")
+            session.add(other)
+            await session.flush()
+            attach = await fabric_service.instance_attach(session, other)
+        assert attach is not None and attach.network.vlan == 2001
+
+    async def test_a_slot_with_an_address_is_never_taken_back(self, sm, fake):
+        """Fails when the patrol frees the slot of an account whose stopped instance keeps its
+        address: the instance would come back in another account's VLAN."""
+        async with sm() as session:
+            inst = make_instance(uuid="inst-fab-p3", status="stopped")
+            session.add(inst)
+            await session.flush()
+            assert await fabric_service.instance_attach(session, inst) is not None
+            await session.commit()
+        assert await fabric_patrol(sm) == {"addresses_freed": 0, "accounts_released": 0}
+        async with sm() as session:
+            assert await fabric_service.lock_idle_account(session, 1) is None
+            assert await session.get(FabricAccount, 1) is not None
+
+    async def test_off_does_nothing(self, sm, monkeypatch):
+        monkeypatch.setenv("SUPERDL_FABRIC_ENABLED", "false")
+        get_settings.cache_clear()
+        assert await fabric_patrol(sm) == {}
 
 
 class TestPodSpec:

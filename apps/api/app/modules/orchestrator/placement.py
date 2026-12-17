@@ -15,12 +15,12 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from fastapi import status as http_status
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
 from app.core.gpu_adapter import POOL_HAMI, TIER_CPU
-from app.core.locks import LockKey
+from app.core.locks import LockKey, xact_lock
 from app.core.logging import get_logger
 from app.core.placement import Demand, Hold, Room, build_demand, choose, fit, give, take, units
 from app.core.platform_config import get_runtime_config
@@ -37,9 +37,7 @@ logger = get_logger(__name__)
 
 async def lock(session: AsyncSession) -> None:
     """Serialise placements until the transaction ends."""
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(LockKey.PLACEMENT)}
-    )
+    await xact_lock(session, LockKey.PLACEMENT)
 
 
 def register_listener() -> None:

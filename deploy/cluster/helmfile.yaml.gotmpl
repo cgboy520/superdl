@@ -56,6 +56,18 @@ releases:
     needs: [monitoring/kube-prometheus-stack]
     disableValidationOnInstall: true
 
+  - name: network-operator
+    condition: networkOperator.enabled
+    namespace: nvidia-network-operator
+    chart: nvidia/network-operator
+    version: "26.10.1"
+    values: [values/network-operator.yaml]
+    hooks:
+      - events: ["postsync"]
+        showlogs: true
+        command: "kubectl"
+        args: ["apply", "-f", "fabric/"]
+
   - name: kata-deploy
     condition: kataDeploy.enabled
     namespace: kube-system

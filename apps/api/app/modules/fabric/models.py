@@ -9,9 +9,9 @@ from app.core.db import Base
 
 
 class FabricAccount(Base):
-    """An account's slot on the fabric: its VLAN and the /24 that belongs to it (both unique,
-    fixed for the account's lifetime; the /24 index in fabric_subnet_pool is vlan -
-    fabric_vlan_min)."""
+    """An account's slot on the fabric: its VLAN and the /24 that belongs to it (both unique;
+    the /24 index in fabric_subnet_pool is vlan - fabric_vlan_min). Held while an instance of
+    the account has an address."""
 
     __tablename__ = "fabric_accounts"
 
@@ -22,8 +22,8 @@ class FabricAccount(Base):
 
 
 class FabricAddress(Base):
-    """An instance's address in its account's /24, kept across stop / start; the row of a released
-    instance is reclaimed by the account's next allocation."""
+    """An instance's address in its account's /24, kept across stop / start and freed once the
+    instance is released."""
 
     __tablename__ = "fabric_addresses"
     __table_args__ = (UniqueConstraint("user_id", "address"),)

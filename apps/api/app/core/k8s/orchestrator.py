@@ -21,7 +21,9 @@ from app.core.k8s.base import (
     CEPH_CSI_DRIVER,
     CEPH_CSI_NODEPLUGIN_SUFFIX,
     FABRIC_INTERFACE,
+    FABRIC_NAD_NAME,
     FABRIC_SETUP_CONTAINER,
+    FABRIC_VM_NAD_NAME,
     GATEWAY_API_GROUP,
     GATEWAY_API_VERSION,
     GATEWAY_APP_LISTENER,
@@ -1089,6 +1091,11 @@ class Orchestrator:
 
     async def ensure_fabric_network(self, network: FabricNetwork) -> None:
         await self.kube.apply(NETWORK_ATTACHMENT, fabric_nad_body(network))
+
+    async def delete_fabric_networks(self, namespace: str) -> None:
+        """Both forms of the account's fabric network definition."""
+        for name in (FABRIC_NAD_NAME, FABRIC_VM_NAD_NAME):
+            await self.kube.delete(NETWORK_ATTACHMENT, name, namespace)
 
     async def ensure_pull_secret(
         self, namespace: str, dockerconfigjson: str, fingerprint: str
