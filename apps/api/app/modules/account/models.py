@@ -14,7 +14,7 @@ class User(Base):
     admin signs in with `username` (`<tenant code>.<name>`, unique) and carries managed_org_id:
     it skips identity verification, cannot leave the tenant and is reset, disabled or deleted by
     the tenant's admins. KYC stores only the masked identity number and a keyed digest, never the
-    plaintext; `kyc_pending_*` hold the face verification started but not yet confirmed."""
+    plaintext; `kyc_pending_*` hold the QR attempt in progress (`account/kycflow.py`)."""
 
     __tablename__ = "users"
     __table_args__ = (
@@ -48,6 +48,8 @@ class User(Base):
     kyc_provider: Mapped[str | None] = mapped_column(String(32))
     kyc_ref: Mapped[str | None] = mapped_column(String(128))
     kyc_verified_at: Mapped[datetime | None]
+    kyc_pending_state: Mapped[str | None] = mapped_column(String(16))
+    kyc_pending_nonce: Mapped[str | None] = mapped_column(String(32))
     kyc_pending_ref: Mapped[str | None] = mapped_column(String(128))
     kyc_pending_name: Mapped[str | None] = mapped_column(String(128))
     kyc_pending_identity_masked: Mapped[str | None] = mapped_column(String(32))

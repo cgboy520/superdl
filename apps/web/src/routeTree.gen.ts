@@ -25,13 +25,14 @@ import { Route as ConsoleSettingsRouteImport } from './routes/_console.settings'
 import { Route as ConsoleStorageRouteImport } from './routes/_console.storage'
 import { Route as ConsoleSupportRouteImport } from './routes/_console.support'
 import { Route as HelpTopicRouteImport } from './routes/help_.$topic'
+import { Route as KycDoneRouteImport } from './routes/kyc.done'
+import { Route as KycScanRouteImport } from './routes/kyc.scan'
 import { Route as LegalDeletionNoticeRouteImport } from './routes/legal.deletion-notice'
 import { Route as LegalPrivacyRouteImport } from './routes/legal.privacy'
 import { Route as LegalTermsRouteImport } from './routes/legal.terms'
 import { Route as ConsoleInstancesUuidRouteImport } from './routes/_console.instances_.$uuid'
 import { Route as ConsoleServicesSlugRouteImport } from './routes/_console.services_.$slug'
 import { Route as ConsoleServicesNewRouteImport } from './routes/_console.services_.new'
-import { Route as ConsoleSettingsKycRouteImport } from './routes/_console.settings_.kyc'
 import { Route as ConsoleSupportTicketIdRouteImport } from './routes/_console.support_.$ticketId'
 import { Route as ConsoleMarketCreateSkuIdRouteImport } from './routes/_console.market_.create.$skuId'
 
@@ -114,6 +115,16 @@ const HelpTopicRoute = HelpTopicRouteImport.update({
   path: '/help/$topic',
   getParentRoute: () => rootRouteImport,
 } as any)
+const KycDoneRoute = KycDoneRouteImport.update({
+  id: '/kyc/done',
+  path: '/kyc/done',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KycScanRoute = KycScanRouteImport.update({
+  id: '/kyc/scan',
+  path: '/kyc/scan',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LegalDeletionNoticeRoute = LegalDeletionNoticeRouteImport.update({
   id: '/legal/deletion-notice',
   path: '/legal/deletion-notice',
@@ -144,11 +155,6 @@ const ConsoleServicesNewRoute = ConsoleServicesNewRouteImport.update({
   path: '/services/new',
   getParentRoute: () => ConsoleRoute,
 } as any)
-const ConsoleSettingsKycRoute = ConsoleSettingsKycRouteImport.update({
-  id: '/settings_/kyc',
-  path: '/settings/kyc',
-  getParentRoute: () => ConsoleRoute,
-} as any)
 const ConsoleSupportTicketIdRoute = ConsoleSupportTicketIdRouteImport.update({
   id: '/support_/$ticketId',
   path: '/support/$ticketId',
@@ -177,13 +183,14 @@ export interface FileRoutesByFullPath {
   '/storage': typeof ConsoleStorageRoute
   '/support': typeof ConsoleSupportRoute
   '/help/$topic': typeof HelpTopicRoute
+  '/kyc/done': typeof KycDoneRoute
+  '/kyc/scan': typeof KycScanRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
   '/instances/$uuid': typeof ConsoleInstancesUuidRoute
   '/services/$slug': typeof ConsoleServicesSlugRoute
   '/services/new': typeof ConsoleServicesNewRoute
-  '/settings/kyc': typeof ConsoleSettingsKycRoute
   '/support/$ticketId': typeof ConsoleSupportTicketIdRoute
   '/market/create/$skuId': typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -203,13 +210,14 @@ export interface FileRoutesByTo {
   '/storage': typeof ConsoleStorageRoute
   '/support': typeof ConsoleSupportRoute
   '/help/$topic': typeof HelpTopicRoute
+  '/kyc/done': typeof KycDoneRoute
+  '/kyc/scan': typeof KycScanRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
   '/instances/$uuid': typeof ConsoleInstancesUuidRoute
   '/services/$slug': typeof ConsoleServicesSlugRoute
   '/services/new': typeof ConsoleServicesNewRoute
-  '/settings/kyc': typeof ConsoleSettingsKycRoute
   '/support/$ticketId': typeof ConsoleSupportTicketIdRoute
   '/market/create/$skuId': typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -231,13 +239,14 @@ export interface FileRoutesById {
   '/_console/storage': typeof ConsoleStorageRoute
   '/_console/support': typeof ConsoleSupportRoute
   '/help_/$topic': typeof HelpTopicRoute
+  '/kyc/done': typeof KycDoneRoute
+  '/kyc/scan': typeof KycScanRoute
   '/legal/deletion-notice': typeof LegalDeletionNoticeRoute
   '/legal/privacy': typeof LegalPrivacyRoute
   '/legal/terms': typeof LegalTermsRoute
   '/_console/instances_/$uuid': typeof ConsoleInstancesUuidRoute
   '/_console/services_/$slug': typeof ConsoleServicesSlugRoute
   '/_console/services_/new': typeof ConsoleServicesNewRoute
-  '/_console/settings_/kyc': typeof ConsoleSettingsKycRoute
   '/_console/support_/$ticketId': typeof ConsoleSupportTicketIdRoute
   '/_console/market_/create/$skuId': typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -259,13 +268,14 @@ export interface FileRouteTypes {
     | '/storage'
     | '/support'
     | '/help/$topic'
+    | '/kyc/done'
+    | '/kyc/scan'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
     | '/instances/$uuid'
     | '/services/$slug'
     | '/services/new'
-    | '/settings/kyc'
     | '/support/$ticketId'
     | '/market/create/$skuId'
   fileRoutesByTo: FileRoutesByTo
@@ -285,13 +295,14 @@ export interface FileRouteTypes {
     | '/storage'
     | '/support'
     | '/help/$topic'
+    | '/kyc/done'
+    | '/kyc/scan'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
     | '/instances/$uuid'
     | '/services/$slug'
     | '/services/new'
-    | '/settings/kyc'
     | '/support/$ticketId'
     | '/market/create/$skuId'
   id:
@@ -312,13 +323,14 @@ export interface FileRouteTypes {
     | '/_console/storage'
     | '/_console/support'
     | '/help_/$topic'
+    | '/kyc/done'
+    | '/kyc/scan'
     | '/legal/deletion-notice'
     | '/legal/privacy'
     | '/legal/terms'
     | '/_console/instances_/$uuid'
     | '/_console/services_/$slug'
     | '/_console/services_/new'
-    | '/_console/settings_/kyc'
     | '/_console/support_/$ticketId'
     | '/_console/market_/create/$skuId'
   fileRoutesById: FileRoutesById
@@ -329,6 +341,8 @@ export interface RootRouteChildren {
   HelpRoute: typeof HelpRoute
   LoginRoute: typeof LoginRoute
   HelpTopicRoute: typeof HelpTopicRoute
+  KycDoneRoute: typeof KycDoneRoute
+  KycScanRoute: typeof KycScanRoute
   LegalDeletionNoticeRoute: typeof LegalDeletionNoticeRoute
   LegalPrivacyRoute: typeof LegalPrivacyRoute
   LegalTermsRoute: typeof LegalTermsRoute
@@ -448,6 +462,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HelpTopicRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/kyc/done': {
+      id: '/kyc/done'
+      path: '/kyc/done'
+      fullPath: '/kyc/done'
+      preLoaderRoute: typeof KycDoneRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/kyc/scan': {
+      id: '/kyc/scan'
+      path: '/kyc/scan'
+      fullPath: '/kyc/scan'
+      preLoaderRoute: typeof KycScanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/legal/deletion-notice': {
       id: '/legal/deletion-notice'
       path: '/legal/deletion-notice'
@@ -490,13 +518,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleServicesNewRouteImport
       parentRoute: typeof ConsoleRoute
     }
-    '/_console/settings_/kyc': {
-      id: '/_console/settings_/kyc'
-      path: '/settings/kyc'
-      fullPath: '/settings/kyc'
-      preLoaderRoute: typeof ConsoleSettingsKycRouteImport
-      parentRoute: typeof ConsoleRoute
-    }
     '/_console/support_/$ticketId': {
       id: '/_console/support_/$ticketId'
       path: '/support/$ticketId'
@@ -529,7 +550,6 @@ interface ConsoleRouteChildren {
   ConsoleInstancesUuidRoute: typeof ConsoleInstancesUuidRoute
   ConsoleServicesSlugRoute: typeof ConsoleServicesSlugRoute
   ConsoleServicesNewRoute: typeof ConsoleServicesNewRoute
-  ConsoleSettingsKycRoute: typeof ConsoleSettingsKycRoute
   ConsoleSupportTicketIdRoute: typeof ConsoleSupportTicketIdRoute
   ConsoleMarketCreateSkuIdRoute: typeof ConsoleMarketCreateSkuIdRoute
 }
@@ -549,7 +569,6 @@ const ConsoleRouteChildren: ConsoleRouteChildren = {
   ConsoleInstancesUuidRoute: ConsoleInstancesUuidRoute,
   ConsoleServicesSlugRoute: ConsoleServicesSlugRoute,
   ConsoleServicesNewRoute: ConsoleServicesNewRoute,
-  ConsoleSettingsKycRoute: ConsoleSettingsKycRoute,
   ConsoleSupportTicketIdRoute: ConsoleSupportTicketIdRoute,
   ConsoleMarketCreateSkuIdRoute: ConsoleMarketCreateSkuIdRoute,
 }
@@ -563,6 +582,8 @@ const rootRouteChildren: RootRouteChildren = {
   HelpRoute: HelpRoute,
   LoginRoute: LoginRoute,
   HelpTopicRoute: HelpTopicRoute,
+  KycDoneRoute: KycDoneRoute,
+  KycScanRoute: KycScanRoute,
   LegalDeletionNoticeRoute: LegalDeletionNoticeRoute,
   LegalPrivacyRoute: LegalPrivacyRoute,
   LegalTermsRoute: LegalTermsRoute,

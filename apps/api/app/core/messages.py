@@ -38,6 +38,9 @@ MESSAGES: dict[str, str] = {
     "account.kycIdentityInvalid": "The identity number is malformed or fails its checksum",
     "account.kycNotAvailable": "Identity verification is not available on this site",
     "account.kycNotVerified": "This account has no verified identity",
+    "account.kycScanExpired": (
+        "This QR code is no longer valid — generate a new one on the computer"
+    ),
     "account.loginDisabled": "Sign-in to this account is turned off by your tenant's admins",
     "account.loginFailed": "Incorrect account or credentials",
     "account.phoneRegionNotAllowed": (

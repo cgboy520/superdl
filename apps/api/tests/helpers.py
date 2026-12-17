@@ -26,7 +26,7 @@ from app.core.handles import parse_handle
 from app.core.k8s.fake import FakeOrchestrator
 from app.core.platform_config import set_platform_settings
 from app.core.timeutil import now_utc
-from app.modules.account import service as account_service
+from app.modules.account import kycflow
 from app.modules.account.kyc import KycDevice, KycOutcome, KycStart, KycState, KycSubject
 from app.modules.account.models import User, VerificationCode
 from app.modules.adminapi.auth_service import create_admin
@@ -62,20 +62,21 @@ class FakeKyc:
         return KycOutcome(self.state)
 
 
+def scan_token(scan_url: str) -> str:
+    """The QR token: the fragment of the scan URL."""
+    return scan_url.split("#", 1)[1]
+
+
 async def verify_kyc(
     session: AsyncSession, user: User, full_name: str, identity_number: str
 ) -> None:
-    """Start and confirm face verification through the service (a provider must be injected)."""
-    await account_service.start_kyc(
-        session,
-        user,
-        full_name=full_name,
-        identity_number=identity_number,
-        meta_info="{}",
-        device="pc",
-        ip=None,
+    """QR start, phone start and console confirm through the flow (a provider must be
+    injected)."""
+    url, _ = await kycflow.start_kyc(
+        session, user, full_name=full_name, identity_number=identity_number
     )
-    await account_service.finish_kyc(session, user)
+    await kycflow.scan_start(session, token=scan_token(url), meta_info="{}", ip=None)
+    await kycflow.finish_kyc(session, user)
 
 
 def use_kubeconfig(path: str) -> None:

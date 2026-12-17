@@ -4,14 +4,12 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
-import type { KycStartRequestDevice } from './kycStartRequestDevice';
 
 /**
- * Start face verification with the PRC ID card; `meta_info` is what the provider's browser
- * script `getMetaInfo()` returned, `device` picks the provider's PC or mobile page.
+ * Identity verification with the PRC ID card; the face scan happens on a phone through the
+ * returned QR code.
  */
 export interface KycStartRequest {
-  device: KycStartRequestDevice;
   /**
      * @minLength 2
      * @maxLength 128
@@ -22,9 +20,4 @@ export interface KycStartRequest {
      * @maxLength 18
      */
   identity_number: string;
-  /**
-     * @minLength 2
-     * @maxLength 8192
-     */
-  meta_info: string;
 }

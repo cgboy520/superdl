@@ -3,6 +3,7 @@
 import { POLL } from "@superdl/ui";
 import {
   getDeletionRequestApiV1MeDeletionRequestGet,
+  getKycStatusApiV1MeKycGet,
   getLegalDocApiV1LegalDocKeyGet,
   billDailySummaryApiV1BillsDailySummaryGet,
   billSummaryApiV1BillsSummaryGet,
@@ -129,6 +130,9 @@ function useCursorPages<TPage extends CursorPage, P extends CursorParams>(
 }
 
 export const useMe = (opts?: QueryOpts) => useQuery({ queryKey: keys.me, queryFn: () => meApiV1MeGet(), ...opts });
+/** Identity verification state, polled while the QR code is shown. */
+export const useKycStatus = (opts?: QueryOpts) =>
+  useQuery({ queryKey: keys.kyc, queryFn: () => getKycStatusApiV1MeKycGet(), ...opts });
 /** My deletion request: pending or the most recent; null = never requested. */
 export const useMyDeletionRequest = (opts?: QueryOpts) =>
   useQuery({ queryKey: keys.deletionRequest, queryFn: () => getDeletionRequestApiV1MeDeletionRequestGet(), ...opts });

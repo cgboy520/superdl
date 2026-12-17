@@ -473,6 +473,8 @@
     "invite": "邀请成员",
     "leave_org": "退出组织",
     "login": "登录",
+    "kyc_scan_finish": "手机端完成刷脸",
+    "kyc_scan_start": "手机端开始刷脸",
     "logout": "退出登录",
     "logout_all": "退出全部设备",
     "mfa_login_verify": "两步验证",

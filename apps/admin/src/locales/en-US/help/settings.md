@@ -64,7 +64,7 @@ A change of provider takes effect on saving and can be checked with "Send test".
 
 ## Getting identity verification credentials {#realname}
 
-Identity verification uses the financial-grade face verification of Alibaba Cloud ID Verification: the user enters a name and ID number, then scans their face, which is compared with the authoritative ID photo.
+Identity verification uses the financial-grade face verification of Alibaba Cloud ID Verification: the user enters a name and ID number on the computer, scans a QR code with a phone and does the face scan there; the face is compared with the authoritative ID photo.
 
 1. Activate financial-grade face verification at Alibaba Cloud and create a verification scene (Web SDK integration); enter its scene ID here.
 2. Create a sub-account, grant it the ID Verification permission (AliyunAntCloudAuthFullAccess), create an AccessKey and enter it here.
