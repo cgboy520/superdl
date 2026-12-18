@@ -1,6 +1,8 @@
 """CAPTCHA channels: `aliyun` (Captcha 2.0 server-side verification) and `turnstile` (Cloudflare
 siteverify). Callers own the `captcha_enabled` switch; a channel failure must block the action."""
 
+import base64
+import json
 from typing import Protocol
 
 import httpx
@@ -36,11 +38,13 @@ class AliyunCaptchaChannel:
         access_key_secret: str,
         scene_id: str,
         *,
+        prefix: str = "",
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._ak = access_key_id
         self._secret = access_key_secret
         self._scene_id = scene_id
+        self._prefix = prefix
         self._transport = transport
 
     def request_params(self, captcha_verify_param: str) -> dict[str, str]:
@@ -67,7 +71,24 @@ class AliyunCaptchaChannel:
         result = body.get("Result")
         if not isinstance(result, dict) or "VerifyResult" not in result:
             raise CaptchaError(f"captcha unexpected response: {body!r}")
-        return bool(result["VerifyResult"])
+        if result["VerifyResult"]:
+            return True
+        code = result.get("VerifyCode")
+        if self.fell_back(token):
+            raise CaptchaError(f"captcha service unavailable: client fell back (VerifyCode {code})")
+        logger.info("captcha_rejected", provider="aliyun", verify_code=code)
+        return False
+
+    def fell_back(self, token: str) -> bool:
+        """A parameter the SDK made up after its initialisation was refused (account in arrears,
+        service not enabled): its certifyId lacks the `<prefix>_` every issued one carries."""
+        if not self._prefix:
+            return False
+        try:
+            certify_id = json.loads(base64.b64decode(token, validate=True)).get("certifyId")
+        except (ValueError, AttributeError):
+            return False
+        return isinstance(certify_id, str) and not certify_id.startswith(f"{self._prefix}_")
 
 
 class TurnstileCaptchaChannel:
@@ -130,7 +151,10 @@ def build_captcha_channel(cfg: RuntimeConfig) -> CaptchaChannel:
             "(platform config center or SUPERDL_CAPTCHA_*)"
         )
     return AliyunCaptchaChannel(
-        cfg.captcha_access_key_id, cfg.captcha_access_key_secret, cfg.captcha_scene_id
+        cfg.captcha_access_key_id,
+        cfg.captcha_access_key_secret,
+        cfg.captcha_scene_id,
+        prefix=cfg.captcha_prefix,
     )
 
 
