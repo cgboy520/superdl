@@ -1,6 +1,9 @@
 """CAPTCHA: Aliyun and Turnstile channel seams, provider factory, the captcha_enabled gate in
 front of /auth/verification-code, and the public bootstrap config."""
 
+import base64
+import json
+
 import httpx
 import pytest
 from httpx import AsyncClient
@@ -130,6 +133,28 @@ class TestAliyunChannel:
 
         ch = AliyunCaptchaChannel("ak", "sk", "s", transport=httpx.MockTransport(handler))
         assert await ch.verify("bot-token") is False
+
+    async def test_fallback_parameter_is_a_service_failure(self):
+        """The SDK's made-up parameter after a refused initialisation (account in arrears) must
+        surface as the provider being down, not as a failed challenge; a real parameter that
+        fails stays a rejection."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            result = {"VerifyResult": False, "VerifyCode": "F003"}
+            return httpx.Response(200, json={"Code": "Success", "Result": result})
+
+        def param(certify_id: str) -> str:
+            raw = {"certifyId": certify_id, "sceneId": "s", "isSign": True}
+            return base64.b64encode(json.dumps(raw).encode()).decode()
+
+        transport = httpx.MockTransport(handler)
+        ch = AliyunCaptchaChannel("ak", "sk", "s", prefix="1qt6zn", transport=transport)
+        with pytest.raises(CaptchaError, match=r"unavailable.*F003"):
+            await ch.verify(param("c495a"))
+        assert await ch.verify(param("1qt6zn_AbCdEf1234")) is False
+        assert await ch.verify("not-base64-json") is False
+        no_prefix = AliyunCaptchaChannel("ak", "sk", "s", transport=transport)
+        assert await no_prefix.verify(param("c495a")) is False
 
     async def test_rejected_and_malformed_raise(self):
         def rejected(request: httpx.Request) -> httpx.Response:
