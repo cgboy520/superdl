@@ -4,11 +4,15 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminInvoicesExportApiAdminV1InvoicesExportGetKind } from './adminInvoicesExportApiAdminV1InvoicesExportGetKind';
 import type { AdminInvoicesExportApiAdminV1InvoicesExportGetLang } from './adminInvoicesExportApiAdminV1InvoicesExportGetLang';
+import type { AdminInvoicesExportApiAdminV1InvoicesExportGetStatus } from './adminInvoicesExportApiAdminV1InvoicesExportGetStatus';
 
 export type AdminInvoicesExportApiAdminV1InvoicesExportGetParams = {
-  status?: string | null;
-  period?: string | null;
+  status?: AdminInvoicesExportApiAdminV1InvoicesExportGetStatus;
+  kind?: AdminInvoicesExportApiAdminV1InvoicesExportGetKind;
+  user_id?: number | null;
+  q?: string | null;
   reveal?: boolean;
   /**
    * @minimum -720

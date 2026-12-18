@@ -1206,7 +1206,7 @@ class TestConvertToSubscription:
 class TestUnstartedPrepay:
     async def test_schedule_timeout_refunds_prepay(self, client, sm, fake):
         from app.core.config import get_settings
-        from app.modules.billing.models import BalanceLedger, Subscription
+        from app.modules.billing.models import BalanceLedger, Purchase, Subscription
         from app.modules.notify.models import Notification
 
         headers, user_id, key_id = await funded_user(
@@ -1248,6 +1248,14 @@ class TestUnstartedPrepay:
                 )
             ).scalar_one()
             assert refund.amount == amount_paid and refund.ref_type == "subscription"
+            order = (
+                await s.execute(select(Purchase).where(Purchase.user_id == user_id))
+            ).scalar_one()
+            assert (order.kind, order.status, order.refunded_amount) == (
+                "instance_new",
+                "refunded",
+                amount_paid,
+            )
             note = (
                 await s.execute(
                     select(Notification).where(

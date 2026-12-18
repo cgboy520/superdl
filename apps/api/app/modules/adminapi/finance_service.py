@@ -216,6 +216,7 @@ async def resolve_reversal(
             ref_id=order.order_no,
             remark=server_copy("adminapi.reversal.remark", reason=reason),
             allow_negative=True,
+            allow_frozen=True,
         )
     if audit_writer is not None:
         await audit_writer(session)

@@ -1,4 +1,4 @@
-/** Billing: balance and top-up, monthly overview, bills, ledger, refunds, invoices and CSV export; tab and month in the URL. */
+/** Billing: balance and top-up, monthly overview, bills, orders, ledger, refunds, invoices and CSV export; tab and month in the URL. */
 
 import { POLL, useAutoRefresh, useThemeColors } from "@superdl/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -38,8 +38,9 @@ import { MonthlyBillsTab } from "./-MonthlyBillsTab";
 import { LEDGER_FILTERS, LedgerFilter, LedgerTable } from "./-LedgerTable";
 import { RefundTab } from "./-RefundTab";
 import { InvoiceTab } from "./-InvoiceTab";
+import { OrdersTab } from "./-OrdersTab";
 
-const BILLING_TABS = ["bills", "ledger", "refunds", "invoices"] as const;
+const BILLING_TABS = ["bills", "orders", "ledger", "refunds", "invoices"] as const;
 export type BillingTab = (typeof BILLING_TABS)[number];
 
 /** Max rows of "by instance", the rest fold into one summary line */
@@ -103,7 +104,7 @@ function BillingPage() {
   const { message } = App.useApp();
   const [rechargeOpen, setRechargeOpen] = useState(() => Boolean(returnedOrderNo));
   // The provider's return is a full navigation, so the order to resume is captured at mount time.
-  const [resumeOrderNo] = useState<string | undefined>(returnedOrderNo);
+  const [resumeOrderNo, setResumeOrderNo] = useState<string | undefined>(returnedOrderNo);
   useEffect(() => {
     if (!returnedOrderNo) return;
     if (cancelled) message.info(t("billing.rechargeCancelled"));
@@ -377,6 +378,18 @@ function BillingPage() {
                 key: "bills",
                 label: t("billing.tabBills"),
                 children: <MonthlyBillsTab month={month} tzOffsetMinutes={tzOffsetMinutes} />,
+              },
+              {
+                key: "orders",
+                label: t("billing.tabOrders"),
+                children: (
+                  <OrdersTab
+                    onResume={(orderNo) => {
+                      setResumeOrderNo(orderNo);
+                      setRechargeOpen(true);
+                    }}
+                  />
+                ),
               },
               { key: "ledger", label: t("billing.tabLedger"), children: <LedgerTable /> },
               { key: "refunds", label: t("billing.tabRefunds"), children: <RefundTab /> },

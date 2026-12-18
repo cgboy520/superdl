@@ -47,7 +47,7 @@ export function PayCountdown({ expiresAt }: { expiresAt: string }) {
 }
 
 /** Channel display name: shared status label when known, otherwise the API name. */
-function useChannelLabel(): (name: string) => string {
+export function useChannelLabel(): (name: string) => string {
   const { t } = useTranslation();
   const loose = t as unknown as (key: string) => string;
   return (name) => {

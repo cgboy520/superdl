@@ -738,7 +738,7 @@ class TestIdor:
 
     async def test_eligible_orders_marks_ineligible(self, client: AsyncClient, sm):
         """Refund form candidates: requested orders greyed (already_applied), unpaid greyed
-        (not_paid)."""
+        (not_paid); the cap already holds back the refund in flight (uninvoiced cash)."""
         headers = await user_headers(client, "u13700000123@test.local")
         paid = await paid_order(client, headers, "50.00")
         pending = await create_order(client, headers, "30.00")
@@ -749,4 +749,4 @@ class TestIdor:
         assert by_no[paid["order_no"]]["reason_code"] == "already_applied"
         assert by_no[pending["order_no"]]["refundable"] is False
         assert by_no[pending["order_no"]]["reason_code"] == "not_paid"
-        assert by_no[paid["order_no"]]["max_amount"] == "50.00"
+        assert by_no[paid["order_no"]]["max_amount"] == "30.00"

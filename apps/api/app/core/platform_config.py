@@ -53,6 +53,7 @@ PlatformConfigGroup = Literal[
     "branding",
     "compliance",
     "support",
+    "invoice",
     "cluster",
     "registry",
     "storage",
@@ -450,6 +451,66 @@ class RuntimeConfig:
         max_len=256,
         hint="Link to the electronic business licence; empty = not shown",
     )
+    invoice_provider: str = _setting(
+        "invoice",
+        "choice",
+        default="manual",
+        choices=("manual",),
+        hint="manual = finance issues each invoice in the tax system and records its number and"
+        " files here; an e-invoice provider issues and red-flushes through its API",
+    )
+    invoice_auto_issue: bool = _setting(
+        "invoice",
+        "bool",
+        default="false",
+        hint="With an e-invoice provider, new requests go to it at once instead of waiting for"
+        " finance",
+    )
+    invoice_seller_tax_id: str = _setting(
+        "invoice",
+        "str",
+        pattern=r"|[0-9A-Za-z-]{2,32}",
+        max_len=32,
+        hint="Seller taxpayer ID; the seller name, address and phone are the company fields of"
+        " the compliance group",
+    )
+    invoice_seller_bank: str = _setting(
+        "invoice",
+        "str",
+        pattern=_SINGLE_LINE,
+        max_len=128,
+        hint="Seller bank and account as printed on the invoice",
+    )
+    invoice_item_name: str = _setting(
+        "invoice",
+        "str",
+        pattern=_SINGLE_LINE,
+        max_len=64,
+        hint="Name of the invoice line (goods or service)",
+    )
+    invoice_tax_code: str = _setting(
+        "invoice",
+        "str",
+        pattern=r"|\d{19}",
+        max_len=19,
+        hint="Tax classification code of the invoice line (19 digits)",
+    )
+    invoice_tax_rate: str = _setting(
+        "invoice",
+        "str",
+        pattern=r"|(0|[1-9]\d?)(\.\d{1,2})?",
+        max_len=5,
+        hint="VAT rate in percent, e.g. 6; empty = invoices carry no tax breakdown",
+    )
+    invoice_drawer: str = _setting(
+        "invoice", "str", pattern=_SINGLE_LINE, max_len=16, hint="Drawer named on the invoice"
+    )
+    invoice_payee: str = _setting(
+        "invoice", "str", pattern=_SINGLE_LINE, max_len=16, hint="Payee named on the invoice"
+    )
+    invoice_reviewer: str = _setting(
+        "invoice", "str", pattern=_SINGLE_LINE, max_len=16, hint="Reviewer named on the invoice"
+    )
     support_email: str = _setting(
         "support",
         "str",
@@ -715,6 +776,13 @@ class RuntimeConfig:
         max_len=128,
         hint="Comma-separated preset amounts offered in the top-up dialog (1–8 values)",
     )
+    invoice_min_amount: Decimal = _num(
+        "decimal",
+        "0.00",
+        "0",
+        "1000000",
+        "Smallest invoice a user may request; 0 = any positive amount",
+    )
     max_custom_images_per_user: int = _num("int", "20", "0", "1000", "Uploaded images per user")
     max_custom_image_gb_per_user: int = _num(
         "int", "200", "1", "100000", "Registry storage of a user's uploaded images, GB"
@@ -860,6 +928,42 @@ def _captcha_credentials_warning(cfg: RuntimeConfig) -> ConfigWarning | None:
     )
 
 
+_INVOICE_PROVIDER_FIELDS = (
+    "invoice_seller_tax_id",
+    "invoice_item_name",
+    "invoice_tax_code",
+    "invoice_tax_rate",
+)
+
+
+def _invoice_warnings(cfg: RuntimeConfig) -> list[ConfigWarning]:
+    """Automatic issue without an e-invoice provider (warning); a provider without the seller and
+    line fields it must send (error)."""
+    if cfg.invoice_provider in ("", "manual"):
+        if not cfg.invoice_auto_issue:
+            return []
+        return [
+            ConfigWarning(
+                "invoice_auto_issue",
+                "warning",
+                "Automatic issue needs an e-invoice provider: requests still wait for finance",
+                "config.invoice_auto_manual",
+            )
+        ]
+    missing = [k for k in _INVOICE_PROVIDER_FIELDS if not getattr(cfg, k)]
+    if not missing and cfg.company_name:
+        return []
+    return [
+        ConfigWarning(
+            "invoice_provider",
+            "error",
+            "The e-invoice provider needs the seller name, tax ID, line name, tax code and rate:"
+            " issuing will fail",
+            "config.invoice_seller_incomplete",
+        )
+    ]
+
+
 def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[ConfigWarning]:
     """Combined risks of security switches and credentials. Badges for prod-forbidden values derive
     from SettingSpec.prod_forbidden."""
@@ -888,6 +992,7 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
     captcha_warning = _captcha_credentials_warning(cfg)
     if captcha_warning is not None:
         out.append(captcha_warning)
+    out.extend(_invoice_warnings(cfg))
     if cfg.real_name_enabled and not (
         cfg.real_name_access_key_id and cfg.real_name_access_key_secret and cfg.real_name_scene_id
     ):
@@ -1037,7 +1142,7 @@ def _validate_shape(key: str, value: str, spec: SettingSpec) -> None:
                 )
 
 
-_RECHARGE_AMOUNT_KEYS = frozenset({"recharge_min", "recharge_max"})
+_RECHARGE_AMOUNT_KEYS = frozenset({"recharge_min", "recharge_max", "invoice_min_amount"})
 
 
 def _validate_number(key: str, value: str, spec: SettingSpec) -> str:

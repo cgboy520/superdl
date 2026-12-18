@@ -52,7 +52,13 @@ import {
   updateMemberApiV1OrgMembersMemberIdPatch,
   updateOrgGatewayApiV1OrgNetgwGatewaysUuidPut,
   createInstanceApiV1InstancesPost,
+  cancelInvoiceApiV1BillingInvoicesInvoiceIdCancelPost,
+  closeRechargeApiV1WalletRechargesOrderNoClosePost,
   createInvoiceApiV1BillingInvoicesPost,
+  createInvoiceTitleApiV1BillingInvoiceTitlesPost,
+  deleteInvoiceTitleApiV1BillingInvoiceTitlesTitleIdDelete,
+  requestInvoiceReverseApiV1BillingInvoicesInvoiceIdReversePost,
+  updateInvoiceTitleApiV1BillingInvoiceTitlesTitleIdPut,
   createRechargeApiV1WalletRechargesPost,
   createRefundApiV1WalletRefundsPost,
   createRevisionApiV1ServicesSlugRevisionsPost,
@@ -132,6 +138,8 @@ import type {
   PublicIpOut,
   InstanceRenew,
   InvoiceCreate,
+  InvoiceReverseRequest,
+  InvoiceTitleIn,
   LoginRequest,
   KycScanFinishOut,
   KycScanFinishRequest,
@@ -389,13 +397,44 @@ export const useCreateRefund = (o?: { onSuccess?: () => void }) =>
       createRefundApiV1WalletRefundsPost(body, { "Idempotency-Key": idempotencyKey }),
     { ...o, invalidates: [keys.refunds.all, keys.refundableOrders, keys.wallet, keys.ledger.all] },
   );
-/** Request an invoice: the amount is computed server-side per period; an idempotency replay returns the existing request. */
+/** Request an invoice from a saved title; an idempotency replay returns the existing request. */
 export const useCreateInvoice = (o?: { onSuccess?: () => void }) =>
   useApiMutation(
     ({ body, idempotencyKey }: { body: InvoiceCreate; idempotencyKey: string }) =>
       createInvoiceApiV1BillingInvoicesPost(body, { "Idempotency-Key": idempotencyKey }),
-    { ...o, invalidates: [keys.invoices.all, keys.invoiceEligible] },
+    { ...o, invalidates: [keys.invoices.all, keys.invoiceSummary] },
   );
+export const useCancelInvoice = (o?: { onSuccess?: () => void }) =>
+  useApiMutation((invoiceId: number) => cancelInvoiceApiV1BillingInvoicesInvoiceIdCancelPost(invoiceId), {
+    ...o,
+    invalidates: [keys.invoices.all, keys.invoiceSummary],
+  });
+export const useRequestInvoiceReverse = (o?: { onSuccess?: () => void }) =>
+  useApiMutation(
+    ({ invoiceId, body }: { invoiceId: number; body: InvoiceReverseRequest }) =>
+      requestInvoiceReverseApiV1BillingInvoicesInvoiceIdReversePost(invoiceId, body),
+    { ...o, invalidates: [keys.invoices.all, keys.invoiceSummary] },
+  );
+/** Add or replace a saved title. */
+export const useSaveInvoiceTitle = (o?: { onSuccess?: () => void }) =>
+  useApiMutation(
+    ({ titleId, body }: { titleId?: number; body: InvoiceTitleIn }) =>
+      titleId == null
+        ? createInvoiceTitleApiV1BillingInvoiceTitlesPost(body)
+        : updateInvoiceTitleApiV1BillingInvoiceTitlesTitleIdPut(titleId, body),
+    { ...o, invalidates: [keys.invoiceTitles] },
+  );
+export const useDeleteInvoiceTitle = (o?: { onSuccess?: () => void }) =>
+  useApiMutation((titleId: number) => deleteInvoiceTitleApiV1BillingInvoiceTitlesTitleIdDelete(titleId), {
+    ...o,
+    invalidates: [keys.invoiceTitles],
+  });
+/** Close an unpaid top-up order. */
+export const useCloseRecharge = (o?: { onSuccess?: () => void }) =>
+  useApiMutation((orderNo: string) => closeRechargeApiV1WalletRechargesOrderNoClosePost(orderNo), {
+    ...o,
+    invalidates: [keys.recharge.all],
+  });
 /** Identity verification by QR: start returns the QR URL; complete confirms with the provider ("done on the phone"). */
 export const useStartKyc = (o?: CallerOpts<KycStartOut>) =>
   useApiMutation((body: KycStartRequest) => startKycApiV1MeKycPost(body), { ...o, invalidates: [keys.kyc] });

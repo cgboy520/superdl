@@ -47,7 +47,7 @@ ALERT_HEARTBEAT_MAX_AGE = timedelta(minutes=15)
 SIGNUP_GROUPS = frozenset({"security", "sms", "email", "real_name", "captcha"})
 CREATE_GROUPS = frozenset({"registry", "cluster", "storage"})
 
-PAYMENT_JOBS = ("payment_reconcile", "close_expired_orders")
+PAYMENT_JOBS = ("payment_reconcile", "close_expired_orders", "invoice_provider_patrol")
 BILLING_JOBS = (
     "hourly_settlement",
     "daily_disk_settlement",

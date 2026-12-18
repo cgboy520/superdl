@@ -22,11 +22,13 @@ class TestProfiles:
             None,
         )
         assert p.default_locale == "en-US"
+        assert p.invoice_kinds == ("ordinary",)
 
     def test_cn_profile_requires_prc_phone_and_id_card(self):
         p = PROFILES["cn"]
         assert p.phone_required and p.phone_dial_codes == ("86",)
         assert p.kyc_form == "cn_id_card" and p.invoice_tax_id_rule == "cn_uscc"
+        assert p.invoice_kinds == ("ordinary", "special")
         assert p.default_locale == "zh-CN"
 
     def test_current_profile_follows_settings(self, monkeypatch):

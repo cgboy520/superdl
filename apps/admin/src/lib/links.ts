@@ -10,7 +10,7 @@ export interface AppLink {
 /** Sections of the settings page (`/settings?s=`), in navigation order by group. */
 export const SETTINGS_GROUPS = [
   { group: "rules", sections: ["policies", "announcements", "legal"] },
-  { group: "integrations", sections: ["captcha", "email", "sms", "real_name", "payment"] },
+  { group: "integrations", sections: ["captcha", "email", "sms", "real_name", "payment", "invoice"] },
   { group: "infrastructure", sections: ["registry", "storage", "cluster", "observability"] },
   { group: "site", sections: ["branding", "compliance", "support"] },
   { group: "security", sections: ["security", "admins"] },
@@ -38,6 +38,7 @@ export const links = {
   instance: (uuid: string): AppLink => ({ to: "/instances", search: { q: uuid, instance: uuid } }),
   ticket: (id: number | string): AppLink => ({ to: "/tickets", search: { id: Number(id) } }),
   finance: (tab?: string): AppLink => ({ to: "/finance", search: { tab } }),
+  invoice: (requestNo: string): AppLink => ({ to: "/finance", search: { tab: "invoices", i_q: requestNo } }),
   settings: (section?: SettingsSection): AppLink => ({ to: "/settings", search: { s: section } }),
   status: (component?: string): AppLink => ({ to: "/status", search: { c: component } }),
   alerts: (rule?: string): AppLink => ({ to: "/alerts", search: { rule } }),
@@ -82,6 +83,8 @@ export function targetLink(kind: string | null | undefined, id: string | null | 
       return id ? links.instance(id) : null;
     case "ticket":
       return id ? links.ticket(id) : null;
+    case "invoice":
+      return id ? links.invoice(id) : links.finance("invoices");
     case "admin":
       return links.settings("admins");
     default:

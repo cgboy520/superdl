@@ -16,17 +16,31 @@ from app.core.ratelimit import check_rate_limit
 from app.core.timeutil import billing_month_range, parse_local_date
 from app.modules.account import service as account_service
 from app.modules.account.deps import CurrentUser
-from app.modules.billing import export as billing_export, invoices, payment_service, refunds, wallet
+from app.modules.billing import (
+    export as billing_export,
+    invoice_titles,
+    invoices,
+    orders,
+    payment_service,
+    refunds,
+    wallet,
+)
 from app.modules.billing.schemas import (
     BillHourlyOut,
     BillSummaryOut,
     DailySummaryOut,
     InvoiceCreate,
-    InvoiceEligibleOut,
+    InvoiceFileContentOut,
     InvoiceOut,
+    InvoiceReverseRequest,
+    InvoiceSummaryOut,
+    InvoiceTitleIn,
+    InvoiceTitleOut,
     LedgerEntryOut,
     PoliciesOut,
+    PurchaseOut,
     RechargeCreate,
+    RechargeListOut,
     RechargeOut,
     RefundableOrderOut,
     RefundCreate,
@@ -242,10 +256,42 @@ async def list_my_refunds(
     return await refunds.list_my_refunds(session, user.id, cursor=cursor, limit=limit)
 
 
-@router.get("/billing/invoices/eligible")
-async def list_invoice_eligible(user: CurrentUser, session: DbSession) -> list[InvoiceEligibleOut]:
-    """Invoiceable amount preview per period (finished periods with amount > 0 only)."""
-    return await invoices.eligible_periods(session, user.id)
+@router.get("/wallet/recharges")
+async def list_recharges(
+    user: CurrentUser,
+    session: DbSession,
+    status: Literal["pending", "paid", "closed", "failed"] | None = None,
+    cursor: str | None = Cursor,
+    limit: int | None = Limit,
+) -> Page[RechargeListOut]:
+    """The caller's top-up orders, newest first, with the amount refunded from each."""
+    return await orders.list_recharges(session, user.id, status=status, cursor=cursor, limit=limit)
+
+
+@router.post("/wallet/recharges/{order_no}/close")
+async def close_recharge(
+    order_no: str, user: CurrentUser, session: DbSession, request: Request
+) -> RechargeListOut:
+    """Close an unpaid top-up order (pending only)."""
+    set_audit_target(request, f"order:{order_no}")
+    return await orders.close_recharge(session, user.id, order_no)
+
+
+@router.get("/orders/purchases")
+async def list_purchases(
+    user: CurrentUser,
+    session: DbSession,
+    cursor: str | None = Cursor,
+    limit: int | None = Limit,
+) -> Page[PurchaseOut]:
+    """The caller's prepaid purchase orders (subscription and public IP periods), newest first."""
+    return await orders.list_purchases(session, user.id, cursor=cursor, limit=limit)
+
+
+@router.get("/billing/invoices/summary")
+async def invoice_summary(user: CurrentUser, session: DbSession) -> InvoiceSummaryOut:
+    """The invoiceable amount and its parts, the offered kinds and the monthly consumption."""
+    return await invoices.summary(session, user.id)
 
 
 @router.post("/billing/invoices", status_code=201)
@@ -257,23 +303,17 @@ async def create_invoice(
     response: Response,
     idempotency_key: IdempotencyKey = None,
 ) -> InvoiceOut:
-    """Request an invoice. amount is computed server-side per period; an Idempotency-Key replay
-    returns the existing request
-    (200 + X-Idempotent-Replay)."""
-    req, created = await invoices.create_invoice(
-        session,
-        user.id,
-        period=body.period,
-        title_type=body.title_type,
-        title=body.title,
-        tax_id=body.tax_id,
-        email=body.email,
-        idempotency_key=idempotency_key,
+    """Request an invoice from a saved title for consumed money (amount omitted = everything
+    available). An Idempotency-Key replay returns the existing request (200 +
+    X-Idempotent-Replay)."""
+    await check_rate_limit(f"billing-invoice:{user.id}", max_attempts=20, window_seconds=3600.0)
+    inv, created = await invoices.create_invoice(
+        session, user.id, body, idempotency_key=idempotency_key
     )
     if not created:
         mark_idempotent_replay(response)
-    set_audit_target(request, f"invoice:{req.id}")
-    return InvoiceOut.model_validate(req)
+    set_audit_target(request, f"invoice:{inv.id}", detail={"request_no": inv.request_no})
+    return await invoices.get_my_invoice(session, user.id, inv.id)
 
 
 @router.get("/billing/invoices")
@@ -283,5 +323,82 @@ async def list_my_invoices(
     cursor: str | None = Cursor,
     limit: int | None = Limit,
 ) -> Page[InvoiceOut]:
-    """The caller's invoice requests (cursor pagination)."""
+    """The caller's invoices (cursor pagination) with their layout files."""
     return await invoices.list_my_invoices(session, user.id, cursor=cursor, limit=limit)
+
+
+@router.get("/billing/invoices/{invoice_id}")
+async def get_my_invoice(invoice_id: int, user: CurrentUser, session: DbSession) -> InvoiceOut:
+    return await invoices.get_my_invoice(session, user.id, invoice_id)
+
+
+@router.post("/billing/invoices/{invoice_id}/cancel")
+async def cancel_invoice(
+    invoice_id: int, user: CurrentUser, session: DbSession, request: Request
+) -> InvoiceOut:
+    """Withdraw a request finance has not handled yet."""
+    await invoices.cancel_invoice(session, user.id, invoice_id)
+    set_audit_target(request, f"invoice:{invoice_id}")
+    return await invoices.get_my_invoice(session, user.id, invoice_id)
+
+
+@router.post("/billing/invoices/{invoice_id}/reverse")
+async def request_invoice_reverse(
+    invoice_id: int,
+    body: InvoiceReverseRequest,
+    user: CurrentUser,
+    session: DbSession,
+    request: Request,
+) -> InvoiceOut:
+    """Ask for an issued invoice to be red-flushed (to reissue it, or before a refund)."""
+    await invoices.request_reverse(session, user.id, invoice_id, body)
+    set_audit_target(request, f"invoice:{invoice_id}", detail={"reason": body.reason})
+    return await invoices.get_my_invoice(session, user.id, invoice_id)
+
+
+@router.get("/billing/invoices/{invoice_id}/files/{file_id}")
+async def get_invoice_file(
+    invoice_id: int, file_id: int, user: CurrentUser, session: DbSession
+) -> InvoiceFileContentOut:
+    """One layout file of the caller's invoice, base64-encoded."""
+    return await invoices.my_file(session, user.id, invoice_id, file_id)
+
+
+@router.get("/billing/invoice-titles")
+async def list_invoice_titles(user: CurrentUser, session: DbSession) -> list[InvoiceTitleOut]:
+    """Saved titles, the default first."""
+    return await invoice_titles.list_titles(session, user.id)
+
+
+@router.post("/billing/invoice-titles", status_code=201)
+async def create_invoice_title(
+    body: InvoiceTitleIn, user: CurrentUser, session: DbSession, request: Request
+) -> InvoiceTitleOut:
+    """Save a title; the first one becomes the default. At most 20 per user."""
+    title = await invoice_titles.create_title(session, user.id, body)
+    set_audit_target(request, f"invoice_title:{title.id}")
+    return invoice_titles.title_out(title)
+
+
+@router.put("/billing/invoice-titles/{title_id}")
+async def update_invoice_title(
+    title_id: int,
+    body: InvoiceTitleIn,
+    user: CurrentUser,
+    session: DbSession,
+    request: Request,
+) -> InvoiceTitleOut:
+    """Replace a title's fields; invoices already requested keep their copy."""
+    title = await invoice_titles.update_title(session, user.id, title_id, body)
+    set_audit_target(request, f"invoice_title:{title_id}")
+    return invoice_titles.title_out(title)
+
+
+@router.delete("/billing/invoice-titles/{title_id}", status_code=204)
+async def delete_invoice_title(
+    title_id: int, user: CurrentUser, session: DbSession, request: Request
+) -> Response:
+    """Delete a title; deleting the default makes the newest remaining one the default."""
+    await invoice_titles.delete_title(session, user.id, title_id)
+    set_audit_target(request, f"invoice_title:{title_id}")
+    return Response(status_code=204)

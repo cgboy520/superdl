@@ -152,9 +152,13 @@
       "pulling": "Pulling"
     },
     "invoice": {
+      "pending": "Pending",
+      "issuing": "Issuing",
       "issued": "Issued",
       "rejected": "Rejected",
-      "submitted": "In review"
+      "cancelled": "Withdrawn",
+      "reversing": "Red-flushing",
+      "reversed": "Red-flushed"
     },
     "instance": {
       "creating": "Creating",
@@ -339,6 +343,21 @@
       "timeout": "Storage did not respond",
       "not_configured": "Storage is not set up",
       "failed": "Mount failed"
+    },
+    "invoiceKind": {
+      "ordinary": "E-invoice",
+      "special": "Special VAT e-invoice"
+    },
+    "purchaseKind": {
+      "instance_new": "Subscription",
+      "instance_convert": "On-demand to subscription",
+      "instance_renew": "Renewal",
+      "public_ip_new": "Public IP",
+      "public_ip_renew": "Public IP renewal"
+    },
+    "purchase": {
+      "paid": "Paid",
+      "refunded": "Refunded"
     }
   },
   "filter": {

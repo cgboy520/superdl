@@ -53,9 +53,11 @@ export const PAGE_TOPICS = {
   "/netgw": ["netgw.what", "netgw.delete"],
   "/public-ips": ["publicip.add", "publicip.price", "publicip.release", "publicip.records"],
   "/finance": [
+    "finance.orders",
     "finance.adjust",
     "finance.refund",
     "finance.invoice",
+    "finance.redflush",
     "finance.anomaly",
     "finance.reversal",
     "finance.gap",
@@ -86,6 +88,7 @@ export const PAGE_TOPICS = {
     "settings.alipay",
     "settings.wechat",
     "settings.stripe",
+    "settings.invoice",
     "settings.registry",
     "settings.storage",
     "settings.cluster",
@@ -106,12 +109,13 @@ const SETTINGS_COMMON = ["settings.secret", "settings.test"] as const;
 
 /** Settings section (the `s` search parameter of /settings) → topic ids in display order. */
 export const SETTINGS_SECTION_TOPICS: Record<string, readonly string[]> = {
-  policies: ["settings.policy", "settings.quota", "settings.recharge"],
+  policies: ["settings.policy", "settings.quota", "settings.recharge", "settings.invoice"],
   captcha: ["settings.captcha", "settings.security", ...SETTINGS_COMMON],
   email: ["settings.email", ...SETTINGS_COMMON],
   sms: ["settings.sms", ...SETTINGS_COMMON],
   real_name: ["settings.realname", "settings.security", "users.kyc", ...SETTINGS_COMMON],
   payment: ["settings.alipay", "settings.wechat", "settings.stripe", "settings.recharge", ...SETTINGS_COMMON],
+  invoice: ["settings.invoice", "finance.invoice", "finance.redflush"],
   registry: ["settings.registry", "images.add", ...SETTINGS_COMMON],
   storage: ["settings.storage", ...SETTINGS_COMMON],
   cluster: ["settings.cluster", "nodes.add", ...SETTINGS_COMMON],

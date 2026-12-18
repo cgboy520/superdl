@@ -4,24 +4,20 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
-import type { InvoiceCreateTitleType } from './invoiceCreateTitleType';
+import type { InvoiceCreateKind } from './invoiceCreateKind';
 
 /**
- * Invoice request. amount is not part of the contract: computed server-side per period.
+ * Invoice request from a saved title. amount omitted = everything available; the server
+ * checks it against the invoiceable amount and the `invoice_min_amount` policy.
  */
 export interface InvoiceCreate {
+  amount?: number | string | null;
   /**
      * @maxLength 128
      * @pattern ^[^@\s]+@[^@\s]+\.[^@\s]+$
      */
   email: string;
-  /** @pattern ^\d{4}-(0[1-9]|1[0-2])$ */
-  period: string;
-  tax_id?: string | null;
-  /**
-     * @minLength 2
-     * @maxLength 128
-     */
-  title: string;
-  title_type: InvoiceCreateTitleType;
+  kind?: InvoiceCreateKind;
+  remark?: string | null;
+  title_id: number;
 }

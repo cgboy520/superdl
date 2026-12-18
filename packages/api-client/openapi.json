@@ -1389,12 +1389,76 @@
         "title": "AdminInstanceOut",
         "type": "object"
       },
+      "AdminInvoiceDetailOut": {
+        "properties": {
+          "invoice": {
+            "$ref": "#/components/schemas/AdminInvoiceOut"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/InvoiceSummaryOut"
+          }
+        },
+        "required": [
+          "invoice",
+          "summary"
+        ],
+        "title": "AdminInvoiceDetailOut",
+        "type": "object"
+      },
       "AdminInvoiceOut": {
-        "description": "Admin invoice request view: with the tenant id and the issuing operator (id, username\nfilled in by the admin API) / time.",
+        "description": "Admin invoice view: owner, provider state and operators (usernames filled in by the admin\nAPI).",
         "properties": {
           "amount": {
             "title": "Amount",
             "type": "string"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "buyer_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Account"
+          },
+          "buyer_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Address"
+          },
+          "buyer_bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Bank"
+          },
+          "buyer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Phone"
           },
           "created_at": {
             "format": "date-time",
@@ -1405,11 +1469,19 @@
             "title": "Email",
             "type": "string"
           },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InvoiceFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
           },
-          "invoice_no": {
+          "invoice_number": {
             "anyOf": [
               {
                 "type": "string"
@@ -1418,7 +1490,7 @@
                 "type": "null"
               }
             ],
-            "title": "Invoice No"
+            "title": "Invoice Number"
           },
           "issued_at": {
             "anyOf": [
@@ -1454,9 +1526,83 @@
             ],
             "title": "Issued By Name"
           },
-          "period": {
-            "title": "Period",
+          "kind": {
+            "enum": [
+              "ordinary",
+              "special"
+            ],
+            "title": "Kind",
             "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_pending": {
+            "title": "Provider Pending",
+            "type": "boolean"
+          },
+          "provider_serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Serial"
+          },
+          "red_confirmation_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Red Confirmation No"
+          },
+          "red_invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Red Invoice Number"
           },
           "reject_reason": {
             "anyOf": [
@@ -1469,9 +1615,112 @@
             ],
             "title": "Reject Reason"
           },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark"
+          },
+          "request_no": {
+            "title": "Request No",
+            "type": "string"
+          },
+          "reverse_comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Comment"
+          },
+          "reverse_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Reason"
+          },
+          "reverse_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Requested At"
+          },
+          "reversed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed At"
+          },
+          "reversed_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed By"
+          },
+          "reversed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed By Name"
+          },
           "status": {
+            "enum": [
+              "pending",
+              "issuing",
+              "issued",
+              "rejected",
+              "cancelled",
+              "reversing",
+              "reversed"
+            ],
             "title": "Status",
             "type": "string"
+          },
+          "tax_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Amount"
           },
           "tax_id": {
             "anyOf": [
@@ -1483,6 +1732,17 @@
               }
             ],
             "title": "Tax Id"
+          },
+          "tax_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Rate"
           },
           "title": {
             "title": "Title",
@@ -1499,19 +1759,40 @@
         },
         "required": [
           "id",
-          "period",
+          "request_no",
+          "kind",
           "title_type",
           "title",
           "tax_id",
+          "buyer_address",
+          "buyer_phone",
+          "buyer_bank",
+          "buyer_account",
           "email",
+          "remark",
           "amount",
+          "tax_rate",
+          "tax_amount",
           "status",
-          "invoice_no",
+          "invoice_number",
+          "issued_at",
           "reject_reason",
+          "reverse_reason",
+          "reverse_comment",
+          "red_invoice_number",
+          "reversed_at",
+          "period",
           "created_at",
           "user_id",
+          "provider",
+          "provider_pending",
+          "provider_serial",
+          "attempts",
+          "last_error",
+          "red_confirmation_no",
+          "reverse_requested_at",
           "issued_by",
-          "issued_at"
+          "reversed_by"
         ],
         "title": "AdminInvoiceOut",
         "type": "object"
@@ -2211,6 +2492,121 @@
           }
         },
         "title": "AdminPublicIpPatch",
+        "type": "object"
+      },
+      "AdminPurchaseOut": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Id"
+          },
+          "instance_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Name"
+          },
+          "kind": {
+            "enum": [
+              "instance_new",
+              "instance_convert",
+              "instance_renew",
+              "public_ip_new",
+              "public_ip_renew"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "order_no": {
+            "title": "Order No",
+            "type": "string"
+          },
+          "refunded_amount": {
+            "title": "Refunded Amount",
+            "type": "string"
+          },
+          "refunded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded At"
+          },
+          "status": {
+            "enum": [
+              "paid",
+              "refunded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "order_no",
+          "kind",
+          "amount",
+          "status",
+          "refunded_amount",
+          "refunded_at",
+          "instance_id",
+          "instance_name",
+          "detail",
+          "created_at",
+          "user_id"
+        ],
+        "title": "AdminPurchaseOut",
         "type": "object"
       },
       "AdminRefreshOut": {
@@ -7370,95 +7766,273 @@
         "type": "object"
       },
       "InvoiceCreate": {
-        "description": "Invoice request. amount is not part of the contract: computed server-side per period.",
+        "description": "Invoice request from a saved title. amount omitted = everything available; the server\nchecks it against the invoiceable amount and the `invoice_min_amount` policy.",
         "properties": {
-          "email": {
-            "maxLength": 128,
-            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
-            "title": "Email",
-            "type": "string"
-          },
-          "period": {
-            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
-            "title": "Period",
-            "type": "string"
-          },
-          "tax_id": {
+          "amount": {
             "anyOf": [
               {
-                "maxLength": 32,
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000000.0,
+                "type": "number"
+              },
+              {
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Tax Id"
+            "title": "Amount"
           },
-          "title": {
+          "email": {
             "maxLength": 128,
-            "minLength": 2,
-            "title": "Title",
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
             "type": "string"
           },
-          "title_type": {
+          "kind": {
+            "default": "ordinary",
             "enum": [
-              "personal",
-              "company"
+              "ordinary",
+              "special"
             ],
-            "title": "Title Type",
+            "title": "Kind",
             "type": "string"
+          },
+          "remark": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark"
+          },
+          "title_id": {
+            "title": "Title Id",
+            "type": "integer"
           }
         },
         "required": [
-          "period",
-          "title_type",
-          "title",
+          "title_id",
           "email"
         ],
         "title": "InvoiceCreate",
         "type": "object"
       },
-      "InvoiceEligibleOut": {
-        "description": "Invoiceable amount preview item (periods with amount > 0 only).",
+      "InvoiceFileContentOut": {
+        "description": "One layout file, base64-encoded.",
+        "properties": {
+          "content_base64": {
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "content_base64"
+        ],
+        "title": "InvoiceFileContentOut",
+        "type": "object"
+      },
+      "InvoiceFileOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "pdf",
+              "ofd",
+              "xml"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "blue",
+              "red"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "format",
+          "filename",
+          "size",
+          "created_at"
+        ],
+        "title": "InvoiceFileOut",
+        "type": "object"
+      },
+      "InvoiceFileUpload": {
+        "properties": {
+          "content_base64": {
+            "maxLength": 955737,
+            "minLength": 4,
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/\\\\\\x00-\\x1f]+$",
+            "title": "Filename",
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "pdf",
+              "ofd",
+              "xml"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "role": {
+            "default": "blue",
+            "enum": [
+              "blue",
+              "red"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "filename",
+          "content_base64"
+        ],
+        "title": "InvoiceFileUpload",
+        "type": "object"
+      },
+      "InvoiceIssue": {
+        "description": "Manual issue: the number from the tax system and, optionally, its date.",
+        "properties": {
+          "invoice_number": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Invoice Number",
+            "type": "string"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At"
+          }
+        },
+        "required": [
+          "invoice_number"
+        ],
+        "title": "InvoiceIssue",
+        "type": "object"
+      },
+      "InvoiceMonthOut": {
+        "properties": {
+          "consumed": {
+            "title": "Consumed",
+            "type": "string"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "consumed"
+        ],
+        "title": "InvoiceMonthOut",
+        "type": "object"
+      },
+      "InvoiceOut": {
+        "description": "User invoice view; operators are not exposed.",
         "properties": {
           "amount": {
             "title": "Amount",
             "type": "string"
           },
-          "period": {
-            "title": "Period",
-            "type": "string"
-          }
-        },
-        "required": [
-          "period",
-          "amount"
-        ],
-        "title": "InvoiceEligibleOut",
-        "type": "object"
-      },
-      "InvoiceIssue": {
-        "properties": {
-          "invoice_no": {
-            "maxLength": 64,
-            "minLength": 2,
-            "title": "Invoice No",
-            "type": "string"
-          }
-        },
-        "required": [
-          "invoice_no"
-        ],
-        "title": "InvoiceIssue",
-        "type": "object"
-      },
-      "InvoiceOut": {
-        "description": "User invoice request view. issued_by is not exposed.",
-        "properties": {
-          "amount": {
-            "title": "Amount",
-            "type": "string"
+          "buyer_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Account"
+          },
+          "buyer_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Address"
+          },
+          "buyer_bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Bank"
+          },
+          "buyer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Phone"
           },
           "created_at": {
             "format": "date-time",
@@ -7469,11 +8043,19 @@
             "title": "Email",
             "type": "string"
           },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InvoiceFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
           },
-          "invoice_no": {
+          "invoice_number": {
             "anyOf": [
               {
                 "type": "string"
@@ -7482,11 +8064,49 @@
                 "type": "null"
               }
             ],
-            "title": "Invoice No"
+            "title": "Invoice Number"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At"
+          },
+          "kind": {
+            "enum": [
+              "ordinary",
+              "special"
+            ],
+            "title": "Kind",
+            "type": "string"
           },
           "period": {
-            "title": "Period",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "red_invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Red Invoice Number"
           },
           "reject_reason": {
             "anyOf": [
@@ -7499,9 +8119,78 @@
             ],
             "title": "Reject Reason"
           },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark"
+          },
+          "request_no": {
+            "title": "Request No",
+            "type": "string"
+          },
+          "reverse_comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Comment"
+          },
+          "reverse_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Reason"
+          },
+          "reversed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed At"
+          },
           "status": {
+            "enum": [
+              "pending",
+              "issuing",
+              "issued",
+              "rejected",
+              "cancelled",
+              "reversing",
+              "reversed"
+            ],
             "title": "Status",
             "type": "string"
+          },
+          "tax_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Amount"
           },
           "tax_id": {
             "anyOf": [
@@ -7514,6 +8203,17 @@
             ],
             "title": "Tax Id"
           },
+          "tax_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Rate"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -7525,15 +8225,29 @@
         },
         "required": [
           "id",
-          "period",
+          "request_no",
+          "kind",
           "title_type",
           "title",
           "tax_id",
+          "buyer_address",
+          "buyer_phone",
+          "buyer_bank",
+          "buyer_account",
           "email",
+          "remark",
           "amount",
+          "tax_rate",
+          "tax_amount",
           "status",
-          "invoice_no",
+          "invoice_number",
+          "issued_at",
           "reject_reason",
+          "reverse_reason",
+          "reverse_comment",
+          "red_invoice_number",
+          "reversed_at",
+          "period",
           "created_at"
         ],
         "title": "InvoiceOut",
@@ -7552,6 +8266,353 @@
           "reason"
         ],
         "title": "InvoiceReject",
+        "type": "object"
+      },
+      "InvoiceReverse": {
+        "description": "Admin red-flush: with `red_invoice_number` it is recorded as done (manual); without one the\ninvoice's provider is asked to red-flush it.",
+        "properties": {
+          "reason": {
+            "maxLength": 256,
+            "minLength": 2,
+            "title": "Reason",
+            "type": "string"
+          },
+          "red_invoice_number": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Red Invoice Number"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "InvoiceReverse",
+        "type": "object"
+      },
+      "InvoiceReverseDecline": {
+        "properties": {
+          "reason": {
+            "maxLength": 256,
+            "minLength": 2,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "InvoiceReverseDecline",
+        "type": "object"
+      },
+      "InvoiceReverseRequest": {
+        "description": "Ask for a red-flush of an issued invoice; `red_confirmation_no` is the buyer's red-letter\nconfirmation when a special invoice was already used.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reason": {
+            "enum": [
+              "title_error",
+              "amount_error",
+              "refund",
+              "other"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "red_confirmation_no": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9A-Za-z]{8,32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Red Confirmation No"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "InvoiceReverseRequest",
+        "type": "object"
+      },
+      "InvoiceSummaryOut": {
+        "description": "The invoiceable amount and its parts: basis = min(consumed + allocated, paid); available =\nbasis − invoiced; shortfall = invoiced − basis when positive (offset by later consumption).",
+        "properties": {
+          "allocated": {
+            "title": "Allocated",
+            "type": "string"
+          },
+          "available": {
+            "title": "Available",
+            "type": "string"
+          },
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "consumed": {
+            "title": "Consumed",
+            "type": "string"
+          },
+          "invoiced": {
+            "title": "Invoiced",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "enum": [
+                "ordinary",
+                "special"
+              ],
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "min_amount": {
+            "title": "Min Amount",
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/InvoiceMonthOut"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "string"
+          },
+          "shortfall": {
+            "title": "Shortfall",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consumed",
+          "allocated",
+          "paid",
+          "basis",
+          "invoiced",
+          "available",
+          "shortfall",
+          "min_amount",
+          "kinds",
+          "months"
+        ],
+        "title": "InvoiceSummaryOut",
+        "type": "object"
+      },
+      "InvoiceTitleIn": {
+        "description": "A saved title. Company titles need a tax ID (format by the compliance profile, checked by\nthe service); address, phone, bank and account are optional but a special invoice needs all\nfour. Personal titles carry none of them.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "bank_account": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "tax_id": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id"
+          },
+          "title_type": {
+            "enum": [
+              "personal",
+              "company"
+            ],
+            "title": "Title Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_type",
+          "name"
+        ],
+        "title": "InvoiceTitleIn",
+        "type": "object"
+      },
+      "InvoiceTitleOut": {
+        "description": "`special_ready`: a company title with every field a special invoice prints.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "bank_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "special_ready": {
+            "default": false,
+            "title": "Special Ready",
+            "type": "boolean"
+          },
+          "tax_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id"
+          },
+          "title_type": {
+            "title": "Title Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title_type",
+          "name",
+          "tax_id",
+          "address",
+          "phone",
+          "bank_name",
+          "bank_account",
+          "is_default",
+          "updated_at"
+        ],
+        "title": "InvoiceTitleOut",
         "type": "object"
       },
       "IpsecIn": {
@@ -11239,6 +12300,44 @@
         "title": "Page[AdminInstanceOut]",
         "type": "object"
       },
+      "Page_AdminInvoiceOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminInvoiceOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[AdminInvoiceOut]",
+        "type": "object"
+      },
       "Page_AdminOrderOut_": {
         "properties": {
           "items": {
@@ -11351,6 +12450,44 @@
           "items"
         ],
         "title": "Page[AdminPublicIpBindingOut]",
+        "type": "object"
+      },
+      "Page_AdminPurchaseOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminPurchaseOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[AdminPurchaseOut]",
         "type": "object"
       },
       "Page_AdminRefundOut_": {
@@ -11731,6 +12868,82 @@
           "items"
         ],
         "title": "Page[NotificationOut]",
+        "type": "object"
+      },
+      "Page_PurchaseOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[PurchaseOut]",
+        "type": "object"
+      },
+      "Page_RechargeListOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RechargeListOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[RechargeListOut]",
         "type": "object"
       },
       "Page_RefundOut_": {
@@ -12133,6 +13346,7 @@
               "branding",
               "compliance",
               "support",
+              "invoice",
               "cluster",
               "registry",
               "storage",
@@ -12712,6 +13926,117 @@
         "title": "PublicIpOut",
         "type": "object"
       },
+      "PurchaseOut": {
+        "description": "A prepaid purchase order. `detail`: period / period_count / unit_price for instances,\naddress / period_start / period_end for public IPs.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Id"
+          },
+          "instance_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Name"
+          },
+          "kind": {
+            "enum": [
+              "instance_new",
+              "instance_convert",
+              "instance_renew",
+              "public_ip_new",
+              "public_ip_renew"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "order_no": {
+            "title": "Order No",
+            "type": "string"
+          },
+          "refunded_amount": {
+            "title": "Refunded Amount",
+            "type": "string"
+          },
+          "refunded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded At"
+          },
+          "status": {
+            "enum": [
+              "paid",
+              "refunded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "order_no",
+          "kind",
+          "amount",
+          "status",
+          "refunded_amount",
+          "refunded_at",
+          "instance_id",
+          "instance_name",
+          "detail",
+          "created_at"
+        ],
+        "title": "PurchaseOut",
+        "type": "object"
+      },
       "ReceivedInvitationOut": {
         "description": "blocked = \"member_of_org\" when the invitee already belongs to an organization.",
         "properties": {
@@ -12795,6 +14120,79 @@
           "channel"
         ],
         "title": "RechargeCreate",
+        "type": "object"
+      },
+      "RechargeListOut": {
+        "description": "A top-up order in the order list; `refunded` sums its paid refunds.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "order_no": {
+            "title": "Order No",
+            "type": "string"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "presentation": {
+            "enum": [
+              "qr",
+              "redirect"
+            ],
+            "title": "Presentation",
+            "type": "string"
+          },
+          "refunded": {
+            "title": "Refunded",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_no",
+          "amount",
+          "currency",
+          "channel",
+          "presentation",
+          "status",
+          "refunded",
+          "paid_at",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "RechargeListOut",
         "type": "object"
       },
       "RechargeOut": {
@@ -19876,7 +21274,7 @@
     },
     "/api/admin/v1/invoices": {
       "get": {
-        "description": "Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.\n\nTitle and email are masked by default; reveal=true returns plaintext and writes one audit row\nwith the row count.",
+        "description": "Invoices, newest first (cursor pagination). status / kind / user exact, q = request,\ninvoice or red invoice number prefix.\n\nTitle, email and buyer registration fields are masked by default; reveal=true returns them in\nplaintext and writes one audit row with the row count.",
         "operationId": "admin_list_invoices_api_admin_v1_invoices_get",
         "parameters": [
           {
@@ -19886,6 +21284,15 @@
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "pending",
+                    "issuing",
+                    "issued",
+                    "rejected",
+                    "cancelled",
+                    "reversing",
+                    "reversed"
+                  ],
                   "type": "string"
                 },
                 {
@@ -19897,18 +21304,55 @@
           },
           {
             "in": "query",
-            "name": "period",
+            "name": "kind",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "ordinary",
+                    "special"
+                  ],
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Period"
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -19920,6 +21364,39 @@
               "title": "Reveal",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
           }
         ],
         "responses": {
@@ -19927,11 +21404,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AdminInvoiceOut"
-                  },
-                  "title": "Response Admin List Invoices Api Admin V1 Invoices Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/Page_AdminInvoiceOut_"
                 }
               }
             },
@@ -19961,7 +21434,7 @@
     },
     "/api/admin/v1/invoices/export": {
       "get": {
-        "description": "Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation\nmarker row.\nMust be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports\nplaintext; every export is audited.",
+        "description": "Invoice CSV (streamed): the same filters as GET /invoices; hard row cap + truncation marker\nrow. Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports\nplaintext; every export is audited.",
         "operationId": "admin_invoices_export_api_admin_v1_invoices_export_get",
         "parameters": [
           {
@@ -19971,6 +21444,15 @@
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "pending",
+                    "issuing",
+                    "issued",
+                    "rejected",
+                    "cancelled",
+                    "reversing",
+                    "reversed"
+                  ],
                   "type": "string"
                 },
                 {
@@ -19982,18 +21464,55 @@
           },
           {
             "in": "query",
-            "name": "period",
+            "name": "kind",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "ordinary",
+                    "special"
+                  ],
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Period"
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -20074,9 +21593,218 @@
         ]
       }
     },
+    "/api/admin/v1/invoices/{invoice_id}": {
+      "get": {
+        "description": "One invoice in plaintext (the buyer as it will be printed) with its owner's invoiceable\namount; audited as a reveal of one row.",
+        "operationId": "admin_get_invoice_api_admin_v1_invoices__invoice_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInvoiceDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Get Invoice",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/invoices/{invoice_id}/files": {
+      "post": {
+        "description": "Attach a layout file (base64, at most 700 KiB): the invoice's once issued, the red-flush's\nonce reversed; the same role and format replaces the earlier file.",
+        "operationId": "admin_upload_invoice_file_api_admin_v1_invoices__invoice_id__files_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceFileUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Upload Invoice File",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/invoices/{invoice_id}/files/{file_id}": {
+      "delete": {
+        "operationId": "admin_delete_invoice_file_api_admin_v1_invoices__invoice_id__files__file_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Delete Invoice File",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "admin_get_invoice_file_api_admin_v1_invoices__invoice_id__files__file_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceFileContentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Get Invoice File",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/invoices/{invoice_id}/issue": {
       "post": {
-        "description": "Issue: record the invoice number and notify the user in-app.",
+        "description": "Record an invoice issued in the tax system (number, optional date); the user is notified.\nRefused while the owner's invoiced total exceeds what they may invoice.",
         "operationId": "admin_issue_invoice_api_admin_v1_invoices__invoice_id__issue_post",
         "parameters": [
           {
@@ -20134,7 +21862,7 @@
     },
     "/api/admin/v1/invoices/{invoice_id}/reject": {
       "post": {
-        "description": "Reject (reason required): notify the user in-app; the same period can be requested again.",
+        "description": "Reject a pending request (reason required, sent to the user); the amount is available\nagain.",
         "operationId": "admin_reject_invoice_api_admin_v1_invoices__invoice_id__reject_post",
         "parameters": [
           {
@@ -20185,6 +21913,170 @@
           }
         ],
         "summary": "Admin Reject Invoice",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/invoices/{invoice_id}/reverse": {
+      "post": {
+        "description": "Red-flush an issued invoice or carry out the user's request: with `red_invoice_number` it is\nrecorded as done, without one the invoice's e-invoice provider is asked.",
+        "operationId": "admin_reverse_invoice_api_admin_v1_invoices__invoice_id__reverse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceReverse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Reverse Invoice",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/invoices/{invoice_id}/reverse/decline": {
+      "post": {
+        "description": "Turn down a red-flush request (reason sent to the user); the invoice stays issued.",
+        "operationId": "admin_decline_invoice_reverse_api_admin_v1_invoices__invoice_id__reverse_decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceReverseDecline"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Decline Invoice Reverse",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/invoices/{invoice_id}/send": {
+      "post": {
+        "description": "Hand a pending invoice to the configured e-invoice provider (409 while it is `manual`).",
+        "operationId": "admin_send_invoice_api_admin_v1_invoices__invoice_id__send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Send Invoice",
         "tags": [
           "admin"
         ]
@@ -22905,6 +24797,295 @@
         ]
       }
     },
+    "/api/admin/v1/purchases": {
+      "get": {
+        "description": "Prepaid purchase orders, newest first (cursor pagination); day=YYYY-MM-DD filters by the\nbilling-zone day ordered.",
+        "operationId": "admin_list_purchases_api_admin_v1_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order_no",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Order No"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "instance_new",
+                    "instance_convert",
+                    "instance_renew",
+                    "public_ip_new",
+                    "public_ip_renew"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminPurchaseOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin List Purchases",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/purchases/export": {
+      "get": {
+        "description": "Purchase order CSV (streamed): the same filters as GET /purchases; hard row cap +\ntruncation marker row.",
+        "operationId": "admin_purchases_export_api_admin_v1_purchases_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order_no",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Order No"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "instance_new",
+                    "instance_convert",
+                    "instance_renew",
+                    "public_ip_new",
+                    "public_ip_renew"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Day"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tz_offset_minutes",
+            "required": false,
+            "schema": {
+              "maximum": 840,
+              "minimum": -720,
+              "title": "Tz Offset Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "en-US",
+                    "zh-CN"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV export"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Purchases Export",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/reconciliation": {
       "get": {
         "description": "Daily reconciliation: event billing vs metric estimate + diff % (> 2 % lists the divergent\ninstances).",
@@ -25512,9 +27693,182 @@
         ]
       }
     },
+    "/api/v1/billing/invoice-titles": {
+      "get": {
+        "description": "Saved titles, the default first.",
+        "operationId": "list_invoice_titles_api_v1_billing_invoice_titles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceTitleOut"
+                  },
+                  "title": "Response List Invoice Titles Api V1 Billing Invoice Titles Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Invoice Titles",
+        "tags": [
+          "billing"
+        ]
+      },
+      "post": {
+        "description": "Save a title; the first one becomes the default. At most 20 per user.",
+        "operationId": "create_invoice_title_api_v1_billing_invoice_titles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceTitleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceTitleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Invoice Title",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoice-titles/{title_id}": {
+      "delete": {
+        "description": "Delete a title; deleting the default makes the newest remaining one the default.",
+        "operationId": "delete_invoice_title_api_v1_billing_invoice_titles__title_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "title": "Title Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Invoice Title",
+        "tags": [
+          "billing"
+        ]
+      },
+      "put": {
+        "description": "Replace a title's fields; invoices already requested keep their copy.",
+        "operationId": "update_invoice_title_api_v1_billing_invoice_titles__title_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "title": "Title Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceTitleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceTitleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Invoice Title",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/invoices": {
       "get": {
-        "description": "The caller's invoice requests (cursor pagination).",
+        "description": "The caller's invoices (cursor pagination) with their layout files.",
         "operationId": "list_my_invoices_api_v1_billing_invoices_get",
         "parameters": [
           {
@@ -25584,7 +27938,7 @@
         ]
       },
       "post": {
-        "description": "Request an invoice. amount is computed server-side per period; an Idempotency-Key replay\nreturns the existing request\n(200 + X-Idempotent-Replay).",
+        "description": "Request an invoice from a saved title for consumed money (amount omitted = everything\navailable). An Idempotency-Key replay returns the existing request (200 +\nX-Idempotent-Replay).",
         "operationId": "create_invoice_api_v1_billing_invoices_post",
         "parameters": [
           {
@@ -25648,20 +28002,16 @@
         ]
       }
     },
-    "/api/v1/billing/invoices/eligible": {
+    "/api/v1/billing/invoices/summary": {
       "get": {
-        "description": "Invoiceable amount preview per period (finished periods with amount > 0 only).",
-        "operationId": "list_invoice_eligible_api_v1_billing_invoices_eligible_get",
+        "description": "The invoiceable amount and its parts, the offered kinds and the monthly consumption.",
+        "operationId": "invoice_summary_api_v1_billing_invoices_summary_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/InvoiceEligibleOut"
-                  },
-                  "title": "Response List Invoice Eligible Api V1 Billing Invoices Eligible Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/InvoiceSummaryOut"
                 }
               }
             },
@@ -25673,7 +28023,217 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "List Invoice Eligible",
+        "summary": "Invoice Summary",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}": {
+      "get": {
+        "operationId": "get_my_invoice_api_v1_billing_invoices__invoice_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get My Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/cancel": {
+      "post": {
+        "description": "Withdraw a request finance has not handled yet.",
+        "operationId": "cancel_invoice_api_v1_billing_invoices__invoice_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/files/{file_id}": {
+      "get": {
+        "description": "One layout file of the caller's invoice, base64-encoded.",
+        "operationId": "get_invoice_file_api_v1_billing_invoices__invoice_id__files__file_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceFileContentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Invoice File",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/reverse": {
+      "post": {
+        "description": "Ask for an issued invoice to be red-flushed (to reissue it, or before a refund).",
+        "operationId": "request_invoice_reverse_api_v1_billing_invoices__invoice_id__reverse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceReverseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Invoice Reverse",
         "tags": [
           "billing"
         ]
@@ -29362,6 +31922,78 @@
         ]
       }
     },
+    "/api/v1/orders/purchases": {
+      "get": {
+        "description": "The caller's prepaid purchase orders (subscription and public IP periods), newest first.",
+        "operationId": "list_purchases_api_v1_orders_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PurchaseOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Purchases",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/org": {
       "get": {
         "description": "The caller's organization and role (org null outside one) and the count of pending\ninvitations addressed to the caller.",
@@ -32655,6 +35287,98 @@
       }
     },
     "/api/v1/wallet/recharges": {
+      "get": {
+        "description": "The caller's top-up orders, newest first, with the amount refunded from each.",
+        "operationId": "list_recharges_api_v1_wallet_recharges_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "paid",
+                    "closed",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RechargeListOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Recharges",
+        "tags": [
+          "billing"
+        ]
+      },
       "post": {
         "operationId": "create_recharge_api_v1_wallet_recharges_post",
         "parameters": [
@@ -32761,6 +35485,54 @@
           }
         ],
         "summary": "Get Recharge",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/wallet/recharges/{order_no}/close": {
+      "post": {
+        "description": "Close an unpaid top-up order (pending only).",
+        "operationId": "close_recharge_api_v1_wallet_recharges__order_no__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_no",
+            "required": true,
+            "schema": {
+              "title": "Order No",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RechargeListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Close Recharge",
         "tags": [
           "billing"
         ]

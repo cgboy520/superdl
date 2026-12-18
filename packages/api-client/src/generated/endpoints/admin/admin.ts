@@ -26,6 +26,7 @@ import type {
   AdminHealthHistoryApiAdminV1HealthHistoryGetParams,
   AdminImageOut,
   AdminInstanceLogsApiAdminV1InstancesUuidLogsGetParams,
+  AdminInvoiceDetailOut,
   AdminInvoiceOut,
   AdminInvoicesExportApiAdminV1InvoicesExportGetParams,
   AdminListAdjustmentsApiAdminV1AdjustmentsGetParams,
@@ -38,6 +39,7 @@ import type {
   AdminListLegalDocVersionsApiAdminV1LegalDocsDocKeyVersionsGetParams,
   AdminListOrdersApiAdminV1OrdersGetParams,
   AdminListOrgsApiAdminV1OrgsGetParams,
+  AdminListPurchasesApiAdminV1PurchasesGetParams,
   AdminListRefundsApiAdminV1RefundsGetParams,
   AdminListServicesApiAdminV1ServicesGetParams,
   AdminListSettlementGapsApiAdminV1FinanceSettlementGapsGetParams,
@@ -52,6 +54,7 @@ import type {
   AdminOut,
   AdminPayoutRefundApiAdminV1RefundsRefundIdPayoutPostHeaders,
   AdminPublishAnnouncementApiAdminV1AnnouncementsPostHeaders,
+  AdminPurchasesExportApiAdminV1PurchasesExportGetParams,
   AdminRefreshOut,
   AdminRefreshRequest,
   AdminRefundOut,
@@ -99,8 +102,12 @@ import type {
   ImageNodeCacheOut,
   ImageUpdate,
   InstanceOut,
+  InvoiceFileContentOut,
+  InvoiceFileUpload,
   InvoiceIssue,
   InvoiceReject,
+  InvoiceReverse,
+  InvoiceReverseDecline,
   LegalDocCellOut,
   LegalDocVersionCreate,
   LegalDocVersionOut,
@@ -131,8 +138,10 @@ import type {
   PageAdjustmentOut,
   PageAdminAlertOut,
   PageAdminInstanceOut,
+  PageAdminInvoiceOut,
   PageAdminOrderOut,
   PageAdminOrgOut,
+  PageAdminPurchaseOut,
   PageAdminRefundOut,
   PageAdminServiceOut,
   PageAdminSettlementGapOut,
@@ -1929,15 +1938,16 @@ export const getAdminListInvoicesApiAdminV1InvoicesGetUrl = (params?: AdminListI
 }
 
 /**
- * Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.
+ * Invoices, newest first (cursor pagination). status / kind / user exact, q = request,
+ * invoice or red invoice number prefix.
  *
- * Title and email are masked by default; reveal=true returns plaintext and writes one audit row
- * with the row count.
+ * Title, email and buyer registration fields are masked by default; reveal=true returns them in
+ * plaintext and writes one audit row with the row count.
  * @summary Admin List Invoices
  */
-export const adminListInvoicesApiAdminV1InvoicesGet = async (params?: AdminListInvoicesApiAdminV1InvoicesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceOut[]> => {
+export const adminListInvoicesApiAdminV1InvoicesGet = async (params?: AdminListInvoicesApiAdminV1InvoicesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageAdminInvoiceOut> => {
 
-  return customFetch<AdminInvoiceOut[]>(getAdminListInvoicesApiAdminV1InvoicesGetUrl(params),
+  return customFetch<PageAdminInvoiceOut>(getAdminListInvoicesApiAdminV1InvoicesGetUrl(params),
   {
     ...options,
     method: 'GET'
@@ -1963,15 +1973,129 @@ export const getAdminInvoicesExportApiAdminV1InvoicesExportGetUrl = (params?: Ad
 }
 
 /**
- * Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation
- * marker row.
- * Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports
+ * Invoice CSV (streamed): the same filters as GET /invoices; hard row cap + truncation marker
+ * row. Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports
  * plaintext; every export is audited.
  * @summary Admin Invoices Export
  */
 export const adminInvoicesExportApiAdminV1InvoicesExportGet = async (params?: AdminInvoicesExportApiAdminV1InvoicesExportGetParams, options?: Parameters<typeof customFetch>[1]): Promise<unknown | string> => {
 
   return customFetch<unknown | string>(getAdminInvoicesExportApiAdminV1InvoicesExportGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminGetInvoiceApiAdminV1InvoicesInvoiceIdGetUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}`
+}
+
+/**
+ * One invoice in plaintext (the buyer as it will be printed) with its owner's invoiceable
+ * amount; audited as a reveal of one row.
+ * @summary Admin Get Invoice
+ */
+export const adminGetInvoiceApiAdminV1InvoicesInvoiceIdGet = async (invoiceId: number, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceDetailOut> => {
+
+  return customFetch<AdminInvoiceDetailOut>(getAdminGetInvoiceApiAdminV1InvoicesInvoiceIdGetUrl(invoiceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminUploadInvoiceFileApiAdminV1InvoicesInvoiceIdFilesPostUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}/files`
+}
+
+/**
+ * Attach a layout file (base64, at most 700 KiB): the invoice's once issued, the red-flush's
+ * once reversed; the same role and format replaces the earlier file.
+ * @summary Admin Upload Invoice File
+ */
+export const adminUploadInvoiceFileApiAdminV1InvoicesInvoiceIdFilesPost = async (invoiceId: number,
+    invoiceFileUpload: InvoiceFileUpload, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AdminInvoiceOut>(getAdminUploadInvoiceFileApiAdminV1InvoicesInvoiceIdFilesPostUrl(invoiceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(invoiceFileUpload)
+  }
+);}
+
+
+export const getAdminDeleteInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdDeleteUrl = (invoiceId: number,
+    fileId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}/files/${fileId}`
+}
+
+/**
+ * @summary Admin Delete Invoice File
+ */
+export const adminDeleteInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdDelete = async (invoiceId: number,
+    fileId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getAdminDeleteInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdDeleteUrl(invoiceId,fileId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+export const getAdminGetInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdGetUrl = (invoiceId: number,
+    fileId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}/files/${fileId}`
+}
+
+/**
+ * @summary Admin Get Invoice File
+ */
+export const adminGetInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdGet = async (invoiceId: number,
+    fileId: number, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceFileContentOut> => {
+
+  return customFetch<InvoiceFileContentOut>(getAdminGetInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdGetUrl(invoiceId,fileId),
   {
     ...options,
     method: 'GET'
@@ -1990,7 +2114,8 @@ export const getAdminIssueInvoiceApiAdminV1InvoicesInvoiceIdIssuePostUrl = (invo
 }
 
 /**
- * Issue: record the invoice number and notify the user in-app.
+ * Record an invoice issued in the tax system (number, optional date); the user is notified.
+ * Refused while the owner's invoiced total exceeds what they may invoice.
  * @summary Admin Issue Invoice
  */
 export const adminIssueInvoiceApiAdminV1InvoicesInvoiceIdIssuePost = async (invoiceId: number,
@@ -2029,7 +2154,8 @@ export const getAdminRejectInvoiceApiAdminV1InvoicesInvoiceIdRejectPostUrl = (in
 }
 
 /**
- * Reject (reason required): notify the user in-app; the same period can be requested again.
+ * Reject a pending request (reason required, sent to the user); the amount is available
+ * again.
  * @summary Admin Reject Invoice
  */
 export const adminRejectInvoiceApiAdminV1InvoicesInvoiceIdRejectPost = async (invoiceId: number,
@@ -2055,6 +2181,109 @@ return customFetch<AdminInvoiceOut>(getAdminRejectInvoiceApiAdminV1InvoicesInvoi
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(invoiceReject)
+  }
+);}
+
+
+export const getAdminReverseInvoiceApiAdminV1InvoicesInvoiceIdReversePostUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}/reverse`
+}
+
+/**
+ * Red-flush an issued invoice or carry out the user's request: with `red_invoice_number` it is
+ * recorded as done, without one the invoice's e-invoice provider is asked.
+ * @summary Admin Reverse Invoice
+ */
+export const adminReverseInvoiceApiAdminV1InvoicesInvoiceIdReversePost = async (invoiceId: number,
+    invoiceReverse: InvoiceReverse, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AdminInvoiceOut>(getAdminReverseInvoiceApiAdminV1InvoicesInvoiceIdReversePostUrl(invoiceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(invoiceReverse)
+  }
+);}
+
+
+export const getAdminDeclineInvoiceReverseApiAdminV1InvoicesInvoiceIdReverseDeclinePostUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}/reverse/decline`
+}
+
+/**
+ * Turn down a red-flush request (reason sent to the user); the invoice stays issued.
+ * @summary Admin Decline Invoice Reverse
+ */
+export const adminDeclineInvoiceReverseApiAdminV1InvoicesInvoiceIdReverseDeclinePost = async (invoiceId: number,
+    invoiceReverseDecline: InvoiceReverseDecline, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AdminInvoiceOut>(getAdminDeclineInvoiceReverseApiAdminV1InvoicesInvoiceIdReverseDeclinePostUrl(invoiceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(invoiceReverseDecline)
+  }
+);}
+
+
+export const getAdminSendInvoiceApiAdminV1InvoicesInvoiceIdSendPostUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/admin/v1/invoices/${invoiceId}/send`
+}
+
+/**
+ * Hand a pending invoice to the configured e-invoice provider (409 while it is `manual`).
+ * @summary Admin Send Invoice
+ */
+export const adminSendInvoiceApiAdminV1InvoicesInvoiceIdSendPost = async (invoiceId: number, options?: Parameters<typeof customFetch>[1]): Promise<AdminInvoiceOut> => {
+
+  return customFetch<AdminInvoiceOut>(getAdminSendInvoiceApiAdminV1InvoicesInvoiceIdSendPostUrl(invoiceId),
+  {
+    ...options,
+    method: 'POST'
+
+
   }
 );}
 
@@ -3311,6 +3540,70 @@ return customFetch<UpdatedKeysOut>(getAdminUpdatePoliciesApiAdminV1PoliciesPutUr
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(policyUpdateRequest)
+  }
+);}
+
+
+export const getAdminListPurchasesApiAdminV1PurchasesGetUrl = (params?: AdminListPurchasesApiAdminV1PurchasesGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/purchases?${stringifiedParams}` : `/api/admin/v1/purchases`
+}
+
+/**
+ * Prepaid purchase orders, newest first (cursor pagination); day=YYYY-MM-DD filters by the
+ * billing-zone day ordered.
+ * @summary Admin List Purchases
+ */
+export const adminListPurchasesApiAdminV1PurchasesGet = async (params?: AdminListPurchasesApiAdminV1PurchasesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageAdminPurchaseOut> => {
+
+  return customFetch<PageAdminPurchaseOut>(getAdminListPurchasesApiAdminV1PurchasesGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminPurchasesExportApiAdminV1PurchasesExportGetUrl = (params?: AdminPurchasesExportApiAdminV1PurchasesExportGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/v1/purchases/export?${stringifiedParams}` : `/api/admin/v1/purchases/export`
+}
+
+/**
+ * Purchase order CSV (streamed): the same filters as GET /purchases; hard row cap +
+ * truncation marker row.
+ * @summary Admin Purchases Export
+ */
+export const adminPurchasesExportApiAdminV1PurchasesExportGet = async (params?: AdminPurchasesExportApiAdminV1PurchasesExportGetParams, options?: Parameters<typeof customFetch>[1]): Promise<unknown | string> => {
+
+  return customFetch<unknown | string>(getAdminPurchasesExportApiAdminV1PurchasesExportGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
   }
 );}
 

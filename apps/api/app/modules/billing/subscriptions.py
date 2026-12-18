@@ -29,7 +29,7 @@ from app.core.pricing import (
 )
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import ensure_utc, now_utc
-from app.modules.billing import wallet
+from app.modules.billing import orders, wallet
 from app.modules.billing.models import Subscription
 from app.modules.notify import service as notify_service
 from app.modules.orchestrator import (
@@ -96,9 +96,10 @@ async def charge_new(
     period: str,
     period_count: int,
     idempotency_key: str | None,
+    kind: str = "instance_new",
 ) -> tuple[Subscription, SubscriptionQuote]:
-    """Order prepayment: write the subscriptions row + debit + ledger. No commit, the caller merges
-    it into the instance creation transaction.
+    """Order prepayment: write the subscriptions row + debit + ledger + purchase order. No commit,
+    the caller merges it into the instance creation transaction.
     The debit uses allow_negative=False (pay first); insufficient balance raises
     INSUFFICIENT_BALANCE.
     """
@@ -141,7 +142,29 @@ async def charge_new(
         ),
         allow_negative=False,
     )
+    await _record(session, row, kind=kind, instance_name=instance_name)
     return row, quoted
+
+
+async def _record(
+    session: AsyncSession, row: Subscription, *, kind: str, instance_name: str
+) -> None:
+    await orders.record_purchase(
+        session,
+        user_id=row.user_id,
+        kind=kind,
+        amount=row.amount_paid,
+        ref_type=orders.REF_SUBSCRIPTION,
+        ref_id=str(row.id),
+        instance_id=row.instance_id,
+        instance_name=instance_name,
+        detail=orders.subscription_detail(
+            period=row.period,
+            period_count=row.period_count,
+            unit_price=row.unit_price,
+            expires_at=row.expires_at,
+        ),
+    )
 
 
 async def list_expiring_active(
@@ -243,6 +266,7 @@ async def convert(
         period=period,
         period_count=period_count,
         idempotency_key=idempotency_key,
+        kind="instance_convert",
     )
     logger.info(
         "subscription_converted",
@@ -328,6 +352,7 @@ async def renew(
         ),
         allow_negative=False,
     )
+    await _record(session, row, kind="instance_renew", instance_name=instance.name)
     logger.info(
         "subscription_renewed",
         subscription_id=row.id,
@@ -544,6 +569,12 @@ async def refund_unstarted(session: AsyncSession, instance_id: int, user_id: int
                 ref_type="subscription",
                 ref_id=str(row.id),
                 remark=server_copy("billing.remark.unstarted_refund"),
+            )
+            await orders.mark_refunded(
+                session,
+                ref_type=orders.REF_SUBSCRIPTION,
+                ref_id=str(row.id),
+                amount=row.amount_paid,
             )
             total += row.amount_paid
     return total

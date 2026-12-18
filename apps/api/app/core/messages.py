@@ -148,36 +148,48 @@ MESSAGES: dict[str, str] = {
         "this operation requires a balance of at least {required} (current {balance}) — "
         "top up first"
     ),
-    "billing.invoiceAmountStale": (
-        "The invoiceable amount has changed (now {expected}, requested {requested}): a "
-        "refund occurred in this period — reject the request and ask the user to resubmit "
-        "with the new amount"
+    "billing.invoiceAmountBelowMinimum": "An invoice must be at least {min}",
+    "billing.invoiceAmountExceeded": "The amount exceeds what you can invoice ({available})",
+    "billing.invoiceExceedsBasis": (
+        "This user has invoiced {shortfall} more than they may (a refund or chargeback came "
+        "later) — reject the request"
     ),
-    "billing.invoiceNotFound": "Invoice request not found",
-    "billing.invoiceNothingToBill": (
-        "Nothing to invoice for period {period} (no paid top-ups, or already fully requested)"
+    "billing.invoiceFileInvalid": "The file is not a valid file of the chosen format",
+    "billing.invoiceFileNotAllowed": "Invoice is {status} — this file cannot be attached now",
+    "billing.invoiceFileNotFound": "Invoice file not found",
+    "billing.invoiceFileTooLarge": "The file is larger than {max_kb} KB",
+    "billing.invoiceKindUnavailable": "This invoice type is not offered",
+    "billing.invoiceNotFound": "Invoice not found",
+    "billing.invoiceNothingAvailable": (
+        "Nothing to invoice yet: only consumed money can be invoiced (shortfall {shortfall})"
     ),
-    "billing.invoicePeriodAlreadyApplied": (
-        "Period {period} already has a pending or issued invoice — do not resubmit"
+    "billing.invoiceProviderManual": (
+        "No e-invoice system is configured — issue the invoice by hand"
     ),
-    "billing.invoicePeriodNotOpen": (
-        "Period {period} has not ended yet: request the current month's invoice from the 1st "
-        "of next month"
+    "billing.invoiceProviderUnknown": "E-invoice system {name} is not available",
+    "billing.invoiceRedNumberRequired": "Enter the number of the red invoice",
+    "billing.invoiceSpecialNeedsCompany": "A special invoice needs a company title",
+    "billing.invoiceSpecialTitleIncomplete": (
+        "A special invoice needs the title's address, phone, bank and account"
     ),
+    "billing.invoiceStateNotCancellable": "Invoice is {status} — it can no longer be withdrawn",
+    "billing.invoiceStateNotIssuable": "Invoice is {status} — only pending invoices can be issued",
+    "billing.invoiceStateNotRejectable": (
+        "Invoice is {status} — only pending invoices can be rejected"
+    ),
+    "billing.invoiceStateNotReversible": "Invoice is {status} — it cannot be red-flushed now",
+    "billing.invoiceStateNotReversing": "Invoice is {status} — there is no red-flush to decline",
     "billing.invoiceTaxIdInvalidCn": (
         "Company tax ID must be the 18-character unified social credit code (digits and "
         "uppercase letters)"
     ),
-    "billing.invoiceStateNotIssuable": (
-        "Invoice request is {status} — only pending requests can be issued"
-    ),
-    "billing.invoiceStateNotRejectable": (
-        "Invoice request is {status} — only pending requests can be rejected"
-    ),
+    "billing.invoiceTitleNotFound": "Invoice title not found",
+    "billing.invoiceTitleQuota": "At most {max} invoice titles can be saved",
     "billing.mockCallbackParseFailed": "Failed to parse mock callback",
     "billing.mockDevOnly": "The mock channel is dev-only",
     "billing.orderAlreadyPaid": "Order already credited — no backfill needed",
     "billing.orderNotFound": "Order not found",
+    "billing.orderNotPending": "Order is {status} — only unpaid orders can be closed",
     "billing.orderStateNotBackfillable": "Order status {status} cannot be backfilled",
     "billing.realNameRequiredForRecharge": (
         "Regulations require identity verification before topping up"
@@ -203,9 +215,9 @@ MESSAGES: dict[str, str] = {
         "{refunded}, this request {amount}) — data anomaly, investigate and cancel this "
         "refund"
     ),
-    "billing.refundInvoiceIssued": (
-        "An invoice has been issued for this order; it must be voided or credited before a "
-        "refund — contact support"
+    "billing.refundInvoiced": (
+        "Part of what you paid has been invoiced: only {uninvoiced} can be refunded — "
+        "request a red-flush of an invoice first"
     ),
     "billing.refundNotFound": "Refund request not found",
     "billing.refundNotRefundable": (

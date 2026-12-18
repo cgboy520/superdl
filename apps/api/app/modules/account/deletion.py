@@ -221,8 +221,9 @@ async def decide_due_deletion(
 ) -> AccountDeletionRequest | None:
     """Decide one request whose cooling-off is over, under the request and user row locks, and
     commit. Nothing in the way → the account is deleted: it leaves its organization (a sole
-    owner's dissolves), its open tickets are closed, both handles and the KYC name / masked
-    identity are cleared, sessions are revoked; the identity digest and bills are kept. Otherwise
+    owner's dissolves), its open tickets are closed, its saved invoice titles are deleted, both
+    handles and the KYC name / masked identity are cleared, sessions are revoked; the identity
+    digest, bills and invoices are kept. Otherwise
     the request is rejected with the blocker in note. Returns None when the request is no longer
     pending or still cooling off."""
     req = await session.get(AccountDeletionRequest, request_id, with_for_update=True)
@@ -241,6 +242,7 @@ async def decide_due_deletion(
         return req
     await orgs_service.drop_deleted_user(session, user.id)
     await tickets_service.close_for_deleted_user(session, user.id)
+    await billing_service.delete_invoice_titles(session, user.id)
     scrub_deleted_account(user)
     req.status = "completed"
     await session.commit()

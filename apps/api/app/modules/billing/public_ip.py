@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import as_amount, as_price
-from app.modules.billing import wallet
+from app.modules.billing import orders, wallet
 from app.modules.billing.models import BillPublicIp
 
 REF_TYPE = "bill_public_ip"
@@ -24,8 +24,11 @@ async def charge_public_ip(
     period_end: datetime,
     price_month: Decimal,
     remark: str,
+    instance_name: str,
+    renewal: bool,
 ) -> Decimal:
-    """Prepay one period: bill row + debit + ledger, no commit; returns the amount debited.
+    """Prepay one period: bill row + debit + ledger + purchase order, no commit; returns the amount
+    debited.
 
     Zero for a price that rounds to nothing and for a period already billed
     (UNIQUE(binding_id, period_start)). Pay first: insufficient balance raises
@@ -62,5 +65,20 @@ async def charge_public_ip(
         ref_id=str(bill_id),
         remark=remark,
         allow_negative=False,
+    )
+    await orders.record_purchase(
+        session,
+        user_id=user_id,
+        kind="public_ip_renew" if renewal else "public_ip_new",
+        amount=amount,
+        ref_type=REF_TYPE,
+        ref_id=str(bill_id),
+        instance_id=instance_id,
+        instance_name=instance_name,
+        detail={
+            "address": address,
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+        },
     )
     return amount

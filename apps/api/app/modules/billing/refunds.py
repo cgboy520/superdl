@@ -17,9 +17,9 @@ from app.core.money import as_amount, money_label
 from app.core.pagination import Page, paginate_by_id
 from app.core.servercopy import copy as server_copy
 from app.core.sqlutil import get_for_update_or_404, next_daily_seq, sum_decimal, total
-from app.core.timeutil import billing_period, now_utc
-from app.modules.billing import invoices, wallet
-from app.modules.billing.models import InvoiceRequest, Order, RefundRequest, reversal_blocks_refund
+from app.core.timeutil import now_utc
+from app.modules.billing import invoice_basis, wallet
+from app.modules.billing.models import Order, RefundRequest, reversal_blocks_refund
 from app.modules.billing.payment_channels import CHANNELS
 from app.modules.billing.schemas import AdminRefundOut, RefundOut
 
@@ -28,32 +28,6 @@ logger = get_logger(__name__)
 ACTIVE_STATUSES = ("pending", "approved")
 
 REFUNDABLE_ORDERS_CAP = 50
-
-
-async def _order_has_issued_invoice(
-    session: AsyncSession, order: Order, *, lock: bool = False
-) -> bool:
-    """Invoice link: a status='issued' invoice request for the order's paid period (billing zone)
-    means "invoiced" and blocks the refund.
-    Only issued blocks. lock=True takes FOR UPDATE on the period's active request row, serialised
-    with the issue_invoice row lock.
-    """
-    if order.paid_at is None:
-        return False
-    period = billing_period(order.paid_at)
-    stmt = (
-        select(InvoiceRequest.status)
-        .where(
-            InvoiceRequest.user_id == order.user_id,
-            InvoiceRequest.period == period,
-            InvoiceRequest.status.in_(invoices.ACTIVE_STATUSES),
-        )
-        .limit(1)
-    )
-    if lock:
-        stmt = stmt.with_for_update()
-    status = (await session.execute(stmt)).scalar_one_or_none()
-    return status == "issued"
 
 
 async def _active_refund_of_order(session: AsyncSession, order_no: str) -> RefundRequest | None:
@@ -79,28 +53,33 @@ async def _paid_total_of_order(session: AsyncSession, order_no: str) -> Decimal:
 
 @dataclass(frozen=True)
 class RefundLimit:
-    """The three components of the refund cap (the user-side candidate set and the request check
-    share the definition):
-    order remainder = order amount − Σ paid refunds; available balance = balance − frozen (negative
-    → 0); refundable balance see
-    wallet.refundable_capacity. Cap = the minimum of the three."""
+    """The four components of the refund cap (the user-side candidate set and the request check
+    share the definition): order remainder = order amount − Σ paid refunds; available balance =
+    balance − frozen (negative → 0); refundable balance see wallet.refundable_capacity; uninvoiced
+    cash = net cash paid − invoiced (`invoice_basis`). Cap = the minimum of the four."""
 
     remaining: Decimal
     balance: Decimal
     refundable: Decimal
+    uninvoiced: Decimal
 
     @property
     def amount(self) -> Decimal:
-        return min(self.remaining, self.balance, self.refundable)
+        return min(self.remaining, self.balance, self.refundable, self.uninvoiced)
 
 
 def _refund_limit(
-    order_amount: Decimal, refunded: Decimal, balance: Decimal, refundable: Decimal
+    order_amount: Decimal,
+    refunded: Decimal,
+    balance: Decimal,
+    refundable: Decimal,
+    uninvoiced: Decimal,
 ) -> RefundLimit:
     return RefundLimit(
         remaining=as_amount(order_amount - refunded),
         balance=max(Decimal("0.00"), balance),
         refundable=refundable,
+        uninvoiced=uninvoiced,
     )
 
 
@@ -129,13 +108,22 @@ async def create_refund(
         if existing is not None:
             return existing, False
     order = await _refundable_order(session, user_id, order_no)
+    await wallet.lock_wallet(session, user_id)
     refunded = await _paid_total_of_order(session, order_no)
     limit = _refund_limit(
         order.amount,
         refunded,
         await wallet.get_available_balance(session, user_id),
         await wallet.refundable_capacity(session, user_id),
+        (await invoice_basis.basis_of(session, user_id)).uninvoiced_cash,
     )
+    if amount > limit.amount and limit.uninvoiced < min(
+        limit.remaining, limit.balance, limit.refundable
+    ):
+        raise conflict(
+            key="billing.refundInvoiced",
+            params={"uninvoiced": money_label(limit.uninvoiced)},
+        )
     if amount > limit.amount:
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
@@ -159,8 +147,7 @@ async def create_refund(
 
 
 async def _refundable_order(session: AsyncSession, user_id: int, order_no: str) -> Order:
-    """Check the caller's paid order, no blocking reversal, not invoiced and no active refund; lock
-    the period's active invoice row."""
+    """Check the caller's paid order, no blocking reversal and no active refund."""
     order = (
         await session.execute(
             select(Order).where(Order.order_no == order_no, Order.user_id == user_id)
@@ -172,8 +159,6 @@ async def _refundable_order(session: AsyncSession, user_id: int, order_no: str) 
         raise conflict(key="billing.refundOrderNotPaid")
     if reversal_blocks_refund(order):
         raise conflict(key="billing.refundChannelReversed")
-    if await _order_has_issued_invoice(session, order, lock=True):
-        raise conflict(key="billing.refundInvoiceIssued")
     if await _active_refund_of_order(session, order_no) is not None:
         raise conflict(key="billing.refundAlreadyApplied")
     return order
@@ -246,8 +231,9 @@ async def list_my_refunds(
 async def refundable_orders(session: AsyncSession, user_id: int) -> list[dict]:
     """Refund candidate view of recent top-up orders with the reasons they cannot be requested.
 
-    max_amount is the minimum of the order remainder, the non-negative available balance and the
-    refundable ledger balance; this view does not check channel reversals.
+    max_amount is the minimum of the order remainder, the non-negative available balance, the
+    refundable ledger balance and the uninvoiced cash; this view does not check channel
+    reversals.
     """
     orders = list(
         (
@@ -279,10 +265,15 @@ async def refundable_orders(session: AsyncSession, user_id: int) -> list[dict]:
     paid_by_order: dict[str, Decimal] = {order_no: Decimal(total) for order_no, total in paid_rows}
     balance = await wallet.get_available_balance(session, user_id)
     refundable = await wallet.refundable_capacity(session, user_id)
+    uninvoiced = (await invoice_basis.basis_of(session, user_id)).uninvoiced_cash
     out: list[dict] = []
     for o in orders:
         limit = _refund_limit(
-            o.amount, paid_by_order.get(o.order_no, Decimal("0.00")), balance, refundable
+            o.amount,
+            paid_by_order.get(o.order_no, Decimal("0.00")),
+            balance,
+            refundable,
+            uninvoiced,
         )
         reason_code: str | None = None
         if o.status != "paid":
@@ -291,10 +282,10 @@ async def refundable_orders(session: AsyncSession, user_id: int) -> list[dict]:
             reason_code = "already_applied"
         elif limit.remaining <= 0:
             reason_code = "fully_refunded"
-        elif await _order_has_issued_invoice(session, o):
-            reason_code = "invoiced"
         elif limit.balance <= 0 or limit.refundable <= 0:
             reason_code = "no_balance"
+        elif limit.uninvoiced <= 0:
+            reason_code = "invoiced"
         out.append(
             {
                 "order_no": o.order_no,
@@ -450,10 +441,10 @@ async def payout_refund(
 async def _assert_payable(
     session: AsyncSession, req: RefundRequest, *, channel: str, operator_id: int
 ) -> None:
-    """The six gates before payout (in priority order): status approved → two-person rule → order
-    not reversed by the channel → original channel
-    → total refunded within the order amount → available and refundable balance sufficient under
-    the wallet row lock. All under the refund row lock."""
+    """The seven gates before payout (in priority order): status approved → two-person rule →
+    order not reversed by the channel → original channel → total refunded within the order amount
+    → available and refundable balance sufficient under the wallet row lock → paid cash still
+    covers what is invoiced. All under the refund row lock."""
     if req.status != "approved":
         raise conflict(key="billing.refundStateNotPayable", params={"status": req.status})
     if req.review_by == operator_id:
@@ -495,6 +486,12 @@ async def _assert_payable(
         raise conflict(
             key="billing.refundNotRefundable",
             params={"refundable": money_label(refundable), "amount": money_label(req.amount)},
+        )
+    basis = await invoice_basis.basis_of(session, req.user_id)
+    if basis.paid < basis.invoiced:
+        raise conflict(
+            key="billing.refundInvoiced",
+            params={"uninvoiced": money_label(basis.uninvoiced_cash)},
         )
 
 

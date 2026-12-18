@@ -87,6 +87,7 @@ class TestRouteTable:
         audited_reads = {
             "admin_list_tenants",
             "admin_list_invoices",
+            "admin_get_invoice",
             "admin_invoices_export",
             "admin_audit_export",
             "admin_instance_logs",

@@ -11,12 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.csvexport import TRUNCATED_NOTES, fmt_money, fmt_ts, header_row, stream_rows
 from app.core.servercopy import payment_channel_label
 from app.modules.account import service as account_service
-from app.modules.billing import invoices, refunds, wallet
+from app.modules.billing import invoices, orders, refunds, wallet
 from app.modules.billing.models import (
     BalanceLedger,
     BillHourly,
-    InvoiceRequest,
+    Invoice,
     Order,
+    Purchase,
     RefundRequest,
 )
 
@@ -94,26 +95,54 @@ _HEADERS: dict[tuple[str, str], list[str]] = {
         "Applied at",
     ],
     ("admin_invoices", "zh-CN"): [
-        "发票号",  # cjk-ok
+        "申请号",  # cjk-ok
         "用户ID",  # cjk-ok
-        "账期",  # cjk-ok
+        "类型",  # cjk-ok
         "金额({currency})",  # cjk-ok
+        "税额({currency})",  # cjk-ok
         "抬头",  # cjk-ok
         "税号",  # cjk-ok
         "状态",  # cjk-ok
+        "发票号码",  # cjk-ok
+        "开票时间",  # cjk-ok
+        "红字发票号码",  # cjk-ok
         "邮箱",  # cjk-ok
         "申请时间",  # cjk-ok
     ],
     ("admin_invoices", "en-US"): [
-        "Invoice no",
+        "Request no",
         "User ID",
-        "Period",
+        "Kind",
         "Amount ({currency})",
+        "Tax ({currency})",
         "Title",
         "Tax ID",
         "Status",
+        "Invoice number",
+        "Issued at",
+        "Red invoice number",
         "Email",
-        "Applied at",
+        "Requested at",
+    ],
+    ("admin_purchases", "zh-CN"): [
+        "订单号",  # cjk-ok
+        "用户ID",  # cjk-ok
+        "类型",  # cjk-ok
+        "实例",  # cjk-ok
+        "金额({currency})",  # cjk-ok
+        "状态",  # cjk-ok
+        "退回金额({currency})",  # cjk-ok
+        "下单时间",  # cjk-ok
+    ],
+    ("admin_purchases", "en-US"): [
+        "Order no",
+        "User ID",
+        "Kind",
+        "Instance",
+        "Amount ({currency})",
+        "Status",
+        "Refunded ({currency})",
+        "Ordered at",
     ],
 }
 
@@ -177,8 +206,51 @@ _PAYOUT_CHANNEL_LABEL: dict[str, dict[str, str]] = {
 }
 
 _INVOICE_STATUS_LABEL: dict[str, dict[str, str]] = {
-    "zh-CN": {"submitted": "审核中", "issued": "已开票", "rejected": "已驳回"},  # cjk-ok
-    "en-US": {"submitted": "In review", "issued": "Issued", "rejected": "Rejected"},
+    "zh-CN": {
+        "pending": "待开票",  # cjk-ok
+        "issuing": "开票中",  # cjk-ok
+        "issued": "已开票",  # cjk-ok
+        "rejected": "已驳回",  # cjk-ok
+        "cancelled": "已取消",  # cjk-ok
+        "reversing": "红冲中",  # cjk-ok
+        "reversed": "已红冲",  # cjk-ok
+    },
+    "en-US": {
+        "pending": "Pending",
+        "issuing": "Issuing",
+        "issued": "Issued",
+        "rejected": "Rejected",
+        "cancelled": "Cancelled",
+        "reversing": "Reversing",
+        "reversed": "Reversed",
+    },
+}
+
+_INVOICE_KIND_LABEL: dict[str, dict[str, str]] = {
+    "zh-CN": {"ordinary": "电子普通发票", "special": "电子专用发票"},  # cjk-ok
+    "en-US": {"ordinary": "Ordinary", "special": "Special VAT"},
+}
+
+_PURCHASE_KIND_LABEL: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "instance_new": "包周期新购",  # cjk-ok
+        "instance_convert": "按量转包周期",  # cjk-ok
+        "instance_renew": "包周期续费",  # cjk-ok
+        "public_ip_new": "公网 IP",  # cjk-ok
+        "public_ip_renew": "公网 IP 续费",  # cjk-ok
+    },
+    "en-US": {
+        "instance_new": "Subscription",
+        "instance_convert": "On-demand to subscription",
+        "instance_renew": "Subscription renewal",
+        "public_ip_new": "Public IP",
+        "public_ip_renew": "Public IP renewal",
+    },
+}
+
+_PURCHASE_STATUS_LABEL: dict[str, dict[str, str]] = {
+    "zh-CN": {"paid": "已支付", "refunded": "已退回"},  # cjk-ok
+    "en-US": {"paid": "Paid", "refunded": "Refunded"},
 }
 
 
@@ -332,32 +404,39 @@ def stream_admin_invoices_csv(
     session: AsyncSession,
     *,
     status: str | None = None,
-    period: str | None = None,
+    kind: str | None = None,
+    user_id: int | None = None,
+    q: str | None = None,
     tz_offset_minutes: int,
     lang: str = "zh-CN",
     reveal: bool = False,
     row_counter: dict[str, Any] | None = None,
 ) -> AsyncIterator[str]:
-    """Export invoices as CSV filtered by status and period, by id descending; title and email
-    masked by default, tax id unmasked.
+    """Export invoices as CSV with the list's filters, by id descending; title and email masked by
+    default, tax id unmasked.
 
-    With reveal=True the caller checks permission and reason and audits; row_counter accumulates
-    the formatted data rows.
+    With reveal=True the caller checks permission and audits; row_counter accumulates the
+    formatted data rows.
     """
-    stmt = invoices.admin_invoices_query(status=status, period=period)
+    stmt = invoices.admin_invoices_query(status=status, kind=kind, user_id=user_id, q=q)
     status_labels = _INVOICE_STATUS_LABEL[lang]
+    kind_labels = _INVOICE_KIND_LABEL[lang]
 
-    def row(r: InvoiceRequest) -> list[object]:
+    def row(r: Invoice) -> list[object]:
         if row_counter is not None:
             row_counter["rows"] = int(row_counter.get("rows", 0)) + 1
         return [
-            r.invoice_no or "",
+            r.request_no,
             r.user_id,
-            r.period,
+            kind_labels.get(r.kind, r.kind),
             fmt_money(r.amount),
+            fmt_money(r.tax_amount) if r.tax_amount is not None else "",
             r.title if reveal else mask_invoice_identity(r.title),
             r.tax_id or "",
             status_labels.get(r.status, r.status),
+            r.invoice_number or "",
+            fmt_ts(r.issued_at, tz_offset_minutes) if r.issued_at else "",
+            r.red_invoice_number or "",
             r.email if reveal else mask_invoice_identity(r.email),
             fmt_ts(r.created_at, tz_offset_minutes),
         ]
@@ -365,8 +444,47 @@ def stream_admin_invoices_csv(
     return stream_rows(
         session,
         stmt,
-        InvoiceRequest.id,
+        Invoice.id,
         row,
         header_row(_HEADERS[("admin_invoices", lang)]),
+        truncated_note=TRUNCATED_NOTES[lang],
+    )
+
+
+def stream_admin_purchases_csv(
+    session: AsyncSession,
+    *,
+    user_id: int | None = None,
+    order_no: str | None = None,
+    kind: str | None = None,
+    day_range: tuple[datetime, datetime] | None = None,
+    tz_offset_minutes: int,
+    lang: str = "zh-CN",
+) -> AsyncIterator[str]:
+    """Export purchase orders as CSV with the list's filters, by id descending."""
+    stmt = orders.admin_purchases_query(
+        user_id=user_id, order_no=order_no, kind=kind, day_range=day_range
+    )
+    kind_labels = _PURCHASE_KIND_LABEL[lang]
+    status_labels = _PURCHASE_STATUS_LABEL[lang]
+
+    def row(r: Purchase) -> list[object]:
+        return [
+            r.order_no,
+            r.user_id,
+            kind_labels.get(r.kind, r.kind),
+            r.instance_name or "",
+            fmt_money(r.amount),
+            status_labels.get(r.status, r.status),
+            fmt_money(r.refunded_amount),
+            fmt_ts(r.created_at, tz_offset_minutes),
+        ]
+
+    return stream_rows(
+        session,
+        stmt,
+        Purchase.id,
+        row,
+        header_row(_HEADERS[("admin_purchases", lang)]),
         truncated_note=TRUNCATED_NOTES[lang],
     )

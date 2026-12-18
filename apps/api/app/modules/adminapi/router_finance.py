@@ -1,5 +1,5 @@
-"""Admin routes (reconciliation / alerts / adjustments / refunds / invoices / orders / revenue /
-backfill)."""
+"""Admin routes (reconciliation / alerts / adjustments / refunds / invoices / orders and purchases
+/ revenue / backfill)."""
 
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, Literal
@@ -46,11 +46,18 @@ from app.modules.adminapi.schemas import (
 )
 from app.modules.billing import service as billing_service
 from app.modules.billing.schemas import (
+    AdminInvoiceDetailOut,
     AdminInvoiceOut,
+    AdminPurchaseOut,
     AdminRefundOut,
     AdminSettlementGapOut,
+    InvoiceFileContentOut,
+    InvoiceFileUpload,
     InvoiceIssue,
     InvoiceReject,
+    InvoiceReverse,
+    InvoiceReverseDecline,
+    PurchaseKind,
     RefundCancel,
     RefundPayout,
     RefundReview,
@@ -138,11 +145,6 @@ async def _ack_usernames(session: AsyncSession, rows: "list[AdminAlert]") -> dic
 
 async def _refund_named(session: AsyncSession, refund: AdminRefundOut) -> AdminRefundOut:
     (named,) = await with_operator_names(session, [refund], **_REFUND_OPERATORS)
-    return named
-
-
-async def _invoice_named(session: AsyncSession, invoice: AdminInvoiceOut) -> AdminInvoiceOut:
-    (named,) = await with_operator_names(session, [invoice], issued_by_name="issued_by")
     return named
 
 
@@ -471,49 +473,67 @@ async def admin_cancel_refund(
     return await _refund_named(session, await billing_service.admin_refund_out(session, req))
 
 
+InvoiceStatusQ = Literal[
+    "pending", "issuing", "issued", "rejected", "cancelled", "reversing", "reversed"
+]
+
+
+def _masked(r: AdminInvoiceOut) -> AdminInvoiceOut:
+    return r.model_copy(
+        update={
+            "title": account_service.mask_id_name(r.title),
+            "email": mask_handle(r.email),
+            "buyer_address": None,
+            "buyer_phone": None,
+            "buyer_bank": None,
+            "buyer_account": None,
+        }
+    )
+
+
+_INVOICE_OPERATORS = {"issued_by_name": "issued_by", "reversed_by_name": "reversed_by"}
+
+
+async def _invoice_named(session: AsyncSession, invoice_id: int) -> AdminInvoiceOut:
+    out = await billing_service.admin_invoice(session, invoice_id)
+    (named,) = await with_operator_names(session, [out], **_INVOICE_OPERATORS)
+    return named
+
+
 @router.get("/invoices")
 async def admin_list_invoices(
     session: DbSession,
     request: Request,
-    status: str | None = None,
-    period: str | None = None,
+    status: InvoiceStatusQ | None = None,
+    kind: Literal["ordinary", "special"] | None = None,
+    user_id: int | None = None,
+    q: str | None = Query(default=None, max_length=64),
     reveal: bool = False,
+    cursor: str | None = Cursor,
+    limit: int | None = Limit,
     admin: AdminUser = require_roles("finance"),
-) -> list[AdminInvoiceOut]:
-    """Invoice request list (fixed cap 200). status/period (YYYY-MM) exact filters.
+) -> Page[AdminInvoiceOut]:
+    """Invoices, newest first (cursor pagination). status / kind / user exact, q = request,
+    invoice or red invoice number prefix.
 
-    Title and email are masked by default; reveal=true returns plaintext and writes one audit row
-    with the row count.
+    Title, email and buyer registration fields are masked by default; reveal=true returns them in
+    plaintext and writes one audit row with the row count.
     """
     if reveal:
         auth_service.ensure_reveal_allowed(role=admin.role)
-    rows = await with_operator_names(
-        session,
-        await billing_service.admin_list_invoices(session, status=status, period=period),
-        issued_by_name="issued_by",
+    page = await billing_service.admin_list_invoices(
+        session, status=status, kind=kind, user_id=user_id, q=q, cursor=cursor, limit=limit
     )
+    rows = await with_operator_names(session, page.items, **_INVOICE_OPERATORS)
     if not reveal:
-        return [
-            r.model_copy(
-                update={
-                    "title": account_service.mask_id_name(r.title),
-                    "email": mask_handle(r.email),
-                }
-            )
-            for r in rows
-        ]
+        return Page[AdminInvoiceOut](items=[_masked(r) for r in rows], next_cursor=page.next_cursor)
     PII_REVEAL_ROWS_TOTAL.labels(kind="invoice_identity").inc(len(rows))
     mark_audited_read(
         request,
         "invoice-identity:reveal",
-        detail={
-            "rows": len(rows),
-            "status": status,
-            "period": period,
-            "format": "json",
-        },
+        detail={"rows": len(rows), "status": status, "q": q, "format": "json"},
     )
-    return rows
+    return Page[AdminInvoiceOut](items=rows, next_cursor=page.next_cursor)
 
 
 @router.get(
@@ -523,32 +543,29 @@ async def admin_list_invoices(
 async def admin_invoices_export(
     session: DbSession,
     request: Request,
-    status: str | None = None,
-    period: str | None = None,
+    status: InvoiceStatusQ | None = None,
+    kind: Literal["ordinary", "special"] | None = None,
+    user_id: int | None = None,
+    q: str | None = Query(default=None, max_length=64),
     tz_offset_minutes: int = TzOffset,
     lang: str = ExportLang,
     reveal: bool = False,
     admin: AdminUser = require_roles("finance"),
 ) -> StreamingResponse:
-    """Invoice request CSV (streamed): the same filters as GET /invoices; hard row cap + truncation
-    marker row.
-    Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports
+    """Invoice CSV (streamed): the same filters as GET /invoices; hard row cap + truncation marker
+    row. Must be registered before /invoices/{invoice_id}. Masked by default, reveal=true exports
     plaintext; every export is audited.
     """
     if reveal:
         auth_service.ensure_reveal_allowed(role=admin.role)
-    detail: dict[str, Any] = {
-        "rows": 0,
-        "reveal": reveal,
-        "status": status,
-        "period": period,
-        "format": "csv",
-    }
+    detail: dict[str, Any] = {"rows": 0, "reveal": reveal, "status": status, "format": "csv"}
     mark_audited_read(request, "invoice-identity:export", detail=detail)
     stream = billing_service.stream_admin_invoices_csv(
         session,
         status=status,
-        period=period,
+        kind=kind,
+        user_id=user_id,
+        q=q,
         tz_offset_minutes=tz_offset_minutes,
         lang=lang,
         reveal=reveal,
@@ -556,7 +573,7 @@ async def admin_invoices_export(
     )
     return csv_response(
         _count_revealed_rows(stream, detail) if reveal else stream,
-        f"superdl-invoices-{period or 'all'}.csv",
+        f"superdl-invoices-{status or 'all'}.csv",
     )
 
 
@@ -571,6 +588,23 @@ async def _count_revealed_rows(
         PII_REVEAL_ROWS_TOTAL.labels(kind="invoice_identity").inc(detail["rows"])
 
 
+@router.get("/invoices/{invoice_id}")
+async def admin_get_invoice(
+    invoice_id: int,
+    session: DbSession,
+    request: Request,
+    admin: AdminUser = require_roles("finance"),
+) -> AdminInvoiceDetailOut:
+    """One invoice in plaintext (the buyer as it will be printed) with its owner's invoiceable
+    amount; audited as a reveal of one row."""
+    auth_service.ensure_reveal_allowed(role=admin.role)
+    detail = await billing_service.admin_invoice_detail(session, invoice_id)
+    (named,) = await with_operator_names(session, [detail.invoice], **_INVOICE_OPERATORS)
+    PII_REVEAL_ROWS_TOTAL.labels(kind="invoice_identity").inc(1)
+    mark_audited_read(request, f"invoice:{invoice_id}", detail={"rows": 1, "format": "json"})
+    return detail.model_copy(update={"invoice": named})
+
+
 @router.post("/invoices/{invoice_id}/issue")
 async def admin_issue_invoice(
     invoice_id: int,
@@ -579,14 +613,34 @@ async def admin_issue_invoice(
     request: Request,
     admin: AdminUser = require_roles("finance"),
 ) -> AdminInvoiceOut:
-    """Issue: record the invoice number and notify the user in-app."""
-    req = await billing_service.issue_invoice(
-        session, invoice_id, invoice_no=body.invoice_no, operator_id=admin.id
+    """Record an invoice issued in the tax system (number, optional date); the user is notified.
+    Refused while the owner's invoiced total exceeds what they may invoice."""
+    inv = await billing_service.issue_invoice(
+        session,
+        invoice_id,
+        invoice_number=body.invoice_number,
+        issued_at=body.issued_at,
+        operator_id=admin.id,
     )
     set_audit_target(
-        request, f"invoice:{req.id}", detail={"period": req.period, "invoice_no": body.invoice_no}
+        request,
+        f"invoice:{inv.id}",
+        detail={"request_no": inv.request_no, "invoice_number": body.invoice_number},
     )
-    return await _invoice_named(session, AdminInvoiceOut.model_validate(req))
+    return await _invoice_named(session, inv.id)
+
+
+@router.post("/invoices/{invoice_id}/send")
+async def admin_send_invoice(
+    invoice_id: int,
+    session: DbSession,
+    request: Request,
+    admin: AdminUser = require_roles("finance"),
+) -> AdminInvoiceOut:
+    """Hand a pending invoice to the configured e-invoice provider (409 while it is `manual`)."""
+    inv = await billing_service.send_invoice_to_provider(session, invoice_id, operator_id=admin.id)
+    set_audit_target(request, f"invoice:{inv.id}", detail={"request_no": inv.request_no})
+    return await _invoice_named(session, inv.id)
 
 
 @router.post("/invoices/{invoice_id}/reject")
@@ -597,14 +651,154 @@ async def admin_reject_invoice(
     request: Request,
     admin: AdminUser = require_roles("finance"),
 ) -> AdminInvoiceOut:
-    """Reject (reason required): notify the user in-app; the same period can be requested again."""
-    req = await billing_service.reject_invoice(
+    """Reject a pending request (reason required, sent to the user); the amount is available
+    again."""
+    inv = await billing_service.reject_invoice(
         session, invoice_id, reason=body.reason, operator_id=admin.id
     )
     set_audit_target(
-        request, f"invoice:{req.id}", detail={"period": req.period, "reason": body.reason}
+        request, f"invoice:{inv.id}", detail={"request_no": inv.request_no, "reason": body.reason}
     )
-    return await _invoice_named(session, AdminInvoiceOut.model_validate(req))
+    return await _invoice_named(session, inv.id)
+
+
+@router.post("/invoices/{invoice_id}/reverse")
+async def admin_reverse_invoice(
+    invoice_id: int,
+    body: InvoiceReverse,
+    session: DbSession,
+    request: Request,
+    admin: AdminUser = require_roles("finance"),
+) -> AdminInvoiceOut:
+    """Red-flush an issued invoice or carry out the user's request: with `red_invoice_number` it is
+    recorded as done, without one the invoice's e-invoice provider is asked."""
+    inv = await billing_service.reverse_invoice(
+        session,
+        invoice_id,
+        reason=body.reason,
+        red_invoice_number=body.red_invoice_number,
+        operator_id=admin.id,
+    )
+    set_audit_target(
+        request,
+        f"invoice:{inv.id}",
+        detail={
+            "request_no": inv.request_no,
+            "reason": body.reason,
+            "red_invoice_number": body.red_invoice_number,
+        },
+    )
+    return await _invoice_named(session, inv.id)
+
+
+@router.post("/invoices/{invoice_id}/reverse/decline")
+async def admin_decline_invoice_reverse(
+    invoice_id: int,
+    body: InvoiceReverseDecline,
+    session: DbSession,
+    request: Request,
+    admin: AdminUser = require_roles("finance"),
+) -> AdminInvoiceOut:
+    """Turn down a red-flush request (reason sent to the user); the invoice stays issued."""
+    inv = await billing_service.decline_invoice_reverse(
+        session, invoice_id, reason=body.reason, operator_id=admin.id
+    )
+    set_audit_target(
+        request, f"invoice:{inv.id}", detail={"request_no": inv.request_no, "reason": body.reason}
+    )
+    return await _invoice_named(session, inv.id)
+
+
+@router.post("/invoices/{invoice_id}/files")
+async def admin_upload_invoice_file(
+    invoice_id: int,
+    body: InvoiceFileUpload,
+    session: DbSession,
+    request: Request,
+    admin: AdminUser = require_roles("finance"),
+) -> AdminInvoiceOut:
+    """Attach a layout file (base64, at most 700 KiB): the invoice's once issued, the red-flush's
+    once reversed; the same role and format replaces the earlier file."""
+    await billing_service.upload_invoice_file(session, invoice_id, body, operator_id=admin.id)
+    set_audit_target(
+        request,
+        f"invoice:{invoice_id}",
+        detail={"role": body.role, "format": body.format, "filename": body.filename},
+    )
+    return await _invoice_named(session, invoice_id)
+
+
+@router.get("/invoices/{invoice_id}/files/{file_id}", dependencies=[require_roles("finance")])
+async def admin_get_invoice_file(
+    invoice_id: int, file_id: int, session: DbSession
+) -> InvoiceFileContentOut:
+    return await billing_service.admin_invoice_file(session, invoice_id, file_id)
+
+
+@router.delete(
+    "/invoices/{invoice_id}/files/{file_id}",
+    status_code=204,
+    dependencies=[require_roles("finance")],
+)
+async def admin_delete_invoice_file(
+    invoice_id: int, file_id: int, session: DbSession, request: Request
+) -> Response:
+    await billing_service.delete_invoice_file(session, invoice_id, file_id)
+    set_audit_target(request, f"invoice:{invoice_id}", detail={"file_id": file_id})
+    return Response(status_code=204)
+
+
+@router.get("/purchases", dependencies=[require_roles("finance", "readonly")])
+async def admin_list_purchases(
+    session: DbSession,
+    user_id: int | None = None,
+    order_no: str | None = Query(default=None, max_length=40),
+    kind: PurchaseKind | None = None,
+    day_range: DayRange = None,
+    cursor: str | None = Cursor,
+    limit: int | None = Limit,
+) -> Page[AdminPurchaseOut]:
+    """Prepaid purchase orders, newest first (cursor pagination); day=YYYY-MM-DD filters by the
+    billing-zone day ordered."""
+    return await billing_service.admin_list_purchases(
+        session,
+        user_id=user_id,
+        order_no=order_no,
+        kind=kind,
+        day_range=day_range,
+        cursor=cursor,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/purchases/export",
+    dependencies=[require_roles("finance", "readonly")],
+    responses=CSV_RESPONSES,
+)
+async def admin_purchases_export(
+    session: DbSession,
+    user_id: int | None = None,
+    order_no: str | None = Query(default=None, max_length=40),
+    kind: PurchaseKind | None = None,
+    day_range: DayRange = None,
+    tz_offset_minutes: int = TzOffset,
+    lang: str = ExportLang,
+) -> StreamingResponse:
+    """Purchase order CSV (streamed): the same filters as GET /purchases; hard row cap +
+    truncation marker row."""
+    return csv_response(
+        billing_service.stream_admin_purchases_csv(
+            session,
+            user_id=user_id,
+            order_no=order_no,
+            kind=kind,
+            day_range=day_range,
+            tz_offset_minutes=tz_offset_minutes,
+            lang=lang,
+        ),
+        f"superdl-purchases-{day_suffix(day_range)}.csv",
+    )
 
 
 @router.get("/orders", dependencies=[require_roles("finance", "readonly")])

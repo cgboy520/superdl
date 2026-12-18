@@ -4,20 +4,38 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { InvoiceFileOut } from './invoiceFileOut';
+import type { InvoiceOutKind } from './invoiceOutKind';
+import type { InvoiceOutStatus } from './invoiceOutStatus';
 
 /**
- * User invoice request view. issued_by is not exposed.
+ * User invoice view; operators are not exposed.
  */
 export interface InvoiceOut {
   amount: string;
+  buyer_account: string | null;
+  buyer_address: string | null;
+  buyer_bank: string | null;
+  buyer_phone: string | null;
   created_at: string;
   email: string;
+  files?: InvoiceFileOut[];
   id: number;
-  invoice_no: string | null;
-  period: string;
+  invoice_number: string | null;
+  issued_at: string | null;
+  kind: InvoiceOutKind;
+  period: string | null;
+  red_invoice_number: string | null;
   reject_reason: string | null;
-  status: string;
+  remark: string | null;
+  request_no: string;
+  reverse_comment: string | null;
+  reverse_reason: string | null;
+  reversed_at: string | null;
+  status: InvoiceOutStatus;
+  tax_amount: string | null;
   tax_id: string | null;
+  tax_rate: string | null;
   title: string;
   title_type: string;
 }

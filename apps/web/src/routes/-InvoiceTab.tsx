@@ -1,68 +1,119 @@
-/** Invoice tab: request an invoice (title / tax id / email validation) + my invoices. */
+/** Invoice tab: what can be invoiced, the request dialog, saved titles and my invoices (withdraw, red-flush, files). */
 
 import { useTranslation } from "react-i18next";
-import { App, Button, Card, Input, Modal, Radio, Select, Space, Statistic, Tag, Typography } from "antd";
+import {
+  App,
+  Button,
+  Card,
+  Dropdown,
+  Input,
+  InputNumber,
+  Modal,
+  Radio,
+  Select,
+  Space,
+  Statistic,
+  Tag,
+  Typography,
+} from "antd";
 import { useMemo, useState } from "react";
 
-import { type InvoiceEligibleOut } from "@superdl/api-client";
 import {
-  addAmounts,
+  getInvoiceFileApiV1BillingInvoicesInvoiceIdFilesFileIdGet,
+  type InvoiceOut,
+  type InvoiceReverseRequestReason,
+  type InvoiceSummaryOut,
+  type InvoiceTitleOut,
+} from "@superdl/api-client";
+import {
+  compareAmounts,
   flattenPages,
   fontSize,
   formatDateTime,
   idemKeyOf,
+  invoiceKindMap,
   invoiceStatusMap,
   metaOf,
+  saveBase64File,
   space,
+  useApiErrorText,
 } from "@superdl/ui";
 import { DataErrorAlert, moneyOr } from "@superdl/ui/components";
 import { useFormat } from "@superdl/ui";
 
-import { useCreateInvoice } from "../api/mutations";
-import { useInvoiceEligible, useInvoicePages, useSiteConfig } from "../api/queries";
+import { useCancelInvoice, useCreateInvoice, useRequestInvoiceReverse } from "../api/mutations";
+import { useInvoicePages, useInvoiceSummary, useInvoiceTitles, useMe } from "../api/queries";
 import { ResponsiveCursorTable } from "../components/ResponsiveTable";
+import { HelpLink } from "../features/help/HelpLink";
+import { InvoiceTitlesModal, titleLabel } from "./-InvoiceTitles";
 
-/** Invoice request dialog: period (eligible list only) + title information; the amount is computed server-side per period. */
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-/** PRC unified social credit code — only enforced client-side when the site runs the `cn` profile. */
-export const CN_USCC_RE = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/;
+const MONTHS_SHOWN = 6;
 
+/** Request dialog: kind, a saved title, the amount (everything available by default), email and remark. */
 export function InvoiceApplyModal({
-  periods,
+  summary,
+  titles,
   open,
   onClose,
+  onManageTitles,
 }: {
-  periods: InvoiceEligibleOut[];
+  summary: InvoiceSummaryOut;
+  titles: InvoiceTitleOut[];
   open: boolean;
   onClose: () => void;
+  onManageTitles: () => void;
 }) {
   const { t } = useTranslation(["web", "shared"]);
-  const { formatMoney } = useFormat();
+  const { currencySymbol, formatMoney, minorUnits } = useFormat();
   const { message } = App.useApp();
-  const [period, setPeriod] = useState<string>();
-  const [titleType, setTitleType] = useState<"personal" | "company">("company");
-  const [title, setTitle] = useState("");
-  const [taxId, setTaxId] = useState("");
-  const [email, setEmail] = useState("");
+  const { data: me } = useMe();
+  const [kind, setKind] = useState<"ordinary" | "special">("ordinary");
+  const [titleId, setTitleId] = useState<number>();
+  const [amount, setAmount] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
+  const [remark, setRemark] = useState("");
   const [submitSeq, setSubmitSeq] = useState(0);
   const create = useCreateInvoice({
     onSuccess: () => {
       message.success(t("billing.invoiceCreated"));
-      setPeriod(undefined);
-      setTitle("");
-      setTaxId("");
-      setEmail("");
+      setAmount(null);
+      setRemark("");
       setSubmitSeq((s) => s + 1);
       onClose();
     },
   });
 
-  const { data: site } = useSiteConfig();
-  const cnTaxId = site?.compliance_profile === "cn";
-  const taxIdValid = (v: string) => (cnTaxId ? CN_USCC_RE.test(v.trim()) : v.trim().length >= 2);
-  const emailOk = EMAIL_RE.test(email.trim());
-  const taxIdOk = titleType === "personal" || taxIdValid(taxId);
-  const canSubmit = period != null && title.trim().length >= 2 && emailOk && taxIdOk;
+  const chosenId = titleId ?? titles.find((x) => x.is_default)?.id ?? titles[0]?.id;
+  const title = titles.find((x) => x.id === chosenId);
+  const value = amount ?? summary.available;
+  const mail = (email ?? me?.email ?? "").trim();
+  const special = kind === "special";
+  const titleProblem = !title
+    ? t("billing.invoiceNeedTitle")
+    : special && !title.special_ready
+      ? t("billing.invoiceSpecialNeedsTitle")
+      : undefined;
+  const amountOk =
+    compareAmounts(value, "0") > 0 &&
+    compareAmounts(value, summary.available) <= 0 &&
+    compareAmounts(value, summary.min_amount) >= 0;
+  const canSubmit = !titleProblem && amountOk && EMAIL_RE.test(mail);
+
+  const submit = () => {
+    if (!canSubmit || chosenId == null) return;
+    const body = {
+      kind,
+      title_id: chosenId,
+      amount: value,
+      email: mail,
+      remark: remark.trim() || null,
+    };
+    create.mutate({
+      body,
+      idempotencyKey: idemKeyOf("invoice", [submitSeq, kind, chosenId, value, mail, body.remark]),
+    });
+  };
 
   return (
     <Modal
@@ -71,136 +122,237 @@ export function InvoiceApplyModal({
       onCancel={onClose}
       okText={t("billing.invoiceSubmit")}
       okButtonProps={{ disabled: !canSubmit, loading: create.isPending }}
-      onOk={() => {
-        if (!period || !canSubmit) return;
-        create.mutate({
-          body: {
-            period,
-            title_type: titleType,
-            title: title.trim(),
-            tax_id: titleType === "company" ? taxId.trim() : null,
-            email: email.trim(),
-          },
-          idempotencyKey: idemKeyOf("invoice", [
-            submitSeq,
-            period,
-            titleType,
-            title.trim(),
-            titleType === "company" ? taxId.trim() : null,
-            email.trim(),
-          ]),
-        });
-      }}
+      onOk={submit}
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-        <Select
-          style={{ width: "100%" }}
-          placeholder={t("billing.invoicePeriodSelect")}
-          value={period}
-          onChange={(v: string) => setPeriod(v)}
-          options={periods.map((p) => ({
-            value: p.period,
-            label: `${p.period} · ${formatMoney(p.amount)}`,
-          }))}
-        />
-        <Radio.Group
-          optionType="button"
-          value={titleType}
-          onChange={(e) => setTitleType(e.target.value as "personal" | "company")}
-          options={[
-            { value: "company", label: t("billing.invoiceTitleTypeCompany") },
-            { value: "personal", label: t("billing.invoiceTitleTypePersonal") },
-          ]}
-        />
-        <Input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={t("billing.invoiceTitlePlaceholder")}
-          maxLength={128}
-          status={title !== "" && title.trim().length < 2 ? "error" : undefined}
-          aria-label={t("billing.invoiceTitleLabel")}
-        />
-        {title !== "" && title.trim().length < 2 ? (
-          <Typography.Text type="danger" style={{ fontSize: fontSize.caption }}>
-            {t("billing.invoiceTitleInvalid")}
-          </Typography.Text>
-        ) : null}
-        {titleType === "company" && (
-          <>
-            <Input
-              value={taxId}
-              onChange={(e) => setTaxId(cnTaxId ? e.target.value.toUpperCase() : e.target.value)}
-              placeholder={cnTaxId ? t("billing.invoiceTaxIdPlaceholderCn") : t("billing.invoiceTaxIdPlaceholder")}
-              maxLength={cnTaxId ? 18 : 32}
-              status={taxId !== "" && !taxIdValid(taxId) ? "error" : undefined}
-              aria-label={t("billing.invoiceTaxId")}
-            />
-            {taxId !== "" && !taxIdValid(taxId) ? (
-              <Typography.Text type="danger" style={{ fontSize: fontSize.caption }}>
-                {cnTaxId ? t("billing.invoiceTaxIdInvalidCn") : t("billing.invoiceTaxIdInvalid")}
-              </Typography.Text>
-            ) : null}
-          </>
+        {summary.kinds.length > 1 && (
+          <Radio.Group
+            optionType="button"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as "ordinary" | "special")}
+            options={summary.kinds.map((k) => ({ value: k, label: t(invoiceKindMap[k].labelKey) }))}
+          />
         )}
+        <Space.Compact style={{ width: "100%" }}>
+          <Select
+            style={{ width: "100%" }}
+            placeholder={t("billing.invoiceTitleSelect")}
+            aria-label={t("billing.invoiceTitleLabel")}
+            value={chosenId}
+            onChange={(v: number) => setTitleId(v)}
+            options={titles.map((x) => ({ value: x.id, label: titleLabel(x, t("billing.invoiceTitleTypePersonal")) }))}
+            notFoundContent={t("billing.invoiceNoTitles")}
+          />
+          <Button onClick={onManageTitles}>{t("billing.invoiceTitlesManage")}</Button>
+        </Space.Compact>
+        {titleProblem && (
+          <Typography.Text type="danger" style={{ fontSize: fontSize.caption }}>
+            {titleProblem}
+          </Typography.Text>
+        )}
+        <Space wrap align="center">
+          <InputNumber
+            style={{ width: 200 }}
+            stringMode
+            precision={minorUnits}
+            min={summary.min_amount === "0.00" ? undefined : summary.min_amount}
+            max={summary.available}
+            value={value}
+            onChange={(v) => setAmount(v ?? "0")}
+            prefix={currencySymbol}
+            aria-label={t("billing.invoiceAmount")}
+          />
+          <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+            {t("billing.invoiceMaxHint", { amount: formatMoney(summary.available) })}
+          </Typography.Text>
+        </Space>
         <Input
-          value={email}
+          value={email ?? me?.email ?? ""}
           onChange={(e) => setEmail(e.target.value)}
           placeholder={t("billing.invoiceEmailPlaceholder")}
           maxLength={128}
-          status={email !== "" && !emailOk ? "error" : undefined}
+          status={mail !== "" && !EMAIL_RE.test(mail) ? "error" : undefined}
           aria-label={t("billing.invoiceEmail")}
         />
-        {email !== "" && !emailOk ? (
-          <Typography.Text type="danger" style={{ fontSize: fontSize.caption }}>
-            {t("billing.invoiceEmailInvalid")}
-          </Typography.Text>
-        ) : null}
+        <Input
+          value={remark}
+          onChange={(e) => setRemark(e.target.value)}
+          placeholder={t("billing.invoiceRemarkPlaceholder")}
+          maxLength={100}
+          aria-label={t("billing.invoiceRemark")}
+        />
       </Space>
     </Modal>
   );
 }
 
-/** Invoices: invoiceable amount card (total + per period) + request dialog + my invoice list. */
+const REVERSE_REASONS: readonly InvoiceReverseRequestReason[] = ["title_error", "amount_error", "refund", "other"];
+
+/** Red-flush request: a reason, an optional note and, for a special invoice the buyer already used, the red-letter confirmation number. */
+function ReverseModal({ target, onClose }: { target: InvoiceOut | null; onClose: () => void }) {
+  const { t } = useTranslation(["web", "shared"]);
+  const { message } = App.useApp();
+  const [reason, setReason] = useState<InvoiceReverseRequestReason>("title_error");
+  const [note, setNote] = useState("");
+  const [confirmNo, setConfirmNo] = useState("");
+  const reverse = useRequestInvoiceReverse({
+    onSuccess: () => {
+      message.success(t("billing.invoiceReverseRequested"));
+      setNote("");
+      setConfirmNo("");
+      onClose();
+    },
+  });
+  const reasonLabel = (r: InvoiceReverseRequestReason) =>
+    r === "title_error"
+      ? t("billing.invoiceReverseReasonTitle")
+      : r === "amount_error"
+        ? t("billing.invoiceReverseReasonAmount")
+        : r === "refund"
+          ? t("billing.invoiceReverseReasonRefund")
+          : t("billing.invoiceReverseReasonOther");
+  const confirmOk = confirmNo.trim() === "" || /^[0-9A-Za-z]{8,32}$/.test(confirmNo.trim());
+  return (
+    <Modal
+      title={t("billing.invoiceReverseTitle")}
+      open={target != null}
+      onCancel={onClose}
+      okText={t("billing.invoiceReverseSubmit")}
+      okButtonProps={{ disabled: !confirmOk, loading: reverse.isPending }}
+      onOk={() =>
+        target &&
+        reverse.mutate({
+          invoiceId: target.id,
+          body: {
+            reason,
+            note: note.trim() || null,
+            red_confirmation_no: confirmNo.trim() || null,
+          },
+        })
+      }
+    >
+      <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+        <Select
+          style={{ width: "100%" }}
+          value={reason}
+          onChange={(v: InvoiceReverseRequestReason) => setReason(v)}
+          aria-label={t("billing.invoiceReverseReason")}
+          options={REVERSE_REASONS.map((r) => ({ value: r, label: reasonLabel(r) }))}
+        />
+        <Input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={200}
+          placeholder={t("billing.invoiceReverseNote")}
+          aria-label={t("billing.invoiceReverseNote")}
+        />
+        {target?.kind === "special" && (
+          <Input
+            value={confirmNo}
+            onChange={(e) => setConfirmNo(e.target.value)}
+            maxLength={32}
+            status={confirmOk ? undefined : "error"}
+            placeholder={t("billing.invoiceRedConfirmPlaceholder")}
+            aria-label={t("billing.invoiceRedConfirm")}
+          />
+        )}
+      </Space>
+    </Modal>
+  );
+}
+
+function FilesButton({ invoice }: { invoice: InvoiceOut }) {
+  const { t } = useTranslation(["web", "shared"]);
+  const { message } = App.useApp();
+  const errText = useApiErrorText();
+  const files = invoice.files ?? [];
+  if (files.length === 0) return null;
+  const download = async (fileId: number) => {
+    try {
+      saveBase64File(await getInvoiceFileApiV1BillingInvoicesInvoiceIdFilesFileIdGet(invoice.id, fileId));
+    } catch (e) {
+      message.error(errText(e));
+    }
+  };
+  return (
+    <Dropdown
+      menu={{
+        items: files.map((f) => ({
+          key: String(f.id),
+          label: `${f.role === "red" ? t("billing.invoiceFileRed") : t("billing.invoiceFileBlue")} · ${f.format.toUpperCase()}`,
+        })),
+        onClick: ({ key }) => void download(Number(key)),
+      }}
+    >
+      <Button size="small" type="link">
+        {t("billing.invoiceDownload")}
+      </Button>
+    </Dropdown>
+  );
+}
+
+/** Invoices: amount card, request and titles dialogs, my invoice list. */
 export function InvoiceTab() {
   const { t } = useTranslation(["web", "shared"]);
   const { formatMoney } = useFormat();
-  const eligibleQ = useInvoiceEligible();
-  const periods = useMemo<InvoiceEligibleOut[]>(() => eligibleQ.data ?? [], [eligibleQ.data]);
-  const total = useMemo(() => periods.reduce((acc, p) => addAmounts(acc, p.amount), "0.00"), [periods]);
+  const summaryQ = useInvoiceSummary();
+  const titlesQ = useInvoiceTitles();
+  const titles = useMemo<InvoiceTitleOut[]>(() => titlesQ.data ?? [], [titlesQ.data]);
+  const summary = summaryQ.data;
   const [applyOpen, setApplyOpen] = useState(false);
+  const [titlesOpen, setTitlesOpen] = useState(false);
+  const [reverseTarget, setReverseTarget] = useState<InvoiceOut | null>(null);
   const invoices = useInvoicePages(20);
   const rows = useMemo(() => flattenPages(invoices.data), [invoices.data]);
+  const cancel = useCancelInvoice();
+  const canApply = summary != null && compareAmounts(summary.available, "0") > 0;
+  const shortfall = summary != null && compareAmounts(summary.shortfall, "0") > 0;
 
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
       <Card size="small">
-        <Space style={{ width: "100%", justifyContent: "space-between" }} align="start" wrap>
-          <Statistic
-            title={t("billing.invoiceEligibleTotal")}
-            value={moneyOr(formatMoney(total), eligibleQ.data != null)}
-          />
-          <Button type="primary" disabled={periods.length === 0} onClick={() => setApplyOpen(true)}>
-            {t("billing.invoiceApply")}
-          </Button>
-        </Space>
-        {eligibleQ.isError ? (
-          <DataErrorAlert onRetry={() => void eligibleQ.refetch()} />
-        ) : periods.length > 0 ? (
-          <Space wrap size={space.sm} style={{ marginTop: 12 }}>
-            {periods.map((p) => (
-              <Tag key={p.period}>{`${p.period} · ${formatMoney(p.amount)}`}</Tag>
-            ))}
-          </Space>
+        {summaryQ.isError ? (
+          <DataErrorAlert onRetry={() => void summaryQ.refetch()} />
         ) : (
-          !eligibleQ.isLoading && (
-            <Typography.Text type="secondary" style={{ display: "block", marginTop: 12 }}>
-              {t("billing.invoiceNoEligible")}
+          <>
+            <Space style={{ width: "100%", justifyContent: "space-between" }} align="start" wrap>
+              <Space size={space.xl} wrap>
+                <Statistic
+                  title={t("billing.invoiceAvailable")}
+                  value={moneyOr(formatMoney(summary?.available ?? "0.00"), summary != null)}
+                />
+                <Statistic
+                  title={t("billing.invoiceInvoiced")}
+                  value={moneyOr(formatMoney(summary?.invoiced ?? "0.00"), summary != null)}
+                />
+              </Space>
+              <Space wrap>
+                <Button onClick={() => setTitlesOpen(true)}>{t("billing.invoiceTitlesManage")}</Button>
+                <Button type="primary" disabled={!canApply} onClick={() => setApplyOpen(true)}>
+                  {t("billing.invoiceApply")}
+                </Button>
+              </Space>
+            </Space>
+            {shortfall && (
+              <Typography.Text type="warning" style={{ display: "block", marginTop: 12 }}>
+                {t("billing.invoiceShortfallLine", { amount: formatMoney(summary.shortfall) })}
+              </Typography.Text>
+            )}
+            {summary && summary.months.length > 0 && (
+              <Space wrap size={space.sm} style={{ marginTop: 12 }}>
+                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                  {t("billing.invoiceMonthly")}
+                </Typography.Text>
+                {summary.months.slice(0, MONTHS_SHOWN).map((m) => (
+                  <Tag key={m.month}>{`${m.month} · ${formatMoney(m.consumed)}`}</Tag>
+                ))}
+              </Space>
+            )}
+            <Typography.Text type="secondary" style={{ display: "block", marginTop: 8, fontSize: fontSize.caption }}>
+              {t("billing.invoiceRule")} <HelpLink topic="billing" anchor="invoice" />
             </Typography.Text>
-          )
+          </>
         )}
-        <Typography.Text type="secondary" style={{ display: "block", marginTop: 8, fontSize: fontSize.caption }}>
-          {t("billing.invoiceEligibleHint")}
-        </Typography.Text>
       </Card>
       <ResponsiveCursorTable
         query={invoices}
@@ -208,14 +360,26 @@ export function InvoiceTab() {
         empty={t("billing.invoiceNone")}
         rowKey="id"
         size="small"
-        scroll={{ x: 860 }}
+        scroll={{ x: 980 }}
+        expandable={{
+          rowExpandable: (r) => Boolean(r.reject_reason || r.reverse_comment || r.red_invoice_number || r.remark),
+          expandedRowRender: (r) => (
+            <Space orientation="vertical" size={space.xs}>
+              {r.reject_reason && <span>{t("billing.invoiceRejectedBecause", { reason: r.reject_reason })}</span>}
+              {r.reverse_comment && <span>{t("billing.invoiceReverseComment", { reason: r.reverse_comment })}</span>}
+              {r.red_invoice_number && <span>{t("billing.invoiceRedNumber", { no: r.red_invoice_number })}</span>}
+              {r.remark && <span>{t("billing.invoiceRemarkLine", { remark: r.remark })}</span>}
+            </Space>
+          ),
+        }}
         columns={[
-          { title: t("billing.colPeriod"), dataIndex: "period" },
+          { title: t("billing.colTime"), dataIndex: "created_at", render: formatDateTime },
           {
-            title: t("billing.colAmount"),
-            render: (_, r) => <span>{formatMoney(r.amount)}</span>,
+            title: t("billing.colType"),
+            render: (_, r) => t(invoiceKindMap[r.kind].labelKey),
           },
           { title: t("billing.colTitle"), dataIndex: "title", ellipsis: true },
+          { title: t("billing.colAmount"), render: (_, r) => formatMoney(r.amount) },
           {
             title: t("billing.colStatus"),
             render: (_, r) => {
@@ -223,18 +387,44 @@ export function InvoiceTab() {
               return <Tag color={m?.color}>{m ? t(m.labelKey) : r.status}</Tag>;
             },
           },
+          { title: t("billing.colInvoiceNo"), render: (_, r) => r.invoice_number ?? "—" },
           {
-            title: t("billing.colInvoiceNo"),
-            render: (_, r) => r.invoice_no ?? "—",
+            title: t("billing.colAction"),
+            render: (_, r) => (
+              <Space size={0} wrap>
+                <FilesButton invoice={r} />
+                {r.status === "pending" && (
+                  <Button size="small" type="link" loading={cancel.isPending} onClick={() => cancel.mutate(r.id)}>
+                    {t("billing.invoiceWithdraw")}
+                  </Button>
+                )}
+                {r.status === "issued" && (
+                  <Button size="small" type="link" onClick={() => setReverseTarget(r)}>
+                    {t("billing.invoiceReverse")}
+                  </Button>
+                )}
+              </Space>
+            ),
           },
-          {
-            title: t("billing.colRejectReason"),
-            render: (_, r) => (r.status === "rejected" ? (r.reject_reason ?? "—") : "—"),
-          },
-          { title: t("billing.colTime"), dataIndex: "created_at", render: formatDateTime },
         ]}
       />
-      <InvoiceApplyModal periods={periods} open={applyOpen} onClose={() => setApplyOpen(false)} />
+      {summary && (
+        <InvoiceApplyModal
+          summary={summary}
+          titles={titles}
+          open={applyOpen}
+          onClose={() => setApplyOpen(false)}
+          onManageTitles={() => setTitlesOpen(true)}
+        />
+      )}
+      <InvoiceTitlesModal
+        open={titlesOpen}
+        titles={titles}
+        loading={titlesQ.isLoading}
+        cnRules={summary?.kinds.includes("special") ?? false}
+        onClose={() => setTitlesOpen(false)}
+      />
+      <ReverseModal target={reverseTarget} onClose={() => setReverseTarget(null)} />
     </Space>
   );
 }

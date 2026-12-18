@@ -92,8 +92,17 @@ import {
   adminPayoutRefundApiAdminV1RefundsRefundIdPayoutPost,
   adminCancelRefundApiAdminV1RefundsRefundIdCancelPost,
   adminListInvoicesApiAdminV1InvoicesGet,
+  adminGetInvoiceApiAdminV1InvoicesInvoiceIdGet,
   adminIssueInvoiceApiAdminV1InvoicesInvoiceIdIssuePost,
+  adminSendInvoiceApiAdminV1InvoicesInvoiceIdSendPost,
   adminRejectInvoiceApiAdminV1InvoicesInvoiceIdRejectPost,
+  adminReverseInvoiceApiAdminV1InvoicesInvoiceIdReversePost,
+  adminDeclineInvoiceReverseApiAdminV1InvoicesInvoiceIdReverseDeclinePost,
+  adminUploadInvoiceFileApiAdminV1InvoicesInvoiceIdFilesPost,
+  adminGetInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdGet,
+  adminDeleteInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdDelete,
+  adminListPurchasesApiAdminV1PurchasesGet,
+  adminPurchasesExportApiAdminV1PurchasesExportGet,
   adminListSettlementGapsApiAdminV1FinanceSettlementGapsGet,
   adminReplaySettlementGapApiAdminV1FinanceSettlementGapsGapIdReplayPost,
   adminResolveReversalApiAdminV1FinanceReversalsOrderNoResolvePost,
@@ -155,6 +164,8 @@ import type {
   AdminListServicesApiAdminV1ServicesGetParams,
   AdminListInvoicesApiAdminV1InvoicesGetParams,
   AdminListOrdersApiAdminV1OrdersGetParams,
+  AdminListPurchasesApiAdminV1PurchasesGetParams,
+  AdminPurchasesExportApiAdminV1PurchasesExportGetParams,
   AdminListRefundsApiAdminV1RefundsGetParams,
   AdminListSettlementGapsApiAdminV1FinanceSettlementGapsGetParams,
   AdminListTenantsApiAdminV1TenantsGetParams,
@@ -191,8 +202,11 @@ import type {
   PolicyUpdateRequest,
   EmailTestRequest,
   SmsTestRequest,
+  InvoiceFileUpload,
   InvoiceIssue,
   InvoiceReject,
+  InvoiceReverse,
+  InvoiceReverseDecline,
   LegalDocVersionCreate,
   LegalDocVersionUpdate,
   RefundCancel,
@@ -222,7 +236,7 @@ import {
   type UseMutationOptions,
 } from "@tanstack/react-query";
 
-import { downloadCsvChecked, POLL } from "@superdl/ui";
+import { downloadCsvChecked, POLL, saveBase64File } from "@superdl/ui";
 
 export { isApiError } from "@superdl/api-client";
 export type {
@@ -251,7 +265,10 @@ export type {
   ImageNodeCacheOut as ImageNodeRow,
   NodeEnrollmentOut as EnrollmentRow,
   AdminInvoiceOut as InvoiceRow,
+  AdminInvoiceDetailOut as InvoiceDetail,
   AdminOrderOut as OrderRow,
+  AdminPurchaseOut as PurchaseRow,
+  InvoiceFileOut as InvoiceFile,
   AdminRefundOut as RefundRow,
   AdminSettlementGapOut,
   AuditLogOut as AuditRow,
@@ -750,20 +767,66 @@ export const useCancelRefund = adminMutation((v: { refundId: number; data: Refun
   adminCancelRefundApiAdminV1RefundsRefundIdCancelPost(v.refundId, v.data),
 );
 
-/** Invoice request list (finance/admin). status/period (YYYY-MM) server-side filters; title and email masked by default, reveal=true + reason returns plaintext (part of the queryKey). */
-export function useInvoices(params?: AdminListInvoicesApiAdminV1InvoicesGetParams, options?: { enabled?: boolean }) {
-  return useKeyedQuery(["admin", "invoices", params], () => adminListInvoicesApiAdminV1InvoicesGet(params), {
+/** Invoices (finance/admin, cursor pagination): status/kind/user/q server-side filters; title, email and buyer details masked by default, reveal=true returns plaintext (part of the queryKey). */
+export function useInvoices(
+  params?: Omit<AdminListInvoicesApiAdminV1InvoicesGetParams, "cursor" | "limit">,
+  options?: { enabled?: boolean },
+) {
+  return useCursorPages(["admin", "invoices", params], adminListInvoicesApiAdminV1InvoicesGet, params, {
     enabled: options?.enabled,
   });
+}
+
+/** One invoice in plaintext with its owner's invoiceable amount; every fetch is recorded server-side, so nothing refetches on its own. */
+export function useInvoiceDetail(invoiceId: number | null) {
+  return useKeyedQuery(
+    ["admin", "invoice", invoiceId],
+    invoiceId === null ? skipToken : () => adminGetInvoiceApiAdminV1InvoicesInvoiceIdGet(invoiceId),
+    { staleTime: Infinity, refetchOnWindowFocus: false, retry: false },
+  );
 }
 
 export const useIssueInvoice = adminMutation((v: { invoiceId: number; data: InvoiceIssue }) =>
   adminIssueInvoiceApiAdminV1InvoicesInvoiceIdIssuePost(v.invoiceId, v.data),
 );
 
+export const useSendInvoice = adminMutation((v: { invoiceId: number }) =>
+  adminSendInvoiceApiAdminV1InvoicesInvoiceIdSendPost(v.invoiceId),
+);
+
 export const useRejectInvoice = adminMutation((v: { invoiceId: number; data: InvoiceReject }) =>
   adminRejectInvoiceApiAdminV1InvoicesInvoiceIdRejectPost(v.invoiceId, v.data),
 );
+
+/** Red-flush: with red_invoice_number it is recorded as done, without one the invoice's e-invoice system is asked. */
+export const useReverseInvoice = adminMutation((v: { invoiceId: number; data: InvoiceReverse }) =>
+  adminReverseInvoiceApiAdminV1InvoicesInvoiceIdReversePost(v.invoiceId, v.data),
+);
+
+export const useDeclineInvoiceReverse = adminMutation((v: { invoiceId: number; data: InvoiceReverseDecline }) =>
+  adminDeclineInvoiceReverseApiAdminV1InvoicesInvoiceIdReverseDeclinePost(v.invoiceId, v.data),
+);
+
+export const useUploadInvoiceFile = adminMutation((v: { invoiceId: number; data: InvoiceFileUpload }) =>
+  adminUploadInvoiceFileApiAdminV1InvoicesInvoiceIdFilesPost(v.invoiceId, v.data),
+);
+
+export const useDeleteInvoiceFile = adminMutation((v: { invoiceId: number; fileId: number }) =>
+  adminDeleteInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdDelete(v.invoiceId, v.fileId),
+);
+
+/** Download one invoice file (base64 body → saved file). */
+export async function downloadInvoiceFile(invoiceId: number, fileId: number): Promise<void> {
+  saveBase64File(await adminGetInvoiceFileApiAdminV1InvoicesInvoiceIdFilesFileIdGet(invoiceId, fileId));
+}
+
+/** Prepaid purchase orders (cursor pagination): user_id/order_no/kind/day server-side filters. */
+export function usePurchases(
+  params?: Omit<AdminListPurchasesApiAdminV1PurchasesGetParams, "cursor" | "limit">,
+  options?: { enabled?: boolean },
+) {
+  return useCursorPages(["admin", "purchases", params], adminListPurchasesApiAdminV1PurchasesGet, params, options);
+}
 
 /** Settlement gap list (cursor pagination): kind/reason server-side filters, unresolved defaults to true; no refetchInterval. */
 export function useSettlementGaps(
@@ -1256,6 +1319,14 @@ export const exportOrdersCsv = makeCsvExporter(
     `superdl-orders-${params?.day ?? "all"}.csv`,
 );
 
+/** Purchase order export: follows the current filters (user_id/order_no/kind/day). */
+export const exportPurchasesCsv = makeCsvExporter(
+  (params: AdminPurchasesExportApiAdminV1PurchasesExportGetParams | undefined, tz: number, lang: CsvLang) =>
+    adminPurchasesExportApiAdminV1PurchasesExportGet(withTzLang(params, tz, lang)),
+  (params: AdminPurchasesExportApiAdminV1PurchasesExportGetParams | undefined) =>
+    `superdl-purchases-${params?.day ?? "all"}.csv`,
+);
+
 /** Export the adjustment CSV for the given filters, with timezone and language. */
 export const exportAdjustmentsCsv = makeCsvExporter(
   (params: AdminAdjustmentsExportApiAdminV1AdjustmentsExportGetParams | undefined, tz: number, lang: CsvLang) =>
@@ -1270,7 +1341,7 @@ export const exportRefundsCsv = makeCsvExporter(
   "superdl-refunds.csv",
 );
 
-/** Invoice export: follows the current filters (status/period) and the plaintext level (reveal/reason). */
+/** Invoice export: follows the current filters (status/kind/user/q) and the plaintext level (reveal). */
 export const exportInvoicesCsv = makeCsvExporter(
   (params: AdminInvoicesExportApiAdminV1InvoicesExportGetParams | undefined, tz: number, lang: CsvLang) =>
     adminInvoicesExportApiAdminV1InvoicesExportGet(withTzLang(params, tz, lang)),

@@ -137,7 +137,7 @@ Expiry and arrears use different `instance_events.reason` values (`subscription_
 
 ### Boundaries with other definitions
 
-- Subscription debits are `type='consume'` and count as consumption; the invoice definition is unchanged (`invoices._period_billable_amount` only counts top-ups with `orders.status='paid'`).
+- Subscription debits are `type='consume'` and count as consumption, invoiceable once paid ([invoices.md](./invoices.md)); each period also writes a purchase order, and `refund_unstarted` marks it refunded.
 - The revenue report and the end-of-day fund reconciliation each add a subscription leg (see "Rules and invariants"), windowed by `subscriptions.created_at`. The admin overview additionally has `subscriptions_active` (covered subscriptions), see [admin.md](./admin.md).
 - Data disks are not covered by subscriptions: they still bill daily into `bills_daily_disk`, and at zero balance the data-disk arrears chain applies as usual.
 - Unexpired subscription instances keep occupying soft-admission stock even when stopped, see [orchestrator.md](./orchestrator.md).

@@ -16,7 +16,8 @@ ProfileName = Literal["none", "cn"]
 class ComplianceProfile:
     """`primary_handle` is the handle sign-up requires; `phone_dial_codes` empty = any region;
     `kyc_form` None = no identity-verification form; `invoice_tax_id_rule` names the tax-ID
-    validator billing applies to invoice requests."""
+    validator billing applies to invoice titles; `invoice_kinds` are the invoice kinds offered
+    (`special` = the PRC VAT special invoice, company titles only)."""
 
     name: ProfileName
     primary_handle: Literal["email", "phone"]
@@ -24,6 +25,7 @@ class ComplianceProfile:
     phone_dial_codes: tuple[str, ...]
     kyc_form: Literal["cn_id_card"] | None
     invoice_tax_id_rule: Literal["cn_uscc"] | None
+    invoice_kinds: tuple[Literal["ordinary", "special"], ...]
     default_locale: str
 
 
@@ -35,6 +37,7 @@ PROFILES: dict[ProfileName, ComplianceProfile] = {
         phone_dial_codes=(),
         kyc_form=None,
         invoice_tax_id_rule=None,
+        invoice_kinds=("ordinary",),
         default_locale="en-US",
     ),
     "cn": ComplianceProfile(
@@ -44,6 +47,7 @@ PROFILES: dict[ProfileName, ComplianceProfile] = {
         phone_dial_codes=("86",),
         kyc_form="cn_id_card",
         invoice_tax_id_rule="cn_uscc",
+        invoice_kinds=("ordinary", "special"),
         default_locale="zh-CN",
     ),
 }

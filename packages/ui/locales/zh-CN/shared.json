@@ -145,9 +145,13 @@
       "pulling": "拉取中"
     },
     "invoice": {
+      "pending": "待开票",
+      "issuing": "开票中",
       "issued": "已开票",
       "rejected": "已驳回",
-      "submitted": "审核中"
+      "cancelled": "已撤回",
+      "reversing": "红冲中",
+      "reversed": "已红冲"
     },
     "instance": {
       "creating": "创建中",
@@ -332,6 +336,21 @@
       "timeout": "存储未响应",
       "not_configured": "存储未配置",
       "failed": "挂载失败"
+    },
+    "invoiceKind": {
+      "ordinary": "电子普通发票",
+      "special": "电子专用发票"
+    },
+    "purchaseKind": {
+      "instance_new": "包周期新购",
+      "instance_convert": "按量转包周期",
+      "instance_renew": "包周期续费",
+      "public_ip_new": "公网 IP",
+      "public_ip_renew": "公网 IP 续费"
+    },
+    "purchase": {
+      "paid": "已支付",
+      "refunded": "已退回"
     }
   },
   "filter": {

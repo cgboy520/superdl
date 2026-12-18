@@ -4,9 +4,15 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminListInvoicesApiAdminV1InvoicesGetKind } from './adminListInvoicesApiAdminV1InvoicesGetKind';
+import type { AdminListInvoicesApiAdminV1InvoicesGetStatus } from './adminListInvoicesApiAdminV1InvoicesGetStatus';
 
 export type AdminListInvoicesApiAdminV1InvoicesGetParams = {
-  status?: string | null;
-  period?: string | null;
+  status?: AdminListInvoicesApiAdminV1InvoicesGetStatus;
+  kind?: AdminListInvoicesApiAdminV1InvoicesGetKind;
+  user_id?: number | null;
+  q?: string | null;
   reveal?: boolean;
+  cursor?: string | null;
+  limit?: number | null;
 };

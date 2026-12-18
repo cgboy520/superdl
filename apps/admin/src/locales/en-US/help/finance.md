@@ -1,5 +1,14 @@
 # Finance
 
+## Orders {#orders}
+
+"Orders" has two lists:
+
+- Top-ups: every top-up order and its status; checking and backfilling are here, see [Payment issues](#anomaly).
+- Purchases: every prepaid order: a new plan, a renewal, a switch from pay-as-you-go to a plan, a public IP month. A plan whose instance never started because of a platform fault is returned to the balance and shows "Refunded".
+
+Pay-as-you-go use has no orders; it is in the user's bills.
+
 ## Adjustments {#adjust}
 
 An adjustment adds to or deducts from a user's balance directly: a positive amount adds, a negative one deducts. It takes effect on submission; there is no review step. The form shows the balance after the adjustment.
@@ -14,17 +23,36 @@ Finance and super admins can adjust balances.
 2. Finance reviews it. "Approve" and "Reject" both need a review comment, which shows in the user's refund record.
 3. After approval the money is paid out offline, and another finance admin clicks "Register payout" and enters the payout method and the transaction number. The user's balance is deducted only on registration.
 
-The review and the registration cannot be done by the same account. An order that had a channel reversal or already has an invoice cannot be refunded.
+The review and the registration cannot be done by the same account. An order that had a channel reversal cannot be refunded, and money that is already invoiced cannot be refunded until an invoice is [red-flushed](#redflush).
 
 A request awaiting payout can be cancelled with "Cancel refund"; a reason is required, the balance is unchanged and the user can apply again.
 
 ## Invoices {#invoice}
 
-After a user requests an invoice, finance issues it offline, comes back here and clicks "Issue" to register the invoice number; the user is notified.
+Users invoice what they have consumed and paid for in cash, less what is already invoiced. Top-ups not yet used, credit added by adjustments and money received from a tenant do not count; money a tenant member allocates counts for the member who paid it.
 
-A request that cannot be invoiced can be rejected with "Reject" and a reason; the user may request the same period again.
+New requests are "Pending":
 
-The title and the receiving email are masked by default. Click "Show unmasked" to see them; no reason is asked and every view is written to the operation records. While they are shown, an export contains them unmasked too.
+- Issue by hand: issue the invoice in the tax system, then click "Issue" and enter its number, and its date when it is not today. The dialog shows the buyer as it must be printed. Then attach the PDF, OFD or XML with "Upload file" so the user can download it.
+- Send to the e-invoice system: once an e-invoice system is set up under [Settings]({{console}}/settings) › Integrations › Invoices, "Send" hands the request over and the row shows "With the e-invoice system" until the result comes back. A refusal returns the request to "Pending" with the error and raises an alert; send it again or issue it by hand.
+- Reject: with a reason; the user can request the amount again.
+
+"Issue" is refused when the user has since invoiced more than they may, because a refund or a chargeback came later: reject the request.
+
+A special invoice needs a company title with address, phone, bank and account; check them against the business licence.
+
+The title, the receiving email and the buyer details are masked by default. Click "Show unmasked" to see them; no reason is asked and every view is written to the operation records. While they are shown, an export contains them unmasked too. The "Issue" dialog always shows the buyer in full and is recorded the same way.
+
+## Red-flush {#redflush}
+
+An issued invoice is red-flushed to correct it, or before money it covers is refunded. Its amount can then be invoiced again.
+
+- A user's request shows as "Red-flushing". Red-flush the invoice in the tax system, then click "Complete red-flush" and enter the red invoice number. Or "Decline" with a reason: the invoice stays issued and the user is told why.
+- To red-flush on your own, use "Red-flush" on an issued invoice. With a red invoice number it is recorded as done; without one, the e-invoice system that issued it is asked.
+- A special invoice the buyer has already used needs the buyer's red-letter confirmation. A user who has its number enters it with the request; it shows in the row.
+- After a red-flush, attach the red invoice's file with "Upload file".
+
+A refund of money that is already invoiced is refused until an invoice is red-flushed.
 
 ## Payment issues {#anomaly}
 

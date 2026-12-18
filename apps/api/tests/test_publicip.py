@@ -196,6 +196,10 @@ class TestBind:
             str(bill.id),
         )
         assert (entry.balance_after, PUBLIC in (entry.remark or "")) == (Decimal("150.00"), True)
+        orders = (await client.get("/api/v1/orders/purchases", headers=headers)).json()["items"]
+        assert [(o["kind"], o["amount"], o["detail"]["address"]) for o in orders] == [
+            ("public_ip_new", "50.00", PUBLIC)
+        ]
 
         await drain(sm)
         spec = PublicIpSpec(namespace=f"tenant-{user_id}", instance=uuid, bind_address=BIND)
@@ -527,6 +531,8 @@ class TestRenewal:
                 period_end=renewed.paid_through,
                 price_month=Decimal("50"),
                 remark="again",
+                instance_name="again",
+                renewal=True,
             ) == Decimal("0.00")
             await session.commit()
         assert len(starts) == 2 and ensure_utc(starts[1]) == ensure_utc(due.paid_through)
