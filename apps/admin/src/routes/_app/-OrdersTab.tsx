@@ -1,12 +1,12 @@
-/** Recharge orders tab: filters (status / order no / day, in the URL), check and backfill per row, CSV export. */
+/** Orders tab: top-up orders (filters status / order no / day in the URL, check and backfill per row, CSV export) or purchase orders, switched by `o_view`. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, DatePicker, Input, Select } from "antd";
+import { Button, DatePicker, Input, Segmented, Select, Space } from "antd";
 import dayjs from "dayjs";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-import { controlWidth, flattenPages, layout, orderStatusMap } from "@superdl/ui";
+import { controlWidth, flattenPages, layout, orderStatusMap, space } from "@superdl/ui";
 import { CursorTable, EmptyState, FilterBar } from "@superdl/ui/components";
 import { useCsvExport, useUrlCommittedInput, useUrlFilters } from "@superdl/ui";
 
@@ -14,8 +14,28 @@ import { type OrderRow, exportOrdersCsv, useOrders } from "../../api";
 import { useOrderActions } from "../../components/orderActions";
 import { useOrderColumns } from "../../components/orderColumns";
 import { useFinanceFilters } from "./-financeFilters";
+import { PurchasesTab } from "./-PurchasesTab";
 
 export function OrdersTab() {
+  const { t } = useTranslation(["admin", "shared"]);
+  const { search, setFilters } = useFinanceFilters();
+  const view = search.o_view ?? "topups";
+  return (
+    <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+      <Segmented
+        value={view}
+        onChange={(v) => setFilters({ o_view: v === "purchases" ? "purchases" : undefined })}
+        options={[
+          { value: "topups", label: t("finance.ordersTopups") },
+          { value: "purchases", label: t("finance.ordersPurchases") },
+        ]}
+      />
+      {view === "purchases" ? <PurchasesTab /> : <TopUpOrders />}
+    </Space>
+  );
+}
+
+function TopUpOrders() {
   const { t } = useTranslation(["admin", "shared"]);
   const qc = useQueryClient();
   const actions = useOrderActions(() => void qc.invalidateQueries({ queryKey: ["admin", "orders"] }));

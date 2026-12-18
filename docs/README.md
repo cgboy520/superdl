@@ -35,7 +35,8 @@ Deployment guides and runbooks for operators live under [`deploy/`](../deploy/RE
 | [publicip.md](./reference/publicip.md)               | Public IPs of dedicated instances: pool and bindings, monthly prepayment, convergence, data path, node address agent, boundary            |
 | [images.md](./reference/images.md)                   | Image catalog management, in-cluster P2P cache, per-node prewarming and the images users upload                                           |
 | [billing.md](./reference/billing.md)                 | Wallet, ledger, hourly settlement, subscription and spot pricing, arrears reclamation, policy parameters                                  |
-| [payment.md](./reference/payment.md)                 | Top-up orders, payment channels (registry, Stripe, WeChat Pay, Alipay), callbacks and lookups, refunds and invoices                       |
+| [payment.md](./reference/payment.md)                 | Top-up orders, payment channels (registry, Stripe, WeChat Pay, Alipay), callbacks and lookups, refunds                                    |
+| [invoices.md](./reference/invoices.md)               | Invoices for consumed money (titles, issue, red-flush, files, e-invoice provider seam), purchase and top-up orders                        |
 | [metering.md](./reference/metering.md)               | Prometheus proxy queries, usage_hourly aggregation, reconciliation                                                                        |
 | [nodes.md](./reference/nodes.md)                     | One-command node enrollment, node ledger, cluster capability probing                                                                      |
 | [notify.md](./reference/notify.md)                   | In-app messages, SMS, admin alerts (Alertmanager webhook, notices), low-balance warnings                                                  |

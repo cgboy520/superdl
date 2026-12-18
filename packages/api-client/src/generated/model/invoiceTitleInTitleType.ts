@@ -5,10 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type InvoiceCreateTitleType = typeof InvoiceCreateTitleType[keyof typeof InvoiceCreateTitleType];
+export type InvoiceTitleInTitleType = typeof InvoiceTitleInTitleType[keyof typeof InvoiceTitleInTitleType];
 
 
-export const InvoiceCreateTitleType = {
+export const InvoiceTitleInTitleType = {
   personal: 'personal',
   company: 'company',
 } as const;

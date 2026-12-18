@@ -1,10 +1,11 @@
-"""Cross-module runtime wiring: outbox handlers + inventory provider + billing edge listeners +
-the allocation ledger's transition listener + organization membership listeners + public IP
-transition listener; shared by the serve / worker entry points."""
+"""Cross-module runtime wiring: outbox handlers (invoice hand-off included) + inventory provider
++ billing edge listeners + the allocation ledger's transition listener + organization membership
+listeners + public IP transition listener; shared by the serve / worker entry points."""
 
 
 def wire_modules() -> None:
     """Run the wiring (idempotent)."""
+    from app.modules.billing import invoice_dispatch as _invoice_dispatch  # noqa: F401
     from app.modules.billing.edge_listener import register_billing_edge_listener
     from app.modules.catalog import prewarm as _prewarm  # noqa: F401
     from app.modules.catalog.inventory import register_inventory_provider

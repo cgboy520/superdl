@@ -4,24 +4,50 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminInvoiceOutKind } from './adminInvoiceOutKind';
+import type { AdminInvoiceOutStatus } from './adminInvoiceOutStatus';
+import type { InvoiceFileOut } from './invoiceFileOut';
 
 /**
- * Admin invoice request view: with the tenant id and the issuing operator (id, username
- * filled in by the admin API) / time.
+ * Admin invoice view: owner, provider state and operators (usernames filled in by the admin
+ * API).
  */
 export interface AdminInvoiceOut {
   amount: string;
+  attempts: number;
+  buyer_account: string | null;
+  buyer_address: string | null;
+  buyer_bank: string | null;
+  buyer_phone: string | null;
   created_at: string;
   email: string;
+  files?: InvoiceFileOut[];
   id: number;
-  invoice_no: string | null;
+  invoice_number: string | null;
   issued_at: string | null;
   issued_by: number | null;
   issued_by_name?: string | null;
-  period: string;
+  kind: AdminInvoiceOutKind;
+  last_error: string | null;
+  period: string | null;
+  provider: string | null;
+  provider_pending: boolean;
+  provider_serial: string | null;
+  red_confirmation_no: string | null;
+  red_invoice_number: string | null;
   reject_reason: string | null;
-  status: string;
+  remark: string | null;
+  request_no: string;
+  reverse_comment: string | null;
+  reverse_reason: string | null;
+  reverse_requested_at: string | null;
+  reversed_at: string | null;
+  reversed_by: number | null;
+  reversed_by_name?: string | null;
+  status: AdminInvoiceOutStatus;
+  tax_amount: string | null;
   tax_id: string | null;
+  tax_rate: string | null;
   title: string;
   title_type: string;
   user_id: number;

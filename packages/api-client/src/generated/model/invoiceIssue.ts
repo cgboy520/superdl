@@ -5,10 +5,14 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * Manual issue: the number from the tax system and, optionally, its date.
+ */
 export interface InvoiceIssue {
   /**
      * @minLength 2
      * @maxLength 64
      */
-  invoice_no: string;
+  invoice_number: string;
+  issued_at?: string | null;
 }

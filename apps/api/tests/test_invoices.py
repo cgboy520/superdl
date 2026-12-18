@@ -1,653 +1,597 @@
-"""Invoice loop: eligible definition / server-side amount / idempotency / issue and reject / IDOR /
+"""Invoices for consumed money: the invoiceable amount (consumption, cash, allocations, reversals),
+requests from saved titles, idempotency, issue / reject / red-flush, layout files, IDOR and the
 refund interplay."""
 
-import asyncio
-from datetime import datetime, timedelta
+import base64
 from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.timeutil import now_utc
-from app.modules.billing.models import InvoiceRequest, Order
+from app.modules.billing import service as billing_service
+from app.modules.billing.models import BalanceLedger, Invoice
 from tests.helpers import (
     admin_headers,
     apply_refund,
-    create_order,
-    finance_pair,
-    pay_mock,
-    user_headers,
+    paid_order,
+    set_platform_setting,
+    user_headers_with_id,
 )
 
+COMPANY = {
+    "title_type": "company",
+    "name": "Example Tech Co., Ltd.",
+    "tax_id": "91310000MA1K0000X0",
+}
+SPECIAL = {
+    **COMPANY,
+    "address": "1 Example Road, Shanghai",
+    "phone": "021-12345678",
+    "bank_name": "Example Bank Shanghai Branch",
+    "bank_account": "6222000011112222",
+}
+PDF = base64.b64encode(b"%PDF-1.7\n% test invoice\n").decode()
 
-def past_period(months_ago: int = 1) -> tuple[str, datetime]:
-    """The billing-zone period and the UTC instant of noon on the 15th of that month."""
-    bj_first = (now_utc() + timedelta(hours=8)).replace(
-        day=1, hour=0, minute=0, second=0, microsecond=0
-    )
-    for _ in range(months_ago):
-        bj_first = (bj_first - timedelta(days=1)).replace(day=1)
-    mid_bj = bj_first.replace(day=15, hour=12)
-    return f"{mid_bj:%Y-%m}", mid_bj - timedelta(hours=8)
 
-
-def current_period() -> str:
-    return f"{now_utc() + timedelta(hours=8):%Y-%m}"
-
-
-async def paid_order_at(
-    client: AsyncClient, sm, headers: dict, amount: str, paid_at: datetime
-) -> dict:
-    """Complete a mock top-up and set paid_at, returning the order data."""
-    order = await create_order(client, headers, amount)
-    resp = await pay_mock(client, order["order_no"], amount)
-    assert resp.status_code == 200, resp.text
+async def consume(sm, user_id: int, amount: str) -> None:
+    """A consumption posting (what settlement writes for an hourly bill)."""
     async with sm() as session:
-        await session.execute(
-            update(Order).where(Order.order_no == order["order_no"]).values(paid_at=paid_at)
+        await billing_service.debit(
+            session,
+            user_id,
+            Decimal(amount),
+            type_="consume",
+            ref_type="bill_hourly",
+            ref_id="1",
+            remark="test",
+            allow_negative=True,
         )
         await session.commit()
-    return order
+
+
+async def credit(sm, user_id: int, amount: str, *, type_: str, ref_type: str) -> None:
+    async with sm() as session:
+        await billing_service.credit(
+            session, user_id, Decimal(amount), type_=type_, ref_type=ref_type, ref_id="1"
+        )
+        await session.commit()
+
+
+async def add_title(client: AsyncClient, headers: dict, **fields) -> int:
+    resp = await client.post(
+        "/api/v1/billing/invoice-titles", json={**COMPANY, **fields}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
 
 
 async def apply_invoice(
     client: AsyncClient,
     headers: dict,
-    period: str,
+    title_id: int,
+    *,
+    amount: str | None = None,
+    kind: str = "ordinary",
     idem: str | None = None,
-    **overrides: object,
 ):
-    body: dict[str, object] = {
-        "period": period,
-        "title_type": "company",
-        "title": "Example Tech Co., Ltd.",
-        "tax_id": "91310000MA1K0000X0",
-        "email": "ap@example.com",
-    }
-    body.update(overrides)
+    body: dict[str, object] = {"title_id": title_id, "kind": kind, "email": "ap@example.com"}
+    if amount is not None:
+        body["amount"] = amount
     h = {**headers, **({"Idempotency-Key": idem} if idem else {})}
     return await client.post("/api/v1/billing/invoices", json=body, headers=h)
 
 
-async def eligible(client: AsyncClient, headers: dict) -> list[dict]:
-    resp = await client.get("/api/v1/billing/invoices/eligible", headers=headers)
+async def summary(client: AsyncClient, headers: dict) -> dict:
+    resp = await client.get("/api/v1/billing/invoices/summary", headers=headers)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
 
-class TestEligible:
-    async def test_channel_reversed_excluded(self, client: AsyncClient, sm):
-        """Paid orders reversed by the channel do not count towards the invoiceable amount."""
-        headers = await user_headers(client, "u13700000203@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        await paid_order_at(client, sm, headers, "30.00", at1)
+async def consumer(client: AsyncClient, sm, email: str, paid: str, consumed: str):
+    """A user who paid `paid` in cash and consumed `consumed`, with one company title."""
+    headers, uid = await user_headers_with_id(client, email)
+    await paid_order(client, headers, paid)
+    await consume(sm, uid, consumed)
+    return headers, uid, await add_title(client, headers)
+
+
+class TestBasis:
+    async def test_top_up_alone_is_not_invoiceable(self, client: AsyncClient, sm):
+        """Cash that was not consumed gives nothing to invoice."""
+        headers, _uid = await user_headers_with_id(client, "inv-basis-1@test.local")
+        await paid_order(client, headers, "100.00")
+        title = await add_title(client, headers)
+        s = await summary(client, headers)
+        assert (s["paid"], s["consumed"], s["available"]) == ("100.00", "0.00", "0.00")
+        resp = await apply_invoice(client, headers, title)
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "billing.invoiceNothingAvailable"
+
+    async def test_consumption_within_cash_is_invoiceable(self, client: AsyncClient, sm):
+        headers, _uid, _t = await consumer(client, sm, "inv-basis-2@test.local", "100.00", "60.00")
+        s = await summary(client, headers)
+        assert (s["consumed"], s["basis"], s["available"]) == ("60.00", "60.00", "60.00")
+        assert s["months"] and s["months"][0]["consumed"] == "60.00"
+
+    async def test_consumption_of_gift_credit_is_capped_by_cash(self, client: AsyncClient, sm):
+        """A positive adjustment is spendable but not invoiceable: consumption counts up to the
+        cash paid."""
+        headers, uid = await user_headers_with_id(client, "inv-basis-3@test.local")
+        await paid_order(client, headers, "50.00")
+        await credit(sm, uid, "50.00", type_="adjust", ref_type="adjustment")
+        await consume(sm, uid, "80.00")
+        s = await summary(client, headers)
+        assert (s["consumed"], s["paid"], s["available"]) == ("80.00", "50.00", "50.00")
+
+    async def test_consumption_reversal_reduces_basis(self, client: AsyncClient, sm):
+        """A fault-correction refund of an hourly bill lowers net consumption."""
+        headers, uid, _t = await consumer(client, sm, "inv-basis-4@test.local", "100.00", "60.00")
+        await credit(sm, uid, "10.00", type_="refund", ref_type="bill_hourly")
+        assert (await summary(client, headers))["available"] == "50.00"
+
+    async def test_allocation_counts_for_the_payer_not_the_recipient(self, client: AsyncClient, sm):
+        """Moved money is the payer's to invoice; the recipient's consumption of it is offset by
+        what it received."""
+        payer, payer_id = await user_headers_with_id(client, "inv-alloc-1@test.local")
+        member, member_id = await user_headers_with_id(client, "inv-alloc-2@test.local")
+        await paid_order(client, payer, "100.00")
         async with sm() as session:
-            await session.execute(
-                update(Order)
-                .where(Order.order_no == order["order_no"])
-                .values(channel_reversed_at=now_utc())
+            await billing_service.transfer_balance(
+                session,
+                from_user_id=payer_id,
+                to_user_id=member_id,
+                amount=Decimal("100.00"),
+                ref_id="t-1",
+                remark_out="out",
+                remark_in="in",
             )
             await session.commit()
-        rows = await eligible(client, headers)
-        assert [(r["period"], r["amount"]) for r in rows] == [(p1, "30.00")]
+        await consume(sm, member_id, "80.00")
+        assert (await summary(client, payer))["available"] == "100.00"
+        m = await summary(client, member)
+        assert (m["consumed"], m["allocated"], m["available"]) == ("80.00", "-100.00", "0.00")
 
-    async def test_grouped_by_period_and_summed(self, client: AsyncClient, sm):
-        """Σpaid grouped by billing-zone period: two periods aggregated separately, descending,
-        amounts as strings."""
-        headers = await user_headers(client, "u13700000201@test.local")
-        p1, at1 = past_period(1)
-        p2, at2 = past_period(2)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        await paid_order_at(client, sm, headers, "30.00", at1)
-        await paid_order_at(client, sm, headers, "20.00", at2)
-        rows = await eligible(client, headers)
-        assert [(r["period"], r["amount"]) for r in rows] == [(p1, "80.00"), (p2, "20.00")]
-
-    async def test_submitted_and_issued_subtract(self, client: AsyncClient, sm):
-        """Used amounts (submitted/issued) are subtracted; after a full request the period
-        disappears."""
-        headers = await user_headers(client, "u13700000202@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        resp = await apply_invoice(client, headers, p1)
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["amount"] == "50.00"
-        assert await eligible(client, headers) == []
+    async def test_charged_back_top_up_is_not_cash(self, client: AsyncClient, sm):
+        """A confirmed channel chargeback removes the order from cash; the write-off posting is
+        accepted by the ledger."""
+        headers, uid, _t = await consumer(client, sm, "inv-cb-1@test.local", "100.00", "60.00")
+        async with sm() as session:
+            order = (
+                await session.execute(
+                    select(billing_service.Order).where(billing_service.Order.user_id == uid)
+                )
+            ).scalar_one()
+            order_no = order.order_no
+        resp = await client.post(
+            "/api/v1/webhooks/mock",
+            json={"order_no": order_no, "amount": "100.00", "success": False},
+        )
+        assert resp.status_code == 200, resp.text
+        assert (await summary(client, headers))["available"] == "0.00"
         finance = await admin_headers(sm, client, role="finance")
         resp = await client.post(
-            f"/api/admin/v1/invoices/{resp.json()['id']}/issue",
-            json={"invoice_no": "NO-2026-001"},
+            f"/api/admin/v1/finance/reversals/{order_no}/resolve",
+            json={"action": "chargeback", "reason": "bank confirmed the dispute"},
             headers=finance,
         )
         assert resp.status_code == 200, resp.text
-        assert await eligible(client, headers) == []
-
-    async def test_current_period_not_eligible(self, client: AsyncClient, sm):
-        """The current billing month is not eligible."""
-        headers = await user_headers(client, "u13700000203@test.local")
-        order = await create_order(client, headers, "50.00")
-        assert (await pay_mock(client, order["order_no"], "50.00")).status_code == 200
-        assert await eligible(client, headers) == []
-
-
-class TestRefundDeduction:
-    """Refunds are subtracted from the invoiceable amount of the order's payment period: paid and
-    in flight alike, attribution by the order's paid_at only."""
-
-    async def _approve_and_payout(self, client, sm, rid: int) -> tuple[dict, dict]:
-        """Review + register the payout (payout lands in the current period). Returns (reviewer,
-        payer) headers."""
-        reviewer, payer = await finance_pair(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/refunds/{rid}/review",
-            json={"approve": True, "comment": "approved"},
-            headers=reviewer,
-        )
-        assert resp.status_code == 200, resp.text
-        resp = await client.post(
-            f"/api/admin/v1/refunds/{rid}/payout",
-            json={"channel": "offline", "ref": "OFF-T"},
-            headers=payer,
-        )
-        assert resp.status_code == 200, resp.text
-        return reviewer, payer
-
-    async def _refund_paid(self, client, sm, headers, order_no: str, amount: str) -> None:
-        rid = (await apply_refund(client, headers, order_no, amount)).json()["id"]
-        await self._approve_and_payout(client, sm, rid)
-
-    async def test_refund_reduces_eligible_amount(self, client: AsyncClient, sm):
-        headers = await user_headers(client, "u13700000204@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        await self._refund_paid(client, sm, headers, order["order_no"], "20.00")
-        rows = await eligible(client, headers)
-        assert [(r["period"], r["amount"]) for r in rows] == [(p1, "30.00")]
-
-    async def test_full_refund_leaves_nothing_to_bill(self, client: AsyncClient, sm):
-        """After a full refund: the period leaves eligible and create is stopped by the server-side
-        amount."""
-        headers = await user_headers(client, "u13700000205@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        await self._refund_paid(client, sm, headers, order["order_no"], "50.00")
-        assert await eligible(client, headers) == []
-        resp = await apply_invoice(client, headers, p1)
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.invoiceNothingToBill"
-
-    async def test_pending_to_paid_across_months_keeps_order_period(self, client, sm):
-        """Refunds of P1 orders, pending and paid, are subtracted from P1; an invoice requested at
-        the pre-deducted amount recomputes consistently at issue."""
-        headers = await user_headers(client, "u13700000206@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        rid = (await apply_refund(client, headers, order["order_no"], "20.00")).json()["id"]
-        assert [(r["period"], r["amount"]) for r in await eligible(client, headers)] == [
-            (p1, "30.00")
-        ]
-        resp = await apply_invoice(client, headers, p1)
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["amount"] == "30.00"
-        reviewer, _payer = await self._approve_and_payout(client, sm, rid)
-        assert await eligible(client, headers) == []
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{resp.json()['id']}/issue",
-            json={"invoice_no": "NO-CROSS-MONTH"},
-            headers=reviewer,
-        )
-        assert resp.status_code == 200, resp.text
+        async with sm() as session:
+            row = (
+                await session.execute(
+                    select(BalanceLedger).where(
+                        BalanceLedger.user_id == uid, BalanceLedger.ref_type == "reversal"
+                    )
+                )
+            ).scalar_one()
+            assert row.amount == Decimal("-100.00")
+        assert (await summary(client, headers))["available"] == "0.00"
 
 
 class TestCreate:
-    async def test_amount_computed_server_side(self, client: AsyncClient, sm):
-        """The amount is computed server-side: a smuggled amount field is ignored, the response
-        carries the full period amount."""
-        headers = await user_headers(client, "u13700000211@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "66.00", at1)
-        resp = await apply_invoice(client, headers, p1, amount="0.01")
+    async def test_amount_defaults_to_everything_available(self, client: AsyncClient, sm):
+        headers, _uid, title = await consumer(client, sm, "inv-c-1@test.local", "100.00", "60.00")
+        resp = await apply_invoice(client, headers, title)
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["amount"] == "66.00"
-        assert body["status"] == "submitted"
-        assert body["period"] == p1
+        assert (body["amount"], body["status"], body["kind"]) == ("60.00", "pending", "ordinary")
+        assert body["title"] == COMPANY["name"] and body["tax_id"] == COMPANY["tax_id"]
+        assert body["request_no"].startswith("I")
+        s = await summary(client, headers)
+        assert (s["invoiced"], s["available"]) == ("60.00", "0.00")
 
-    async def test_duplicate_period_rejected(self, client: AsyncClient, sm):
-        """An active request for the same period: a second request → 409 (a different idempotency
-        key does not help)."""
-        headers = await user_headers(client, "u13700000212@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        assert (await apply_invoice(client, headers, p1)).status_code == 201
-        resp = await apply_invoice(client, headers, p1, idem="inv-dup")
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.invoicePeriodAlreadyApplied"
+    async def test_partial_amount_leaves_the_rest(self, client: AsyncClient, sm):
+        headers, _uid, title = await consumer(client, sm, "inv-c-2@test.local", "100.00", "60.00")
+        assert (await apply_invoice(client, headers, title, amount="25.00")).status_code == 201
+        assert (await summary(client, headers))["available"] == "35.00"
+        resp = await apply_invoice(client, headers, title, amount="35.01", idem="inv-c-2b")
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "billing.invoiceAmountExceeded"
 
-    async def test_company_title_requires_tax_id(self, client: AsyncClient):
-        headers = await user_headers(client, "u13700000213@test.local")
-        p1, _ = past_period(1)
-        resp = await apply_invoice(client, headers, p1, tax_id=None)
-        assert resp.status_code == 422
-        resp = await apply_invoice(client, headers, p1, tax_id="   ")
-        assert resp.status_code == 422
+    async def test_minimum_amount_policy(self, client: AsyncClient, sm):
+        headers, _uid, title = await consumer(client, sm, "inv-c-3@test.local", "100.00", "60.00")
+        await set_platform_setting(sm, "invoice_min_amount", "50.00")
+        resp = await apply_invoice(client, headers, title, amount="40.00")
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "billing.invoiceAmountBelowMinimum"
+        assert (await summary(client, headers))["min_amount"] == "50.00"
+        assert (await apply_invoice(client, headers, title, amount="50.00")).status_code == 201
 
-    async def test_company_tax_id_format_follows_compliance_profile(
+    async def test_special_invoice_follows_profile_and_title(
         self, client: AsyncClient, sm, monkeypatch
     ):
-        """cn profile: the 18-character unified social credit code (upper-cased on input, GB 32100
-        alphabet) is the only accepted form; the generic profile stores any 2–32 character ID."""
-        headers = await user_headers(client, "u13700000217@test.local")
-        other = await user_headers(client, "u13700000218@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        await paid_order_at(client, sm, other, "50.00", at1)
+        """Special invoices: offered under cn only, for complete company titles only."""
+        headers, _uid, title = await consumer(client, sm, "inv-c-4@test.local", "100.00", "60.00")
+        resp = await apply_invoice(client, headers, title, kind="special")
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "billing.invoiceKindUnavailable"
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        assert (await summary(client, headers))["kinds"] == ["ordinary", "special"]
+        resp = await apply_invoice(client, headers, title, kind="special")
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "billing.invoiceSpecialTitleIncomplete"
+        personal = await add_title(client, headers, title_type="personal", name="Zhang San")
+        resp = await apply_invoice(client, headers, personal, kind="special")
+        assert resp.json()["message_key"] == "billing.invoiceSpecialNeedsCompany"
+        full = await add_title(client, headers, **SPECIAL)
+        resp = await apply_invoice(client, headers, full, kind="special")
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["buyer_bank"] == SPECIAL["bank_name"]
+
+    async def test_idempotent_replay_and_mismatch(self, client: AsyncClient, sm):
+        headers, _uid, title = await consumer(client, sm, "inv-c-5@test.local", "100.00", "60.00")
+        r1 = await apply_invoice(client, headers, title, amount="10.00", idem="inv-idem")
+        r2 = await apply_invoice(client, headers, title, amount="10.00", idem="inv-idem")
+        assert (r1.status_code, r2.status_code) == (201, 200)
+        assert r2.headers.get("X-Idempotent-Replay") == "true"
+        assert r1.json()["id"] == r2.json()["id"]
+        r3 = await apply_invoice(client, headers, title, amount="11.00", idem="inv-idem")
+        assert r3.status_code == 409
+        assert r3.json()["message_key"] == "common.idempotencyKeyMismatch"
+        assert (await summary(client, headers))["invoiced"] == "10.00"
+
+    async def test_invoice_keeps_its_copy_of_the_title(self, client: AsyncClient, sm):
+        headers, _uid, title = await consumer(client, sm, "inv-c-6@test.local", "100.00", "60.00")
+        iid = (await apply_invoice(client, headers, title)).json()["id"]
+        resp = await client.put(
+            f"/api/v1/billing/invoice-titles/{title}",
+            json={**COMPANY, "name": "Renamed Co."},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        got = (await client.get(f"/api/v1/billing/invoices/{iid}", headers=headers)).json()
+        assert got["title"] == COMPANY["name"]
+
+    async def test_cancel_releases_the_amount(self, client: AsyncClient, sm):
+        headers, _uid, title = await consumer(client, sm, "inv-c-7@test.local", "100.00", "60.00")
+        iid = (await apply_invoice(client, headers, title)).json()["id"]
+        resp = await client.post(f"/api/v1/billing/invoices/{iid}/cancel", headers=headers)
+        assert resp.status_code == 200 and resp.json()["status"] == "cancelled"
+        assert (await summary(client, headers))["available"] == "60.00"
+        resp = await client.post(f"/api/v1/billing/invoices/{iid}/cancel", headers=headers)
+        assert resp.status_code == 409
+
+
+class TestTitles:
+    async def test_default_moves_and_deletion_promotes(self, client: AsyncClient, sm):
+        headers, _uid = await user_headers_with_id(client, "inv-t-1@test.local")
+        first = await add_title(client, headers)
+        second = await add_title(client, headers, name="Second Co.", is_default=True)
+        rows = (await client.get("/api/v1/billing/invoice-titles", headers=headers)).json()
+        assert [r["id"] for r in rows if r["is_default"]] == [second]
+        assert rows[0]["id"] == second
+        resp = await client.delete(f"/api/v1/billing/invoice-titles/{second}", headers=headers)
+        assert resp.status_code == 204
+        rows = (await client.get("/api/v1/billing/invoice-titles", headers=headers)).json()
+        assert [(r["id"], r["is_default"]) for r in rows] == [(first, True)]
+
+    async def test_first_title_is_default_and_flags_special_readiness(
+        self, client: AsyncClient, sm
+    ):
+        headers, _uid = await user_headers_with_id(client, "inv-t-2@test.local")
+        await add_title(client, headers, **SPECIAL)
+        (row,) = (await client.get("/api/v1/billing/invoice-titles", headers=headers)).json()
+        assert row["is_default"] is True and row["special_ready"] is True
+
+    async def test_personal_title_drops_company_fields(self, client: AsyncClient, sm):
+        headers, _uid = await user_headers_with_id(client, "inv-t-3@test.local")
+        await add_title(client, headers, **{**SPECIAL, "title_type": "personal"})
+        (row,) = (await client.get("/api/v1/billing/invoice-titles", headers=headers)).json()
+        assert (row["tax_id"], row["bank_account"], row["special_ready"]) == (None, None, False)
+
+    async def test_company_needs_tax_id(self, client: AsyncClient, sm):
+        headers, _uid = await user_headers_with_id(client, "inv-t-4@test.local")
+        resp = await client.post(
+            "/api/v1/billing/invoice-titles",
+            json={"title_type": "company", "name": "No Tax Co."},
+            headers=headers,
+        )
+        assert resp.status_code == 422
+
+    async def test_tax_id_rule_follows_compliance_profile(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """cn: the 18-character unified social credit code, upper-cased; the generic profile
+        stores any 2–32 character ID as typed."""
+        headers, _uid = await user_headers_with_id(client, "inv-t-5@test.local")
         monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
         for bad in ("TAX-123", "91310000MA1K0000XI"):
-            resp = await apply_invoice(client, headers, p1, tax_id=bad)
+            resp = await client.post(
+                "/api/v1/billing/invoice-titles",
+                json={**COMPANY, "tax_id": bad},
+                headers=headers,
+            )
             assert resp.status_code == 400, bad
             assert resp.json()["message_key"] == "billing.invoiceTaxIdInvalidCn"
-        resp = await apply_invoice(client, headers, p1, tax_id="91310000ma1k0000x0")
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["tax_id"] == "91310000MA1K0000X0"
-
+        await add_title(client, headers, tax_id="91310000ma1k0000x0")
         monkeypatch.setattr(get_settings(), "compliance_profile", None)
-        resp = await apply_invoice(client, other, p1, tax_id="X")
-        assert resp.status_code == 422
-        resp = await apply_invoice(client, other, p1, tax_id="DE123456789")
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["tax_id"] == "DE123456789"
+        await add_title(client, headers, tax_id="DE123456789", name="Beispiel GmbH")
+        rows = (await client.get("/api/v1/billing/invoice-titles", headers=headers)).json()
+        assert {r["tax_id"] for r in rows} == {"91310000MA1K0000X0", "DE123456789"}
 
-    async def test_personal_title_needs_no_tax_id(self, client: AsyncClient, sm):
-        """Personal title: no tax id needed, a smuggled one is not stored."""
-        headers = await user_headers(client, "u13700000215@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        resp = await apply_invoice(
-            client,
-            headers,
-            p1,
-            title_type="personal",
-            title="Alice Example",
-            tax_id="SHOULD-BE-DROPPED",
-        )
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["tax_id"] is None
-
-    async def test_current_period_rejected(self, client: AsyncClient, sm):
-        """The current month cannot be invoiced (even with paid orders this month)."""
-        headers = await user_headers(client, "u13700000216@test.local")
-        order = await create_order(client, headers, "50.00")
-        assert (await pay_mock(client, order["order_no"], "50.00")).status_code == 200
-        resp = await apply_invoice(client, headers, current_period())
-        assert resp.status_code == 400
-        assert resp.json()["message_key"] == "billing.invoicePeriodNotOpen"
-
-    async def test_nothing_to_bill_rejected(self, client: AsyncClient, sm):
-        """Period without paid top-ups: invoiceable amount 0, not accepted."""
-        headers = await user_headers(client, "u13700000217@test.local")
-        p1, _ = past_period(1)
-        resp = await apply_invoice(client, headers, p1)
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.invoiceNothingToBill"
-
-    async def test_idempotent_replay_returns_same(self, client: AsyncClient, sm):
-        headers = await user_headers(client, "u13700000218@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        r1 = await apply_invoice(client, headers, p1, idem="inv-1")
-        r2 = await apply_invoice(client, headers, p1, idem="inv-1")
-        assert r1.status_code == 201 and r2.status_code == 200
-        assert r2.headers["x-idempotent-replay"] == "true"
-        assert r2.json()["id"] == r1.json()["id"]
-        async with sm() as session:
-            rows = (await session.execute(select(InvoiceRequest))).scalars().all()
-        assert len(rows) == 1
-
-    async def test_idem_key_param_mismatch_409(self, client: AsyncClient, sm):
-        """Same key, different params (title changed): 409."""
-        headers = await user_headers(client, "u13700000219@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        r1 = await apply_invoice(client, headers, p1, idem="inv-mix")
-        assert r1.status_code == 201
-        r2 = await apply_invoice(
-            client, headers, p1, idem="inv-mix", title="Renamed Tech Co., Ltd."
-        )
-        assert r2.status_code == 409
-        assert r2.json()["message_key"] == "common.idempotencyKeyMismatch"
-
-
-class TestAdminFlow:
-    async def _submitted(self, client: AsyncClient, sm, phone: str) -> tuple[dict, int, str]:
-        headers = await user_headers(client, phone)
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        resp = await apply_invoice(client, headers, p1)
-        assert resp.status_code == 201, resp.text
-        return headers, resp.json()["id"], p1
-
-    async def test_issue_fills_no_and_notifies(self, client: AsyncClient, sm):
-        """Issue: status=issued + issued_by/at + in-app notification (with the invoice number)."""
-        headers, iid, p1 = await self._submitted(client, sm, "u13700000221@test.local")
-        finance = await admin_headers(sm, client, role="finance")
+    async def test_quota(self, client: AsyncClient, sm):
+        headers, _uid = await user_headers_with_id(client, "inv-t-6@test.local")
+        for i in range(20):
+            await add_title(client, headers, name=f"Company {i:02d}")
         resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/issue",
-            json={"invoice_no": "24XXXXXX01"},
-            headers=finance,
-        )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["status"] == "issued"
-        assert body["invoice_no"] == "24XXXXXX01"
-        assert body["issued_by"] is not None and body["issued_at"] is not None
-        assert body["issued_by_name"] == "finance-user"
-        (listed,) = (await client.get("/api/admin/v1/invoices", headers=finance)).json()
-        assert listed["issued_by_name"] == "finance-user"
-        async with sm() as session:
-            req = await session.get(InvoiceRequest, iid)
-            assert req is not None and req.period == p1
-        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
-        issued = next(n for n in notes if n["type"] == "invoice")
-        assert "24XXXXXX01" in issued["content"]
-
-    async def test_issue_non_submitted_conflict(self, client: AsyncClient, sm):
-        _headers, iid, _p1 = await self._submitted(client, sm, "u13700000222@test.local")
-        finance = await admin_headers(sm, client, role="finance")
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/issue", json={"invoice_no": "NO-1"}, headers=finance
-        )
-        assert resp.status_code == 200
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/issue", json={"invoice_no": "NO-2"}, headers=finance
+            "/api/v1/billing/invoice-titles", json={**COMPANY, "name": "One more"}, headers=headers
         )
         assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.invoiceStateNotIssuable"
-
-    async def test_reject_notifies_with_reason(self, client: AsyncClient, sm):
-        """Reject: the in-app notification carries the reason."""
-        headers, iid, _p1 = await self._submitted(client, sm, "u13700000223@test.local")
-        finance = await admin_headers(sm, client, role="finance")
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/reject",
-            json={"reason": "title does not match the verified identity"},
-            headers=finance,
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["status"] == "rejected"
-        assert resp.json()["reject_reason"] == "title does not match the verified identity"
-        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
-        rejected = next(n for n in notes if n["type"] == "invoice")
-        assert "title does not match the verified identity" in rejected["content"]
-
-    async def test_rejected_period_can_reapply(self, client: AsyncClient, sm):
-        """rejected does not hold the partial unique index: the period can be requested again, still
-        at the full amount."""
-        headers = await user_headers(client, "u13700000224@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        iid = (await apply_invoice(client, headers, p1)).json()["id"]
-        finance = await admin_headers(sm, client, role="finance")
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/reject",
-            json={"reason": "tax id is wrong, please correct it"},
-            headers=finance,
-        )
-        assert resp.status_code == 200
-        resp = await apply_invoice(client, headers, p1, idem="inv-re")
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["amount"] == "50.00"
-        mine = (await client.get("/api/v1/billing/invoices", headers=headers)).json()
-        rejected = next(r for r in mine["items"] if r["status"] == "rejected")
-        assert rejected["reject_reason"] == "tax id is wrong, please correct it"
-
-    async def test_list_filters(self, client: AsyncClient, sm):
-        """status/period exact filters; the admin view carries the tenant id."""
-        headers = await user_headers(client, "u13700000225@test.local")
-        p1, at1 = past_period(1)
-        p2, at2 = past_period(2)
-        await paid_order_at(client, sm, headers, "50.00", at1)
-        await paid_order_at(client, sm, headers, "20.00", at2)
-        await apply_invoice(client, headers, p1)
-        await apply_invoice(client, headers, p2, idem="inv-p2")
-        finance = await admin_headers(sm, client, role="finance")
-        rows = (await client.get("/api/admin/v1/invoices", headers=finance)).json()
-        assert len(rows) == 2
-        rows = (
-            await client.get("/api/admin/v1/invoices", params={"period": p1}, headers=finance)
-        ).json()
-        assert len(rows) == 1 and rows[0]["period"] == p1
-        assert rows[0]["user_id"] is not None
-        rows = (
-            await client.get("/api/admin/v1/invoices", params={"status": "issued"}, headers=finance)
-        ).json()
-        assert rows == []
+        assert resp.json()["message_key"] == "billing.invoiceTitleQuota"
 
 
 class TestIdor:
-    @pytest.mark.parametrize("probe", ["list", "eligible"])
-    async def test_other_users_invoice_invisible(self, client: AsyncClient, sm, probe: str):
-        """User B sees neither user A's list nor A's invoiceable periods."""
-        ha = await user_headers(client, "u13700000231@test.local")
-        p1, at1 = past_period(1)
-        await paid_order_at(client, sm, ha, "50.00", at1)
-        assert (await apply_invoice(client, ha, p1)).status_code == 201
-        hb = await user_headers(client, "u13700000232@test.local")
-        if probe == "list":
-            mine = (await client.get("/api/v1/billing/invoices", headers=hb)).json()
-            assert mine["items"] == []
-        else:
-            assert await eligible(client, hb) == []
-
-
-class TestRefundLinkage:
-    """Refund interplay: paid orders of an issued period cannot be refunded before a credit note;
-    submitted does not block."""
-
-    async def test_issued_period_blocks_refund(self, client: AsyncClient, sm):
-        headers = await user_headers(client, "u13700000241@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        iid = (await apply_invoice(client, headers, p1)).json()["id"]
-        finance = await admin_headers(sm, client, role="finance")
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/issue",
-            json={"invoice_no": "NO-BLOCK-1"},
-            headers=finance,
-        )
-        assert resp.status_code == 200
-        resp = await client.post(
-            "/api/v1/wallet/refunds",
-            json={
-                "order_no": order["order_no"],
-                "amount": "50.00",
-                "reason": "unused, requesting a refund",
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.refundInvoiceIssued"
-        rows = (await client.get("/api/v1/wallet/refunds/eligible-orders", headers=headers)).json()
-        row = next(r for r in rows if r["order_no"] == order["order_no"])
-        assert row["refundable"] is False
-        assert row["reason_code"] == "invoiced"
-
-    async def test_submitted_period_does_not_block_refund(self, client: AsyncClient, sm):
-        headers = await user_headers(client, "u13700000242@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        assert (await apply_invoice(client, headers, p1)).status_code == 201
-        resp = await client.post(
-            "/api/v1/wallet/refunds",
-            json={
-                "order_no": order["order_no"],
-                "amount": "20.00",
-                "reason": "unused, requesting a refund",
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 201, resp.text
-        p2, at2 = past_period(2)
-        await paid_order_at(client, sm, headers, "10.00", at2)
-        iid2 = (await apply_invoice(client, headers, p2, idem="inv-other")).json()["id"]
-        finance = await admin_headers(sm, client, role="finance")
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid2}/issue",
-            json={"invoice_no": "NO-OTHER"},
-            headers=finance,
-        )
-        assert resp.status_code == 200
-        resp = await client.post(
-            "/api/v1/wallet/refunds",
-            json={"order_no": order["order_no"], "amount": "10.00", "reason": "one more refund"},
-            headers=headers,
-        )
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.refundAlreadyApplied"
-
-
-class TestDoubleSpendGate:
-    """Double-spend gate between invoice and refund: in-flight refunds pre-deducted + recomputation
-    at issue; refund requests and issuing serialise on the invoice row lock."""
-
-    async def test_pending_refund_withheld_from_eligible_and_create(self, client: AsyncClient, sm):
-        """In-flight (pending) refunds are pre-deducted from the order's period: the eligible
-        preview
-        and the create amount shrink together."""
-        headers = await user_headers(client, "u13700000243@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        resp = await client.post(
-            "/api/v1/wallet/refunds",
-            json={"order_no": order["order_no"], "amount": "20.00", "reason": "partial refund"},
-            headers=headers,
-        )
-        assert resp.status_code == 201, resp.text
-        assert [(r["period"], r["amount"]) for r in await eligible(client, headers)] == [
-            (p1, "30.00")
-        ]
-        resp = await apply_invoice(client, headers, p1)
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["amount"] == "30.00"
-
-    async def test_issue_recalculates_and_rejects_stale_amount(self, client: AsyncClient, sm):
-        """An in-flight refund between request and issue: the recomputation under the issue row lock
-        mismatches → 409 invoiceAmountStale."""
-        headers = await user_headers(client, "u13700000244@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        iid = (await apply_invoice(client, headers, p1)).json()["id"]
-        resp = await client.post(
-            "/api/v1/wallet/refunds",
-            json={"order_no": order["order_no"], "amount": "20.00", "reason": "partial refund"},
-            headers=headers,
-        )
-        assert resp.status_code == 201
-        finance = await admin_headers(sm, client, role="finance")
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/issue",
-            json={"invoice_no": "NO-STALE-1"},
-            headers=finance,
-        )
-        assert resp.status_code == 409
-        assert resp.json()["message_key"] == "billing.invoiceAmountStale"
-        resp = await client.post(
-            f"/api/admin/v1/invoices/{iid}/reject",
-            json={"reason": "a refund occurred within the period, the amount changed"},
-            headers=finance,
-        )
-        assert resp.status_code == 200
-        resp = await apply_invoice(client, headers, p1, idem="inv-reapply")
-        assert resp.status_code == 201
-        assert resp.json()["amount"] == "30.00"
-
-    async def test_payout_succeeds_after_invoice_issued_with_refund_withheld(
+    async def test_other_users_titles_invoices_and_files_are_invisible(
         self, client: AsyncClient, sm
     ):
-        """Request a refund → issue (invoice amount minus the in-flight refund) → register the
-        payout
-        successfully."""
-        headers = await user_headers(client, "u13700000245@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        rid = (
-            await client.post(
-                "/api/v1/wallet/refunds",
-                json={"order_no": order["order_no"], "amount": "30.00", "reason": "partial refund"},
-                headers=headers,
-            )
-        ).json()["id"]
-        reviewer, payer = await finance_pair(sm, client)
-        resp = await client.post(
-            f"/api/admin/v1/refunds/{rid}/review",
-            json={"approve": True, "comment": "approved"},
-            headers=reviewer,
-        )
-        assert resp.status_code == 200
-        resp = await apply_invoice(client, headers, p1)
+        ha, _a, title = await consumer(client, sm, "inv-idor-1@test.local", "100.00", "60.00")
+        iid = (await apply_invoice(client, ha, title)).json()["id"]
+        hb, _b, _tb = await consumer(client, sm, "inv-idor-2@test.local", "100.00", "60.00")
+        assert (await apply_invoice(client, hb, title)).status_code == 404
+        assert (await client.get(f"/api/v1/billing/invoices/{iid}", headers=hb)).status_code == 404
+        resp = await client.post(f"/api/v1/billing/invoices/{iid}/cancel", headers=hb)
+        assert resp.status_code == 404
+        resp = await client.put(f"/api/v1/billing/invoice-titles/{title}", json=COMPANY, headers=hb)
+        assert resp.status_code == 404
+        mine = (await client.get("/api/v1/billing/invoices", headers=hb)).json()
+        assert mine["items"] == []
+
+
+class TestAdminFlow:
+    async def _pending(self, client: AsyncClient, sm, email: str) -> tuple[dict, int, int]:
+        headers, uid, title = await consumer(client, sm, email, "100.00", "60.00")
+        resp = await apply_invoice(client, headers, title)
         assert resp.status_code == 201, resp.text
-        assert resp.json()["amount"] == "20.00"
+        return headers, uid, resp.json()["id"]
+
+    async def _issue(self, client: AsyncClient, finance: dict, iid: int, number: str = "N-1"):
+        return await client.post(
+            f"/api/admin/v1/invoices/{iid}/issue",
+            json={"invoice_number": number},
+            headers=finance,
+        )
+
+    async def test_issue_records_number_tax_and_notifies(self, client: AsyncClient, sm):
+        headers, _uid, iid = await self._pending(client, sm, "inv-a-1@test.local")
+        await set_platform_setting(sm, "invoice_tax_rate", "6")
+        await set_platform_setting(sm, "invoice_item_name", "Computing service")
+        finance = await admin_headers(sm, client, role="finance")
+        resp = await self._issue(client, finance, iid, "26312000000000000001")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert (body["status"], body["provider"]) == ("issued", "manual")
+        assert body["invoice_number"] == "26312000000000000001"
+        assert body["issued_by_name"] == "finance-user"
+        assert (body["tax_rate"], body["tax_amount"]) == ("0.0600", "3.40")
+        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+        assert any("26312000000000000001" in n["content"] for n in notes if n["type"] == "invoice")
+        resp = await self._issue(client, finance, iid, "N-2")
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "billing.invoiceStateNotIssuable"
+
+    async def test_issue_refused_once_consumption_was_reversed(self, client: AsyncClient, sm):
+        """A consumption reversal after the request leaves it above the basis: finance must
+        reject it."""
+        _headers, uid, iid = await self._pending(client, sm, "inv-a-2@test.local")
+        await credit(sm, uid, "20.00", type_="refund", ref_type="bill_hourly")
+        finance = await admin_headers(sm, client, role="finance")
+        resp = await self._issue(client, finance, iid)
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "billing.invoiceExceedsBasis"
+
+    async def test_reject_releases_amount_and_notifies(self, client: AsyncClient, sm):
+        headers, _uid, iid = await self._pending(client, sm, "inv-a-3@test.local")
+        finance = await admin_headers(sm, client, role="finance")
         resp = await client.post(
-            f"/api/admin/v1/invoices/{resp.json()['id']}/issue",
-            json={"invoice_no": "NO-GATE-1"},
-            headers=reviewer,
+            f"/api/admin/v1/invoices/{iid}/reject",
+            json={"reason": "title does not match the contract"},
+            headers=finance,
+        )
+        assert resp.status_code == 200 and resp.json()["status"] == "rejected"
+        assert (await summary(client, headers))["available"] == "60.00"
+        notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+        assert any("title does not match the contract" in n["content"] for n in notes)
+
+    async def test_user_reverse_request_decline_and_complete(self, client: AsyncClient, sm):
+        headers, _uid, iid = await self._pending(client, sm, "inv-a-4@test.local")
+        finance = await admin_headers(sm, client, role="finance")
+        assert (await self._issue(client, finance, iid)).status_code == 200
+        resp = await client.post(
+            f"/api/v1/billing/invoices/{iid}/reverse",
+            json={"reason": "title_error", "note": "wrong company"},
+            headers=headers,
+        )
+        assert resp.status_code == 200 and resp.json()["status"] == "reversing"
+        assert (await summary(client, headers))["available"] == "0.00"
+        resp = await client.post(
+            f"/api/admin/v1/invoices/{iid}/reverse/decline",
+            json={"reason": "the title matches the contract"},
+            headers=finance,
+        )
+        assert resp.status_code == 200 and resp.json()["status"] == "issued"
+        await client.post(
+            f"/api/v1/billing/invoices/{iid}/reverse",
+            json={"reason": "refund"},
+            headers=headers,
+        )
+        resp = await client.post(
+            f"/api/admin/v1/invoices/{iid}/reverse",
+            json={"reason": "buyer asked for a refund"},
+            headers=finance,
+        )
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "billing.invoiceRedNumberRequired"
+        resp = await client.post(
+            f"/api/admin/v1/invoices/{iid}/reverse",
+            json={"reason": "buyer asked for a refund", "red_invoice_number": "R-1"},
+            headers=finance,
         )
         assert resp.status_code == 200, resp.text
-        resp = await client.post(
-            f"/api/admin/v1/refunds/{rid}/payout",
-            json={"channel": "offline", "ref": "OFF-GATE"},
-            headers=payer,
-        )
+        assert (resp.json()["status"], resp.json()["red_invoice_number"]) == ("reversed", "R-1")
+        assert (await summary(client, headers))["available"] == "60.00"
+        kinds = [
+            n["title"]
+            for n in (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
+        ]
+        assert len(kinds) == 3
+
+    async def test_send_needs_a_provider(self, client: AsyncClient, sm):
+        _headers, _uid, iid = await self._pending(client, sm, "inv-a-5@test.local")
+        finance = await admin_headers(sm, client, role="finance")
+        resp = await client.post(f"/api/admin/v1/invoices/{iid}/send", headers=finance)
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "billing.invoiceProviderManual"
+
+    async def test_files_upload_download_and_gates(self, client: AsyncClient, sm):
+        headers, _uid, iid = await self._pending(client, sm, "inv-a-6@test.local")
+        finance = await admin_headers(sm, client, role="finance")
+        upload = {"role": "blue", "format": "pdf", "filename": "inv.pdf", "content_base64": PDF}
+        url = f"/api/admin/v1/invoices/{iid}/files"
+        resp = await client.post(url, json=upload, headers=finance)
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "billing.invoiceFileNotAllowed"
+        await self._issue(client, finance, iid)
+        bad = {**upload, "content_base64": base64.b64encode(b"<html>").decode()}
+        resp = await client.post(url, json=bad, headers=finance)
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "billing.invoiceFileInvalid"
+        resp = await client.post(url, json={**upload, "role": "red"}, headers=finance)
+        assert resp.status_code == 409
+        resp = await client.post(url, json=upload, headers=finance)
         assert resp.status_code == 200, resp.text
-        assert resp.json()["status"] == "paid"
-        w = (await client.get("/api/v1/wallet", headers=headers)).json()
-        assert w["balance"] == "20.00"
-        assert await eligible(client, headers) == []
+        (meta,) = resp.json()["files"]
+        mine = (await client.get(f"/api/v1/billing/invoices/{iid}", headers=headers)).json()
+        assert [f["id"] for f in mine["files"]] == [meta["id"]]
+        got = await client.get(
+            f"/api/v1/billing/invoices/{iid}/files/{meta['id']}", headers=headers
+        )
+        assert got.status_code == 200
+        assert (got.json()["content_base64"], got.json()["content_type"]) == (
+            PDF,
+            "application/pdf",
+        )
+        resp = await client.post(url, json={**upload, "filename": "again.pdf"}, headers=finance)
+        assert [f["filename"] for f in resp.json()["files"]] == ["again.pdf"]
 
-    async def test_refund_apply_serializes_with_issue(self, client: AsyncClient, sm):
-        """A refund request takes FOR UPDATE on the period's active invoice row: it blocks while the
-        issue holds the lock and is rejected once the issue commits."""
-        from app.core.errors import AppError
-        from app.modules.billing import refunds
-
-        headers = await user_headers(client, "u13700000246@test.local")
-        p1, at1 = past_period(1)
-        order = await paid_order_at(client, sm, headers, "50.00", at1)
-        iid = (await apply_invoice(client, headers, p1)).json()["id"]
-        async with sm() as session:
-            uid = (
-                await session.execute(
-                    select(Order.user_id).where(Order.order_no == order["order_no"])
-                )
-            ).scalar_one()
-        async with sm() as issuing, sm() as applying:
-            req = (
-                await issuing.execute(
-                    select(InvoiceRequest).where(InvoiceRequest.id == iid).with_for_update()
-                )
-            ).scalar_one()
-            task = asyncio.create_task(
-                refunds.create_refund(
-                    applying,
-                    uid,
-                    order_no=order["order_no"],
-                    amount=Decimal("20.00"),
-                    reason="partial refund",
-                    idempotency_key=None,
-                )
+    async def test_list_masks_filters_and_pages(self, client: AsyncClient, sm):
+        for i in range(3):
+            await self._pending(client, sm, f"inv-a-7{i}@test.local")
+        finance = await admin_headers(sm, client, role="finance")
+        page = (
+            await client.get("/api/admin/v1/invoices", params={"limit": 2}, headers=finance)
+        ).json()
+        assert len(page["items"]) == 2 and page["next_cursor"]
+        assert all(r["title"] != COMPANY["name"] for r in page["items"])
+        rest = (
+            await client.get(
+                "/api/admin/v1/invoices", params={"cursor": page["next_cursor"]}, headers=finance
             )
-            try:
-                await asyncio.sleep(0.3)
-                assert not task.done()
-                req.status = "issued"
-                req.invoice_no = "NO-RACE"
-                await issuing.commit()
-                with pytest.raises(AppError) as exc:
-                    await task
-                assert exc.value.message_key == "billing.refundInvoiceIssued"
-            finally:
-                if not task.done():
-                    task.cancel()
+        ).json()
+        assert len(rest["items"]) == 1
+        plain = (
+            await client.get("/api/admin/v1/invoices", params={"reveal": True}, headers=finance)
+        ).json()
+        assert {r["title"] for r in plain["items"]} == {COMPANY["name"]}
+        number = plain["items"][0]["request_no"]
+        hit = (
+            await client.get("/api/admin/v1/invoices", params={"q": number}, headers=finance)
+        ).json()
+        assert [r["request_no"] for r in hit["items"]] == [number]
+        none = (
+            await client.get("/api/admin/v1/invoices", params={"status": "issued"}, headers=finance)
+        ).json()
+        assert none["items"] == []
+
+    async def test_detail_carries_the_owners_summary(self, client: AsyncClient, sm):
+        _headers, _uid, iid = await self._pending(client, sm, "inv-a-8@test.local")
+        finance = await admin_headers(sm, client, role="finance")
+        resp = await client.get(f"/api/admin/v1/invoices/{iid}", headers=finance)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["summary"]["invoiced"] == "60.00"
+        assert resp.json()["invoice"]["title"] == COMPANY["name"]
+
+    async def test_readonly_cannot_read_invoices(self, client: AsyncClient, sm):
+        readonly = await admin_headers(sm, client, role="readonly")
+        resp = await client.get("/api/admin/v1/invoices", headers=readonly)
+        assert resp.status_code == 403
+
+
+class TestRefundInterplay:
+    async def _allocated_and_invoiced(self, client: AsyncClient, sm, prefix: str):
+        """A payer who allocated all their cash, invoiced it, then reclaimed it: the balance is
+        back but every unit of cash is invoiced."""
+        payer, payer_id = await user_headers_with_id(client, f"{prefix}-p@test.local")
+        _member, member_id = await user_headers_with_id(client, f"{prefix}-m@test.local")
+        order = await paid_order(client, payer, "100.00")
+        for src, dst, ref in ((payer_id, member_id, "a"), (member_id, payer_id, "r")):
+            async with sm() as session:
+                await billing_service.transfer_balance(
+                    session,
+                    from_user_id=src,
+                    to_user_id=dst,
+                    amount=Decimal("100.00"),
+                    ref_id=f"{prefix}-{ref}",
+                    remark_out="out",
+                    remark_in="in",
+                )
+                await session.commit()
+            if ref == "a":
+                title = await add_title(client, payer)
+                assert (await apply_invoice(client, payer, title)).status_code == 201
+        return payer, order
+
+    async def test_invoiced_cash_cannot_be_refunded(self, client: AsyncClient, sm):
+        payer, order = await self._allocated_and_invoiced(client, sm, "inv-rf-1")
+        s = await summary(client, payer)
+        assert (s["invoiced"], s["available"], s["shortfall"]) == ("100.00", "0.00", "100.00")
+        eligible = (
+            await client.get("/api/v1/wallet/refunds/eligible-orders", headers=payer)
+        ).json()
+        assert eligible[0]["reason_code"] == "invoiced"
+        resp = await apply_refund(client, payer, order["order_no"], "50.00")
+        assert resp.status_code == 409
+        assert resp.json()["message_key"] == "billing.refundInvoiced"
+
+    async def test_refund_possible_after_the_invoice_is_withdrawn(self, client: AsyncClient, sm):
+        payer, order = await self._allocated_and_invoiced(client, sm, "inv-rf-2")
+        async with sm() as session:
+            inv = (await session.execute(select(Invoice))).scalar_one()
+            iid = inv.id
+        await client.post(f"/api/v1/billing/invoices/{iid}/cancel", headers=payer)
+        resp = await apply_refund(client, payer, order["order_no"], "100.00")
+        assert resp.status_code == 201, resp.text
+
+    async def test_pending_refund_is_withheld_from_cash(self, client: AsyncClient, sm):
+        """A refund in flight lowers the cash an invoice may cover."""
+        headers, uid = await user_headers_with_id(client, "inv-rf-3@test.local")
+        order = await paid_order(client, headers, "100.00")
+        await consume(sm, uid, "30.00")
+        assert (await apply_refund(client, headers, order["order_no"], "70.00")).status_code == 201
+        s = await summary(client, headers)
+        assert (s["paid"], s["available"]) == ("30.00", "30.00")
+
+
+@pytest.mark.parametrize("path", ["/api/v1/billing/invoices/summary", "/api/v1/billing/invoices"])
+async def test_user_endpoints_need_sign_in(client: AsyncClient, path: str):
+    assert (await client.get(path)).status_code == 401

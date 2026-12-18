@@ -13,7 +13,7 @@ from app.core.money import money_label
 from app.core.timeutil import now_utc
 from app.modules.account.models import AccountDeletionRequest, User
 from app.modules.adminapi.patrol import deletion_patrol
-from app.modules.billing.models import BalanceLedger, Wallet
+from app.modules.billing.models import BalanceLedger, InvoiceTitle, Wallet
 from app.modules.notify.models import AdminAlert, Notification
 from app.modules.tickets.models import Ticket
 from app.modules.tickets.patrol import stale_ticket_patrol
@@ -196,15 +196,26 @@ class TestPatrolBlockers:
             assert user is not None and user.status == "active"
 
     async def test_terminal_instances_and_deleted_disk_pass(self, client: AsyncClient, sm):
-        """released/failed instances and deleted data disks are terminal and not leftovers."""
+        """released/failed instances and deleted data disks are terminal and not leftovers; the
+        deleted account keeps no saved invoice title."""
         headers, user_id, _ = await create_user_with_key(client, PHONE)
         req_id = (await _create_request(client, headers)).json()["id"]
         await seed_instance(sm, user_id, status="released", wallet_credit=False)
         await seed_instance(sm, user_id, status="failed", wallet_credit=False)
         await seed_disk(sm, user_id, status="deleted")
+        title = {"title_type": "company", "name": "Example Co.", "tax_id": "DE123456789"}
+        resp = await client.post("/api/v1/billing/invoice-titles", json=title, headers=headers)
+        assert resp.status_code == 201
         await _backdate_request(sm, user_id, days=8)
         assert (await deletion_patrol(sm))["completed"] == 1
         assert (await _request_row(sm, req_id)).status == "completed"
+        async with sm() as session:
+            left = await session.scalar(
+                select(func.count())
+                .select_from(InvoiceTitle)
+                .where(InvoiceTitle.user_id == user_id)
+            )
+        assert left == 0
 
     async def test_active_disk_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)

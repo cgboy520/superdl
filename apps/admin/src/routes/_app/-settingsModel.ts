@@ -24,6 +24,7 @@ export const SECTION_KIND = {
   sms: "config",
   real_name: "config",
   payment: "config",
+  invoice: "config",
   registry: "config",
   storage: "config",
   cluster: "config",
@@ -42,6 +43,7 @@ export const SECTION_HELP = {
   email: "settings.email",
   sms: "settings.sms",
   real_name: "settings.realname",
+  invoice: "settings.invoice",
   registry: "settings.registry",
   storage: "settings.storage",
   cluster: "settings.cluster",
@@ -100,13 +102,14 @@ const GROUP_ORDER: Record<ConfigGroup, number> = {
   payment_stripe: 5,
   payment_alipay: 6,
   payment_wechat: 7,
-  registry: 8,
-  storage: 9,
-  cluster: 10,
-  observability: 11,
-  branding: 12,
-  compliance: 13,
-  support: 14,
+  invoice: 8,
+  registry: 9,
+  storage: 10,
+  cluster: 11,
+  observability: 12,
+  branding: 13,
+  compliance: 14,
+  support: 15,
 };
 export const CONFIG_GROUPS = (Object.keys(GROUP_ORDER) as ConfigGroup[]).sort(
   (a, b) => GROUP_ORDER[a] - GROUP_ORDER[b],
@@ -220,6 +223,8 @@ export function requiredFields(code: string, saved: ValueOf): readonly string[] 
       return ["registry_robot_secret"];
     case "config.stripe_credentials":
       return ["stripe_secret_key", "stripe_webhook_secret"];
+    case "config.invoice_seller_incomplete":
+      return ["invoice_seller_tax_id", "invoice_item_name", "invoice_tax_code", "invoice_tax_rate", "company_name"];
     default:
       return [];
   }
@@ -310,6 +315,9 @@ export const FIELD_EXAMPLES: Record<string, string> = {
   stripe_secret_key: "sk_live_…",
   stripe_webhook_secret: "whsec_…",
   company_phone: "400-800-1234",
+  invoice_seller_tax_id: "91310000MA1K0000X0",
+  invoice_tax_code: "3040201000000000000",
+  invoice_tax_rate: "6",
   business_license_url: "https://",
   support_email: "support@example.com",
   cluster_server_url: "https://10.0.0.1:6443",
@@ -350,6 +358,7 @@ const POLICY_LAYOUT: readonly (readonly [PolicyGroup, readonly string[]])[] = [
       "recharge_min",
       "recharge_max",
       "recharge_presets",
+      "invoice_min_amount",
       "disk_price_gb_month",
       "public_ip_price_month",
       "period_discount_day",

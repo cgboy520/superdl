@@ -128,10 +128,11 @@ function useTodo(): (TriageItem & { link: AppLink })[] {
   const summaryQ = useAlertSummary();
   const ticketsQ = useTicketPendingCount();
   const refundsQ = useRefunds({ status: "pending" }, { enabled: canReadFinance });
-  const invoicesQ = useInvoices({ status: "submitted" }, { enabled: canReadInvoices(role) });
+  const invoicesQ = useInvoices({ status: "pending" }, { enabled: canReadInvoices(role) });
   const outboxQ = useOutboxSummary({ enabled: canReadOps });
   const unacked = summaryQ.data?.unacked;
   const refunds = refundsQ.data?.pages[0];
+  const invoices = invoicesQ.data?.pages[0];
   const items: (TriageItem & { link: AppLink; show: boolean })[] = [
     {
       key: "alerts",
@@ -160,9 +161,9 @@ function useTodo(): (TriageItem & { link: AppLink })[] {
     {
       key: "invoices",
       label: t("overview.todo.invoices"),
-      count: invoicesQ.data?.length,
+      count: invoices ? (invoices.total ?? invoices.items.length) : undefined,
       severity: "info",
-      link: links.finance("invoices"),
+      link: { to: "/finance", search: { tab: "invoices", i_status: "pending" } },
       show: canReadInvoices(role),
     },
     {

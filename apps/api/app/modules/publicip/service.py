@@ -278,6 +278,8 @@ async def bind(
         period_end=binding.paid_through,
         price_month=cfg.public_ip_price_month,
         remark=server_copy("billing.remark.public_ip", address=ip.address, instance=instance.name),
+        instance_name=instance.name,
+        renewal=False,
     )
     enqueue(session, CONVERGE_TASK, {"binding_id": binding.id})
     await session.commit()
@@ -480,6 +482,8 @@ async def _renew(session: AsyncSession, binding_id: int, counts: dict[str, int])
         remark=server_copy(
             "billing.remark.public_ip_renewal", address=binding.address, instance=instance.name
         ),
+        instance_name=instance.name,
+        renewal=True,
     )
     binding.paid_through = period_end
     counts["renewed"] += 1

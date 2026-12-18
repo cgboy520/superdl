@@ -20,6 +20,10 @@ CAUSES: dict[str, str] = {
     "config.payment_currency": "{channel} cannot settle in {currency}: its orders are refused",
     "config.stripe_credentials": "Stripe is enabled but its keys are incomplete",
     "config.stripe_test_key": "Stripe runs on a test key: customers cannot pay",
+    "config.invoice_auto_manual": "Automatic invoicing is on without an e-invoice system:"
+    " requests still wait for finance",
+    "config.invoice_seller_incomplete": "The e-invoice system lacks seller or line details:"
+    " invoices cannot be issued",
     "payment.no_channel": "No payment channel is enabled: users cannot top up",
     "signup.error_ratio_high": "{percent}% of sign-in requests failed in the last 15 minutes",
     "signup.code_send_failing": "{count} verification codes failed to send in the last 15 minutes",

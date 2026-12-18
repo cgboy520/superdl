@@ -107,6 +107,14 @@ Stripe Checkout is used: the user is taken to Stripe's payment page and pays by 
 
 With a test key users cannot pay, and the platform status says so. Refunds do not go back through the channel; for the procedure see [Refunds](finance.md#refund).
 
+## Invoices {#invoice}
+
+- Seller: the name, address and phone printed on invoices are the company fields under Site › Filing; enter the seller tax ID and the bank and account here.
+- Invoice line: the line name, the 19-digit tax classification code and the VAT rate in percent. With a rate, each invoice records the tax it contains.
+- Drawer, payee and reviewer: the names printed on invoices.
+- E-invoice system: "Manual" is built in: finance issues each invoice in the tax system and records it, see [Invoices](finance.md#invoice). An e-invoice system added to the platform issues and red-flushes through its API; "Issue automatically" then sends each request to it at once.
+- Smallest invoice: under Business rules › Billing & quotas; 0 lets users invoice any amount.
+
 ## Connecting the image registry {#registry}
 
 Platform images and the images users upload are all kept in Harbor.

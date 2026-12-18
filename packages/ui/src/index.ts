@@ -43,6 +43,7 @@ export * from "./dialCodes";
 export * from "./idemKey";
 export * from "./pages";
 export * from "./csv";
+export * from "./download";
 export * from "./formDraft";
 export * from "./help/articles";
 export { applyDeploymentLocale, chooseLanguage, initAppI18n, SUPPORTED_LANGS } from "./i18n";

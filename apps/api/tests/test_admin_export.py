@@ -125,21 +125,21 @@ class TestRefundsExport:
 
 
 async def _make_invoices(sm: async_sessionmaker[AsyncSession], count: int = 2) -> None:
-    from app.modules.billing.models import InvoiceRequest
+    from app.modules.billing.models import Invoice
 
     async with sm() as session:
         for i in range(count):
             session.add(
-                InvoiceRequest(
+                Invoice(
+                    request_no=f"I2026070{i}",
                     user_id=1,
-                    period=f"2026-{7 + i:02d}",
                     title_type="company",
                     title=f"示例科技(深圳)有限公司{i}号",  # CJK title: exercises masking  # cjk-ok
                     tax_id="91440300MA5F000000",
                     email=f"ap{i}@example.com",
                     amount=Decimal("100.00"),
-                    status="submitted" if i == 0 else "issued",
-                    invoice_no=None if i == 0 else f"INV-2026-000{i}",
+                    status="pending" if i == 0 else "issued",
+                    invoice_number=None if i == 0 else f"INV-2026-000{i}",
                 )
             )
         await session.commit()
@@ -154,21 +154,21 @@ class TestInvoicesExport:
         text = resp.text
         assert text.startswith("﻿")
         lines = text.splitlines()
-        assert lines[0].lstrip("﻿").startswith("Invoice no")
-        assert any("2026-07" in line and "In review" in line for line in lines)
+        assert lines[0].lstrip("﻿").startswith("Request no")
+        assert any("I20260700" in line and "Pending" in line for line in lines)
         assert any("INV-2026-0001" in line and "Issued" in line for line in lines)
         by_status = (
             await client.get(
                 "/api/admin/v1/invoices/export", params={"status": "issued"}, headers=fin
             )
         ).text
-        assert "INV-2026-0001" in by_status and "2026-07" not in by_status
-        by_period = (
+        assert "INV-2026-0001" in by_status and "I20260700" not in by_status
+        by_number = (
             await client.get(
-                "/api/admin/v1/invoices/export", params={"period": "2026-07"}, headers=fin
+                "/api/admin/v1/invoices/export", params={"q": "I20260700"}, headers=fin
             )
         ).text
-        assert "2026-07" in by_period and "INV-2026-0001" not in by_period
+        assert "I20260700" in by_number and "INV-2026-0001" not in by_number
 
 
 class TestInvoicePiiGate:
@@ -186,7 +186,7 @@ class TestInvoicePiiGate:
         assert "示***********" in csv_text  # cjk-ok
         assert "91440300MA5F000000" in csv_text
 
-        rows = (await client.get("/api/admin/v1/invoices", headers=fin)).json()
+        rows = (await client.get("/api/admin/v1/invoices", headers=fin)).json()["items"]
         assert all(r["title"].startswith("示*") and "***@" in r["email"] for r in rows), (  # cjk-ok
             rows
         )  # cjk-ok
@@ -207,7 +207,7 @@ class TestInvoicePiiGate:
         fin = await admin_headers(sm, client, role="finance", username="fin-reveal-iv")
         resp = await client.get(
             "/api/admin/v1/invoices/export",
-            params={"reveal": True, "status": "submitted"},
+            params={"reveal": True, "status": "pending"},
             headers=fin,
         )
         assert resp.status_code == 200
@@ -220,13 +220,7 @@ class TestInvoicePiiGate:
                 )
             ).scalar_one()
         assert row.actor_type == "admin"
-        assert row.detail == {
-            "rows": 1,
-            "reveal": True,
-            "status": "submitted",
-            "period": None,
-            "format": "csv",
-        }
+        assert row.detail == {"rows": 1, "reveal": True, "status": "pending", "format": "csv"}
         assert row.request_id == resp.headers["x-request-id"]
 
     async def test_json_reveal_is_audited(self, client: AsyncClient, sm):
@@ -237,14 +231,15 @@ class TestInvoicePiiGate:
         fin = await admin_headers(sm, client, role="finance", username="fin-reveal-json")
         resp = await client.get("/api/admin/v1/invoices", params={"reveal": True}, headers=fin)
         assert resp.status_code == 200
-        assert any(r["title"] == "示例科技(深圳)有限公司0号" for r in resp.json())  # cjk-ok
+        titles = {r["title"] for r in resp.json()["items"]}
+        assert "示例科技(深圳)有限公司0号" in titles  # cjk-ok
         async with sm() as session:
             row = (
                 await session.execute(
                     select(AuditLog).where(AuditLog.target == "invoice-identity:reveal")
                 )
             ).scalar_one()
-        assert row.detail == {"rows": 2, "status": None, "period": None, "format": "json"}
+        assert row.detail == {"rows": 2, "status": None, "q": None, "format": "json"}
 
 
 async def _make_adjustments(sm: async_sessionmaker[AsyncSession], count: int = 2) -> None:

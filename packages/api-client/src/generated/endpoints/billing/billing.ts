@@ -15,17 +15,26 @@ import type {
   ExportBillingApiV1BillingExportGetParams,
   GetLedgerApiV1WalletLedgerGetParams,
   InvoiceCreate,
-  InvoiceEligibleOut,
+  InvoiceFileContentOut,
   InvoiceOut,
+  InvoiceReverseRequest,
+  InvoiceSummaryOut,
+  InvoiceTitleIn,
+  InvoiceTitleOut,
   ListHourlyBillsApiV1BillsHourlyGetParams,
   ListMyInvoicesApiV1BillingInvoicesGetParams,
   ListMyRefundsApiV1WalletRefundsGetParams,
+  ListPurchasesApiV1OrdersPurchasesGetParams,
+  ListRechargesApiV1WalletRechargesGetParams,
   PageBillHourlyOut,
   PageInvoiceOut,
   PageLedgerEntryOut,
+  PagePurchaseOut,
+  PageRechargeListOut,
   PageRefundOut,
   PoliciesOut,
   RechargeCreate,
+  RechargeListOut,
   RechargeOut,
   RefundCreate,
   RefundOut,
@@ -68,6 +77,131 @@ export const exportBillingApiV1BillingExportGet = async (params?: ExportBillingA
 );}
 
 
+export const getListInvoiceTitlesApiV1BillingInvoiceTitlesGetUrl = () => {
+
+
+
+
+  return `/api/v1/billing/invoice-titles`
+}
+
+/**
+ * Saved titles, the default first.
+ * @summary List Invoice Titles
+ */
+export const listInvoiceTitlesApiV1BillingInvoiceTitlesGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<InvoiceTitleOut[]> => {
+
+  return customFetch<InvoiceTitleOut[]>(getListInvoiceTitlesApiV1BillingInvoiceTitlesGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getCreateInvoiceTitleApiV1BillingInvoiceTitlesPostUrl = () => {
+
+
+
+
+  return `/api/v1/billing/invoice-titles`
+}
+
+/**
+ * Save a title; the first one becomes the default. At most 20 per user.
+ * @summary Create Invoice Title
+ */
+export const createInvoiceTitleApiV1BillingInvoiceTitlesPost = async (invoiceTitleIn: InvoiceTitleIn, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceTitleOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<InvoiceTitleOut>(getCreateInvoiceTitleApiV1BillingInvoiceTitlesPostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(invoiceTitleIn)
+  }
+);}
+
+
+export const getDeleteInvoiceTitleApiV1BillingInvoiceTitlesTitleIdDeleteUrl = (titleId: number,) => {
+
+
+
+
+  return `/api/v1/billing/invoice-titles/${titleId}`
+}
+
+/**
+ * Delete a title; deleting the default makes the newest remaining one the default.
+ * @summary Delete Invoice Title
+ */
+export const deleteInvoiceTitleApiV1BillingInvoiceTitlesTitleIdDelete = async (titleId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteInvoiceTitleApiV1BillingInvoiceTitlesTitleIdDeleteUrl(titleId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+export const getUpdateInvoiceTitleApiV1BillingInvoiceTitlesTitleIdPutUrl = (titleId: number,) => {
+
+
+
+
+  return `/api/v1/billing/invoice-titles/${titleId}`
+}
+
+/**
+ * Replace a title's fields; invoices already requested keep their copy.
+ * @summary Update Invoice Title
+ */
+export const updateInvoiceTitleApiV1BillingInvoiceTitlesTitleIdPut = async (titleId: number,
+    invoiceTitleIn: InvoiceTitleIn, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceTitleOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<InvoiceTitleOut>(getUpdateInvoiceTitleApiV1BillingInvoiceTitlesTitleIdPutUrl(titleId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(invoiceTitleIn)
+  }
+);}
+
+
 export const getListMyInvoicesApiV1BillingInvoicesGetUrl = (params?: ListMyInvoicesApiV1BillingInvoicesGetParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -84,7 +218,7 @@ export const getListMyInvoicesApiV1BillingInvoicesGetUrl = (params?: ListMyInvoi
 }
 
 /**
- * The caller's invoice requests (cursor pagination).
+ * The caller's invoices (cursor pagination) with their layout files.
  * @summary List My Invoices
  */
 export const listMyInvoicesApiV1BillingInvoicesGet = async (params?: ListMyInvoicesApiV1BillingInvoicesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageInvoiceOut> => {
@@ -108,9 +242,9 @@ export const getCreateInvoiceApiV1BillingInvoicesPostUrl = () => {
 }
 
 /**
- * Request an invoice. amount is computed server-side per period; an Idempotency-Key replay
- * returns the existing request
- * (200 + X-Idempotent-Replay).
+ * Request an invoice from a saved title for consumed money (amount omitted = everything
+ * available). An Idempotency-Key replay returns the existing request (200 +
+ * X-Idempotent-Replay).
  * @summary Create Invoice
  */
 export const createInvoiceApiV1BillingInvoicesPost = async (invoiceCreate: InvoiceCreate,
@@ -140,26 +274,138 @@ return customFetch<InvoiceOut>(getCreateInvoiceApiV1BillingInvoicesPostUrl(),
 );}
 
 
-export const getListInvoiceEligibleApiV1BillingInvoicesEligibleGetUrl = () => {
+export const getInvoiceSummaryApiV1BillingInvoicesSummaryGetUrl = () => {
 
 
 
 
-  return `/api/v1/billing/invoices/eligible`
+  return `/api/v1/billing/invoices/summary`
 }
 
 /**
- * Invoiceable amount preview per period (finished periods with amount > 0 only).
- * @summary List Invoice Eligible
+ * The invoiceable amount and its parts, the offered kinds and the monthly consumption.
+ * @summary Invoice Summary
  */
-export const listInvoiceEligibleApiV1BillingInvoicesEligibleGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<InvoiceEligibleOut[]> => {
+export const invoiceSummaryApiV1BillingInvoicesSummaryGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<InvoiceSummaryOut> => {
 
-  return customFetch<InvoiceEligibleOut[]>(getListInvoiceEligibleApiV1BillingInvoicesEligibleGetUrl(),
+  return customFetch<InvoiceSummaryOut>(getInvoiceSummaryApiV1BillingInvoicesSummaryGetUrl(),
   {
     ...options,
     method: 'GET'
 
 
+  }
+);}
+
+
+export const getGetMyInvoiceApiV1BillingInvoicesInvoiceIdGetUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/v1/billing/invoices/${invoiceId}`
+}
+
+/**
+ * @summary Get My Invoice
+ */
+export const getMyInvoiceApiV1BillingInvoicesInvoiceIdGet = async (invoiceId: number, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceOut> => {
+
+  return customFetch<InvoiceOut>(getGetMyInvoiceApiV1BillingInvoicesInvoiceIdGetUrl(invoiceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getCancelInvoiceApiV1BillingInvoicesInvoiceIdCancelPostUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/v1/billing/invoices/${invoiceId}/cancel`
+}
+
+/**
+ * Withdraw a request finance has not handled yet.
+ * @summary Cancel Invoice
+ */
+export const cancelInvoiceApiV1BillingInvoicesInvoiceIdCancelPost = async (invoiceId: number, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceOut> => {
+
+  return customFetch<InvoiceOut>(getCancelInvoiceApiV1BillingInvoicesInvoiceIdCancelPostUrl(invoiceId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+export const getGetInvoiceFileApiV1BillingInvoicesInvoiceIdFilesFileIdGetUrl = (invoiceId: number,
+    fileId: number,) => {
+
+
+
+
+  return `/api/v1/billing/invoices/${invoiceId}/files/${fileId}`
+}
+
+/**
+ * One layout file of the caller's invoice, base64-encoded.
+ * @summary Get Invoice File
+ */
+export const getInvoiceFileApiV1BillingInvoicesInvoiceIdFilesFileIdGet = async (invoiceId: number,
+    fileId: number, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceFileContentOut> => {
+
+  return customFetch<InvoiceFileContentOut>(getGetInvoiceFileApiV1BillingInvoicesInvoiceIdFilesFileIdGetUrl(invoiceId,fileId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getRequestInvoiceReverseApiV1BillingInvoicesInvoiceIdReversePostUrl = (invoiceId: number,) => {
+
+
+
+
+  return `/api/v1/billing/invoices/${invoiceId}/reverse`
+}
+
+/**
+ * Ask for an issued invoice to be red-flushed (to reissue it, or before a refund).
+ * @summary Request Invoice Reverse
+ */
+export const requestInvoiceReverseApiV1BillingInvoicesInvoiceIdReversePost = async (invoiceId: number,
+    invoiceReverseRequest: InvoiceReverseRequest, options?: Parameters<typeof customFetch>[1]): Promise<InvoiceOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<InvoiceOut>(getRequestInvoiceReverseApiV1BillingInvoicesInvoiceIdReversePostUrl(invoiceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(invoiceReverseRequest)
   }
 );}
 
@@ -257,6 +503,37 @@ export const billSummaryApiV1BillsSummaryGet = async (params: BillSummaryApiV1Bi
 );}
 
 
+export const getListPurchasesApiV1OrdersPurchasesGetUrl = (params?: ListPurchasesApiV1OrdersPurchasesGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orders/purchases?${stringifiedParams}` : `/api/v1/orders/purchases`
+}
+
+/**
+ * The caller's prepaid purchase orders (subscription and public IP periods), newest first.
+ * @summary List Purchases
+ */
+export const listPurchasesApiV1OrdersPurchasesGet = async (params?: ListPurchasesApiV1OrdersPurchasesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PagePurchaseOut> => {
+
+  return customFetch<PagePurchaseOut>(getListPurchasesApiV1OrdersPurchasesGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
 export const getGetPoliciesApiV1PoliciesGetUrl = () => {
 
 
@@ -335,6 +612,37 @@ export const getLedgerApiV1WalletLedgerGet = async (params?: GetLedgerApiV1Walle
 );}
 
 
+export const getListRechargesApiV1WalletRechargesGetUrl = (params?: ListRechargesApiV1WalletRechargesGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/wallet/recharges?${stringifiedParams}` : `/api/v1/wallet/recharges`
+}
+
+/**
+ * The caller's top-up orders, newest first, with the amount refunded from each.
+ * @summary List Recharges
+ */
+export const listRechargesApiV1WalletRechargesGet = async (params?: ListRechargesApiV1WalletRechargesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PageRechargeListOut> => {
+
+  return customFetch<PageRechargeListOut>(getListRechargesApiV1WalletRechargesGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
 export const getCreateRechargeApiV1WalletRechargesPostUrl = () => {
 
 
@@ -390,6 +698,30 @@ export const getRechargeApiV1WalletRechargesOrderNoGet = async (orderNo: string,
   {
     ...options,
     method: 'GET'
+
+
+  }
+);}
+
+
+export const getCloseRechargeApiV1WalletRechargesOrderNoClosePostUrl = (orderNo: string,) => {
+
+
+
+
+  return `/api/v1/wallet/recharges/${orderNo}/close`
+}
+
+/**
+ * Close an unpaid top-up order (pending only).
+ * @summary Close Recharge
+ */
+export const closeRechargeApiV1WalletRechargesOrderNoClosePost = async (orderNo: string, options?: Parameters<typeof customFetch>[1]): Promise<RechargeListOut> => {
+
+  return customFetch<RechargeListOut>(getCloseRechargeApiV1WalletRechargesOrderNoClosePostUrl(orderNo),
+  {
+    ...options,
+    method: 'POST'
 
 
   }

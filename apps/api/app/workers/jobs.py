@@ -10,6 +10,7 @@ from app.core.components import WorkerComponent
 from app.core.outbox import reap_stuck_running, report_pending_metrics
 from app.core.timeutil import billing_zone
 from app.modules.adminapi.patrol import deletion_patrol
+from app.modules.billing.invoice_dispatch import invoice_provider_patrol
 from app.modules.billing.patrol import balance_patrol
 from app.modules.billing.payment_service import close_expired_orders, reconcile_pending_orders
 from app.modules.billing.reconcile import reconcile_funds
@@ -140,6 +141,14 @@ JOBS: tuple[ScheduledJob, ...] = (
         misfire_grace_time=1800,
     ),
     ScheduledJob("close_expired_orders", close_expired_orders, CORE, 600, _interval(minutes=10)),
+    ScheduledJob(
+        "invoice_provider_patrol",
+        invoice_provider_patrol,
+        CORE,
+        120,
+        _interval(minutes=2),
+        max_instances=1,
+    ),
     ScheduledJob(
         "deletion_patrol", deletion_patrol, CORE, 600, _interval(minutes=10), max_instances=1
     ),

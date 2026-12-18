@@ -87,3 +87,16 @@ def disk_daily_charge(price_gb_month: Decimal, size_gb: int, day: date | None = 
         return as_amount(monthly / Decimal(30))
     k = Decimal(day.day)
     return as_amount(monthly * k / Decimal(30)) - as_amount(monthly * (k - 1) / Decimal(30))
+
+
+def tax_rate_of(percent: str) -> Decimal | None:
+    """A configured VAT rate in percent ("6", "13.5") → the fraction (0.0600); empty → None."""
+    if not percent:
+        return None
+    return (Decimal(percent) / 100).quantize(Decimal("0.0001"), rounding=ROUND_HALF_EVEN)
+
+
+def tax_included(amount: Decimal, rate: Decimal) -> Decimal:
+    """Tax contained in a tax-inclusive amount: amount × rate ÷ (1 + rate), in the currency's
+    minor unit."""
+    return as_amount(amount * rate / (1 + rate))

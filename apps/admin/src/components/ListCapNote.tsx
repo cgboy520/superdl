@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next";
 
 /** Fixed list cap. */
 export const LIST_CAPS = {
-  invoices: 200,
   deletions: 200,
   announcements: 200,
 } as const;

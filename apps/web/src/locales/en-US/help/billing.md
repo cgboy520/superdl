@@ -58,15 +58,33 @@ Choose an amount and a payment method in [Billing]({{console}}/billing), then sc
 
 An instance that stays stopped for a long time is reclaimed: its instance disk is erased, data disks are not affected. You are notified in advance. Records of failed creations are also cleaned up after a while.
 
+## Orders {#orders}
+
+**Orders** in [Billing]({{console}}/billing) has two kinds of record:
+
+- **Purchases**: a new subscription, a renewal, a switch from pay-as-you-go to a subscription, and public IPs. Every payment is one order. A subscription that never ran because of a platform fault is returned to your balance in full and its order shows as refunded.
+- **Top-ups**: one order per top-up. An unpaid order can be paid or closed. It closes by itself when it expires.
+
+Pay-as-you-go use is billed by the hour under **Hourly bills** and has no orders.
+
 ## Refunds {#refund}
 
 Request a refund per top-up order under **Refunds** in [Billing]({{console}}/billing).
 
 - The amount cannot exceed what is left of the order or your current balance. An order can be refunded in several parts, with one request in progress at a time.
 - After approval the payout is made by hand and the amount leaves your balance at payout. Keep at least that much balance until then.
-- An order from a month that has already been invoiced cannot be refunded.
-- Balance a tenant admin allocated to you can only be spent. It cannot be refunded or invoiced.
+- Money that has been invoiced cannot be refunded. If part of what you want back is invoiced, request a red-flush of that invoice first and ask for the refund once it is done.
+- Balance a tenant admin allocated to you can only be spent. It cannot be refunded.
 
 ## Invoices {#invoice}
 
-Request an invoice per month under **Invoices** in [Billing]({{console}}/billing). A month's top-ups go on one invoice, and only months that have ended can be invoiced. The amount is calculated by the platform and shown on the request form. Invoices are issued by hand and sent to the email address you enter.
+Request an invoice under **Invoices** in [Billing]({{console}}/billing). Invoices are issued by the platform, can be downloaded on the page and are also sent to the email address you enter.
+
+- **Only money you have spent is invoiced.** Available to invoice = spent − already invoiced, and never more than you actually paid in top-ups. Top-ups themselves and credit you were given or compensated with are not invoiced.
+- **Refunds lower the amount.** Refunds in progress and paid out no longer count as paid, and charges returned after a platform fault no longer count as spent.
+- **Invoiced ahead.** If a refund comes after an invoice, what is invoiced can exceed what may be. The difference is shown, and later spending covers it first.
+- **Choose the amount.** By default everything available goes on one invoice. You can invoice part of it and the rest later.
+- **Invoice types.** Deployments in mainland China offer ordinary e-invoices for personal and company titles and special VAT e-invoices for companies only. A special invoice needs the registered address, registered phone, bank and bank account on the title.
+- **Titles.** Save several titles and pick a default. Editing or deleting a title does not change invoices already requested.
+- **Withdraw and red-flush.** A pending request can be withdrawn. If an issued invoice is wrong or a refund is needed, request a red-flush. Once it is done the amount can be invoiced again. If the buyer already used a special invoice for a tax deduction, the buyer confirms the red-letter information in the tax bureau's system first and you enter the confirmation number in the request.
+- Balance a tenant admin allocates is invoiced by the side that allocated it: the allocation counts toward the payer's amount and members cannot invoice it.

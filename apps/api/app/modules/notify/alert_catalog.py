@@ -309,6 +309,7 @@ NOTICE_FUND_RECONCILE = "fund.reconcile_mismatch"
 NOTICE_ADMIN_MFA_BOUND = "admin.mfa_bound"
 NOTICE_POLICY_MOVE = "policy.large_move"
 NOTICE_ADJUSTMENT = "billing.adjustment"
+NOTICE_INVOICE_PROVIDER_FAILED = "billing.invoice_provider_failed"
 NOTICE_NODE_BOOT_FAILED = "node.boot_failed"
 
 NOTICE_RULES: dict[str, AlertRule] = {
@@ -327,6 +328,11 @@ NOTICE_RULES: dict[str, AlertRule] = {
         None, "Billing setting changed sharply", "Confirm the new value is intended."
     ),
     NOTICE_ADJUSTMENT: _r(None, "Balance adjusted", "Review the adjustment under Finance."),
+    NOTICE_INVOICE_PROVIDER_FAILED: _r(
+        JOURNEY_BILLING,
+        "E-invoice system refused an invoice",
+        "Send it again or issue it by hand under Finance › Invoices.",
+    ),
     NOTICE_NODE_BOOT_FAILED: _r(
         JOURNEY_CREATE,
         "Instance could not start on a node",

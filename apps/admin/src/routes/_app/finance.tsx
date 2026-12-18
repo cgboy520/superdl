@@ -7,13 +7,32 @@ import { Alert, Card, Space, Tabs, Tag, Tooltip } from "antd";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 
-import { adminColors, invoiceStatusMap, orderStatusMap, payoutChannelMap, refundStatusMap, space } from "@superdl/ui";
+import {
+  adminColors,
+  invoiceStatusMap,
+  orderStatusMap,
+  payoutChannelMap,
+  purchaseKindMap,
+  refundStatusMap,
+  space,
+} from "@superdl/ui";
 import { PageContainer } from "@superdl/ui/components";
 
 import { useAnomalies } from "../../api";
 import { canReadInvoices, useAdminRole } from "../../stores/auth";
 import { SettlementGapsTab } from "./-SettlementGapsTab";
-import { DAY_RE, FINANCE_TABS, FinanceSearch, FinanceTab, GAP_KINDS, GapKind, PERIOD_RE } from "./-financeFilters";
+import {
+  DAY_RE,
+  FINANCE_TABS,
+  FinanceSearch,
+  FinanceTab,
+  GAP_KINDS,
+  GapKind,
+  idParam,
+  INVOICE_KINDS,
+  InvoiceKindFilter,
+  textParam,
+} from "./-financeFilters";
 import { ReconciliationCard } from "./-ReconciliationCard";
 import { OrdersTab } from "./-OrdersTab";
 import { AdjustmentsTab } from "./-AdjustmentsTab";
@@ -23,6 +42,8 @@ import { InvoicesTab } from "./-InvoicesTab";
 
 const FINANCE_QUERIES = [
   "orders",
+  "purchases",
+  "invoice",
   "refunds",
   "invoices",
   "adjustments",
@@ -39,19 +60,23 @@ export const Route = createFileRoute("/_app/finance")({
     o_status: typeof search.o_status === "string" && search.o_status in orderStatusMap ? search.o_status : undefined,
     o_no: typeof search.o_no === "string" && search.o_no ? search.o_no : undefined,
     o_day: typeof search.o_day === "string" && DAY_RE.test(search.o_day) ? search.o_day : undefined,
+    o_view: search.o_view === "purchases" ? "purchases" : undefined,
+    p_uid: idParam(search.p_uid),
+    p_no: textParam(search.p_no),
+    p_kind: typeof search.p_kind === "string" && search.p_kind in purchaseKindMap ? search.p_kind : undefined,
+    p_day: typeof search.p_day === "string" && DAY_RE.test(search.p_day) ? search.p_day : undefined,
     r_status: typeof search.r_status === "string" && search.r_status in refundStatusMap ? search.r_status : undefined,
     r_day: typeof search.r_day === "string" && DAY_RE.test(search.r_day) ? search.r_day : undefined,
     r_channel:
       typeof search.r_channel === "string" && search.r_channel in payoutChannelMap ? search.r_channel : undefined,
     i_status: typeof search.i_status === "string" && search.i_status in invoiceStatusMap ? search.i_status : undefined,
-    i_period: typeof search.i_period === "string" && PERIOD_RE.test(search.i_period) ? search.i_period : undefined,
+    i_kind: INVOICE_KINDS.includes(search.i_kind as InvoiceKindFilter)
+      ? (search.i_kind as InvoiceKindFilter)
+      : undefined,
+    i_q: textParam(search.i_q),
+    i_uid: idParam(search.i_uid),
     a_day: typeof search.a_day === "string" && DAY_RE.test(search.a_day) ? search.a_day : undefined,
-    a_uid:
-      typeof search.a_uid === "number" && Number.isInteger(search.a_uid) && search.a_uid > 0
-        ? search.a_uid
-        : typeof search.a_uid === "string" && /^\d+$/.test(search.a_uid)
-          ? Number(search.a_uid)
-          : undefined,
+    a_uid: idParam(search.a_uid),
     g_kind: GAP_KINDS.includes(search.g_kind as GapKind) ? (search.g_kind as GapKind) : undefined,
     g_open: search.g_open === "0" ? "0" : undefined,
   }),

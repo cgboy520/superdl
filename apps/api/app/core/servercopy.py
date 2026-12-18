@@ -603,12 +603,12 @@ _COPY: dict[str, dict[str, str]] = {
     "billing.invoice_issued.title": {"en-US": "Invoice issued", "zh-CN": "发票已开具"},  # cjk-ok
     "billing.invoice_issued.content": {
         "en-US": (
-            "Your invoice for period {period} (amount {amount}) has been issued, invoice number"
-            " {invoice_no}; it will be sent to {email} within 1-3 business days."
+            "Invoice {request_no} ({amount}) has been issued, number {invoice_number}. Download"
+            " it under Billing › Invoices; it is also delivered to {email}."
         ),
         "zh-CN": (
-            "您 {period} 账期的发票(金额 {amount})已开具,"  # cjk-ok
-            "发票号 {invoice_no},将于 1-3 个工作日内发送至您的邮箱 {email}。"  # cjk-ok
+            "发票申请 {request_no}(金额 {amount})已开具,发票号码 {invoice_number}。"  # cjk-ok
+            "可在「费用 › 发票」下载,同时发送至 {email}。"  # cjk-ok
         ),
     },
     "billing.invoice_rejected.title": {
@@ -617,11 +617,39 @@ _COPY: dict[str, dict[str, str]] = {
     },
     "billing.invoice_rejected.content": {
         "en-US": (
-            "Your invoice request for period {period} was rejected: {reason}. Correct the title"
-            " information and submit again."
+            "Invoice request {request_no} was rejected: {reason}. The amount can be invoiced again."
         ),
-        "zh-CN": "您 {period} 账期的开票申请被驳回:{reason}。可修改抬头信息后重新提交。",  # cjk-ok
+        "zh-CN": "发票申请 {request_no} 被驳回:{reason}。该金额可重新申请开票。",  # cjk-ok
     },
+    "billing.invoice_reversed.title": {
+        "en-US": "Invoice red-flushed",
+        "zh-CN": "发票已红冲",  # cjk-ok
+    },
+    "billing.invoice_reversed.content": {
+        "en-US": (
+            "Invoice {invoice_number} ({amount}) has been red-flushed; the amount can be"
+            " invoiced again."
+        ),
+        "zh-CN": "发票 {invoice_number}(金额 {amount})已红冲,该金额可重新申请开票。",  # cjk-ok
+    },
+    "billing.invoice_reverse_declined.title": {
+        "en-US": "Red-flush request declined",
+        "zh-CN": "红冲申请未通过",  # cjk-ok
+    },
+    "billing.invoice_reverse_declined.content": {
+        "en-US": "The red-flush of invoice {invoice_number} was declined: {reason}.",
+        "zh-CN": "发票 {invoice_number} 的红冲申请未通过:{reason}。",  # cjk-ok
+    },
+    "billing.invoice_provider_failed.title": {
+        "en-US": "E-invoice system refused an invoice",
+        "zh-CN": "电子发票系统未能开票",  # cjk-ok
+    },
+    "billing.invoice_provider_failed.content": {
+        "en-US": "{action} of invoice {request_no} failed: {error}",
+        "zh-CN": "发票申请 {request_no} {action}失败:{error}",  # cjk-ok
+    },
+    "billing.invoice_action.issue": {"en-US": "Issue", "zh-CN": "开具"},  # cjk-ok
+    "billing.invoice_action.reverse": {"en-US": "Red-flush", "zh-CN": "红冲"},  # cjk-ok
     "billing.reconcile.title": {
         "en-US": "Fund reconciliation found discrepancies",
         "zh-CN": "资金账实核对发现差异",  # cjk-ok

@@ -387,14 +387,45 @@ export const payoutChannelMap = {
   wechat_transfer: { labelKey: "shared:status.payoutChannel.wechat_transfer" },
 } as const satisfies Record<PayoutChannel, LabelMeta>;
 
-/** Invoice request status (matches invoice_requests.status exactly) */
-export type InvoiceStatus = "submitted" | "issued" | "rejected";
+/** Invoice status (matches invoices.status exactly) */
+export type InvoiceStatus = "pending" | "issuing" | "issued" | "rejected" | "cancelled" | "reversing" | "reversed";
 
 export const invoiceStatusMap = {
-  submitted: { labelKey: "shared:status.invoice.submitted", color: statusColors.blue, badge: "processing" },
+  pending: { labelKey: "shared:status.invoice.pending", color: statusColors.blue, badge: "processing" },
+  issuing: { labelKey: "shared:status.invoice.issuing", color: statusColors.blue, badge: "processing" },
   issued: { labelKey: "shared:status.invoice.issued", color: statusColors.green, badge: "success" },
   rejected: { labelKey: "shared:status.invoice.rejected", color: statusColors.red, badge: "error" },
+  cancelled: { labelKey: "shared:status.invoice.cancelled", color: statusColors.gray, badge: "default" },
+  reversing: { labelKey: "shared:status.invoice.reversing", color: statusColors.orange, badge: "warning" },
+  reversed: { labelKey: "shared:status.invoice.reversed", color: statusColors.gray, badge: "default" },
 } as const satisfies Record<InvoiceStatus, StatusMeta>;
+
+/** Invoice kind (matches invoices.kind exactly) */
+export type InvoiceKind = "ordinary" | "special";
+
+export const invoiceKindMap = {
+  ordinary: { labelKey: "shared:status.invoiceKind.ordinary" },
+  special: { labelKey: "shared:status.invoiceKind.special" },
+} as const satisfies Record<InvoiceKind, LabelMeta>;
+
+/** Purchase order kind (matches purchases.kind exactly) */
+export type PurchaseKind = "instance_new" | "instance_convert" | "instance_renew" | "public_ip_new" | "public_ip_renew";
+
+export const purchaseKindMap = {
+  instance_new: { labelKey: "shared:status.purchaseKind.instance_new", color: statusColors.blue },
+  instance_convert: { labelKey: "shared:status.purchaseKind.instance_convert", color: statusColors.purple },
+  instance_renew: { labelKey: "shared:status.purchaseKind.instance_renew", color: statusColors.green },
+  public_ip_new: { labelKey: "shared:status.purchaseKind.public_ip_new", color: statusColors.blue },
+  public_ip_renew: { labelKey: "shared:status.purchaseKind.public_ip_renew", color: statusColors.green },
+} as const satisfies Record<PurchaseKind, ColorMeta>;
+
+/** Purchase order status (matches purchases.status exactly) */
+export type PurchaseStatus = "paid" | "refunded";
+
+export const purchaseStatusMap = {
+  paid: { labelKey: "shared:status.purchase.paid", color: statusColors.green, badge: "success" },
+  refunded: { labelKey: "shared:status.purchase.refunded", color: statusColors.gray, badge: "default" },
+} as const satisfies Record<PurchaseStatus, StatusMeta>;
 
 /** Ticket status (matches tickets.status exactly); shared by both consoles */
 export type TicketStatus = "open" | "pending_staff" | "pending_user" | "resolved" | "closed";
@@ -582,6 +613,9 @@ export const ALL_STATUS_MAPS = [
   legalDocStatusMap,
   refundStatusMap,
   invoiceStatusMap,
+  invoiceKindMap,
+  purchaseKindMap,
+  purchaseStatusMap,
   tierMap,
   gpuTypeMap,
   workloadTypeMap,

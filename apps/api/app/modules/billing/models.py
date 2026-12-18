@@ -5,6 +5,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Index,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -46,7 +47,7 @@ class BalanceLedger(Base):
         CheckConstraint(
             "ref_type IS NULL OR ref_type IN"
             " ('bill_hourly', 'bill_daily_disk', 'order', 'adjustment', 'refund_request',"
-            " 'subscription', 'org_transfer', 'bill_public_ip')",
+            " 'subscription', 'org_transfer', 'bill_public_ip', 'reversal')",
             name="ref_type",
         ),
         Index("ix_balance_ledger_user_id_id", "user_id", "id"),
@@ -233,41 +234,175 @@ def reversal_blocks_refund(order: "Order") -> bool:
     return order.channel_reversed_at is not None and order.channel_reversal_action != "release"
 
 
-class InvoiceRequest(Base):
-    """Invoice request computed per calendar month of the billing zone; at most one
-    submitted/issued request per user and period."""
+INVOICE_STATUSES = (
+    "pending",
+    "issuing",
+    "issued",
+    "rejected",
+    "cancelled",
+    "reversing",
+    "reversed",
+)
 
-    __tablename__ = "invoice_requests"
+
+class Invoice(Base):
+    """An invoice for consumed money, from request to issue and red-flush; the buyer fields are a
+    snapshot of the title at request time. Amounts and the shortfall rule: `billing/invoices.py`."""
+
+    __tablename__ = "invoices"
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key"),
         CheckConstraint("amount > 0", name="amount_positive"),
-        CheckConstraint("status IN ('submitted', 'issued', 'rejected')", name="status"),
+        CheckConstraint(
+            "status IN ('pending', 'issuing', 'issued', 'rejected', 'cancelled', 'reversing',"
+            " 'reversed')",
+            name="status",
+        ),
+        CheckConstraint("title_type IN ('personal', 'company')", name="title_type"),
+        CheckConstraint("kind IN ('ordinary', 'special')", name="kind"),
+        CheckConstraint("kind = 'ordinary' OR title_type = 'company'", name="special_company"),
+        Index("ix_invoices_user_id_id", "user_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    request_no: Mapped[str] = mapped_column(String(24), unique=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="ordinary")
+    title_type: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(128))
+    tax_id: Mapped[str | None] = mapped_column(String(32))
+    buyer_address: Mapped[str | None] = mapped_column(String(128))
+    buyer_phone: Mapped[str | None] = mapped_column(String(32))
+    buyer_bank: Mapped[str | None] = mapped_column(String(128))
+    buyer_account: Mapped[str | None] = mapped_column(String(64))
+    email: Mapped[str] = mapped_column(String(128))
+    remark: Mapped[str | None] = mapped_column(String(128))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    item_name: Mapped[str | None] = mapped_column(String(64))
+    tax_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    tax_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    provider: Mapped[str | None] = mapped_column(String(16))
+    provider_serial: Mapped[str | None] = mapped_column(String(40), unique=True)
+    provider_pending: Mapped[bool] = mapped_column(default=False, server_default="false")
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(String(256))
+    invoice_number: Mapped[str | None] = mapped_column(String(64))
+    issued_by: Mapped[int | None]
+    issued_at: Mapped[datetime | None]
+    reject_reason: Mapped[str | None] = mapped_column(String(256))
+    reverse_code: Mapped[str | None] = mapped_column(String(16))
+    reverse_reason: Mapped[str | None] = mapped_column(String(256))
+    red_confirmation_no: Mapped[str | None] = mapped_column(String(32))
+    reverse_requested_at: Mapped[datetime | None]
+    reverse_comment: Mapped[str | None] = mapped_column(String(256))
+    red_invoice_number: Mapped[str | None] = mapped_column(String(64))
+    reversed_by: Mapped[int | None]
+    reversed_at: Mapped[datetime | None]
+    title_id: Mapped[int | None]
+    period: Mapped[str | None] = mapped_column(String(7))
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class InvoiceTitle(Base):
+    """A saved invoice title (buyer); at most one default per user. Invoices copy the fields, so
+    editing or deleting a title never changes an invoice."""
+
+    __tablename__ = "invoice_titles"
+    __table_args__ = (
         CheckConstraint("title_type IN ('personal', 'company')", name="title_type"),
         Index(
-            "uq_invoice_requests_active_period",
+            "uq_invoice_titles_default",
             "user_id",
-            "period",
             unique=True,
-            postgresql_where=text("status IN ('submitted', 'issued')"),
+            postgresql_where=text("is_default"),
         ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(index=True)
-    period: Mapped[str] = mapped_column(String(7))
     title_type: Mapped[str] = mapped_column(String(16))
-    title: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(128))
     tax_id: Mapped[str | None] = mapped_column(String(32))
-    email: Mapped[str] = mapped_column(String(128))
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
-    status: Mapped[str] = mapped_column(String(16), default="submitted", index=True)
-    invoice_no: Mapped[str | None] = mapped_column(String(64))
-    reject_reason: Mapped[str | None] = mapped_column(String(256))
-    issued_by: Mapped[int | None]
-    issued_at: Mapped[datetime | None]
-    idempotency_key: Mapped[str | None] = mapped_column(String(64))
-    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    address: Mapped[str | None] = mapped_column(String(128))
+    phone: Mapped[str | None] = mapped_column(String(32))
+    bank_name: Mapped[str | None] = mapped_column(String(128))
+    bank_account: Mapped[str | None] = mapped_column(String(64))
+    is_default: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class InvoiceFile(Base):
+    """A layout file of an invoice (`blue` = the invoice, `red` = its red-flush); one per role and
+    format, a new upload replaces it."""
+
+    __tablename__ = "invoice_files"
+    __table_args__ = (
+        UniqueConstraint("invoice_id", "role", "format"),
+        CheckConstraint("role IN ('blue', 'red')", name="role"),
+        CheckConstraint("format IN ('pdf', 'ofd', 'xml')", name="format"),
+        CheckConstraint("size > 0", name="size_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(index=True)
+    role: Mapped[str] = mapped_column(String(8))
+    format: Mapped[str] = mapped_column(String(8))
+    filename: Mapped[str] = mapped_column(String(128))
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    size: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+PURCHASE_KINDS = (
+    "instance_new",
+    "instance_convert",
+    "instance_renew",
+    "public_ip_new",
+    "public_ip_renew",
+)
+
+
+class Purchase(Base):
+    """A prepaid purchase order (subscription period or public IP period), written in the
+    transaction of its debit; UNIQUE(ref_type, ref_id) ties it to the prepaid row."""
+
+    __tablename__ = "purchases"
+    __table_args__ = (
+        UniqueConstraint("ref_type", "ref_id"),
+        CheckConstraint("amount >= 0", name="amount_nonneg"),
+        CheckConstraint("refunded_amount >= 0", name="refunded_nonneg"),
+        CheckConstraint("status IN ('paid', 'refunded')", name="status"),
+        CheckConstraint(
+            "kind IN ('instance_new', 'instance_convert', 'instance_renew', 'public_ip_new',"
+            " 'public_ip_renew')",
+            name="kind",
+        ),
+        Index("ix_purchases_user_id_id", "user_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_no: Mapped[str] = mapped_column(String(40), unique=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    status: Mapped[str] = mapped_column(String(16), default="paid")
+    refunded_amount: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), default=Decimal("0.00"), server_default="0"
+    )
+    refunded_at: Mapped[datetime | None]
+    ref_type: Mapped[str] = mapped_column(String(32))
+    ref_id: Mapped[str] = mapped_column(String(64))
+    instance_id: Mapped[int | None]
+    instance_name: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
 class RefundRequest(Base):

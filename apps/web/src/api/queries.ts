@@ -48,8 +48,11 @@ import {
   listServiceBillsApiV1ServicesSlugBillsGet,
   listServiceEventsApiV1ServicesSlugEventsGet,
   listServicesApiV1ServicesGet,
-  listInvoiceEligibleApiV1BillingInvoicesEligibleGet,
+  invoiceSummaryApiV1BillingInvoicesSummaryGet,
+  listInvoiceTitlesApiV1BillingInvoiceTitlesGet,
   listMyInvoicesApiV1BillingInvoicesGet,
+  listPurchasesApiV1OrdersPurchasesGet,
+  listRechargesApiV1WalletRechargesGet,
   listMyRefundsApiV1WalletRefundsGet,
   listMyTicketsApiV1TicketsGet,
   getMyTicketApiV1TicketsTicketIdGet,
@@ -535,16 +538,31 @@ export const useRefundableOrders = (opts?: QueryOpts) =>
 /** My refund requests cursor pagination. */
 export const useRefundPages = (limit = 20) =>
   useCursorPages(keys.refunds.pages(limit), listMyRefundsApiV1WalletRefundsGet, undefined, limit);
-/** Invoiceable amount preview per period (finished periods with amount > 0 only). */
-export const useInvoiceEligible = (opts?: QueryOpts) =>
+/** The invoiceable amount and its parts, the offered kinds and the monthly consumption. */
+export const useInvoiceSummary = (opts?: QueryOpts) =>
   useQuery({
-    queryKey: keys.invoiceEligible,
-    queryFn: () => listInvoiceEligibleApiV1BillingInvoicesEligibleGet(),
+    queryKey: keys.invoiceSummary,
+    queryFn: () => invoiceSummaryApiV1BillingInvoicesSummaryGet(),
+    staleTime: 0,
     ...opts,
   });
-/** My invoice requests cursor pagination. */
+/** Saved invoice titles, the default first. */
+export const useInvoiceTitles = (opts?: QueryOpts) =>
+  useQuery({ queryKey: keys.invoiceTitles, queryFn: () => listInvoiceTitlesApiV1BillingInvoiceTitlesGet(), ...opts });
+/** My invoices cursor pagination. */
 export const useInvoicePages = (limit = 20) =>
   useCursorPages(keys.invoices.pages(limit), listMyInvoicesApiV1BillingInvoicesGet, undefined, limit);
+/** My prepaid purchase orders cursor pagination. */
+export const usePurchasePages = (limit = 20) =>
+  useCursorPages(keys.purchases.pages(limit), listPurchasesApiV1OrdersPurchasesGet, undefined, limit);
+/** My top-up orders cursor pagination, optionally one status. */
+export const useRechargePages = (status: "pending" | "paid" | "closed" | "failed" | undefined, limit = 20) =>
+  useCursorPages(
+    keys.recharge.pages(status, limit),
+    listRechargesApiV1WalletRechargesGet,
+    status ? { status } : undefined,
+    limit,
+  );
 /** My tickets cursor pagination. */
 export const useTicketPages = (limit = 20) =>
   useCursorPages(keys.tickets.pages(limit), listMyTicketsApiV1TicketsGet, undefined, limit);

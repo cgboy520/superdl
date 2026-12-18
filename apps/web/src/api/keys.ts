@@ -115,13 +115,19 @@ export const keys = {
   recharge: {
     all: ["recharge"],
     detail: (orderNo: string) => ["recharge", orderNo],
+    pages: (status: string | undefined, limit: number) => ["recharge", "pages", status ?? "all", limit],
+  },
+  purchases: {
+    all: ["purchases"],
+    pages: (limit: number) => ["purchases", limit],
   },
   refundableOrders: ["refundable-orders"],
   refunds: {
     all: ["refunds"],
     pages: (limit: number) => ["refunds", limit],
   },
-  invoiceEligible: ["invoice-eligible"],
+  invoiceSummary: ["invoice-summary"],
+  invoiceTitles: ["invoice-titles"],
   invoices: {
     all: ["invoices"],
     pages: (limit: number) => ["invoices", limit],

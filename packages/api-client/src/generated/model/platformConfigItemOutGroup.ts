@@ -20,6 +20,7 @@ export const PlatformConfigItemOutGroup = {
   branding: 'branding',
   compliance: 'compliance',
   support: 'support',
+  invoice: 'invoice',
   cluster: 'cluster',
   registry: 'registry',
   storage: 'storage',
