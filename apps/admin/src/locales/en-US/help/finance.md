@@ -48,8 +48,8 @@ The title, the receiving email and the buyer details are masked by default. Clic
 An issued invoice is red-flushed to correct it, or before money it covers is refunded. Its amount can then be invoiced again.
 
 - A user's request shows as "Red-flushing". Red-flush the invoice in the tax system, then click "Complete red-flush" and enter the red invoice number. Or "Decline" with a reason: the invoice stays issued and the user is told why.
-- To red-flush on your own, use "Red-flush" on an issued invoice. With a red invoice number it is recorded as done; without one, the e-invoice system that issued it is asked.
-- A special invoice the buyer has already used needs the buyer's red-letter confirmation. A user who has its number enters it with the request; it shows in the row.
+- To red-flush on your own, use "Red-flush" on an issued invoice. With a red invoice number it is recorded as done; without one, the e-invoice system that issued it applies for the red-letter confirmation and issues the red invoice.
+- A special invoice the buyer has already used needs the buyer's red-letter confirmation. A user who has its number enters it with the request; it shows in the row. Handle such a red-flush in the tax system, then "Complete red-flush": the e-invoice system does not take it.
 - After a red-flush, attach the red invoice's file with "Upload file".
 
 A refund of money that is already invoiced is refused until an invoice is red-flushed.

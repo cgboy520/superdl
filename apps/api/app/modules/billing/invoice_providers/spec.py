@@ -1,7 +1,8 @@
 """E-invoice provider registry: one `ProviderSpec` per provider names its credential settings, its
 factory and its callback route. `manual` has no factory: finance issues in the tax system and
-records the result. Adding a provider = one entry here, its module, and its name in the choices
-of the `invoice_provider` setting."""
+records the result. Registered services: `nuonuo` (Nuonuo, which also serves Aisino customers) and
+`baiwang` (Baiwang Cloud), both queried for outcomes. Adding a provider = one entry here, its
+module, and its name in the choices of the `invoice_provider` setting."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,7 +10,9 @@ from dataclasses import dataclass
 from fastapi.responses import JSONResponse, Response
 
 from app.core.platform_config import RuntimeConfig
+from app.modules.billing.invoice_providers.baiwang import BAIWANG_CFG_KEYS, BaiwangProvider
 from app.modules.billing.invoice_providers.base import InvoiceProvider
+from app.modules.billing.invoice_providers.nuonuo import NUONUO_CFG_KEYS, NuonuoProvider
 
 PROVIDER_NAME_MAX = 16  # invoices.provider VARCHAR(16)
 MANUAL = "manual"
@@ -32,7 +35,14 @@ class ProviderSpec:
         return self.factory is None
 
 
-PROVIDERS: dict[str, ProviderSpec] = {spec.name: spec for spec in (ProviderSpec(name=MANUAL),)}
+PROVIDERS: dict[str, ProviderSpec] = {
+    spec.name: spec
+    for spec in (
+        ProviderSpec(name=MANUAL),
+        ProviderSpec(name="nuonuo", config_keys=NUONUO_CFG_KEYS, factory=NuonuoProvider),
+        ProviderSpec(name="baiwang", config_keys=BAIWANG_CFG_KEYS, factory=BaiwangProvider),
+    )
+}
 
 
 def check_registry(providers: dict[str, ProviderSpec]) -> None:

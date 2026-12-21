@@ -135,6 +135,15 @@ const CHANNEL_SWITCH: Partial<Record<ConfigGroup, string>> = {
 const CAPTCHA_ALIYUN = ["captcha_scene_id", "captcha_prefix", "captcha_access_key_id", "captcha_access_key_secret"];
 const CAPTCHA_TURNSTILE = ["captcha_turnstile_site_key", "captcha_turnstile_secret_key"];
 const SMS_TWILIO = ["sms_twilio_account_sid", "sms_twilio_auth_token", "sms_twilio_from"];
+const INVOICE_NUONUO = ["invoice_nuonuo_app_key", "invoice_nuonuo_app_secret"];
+const INVOICE_BAIWANG_CREDENTIALS = [
+  "invoice_baiwang_app_key",
+  "invoice_baiwang_app_secret",
+  "invoice_baiwang_username",
+  "invoice_baiwang_password",
+  "invoice_baiwang_user_salt",
+];
+const INVOICE_BAIWANG = [...INVOICE_BAIWANG_CREDENTIALS, "invoice_baiwang_terminal_code"];
 
 /** Fields that belong to one provider choice: [provider field, its value, fields]. */
 const PROVIDER_FIELDS: readonly (readonly [string, string, readonly string[]])[] = [
@@ -147,6 +156,8 @@ const PROVIDER_FIELDS: readonly (readonly [string, string, readonly string[]])[]
     "smtp",
     ["smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "email_from", "email_reply_to"],
   ],
+  ["invoice_provider", "nuonuo", INVOICE_NUONUO],
+  ["invoice_provider", "baiwang", INVOICE_BAIWANG],
 ];
 
 export type ValueOf = (key: string) => string;
@@ -223,6 +234,8 @@ export function requiredFields(code: string, saved: ValueOf): readonly string[] 
       return ["registry_robot_secret"];
     case "config.stripe_credentials":
       return ["stripe_secret_key", "stripe_webhook_secret"];
+    case "config.invoice_credentials":
+      return saved("invoice_provider") === "baiwang" ? INVOICE_BAIWANG_CREDENTIALS : INVOICE_NUONUO;
     case "config.invoice_seller_incomplete":
       return ["invoice_seller_tax_id", "invoice_item_name", "invoice_tax_code", "invoice_tax_rate", "company_name"];
     default:

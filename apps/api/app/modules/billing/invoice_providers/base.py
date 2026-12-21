@@ -11,6 +11,7 @@ InvoiceKind = Literal["ordinary", "special"]
 FileFormat = Literal["pdf", "ofd", "xml"]
 ResultStatus = Literal["processing", "issued", "failed"]
 ReverseReason = Literal["title_error", "amount_error", "refund", "other"]
+Action = Literal["issue", "reverse"]
 
 
 @dataclass(frozen=True)
@@ -99,15 +100,16 @@ class ProviderError(Exception):
 
 class InvoiceProvider(Protocol):
     """An electronic invoicing service. `issue` / `reverse` return once the provider accepted the
-    serial (a repeated serial must not issue twice); `query` reads the outcome; `parse_callback`
-    verifies a pushed outcome (None = verified but irrelevant). Files are returned as bytes: an
-    adapter whose provider hands out links downloads them."""
+    serial (a repeated serial must not issue twice); `query` reads the outcome of the issue or
+    red-flush sent under the serial, `processing` while the provider has none yet;
+    `parse_callback` verifies a pushed outcome (None = verified but irrelevant). Files are returned
+    as bytes: an adapter whose provider hands out links downloads them."""
 
     async def issue(self, req: IssueRequest) -> None: ...
 
     async def reverse(self, req: ReverseRequest) -> None: ...
 
-    async def query(self, serial: str) -> ProviderResult: ...
+    async def query(self, serial: str, action: Action) -> ProviderResult: ...
 
     async def parse_callback(
         self, headers: dict[str, str], body: bytes

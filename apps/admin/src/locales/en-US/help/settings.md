@@ -112,8 +112,25 @@ With a test key users cannot pay, and the platform status says so. Refunds do no
 - Seller: the name, address and phone printed on invoices are the company fields under Site › Filing; enter the seller tax ID and the bank and account here.
 - Invoice line: the line name, the 19-digit tax classification code and the VAT rate in percent. With a rate, each invoice records the tax it contains.
 - Drawer, payee and reviewer: the names printed on invoices.
-- E-invoice system: "Manual" is built in: finance issues each invoice in the tax system and records it, see [Invoices](finance.md#invoice). An e-invoice system added to the platform issues and red-flushes through its API; "Issue automatically" then sends each request to it at once.
+- E-invoice system: "Manual" by default: finance issues each invoice in the tax system and records it, see [Invoices](finance.md#invoice). With "Nuonuo (Aisino)" or "Baiwang Cloud" chosen, invoices are issued and red-flushed through their API and the platform fetches the results; "Issue automatically" then sends each request at once. With an e-invoice system chosen, pending requests can still be issued by hand.
 - Smallest invoice: under Business rules › Billing & quotas; 0 lets users invoice any amount.
+
+Connecting Nuonuo (Aisino's invoicing service also runs on Nuonuo):
+
+1. On the Nuonuo open platform (open.nuonuo.com), create a self-use app with the fully digital e-invoice API and note its app key and app secret.
+2. In the Nuonuo workbench, register the seller and bind the drawer account of the e-tax bureau. Enter that account's drawer name as the drawer here.
+3. Choose "Nuonuo (Aisino)" here, enter the app key and app secret, and save them with the seller and line fields above.
+
+Connecting Baiwang Cloud:
+
+1. Ask Baiwang Cloud for an open platform app and get its app key, app secret, the Baiwang account, its password and the user salt. Ask for the fully digital e-invoice API (the methods starting with `baiwang.s`).
+2. At Baiwang Cloud, register the seller and bind the drawer account of the e-tax bureau. When the seller has several invoicing terminals, also enter the terminal here.
+3. Choose "Baiwang Cloud" here, enter these values, and save them with the seller and line fields above.
+
+In use:
+
+- The drawer account of the e-tax bureau needs face verification from time to time. When it lapses, sent requests fail and return to "Pending" with the reason the service gave; verify on the service, then send them again.
+- Results are first fetched about a minute after sending, then less and less often, at most every half hour. An issue without a result after 24 hours, or a red-flush after 96 hours, returns to finance with a note; check that invoice on the service before sending it again, so it is not issued twice.
 
 ## Connecting the image registry {#registry}
 

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -285,6 +286,11 @@ class Invoice(Base):
     provider: Mapped[str | None] = mapped_column(String(16))
     provider_serial: Mapped[str | None] = mapped_column(String(40), unique=True)
     provider_pending: Mapped[bool] = mapped_column(default=False, server_default="false")
+    #: When the outstanding call went to the provider, when its outcome was last asked for and
+    #: how many times (the patrol backs off with the count).
+    provider_sent_at: Mapped[datetime | None]
+    provider_polled_at: Mapped[datetime | None]
+    provider_polls: Mapped[int] = mapped_column(default=0, server_default="0")
     attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     last_error: Mapped[str | None] = mapped_column(String(256))
     invoice_number: Mapped[str | None] = mapped_column(String(64))
@@ -358,6 +364,20 @@ class InvoiceFile(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     uploaded_by: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class InvoiceProviderToken(Base):
+    """The access token of an e-invoice provider, shared by every process (a provider may revoke
+    the previous token on each new one); `fingerprint` is the keyed digest of the credentials it
+    was obtained with, `token` is encrypted."""
+
+    __tablename__ = "invoice_provider_tokens"
+
+    provider: Mapped[str] = mapped_column(String(16), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    token: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
 PURCHASE_KINDS = (

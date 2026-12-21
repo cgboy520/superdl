@@ -160,6 +160,52 @@ describe("fields of a section", () => {
   });
 });
 
+describe("e-invoice system fields", () => {
+  const invoiceItems = [
+    item("invoice_provider", "invoice", "choice", { value: "manual", choices: ["manual", "nuonuo", "baiwang"] }),
+    item("invoice_nuonuo_app_key", "invoice"),
+    item("invoice_nuonuo_app_secret", "invoice", "secret"),
+    item("invoice_baiwang_app_key", "invoice"),
+    item("invoice_baiwang_user_salt", "invoice", "secret"),
+    item("invoice_baiwang_terminal_code", "invoice"),
+    item("invoice_seller_tax_id", "invoice"),
+  ];
+  const byKey = new Map(invoiceItems.map((it) => [it.key, it]));
+  const visible = (draft: Record<string, string>) =>
+    keysOf(invoiceItems.filter((it) => fieldVisible(it, effectiveValues(byKey, draft))));
+
+  it("manual issuing shows no credentials; a chosen system shows its own only", () => {
+    expect(visible({})).toEqual(["invoice_provider", "invoice_seller_tax_id"]);
+    expect(visible({ invoice_provider: "nuonuo" })).toEqual([
+      "invoice_provider",
+      "invoice_nuonuo_app_key",
+      "invoice_nuonuo_app_secret",
+      "invoice_seller_tax_id",
+    ]);
+    expect(visible({ invoice_provider: "baiwang" })).toEqual([
+      "invoice_provider",
+      "invoice_baiwang_app_key",
+      "invoice_baiwang_user_salt",
+      "invoice_baiwang_terminal_code",
+      "invoice_seller_tax_id",
+    ]);
+  });
+
+  it("incomplete credentials list the empty sign-in fields of the saved system, not the optional terminal", () => {
+    const saved = new Map(
+      invoiceItems.map((it) => [it.key, it.key === "invoice_provider" ? { ...it, value: "baiwang" } : it]),
+    );
+    const warning: ConfigWarning = { key: "invoice_provider", level: "error", code: "config.invoice_credentials" };
+    expect(pendingOf([warning], saved, () => true).fields).toEqual([
+      "invoice_baiwang_app_key",
+      "invoice_baiwang_app_secret",
+      "invoice_baiwang_username",
+      "invoice_baiwang_password",
+      "invoice_baiwang_user_salt",
+    ]);
+  });
+});
+
 describe("what a section still lacks", () => {
   const captcha: ConfigWarning = { key: "captcha_enabled", level: "error", code: "config.captcha_credentials" };
   const known = (code: string) => code !== "config.new_rule";

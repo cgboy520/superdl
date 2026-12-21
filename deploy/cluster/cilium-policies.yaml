@@ -18,8 +18,10 @@ spec:
             - {port: "6443", protocol: TCP}
 ---
 # Third-party providers by FQDN: every fixed host the backend calls (SMS, CAPTCHA, identity
-# verification, payment channels). apps/api/tests/test_egress_allowlist.py fails when the code
-# calls a host that is not listed here. The DNS rule lets the Cilium DNS proxy learn the addresses.
+# verification, payment channels, e-invoice services), plus the domains the e-invoice services
+# serve invoice files from (by pattern: the services name the file host in each answer).
+# apps/api/tests/test_egress_allowlist.py fails when the code calls a host that is not listed here.
+# The DNS rule lets the Cilium DNS proxy learn the addresses.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -51,6 +53,12 @@ spec:
         - matchName: openapi.alipay.com
         - matchName: api.mch.weixin.qq.com
         - matchName: api.stripe.com
+        - matchName: sdk.nuonuo.com
+        - matchName: open.nuonuo.com
+        - matchName: openapi.baiwang.com
+        - matchPattern: "*.jss.com.cn"
+        - matchPattern: "*.nuonuo.com"
+        - matchPattern: "*.baiwang.com"
       toPorts:
         - ports:
             - {port: "443", protocol: TCP}

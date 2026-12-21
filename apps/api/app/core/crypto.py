@@ -145,3 +145,8 @@ def hash_node_token(token: str) -> str:
 
 def hash_node_token_candidates(token: str) -> list[str]:
     return _hmac_candidates(f"node-enroll|{token}")
+
+
+def hash_credentials(domain: str, *parts: str) -> str:
+    """Keyed digest of a credential set, to notice when it changes (domain prefix credentials|)."""
+    return _hmac_candidates("credentials|" + "|".join((domain, *parts)))[0]

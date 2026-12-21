@@ -4,6 +4,7 @@
 from app.core.errors import conflict
 from app.core.platform_config import RuntimeConfig
 from app.modules.billing.invoice_providers.base import (
+    Action,
     FileFormat,
     InvoiceKind,
     InvoiceLine,
@@ -39,6 +40,7 @@ def get_provider(name: str, cfg: RuntimeConfig) -> InvoiceProvider:
 __all__ = [
     "MANUAL",
     "PROVIDERS",
+    "Action",
     "FileFormat",
     "InvoiceKind",
     "InvoiceLine",
