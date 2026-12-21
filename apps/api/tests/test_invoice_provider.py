@@ -1,11 +1,11 @@
-"""The e-invoice provider seam: hand-off through the outbox, the outcome by patrol query or
-callback, failures back to finance, automatic issue and red-flush. A fake provider is registered
-for the test only; the shipped registry holds `manual` alone."""
+"""The e-invoice provider seam: hand-off through the outbox, the outcome by patrol query (with
+backoff and a give-up deadline) or callback, failures back to finance, automatic issue and
+red-flush. A fake provider is registered for the test only."""
 
 # pyright: reportPrivateUsage=false
 
 import dataclasses
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import ClassVar
 
@@ -20,6 +20,7 @@ from app.core.platform_config import SETTING_SPECS
 from app.modules.billing import invoice_dispatch, webhooks_router
 from app.modules.billing.invoice_providers import (
     PROVIDERS,
+    Action,
     IssueRequest,
     ProviderError,
     ProviderFile,
@@ -36,6 +37,7 @@ from tests.test_invoices import add_title, apply_invoice, consumer
 class FakeProvider:
     issued: ClassVar[list[IssueRequest]] = []
     reversed: ClassVar[list[ReverseRequest]] = []
+    queried: ClassVar[list[tuple[str, Action]]] = []
     results: ClassVar[dict[str, ProviderResult]] = {}
     fail: ClassVar[ProviderError | None] = None
 
@@ -50,7 +52,8 @@ class FakeProvider:
     async def reverse(self, req: ReverseRequest) -> None:
         FakeProvider.reversed.append(req)
 
-    async def query(self, serial: str) -> ProviderResult:
+    async def query(self, serial: str, action: Action) -> ProviderResult:
+        FakeProvider.queried.append((serial, action))
         return FakeProvider.results.get(serial, ProviderResult(serial=serial, status="processing"))
 
     async def parse_callback(self, headers: dict[str, str], body: bytes) -> ProviderResult | None:
@@ -62,10 +65,14 @@ class FakeProvider:
 @pytest.fixture
 async def fake_provider(sm, monkeypatch):
     FakeProvider.issued, FakeProvider.reversed, FakeProvider.results = [], [], {}
+    FakeProvider.queried = []
     FakeProvider.fail = None
     spec = ProviderSpec(name="fake", factory=FakeProvider, webhook_path="fake")
     monkeypatch.setitem(PROVIDERS, "fake", spec)
-    choices = dataclasses.replace(SETTING_SPECS["invoice_provider"], choices=("manual", "fake"))
+    choices = dataclasses.replace(
+        SETTING_SPECS["invoice_provider"],
+        choices=(*SETTING_SPECS["invoice_provider"].choices, "fake"),
+    )
     monkeypatch.setitem(SETTING_SPECS, "invoice_provider", choices)
     for key, value in (
         ("invoice_provider", "fake"),
@@ -99,7 +106,16 @@ async def _invoice(sm, iid: int) -> Invoice:
 
 def test_shipped_registry_matches_the_setting_choices():
     """A provider added to one place and not the other cannot be configured or cannot run."""
-    assert tuple(PROVIDERS) == SETTING_SPECS["invoice_provider"].choices == ("manual",)
+    assert tuple(PROVIDERS) == SETTING_SPECS["invoice_provider"].choices
+    assert tuple(PROVIDERS) == ("manual", "nuonuo", "baiwang")
+
+
+def test_serial_fits_a_provider_order_number():
+    """Nuonuo caps the order number at 20 letters and digits: a longer serial is refused."""
+    for action in ("issue", "reverse"):
+        serial = invoice_dispatch._serial(action)
+        assert len(serial) <= 20 and serial.isalnum()
+        assert serial[0] == ("B" if action == "issue" else "R")
 
 
 async def test_issue_through_provider_and_patrol(client: AsyncClient, sm, fake_provider):
@@ -116,7 +132,9 @@ async def test_issue_through_provider_and_patrol(client: AsyncClient, sm, fake_p
         "queried": 1,
         "applied": 0,
         "failed": 0,
+        "expired": 0,
     }
+    assert FakeProvider.queried == [(req.serial, "issue")]
     issued_at = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
     FakeProvider.results[req.serial] = ProviderResult(
         serial=req.serial,
@@ -240,3 +258,54 @@ async def test_red_flush_through_provider(client: AsyncClient, sm, fake_provider
     summary = (await client.get("/api/v1/billing/invoices/summary", headers=headers)).json()
     assert summary["available"] == "60.00"
     assert await add_title(client, headers, name="Reissue Co.")
+
+
+async def test_patrol_backs_off_between_questions(
+    client: AsyncClient, sm, fake_provider, monkeypatch
+):
+    """A call without an outcome is asked about after 60 s, then after twice the previous wait;
+    asking every round would spend the provider's quota on a 72-hour confirmation."""
+    monkeypatch.setattr(invoice_dispatch, "POLL_AFTER", timedelta(seconds=60))
+    _headers, _finance, iid = await _sent(client, sm, "prov-8@test.local")
+    await drain(sm)
+    assert (await invoice_dispatch.invoice_provider_patrol(sm))["queried"] == 0
+    sent = (await _invoice(sm, iid)).provider_sent_at
+    assert sent is not None
+    async with sm() as session:
+        await session.execute(
+            update(Invoice)
+            .where(Invoice.id == iid)
+            .values(provider_sent_at=sent - timedelta(seconds=61))
+        )
+        await session.commit()
+    assert (await invoice_dispatch.invoice_provider_patrol(sm))["queried"] == 1
+    inv = await _invoice(sm, iid)
+    assert (inv.provider_polls, inv.provider_polled_at is not None) == (1, True)
+    assert (await invoice_dispatch.invoice_provider_patrol(sm))["queried"] == 0
+    async with sm() as session:
+        await session.execute(
+            update(Invoice)
+            .where(Invoice.id == iid)
+            .values(provider_polled_at=datetime.now(UTC) - timedelta(seconds=121))
+        )
+        await session.commit()
+    assert (await invoice_dispatch.invoice_provider_patrol(sm))["queried"] == 1
+
+
+async def test_call_without_outcome_goes_back_to_finance(client: AsyncClient, sm, fake_provider):
+    """An issue still open after 24 hours returns to pending with the error and a notice, so the
+    invoice is not stuck with no action left to finance."""
+    _headers, _finance, iid = await _sent(client, sm, "prov-9@test.local")
+    await drain(sm)
+    async with sm() as session:
+        await session.execute(
+            update(Invoice)
+            .where(Invoice.id == iid)
+            .values(provider_sent_at=datetime.now(UTC) - timedelta(hours=25))
+        )
+        await session.commit()
+    counts = await invoice_dispatch.invoice_provider_patrol(sm)
+    assert (counts["expired"], counts["queried"]) == (1, 0)
+    inv = await _invoice(sm, iid)
+    assert (inv.status, inv.provider_pending) == ("pending", False)
+    assert inv.last_error is not None and "24 hours" in inv.last_error

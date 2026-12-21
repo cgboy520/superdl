@@ -455,9 +455,41 @@ class RuntimeConfig:
         "invoice",
         "choice",
         default="manual",
-        choices=("manual",),
+        choices=("manual", "nuonuo", "baiwang"),
         hint="manual = finance issues each invoice in the tax system and records its number and"
-        " files here; an e-invoice provider issues and red-flushes through its API",
+        " files here; nuonuo (Nuonuo, also for Aisino customers) / baiwang (Baiwang Cloud) issue"
+        " and red-flush through their API",
+    )
+    invoice_nuonuo_app_key: str = _setting(
+        "invoice",
+        "str",
+        pattern=r"[0-9A-Za-z_-]{1,64}",
+        hint="App key of the self-use app on the Nuonuo open platform",
+    )
+    invoice_nuonuo_app_secret: str = _setting("invoice", "secret", max_len=128)
+    invoice_baiwang_app_key: str = _setting(
+        "invoice",
+        "str",
+        pattern=r"[0-9A-Za-z_-]{1,64}",
+        hint="App key of the app on the Baiwang Cloud open platform",
+    )
+    invoice_baiwang_app_secret: str = _setting("invoice", "secret", max_len=128)
+    invoice_baiwang_username: str = _setting(
+        "invoice",
+        "str",
+        pattern=_SINGLE_LINE,
+        max_len=64,
+        hint="Baiwang Cloud account the app signs in with",
+    )
+    invoice_baiwang_password: str = _setting("invoice", "secret", max_len=128)
+    invoice_baiwang_user_salt: str = _setting(
+        "invoice", "secret", max_len=128, hint="User salt Baiwang issues with the account"
+    )
+    invoice_baiwang_terminal_code: str = _setting(
+        "invoice",
+        "str",
+        pattern=r"[0-9A-Za-z_-]{0,64}",
+        hint="Invoicing terminal when the seller has several in Baiwang; empty = the default",
     )
     invoice_auto_issue: bool = _setting(
         "invoice",
@@ -936,9 +968,36 @@ _INVOICE_PROVIDER_FIELDS = (
 )
 
 
+#: Settings each e-invoice provider needs before it can sign in.
+_INVOICE_CREDENTIALS = {
+    "nuonuo": ("invoice_nuonuo_app_key", "invoice_nuonuo_app_secret"),
+    "baiwang": (
+        "invoice_baiwang_app_key",
+        "invoice_baiwang_app_secret",
+        "invoice_baiwang_username",
+        "invoice_baiwang_password",
+        "invoice_baiwang_user_salt",
+    ),
+}
+
+
+def _invoice_credentials_warning(cfg: RuntimeConfig) -> list[ConfigWarning]:
+    keys = _INVOICE_CREDENTIALS.get(cfg.invoice_provider, ())
+    if all(getattr(cfg, k) for k in keys):
+        return []
+    return [
+        ConfigWarning(
+            "invoice_provider",
+            "error",
+            "The e-invoice provider's credentials are incomplete: issuing will fail",
+            "config.invoice_credentials",
+        )
+    ]
+
+
 def _invoice_warnings(cfg: RuntimeConfig) -> list[ConfigWarning]:
-    """Automatic issue without an e-invoice provider (warning); a provider without the seller and
-    line fields it must send (error)."""
+    """Automatic issue without an e-invoice provider (warning); a provider without its
+    credentials, or without the seller and line fields it must send (errors)."""
     if cfg.invoice_provider in ("", "manual"):
         if not cfg.invoice_auto_issue:
             return []
@@ -950,17 +1009,19 @@ def _invoice_warnings(cfg: RuntimeConfig) -> list[ConfigWarning]:
                 "config.invoice_auto_manual",
             )
         ]
+    out = _invoice_credentials_warning(cfg)
     missing = [k for k in _INVOICE_PROVIDER_FIELDS if not getattr(cfg, k)]
     if not missing and cfg.company_name:
-        return []
+        return out
     return [
+        *out,
         ConfigWarning(
             "invoice_provider",
             "error",
             "The e-invoice provider needs the seller name, tax ID, line name, tax code and rate:"
             " issuing will fail",
             "config.invoice_seller_incomplete",
-        )
+        ),
     ]
 
 

@@ -21,6 +21,11 @@ CONTENT_TYPES = {"pdf": "application/pdf", "ofd": "application/ofd", "xml": "app
 _MAGIC = {"pdf": (b"%PDF-",), "ofd": (b"PK\x03\x04",), "xml": (b"<?xml", b"\xef\xbb\xbf<?xml")}
 
 
+def acceptable(content: bytes, fmt: str) -> bool:
+    """Within the size cap and leading with the format's signature."""
+    return 0 < len(content) <= INVOICE_FILE_MAX_BYTES and content.startswith(_MAGIC[fmt])
+
+
 def decode_upload(content_base64: str, fmt: str) -> bytes:
     """Base64 → bytes within the size cap, whose leading bytes match the format."""
     try:

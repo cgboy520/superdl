@@ -551,6 +551,7 @@
     "config_email_settings": "Email settings are incomplete: emails cannot be sent",
     "config_image_allowlist_empty": "No image source is allowed: set the registry address",
     "config_invoice_auto_manual": "Automatic invoicing is on without an e-invoice system: requests still wait for finance",
+    "config_invoice_credentials": "The e-invoice system's credentials are incomplete: invoices cannot be issued",
     "config_invoice_seller_incomplete": "The e-invoice system lacks seller or line details: invoices cannot be issued",
     "config_payment_currency": "{{channel}} cannot settle in {{currency}}: its orders are refused",
     "config_prod_forbidden_admin_mfa_enabled": "Admin two-factor is off in production: a leaked password is enough to sign in",

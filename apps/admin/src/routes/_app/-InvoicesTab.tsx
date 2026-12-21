@@ -50,6 +50,7 @@ import { canWriteFinance, useAdminRole } from "../../stores/auth";
 import { INVOICE_KINDS, idParam, useFinanceFilters } from "./-financeFilters";
 import { IssueInvoiceModal, ReverseInvoiceModal, UploadInvoiceFileModal, useInvoiceTarget } from "./-InvoiceModals";
 import { type InvoiceAction, invoiceActions, taxRatePercent } from "./-invoiceModel";
+import { useSettingsCopy } from "./-settingsFields";
 
 type Dialog = { kind: "issue" | "reverse" | "complete" | "upload"; row: InvoiceRow } | null;
 
@@ -110,6 +111,7 @@ export function InvoicesTab() {
   const gate = canWriteFinance(role) ? undefined : t("finance.financeOnly");
   const qc = useQueryClient();
   const provider = useConfiguredProvider();
+  const copy = useSettingsCopy();
   const describe = useInvoiceTarget();
   const { search, setFilters } = useFinanceFilters();
   const { i_status: status, i_kind: kind, i_q: urlQ, i_uid: uid } = search;
@@ -318,7 +320,7 @@ export function InvoicesTab() {
                   label: t("finance.invoiceIssuedBy"),
                   value: r.issued_at
                     ? joined([
-                        r.issued_by ? (r.issued_by_name ?? `#${r.issued_by}`) : r.provider,
+                        r.issued_by ? (r.issued_by_name ?? `#${r.issued_by}`) : r.provider && copy.option(r.provider),
                         formatDateTime(r.issued_at),
                       ])
                     : null,
@@ -337,6 +339,7 @@ export function InvoicesTab() {
                       ])
                     : null,
                 },
+                { label: t("finance.invoiceProviderSerial"), value: r.provider_serial, mono: true },
                 { label: t("finance.invoiceLastError"), value: r.last_error },
                 {
                   label: t("finance.invoiceFiles"),

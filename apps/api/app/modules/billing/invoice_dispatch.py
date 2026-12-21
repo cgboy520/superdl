@@ -2,10 +2,12 @@
 worker), the outcome read back by the patrol or pushed by callback, both applied by
 `apply_result`. `provider_pending` marks an invoice whose call is with the provider."""
 
+import secrets
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.components import WorkerComponent
@@ -16,6 +18,7 @@ from app.core.platform_config import RuntimeConfig, get_runtime_config
 from app.core.timeutil import now_utc
 from app.modules.billing import invoice_files, invoice_notices
 from app.modules.billing.invoice_providers import (
+    Action,
     InvoiceLine,
     IssueRequest,
     Party,
@@ -32,9 +35,17 @@ ISSUE_TASK = "billing.invoice_issue"
 REVERSE_TASK = "billing.invoice_reverse"
 #: Attempts of one call before the invoice goes back to finance with the error.
 TASK_ATTEMPTS = 5
-#: Age of a pending call before the patrol asks the provider for its outcome.
+#: Age of a pending call before the patrol first asks the provider for its outcome; each later
+#: question waits twice as long as the one before, at most POLL_MAX.
 POLL_AFTER = timedelta(seconds=60)
+POLL_MAX = timedelta(minutes=30)
 POLL_BATCH = 100
+#: A call still without an outcome after this long goes back to finance (a red-flush may wait
+#: 72 hours for the buyer's confirmation).
+GIVE_UP_AFTER: dict[Action, timedelta] = {
+    "issue": timedelta(hours=24),
+    "reverse": timedelta(hours=96),
+}
 _RETRY = RetryPolicy(max_retries=TASK_ATTEMPTS)
 _ERROR_MAX = 256
 
@@ -47,15 +58,20 @@ def stamp_tax(inv: Invoice, cfg: RuntimeConfig) -> None:
     inv.tax_amount = tax_included(inv.amount, rate) if rate is not None else None
 
 
-def _serial(inv: Invoice, action: str) -> str:
-    return f"{inv.request_no}{'B' if action == 'issue' else 'R'}{inv.attempts}"
+def _serial(action: str) -> str:
+    """B (issue) or R (red-flush), the UTC send time and 6 hex: 19 letters and digits, within
+    the 20 a provider accepts as order number."""
+    return f"{'B' if action == 'issue' else 'R'}{now_utc():%y%m%d%H%M%S}{secrets.token_hex(3)}"
 
 
 def _send(session: AsyncSession, inv: Invoice, action: str) -> None:
     inv.provider_pending = True
     inv.attempts += 1
     inv.last_error = None
-    inv.provider_serial = _serial(inv, action)
+    inv.provider_serial = _serial(action)
+    inv.provider_sent_at = now_utc()
+    inv.provider_polled_at = None
+    inv.provider_polls = 0
     enqueue(
         session,
         ISSUE_TASK if action == "issue" else REVERSE_TASK,
@@ -269,32 +285,113 @@ async def apply_result(session: AsyncSession, result: ProviderResult) -> bool:
     return True
 
 
-async def invoice_provider_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """Ask the provider for the outcome of calls older than POLL_AFTER; one transaction each."""
-    counts = {"queried": 0, "applied": 0, "failed": 0}
+@dataclass(frozen=True)
+class _Outstanding:
+    """A call with the provider as the patrol sees it."""
+
+    provider: str
+    serial: str
+    action: Action
+    sent_at: datetime | None
+    polled_at: datetime | None
+    polls: int
+
+    def due(self, now: datetime) -> bool:
+        """First question POLL_AFTER after sending, then twice the previous wait, at most
+        POLL_MAX."""
+        if self.polled_at is None:
+            return self.sent_at is None or self.sent_at <= now - POLL_AFTER
+        return self.polled_at <= now - min(POLL_AFTER * 2 ** min(self.polls, 10), POLL_MAX)
+
+    def expired(self, now: datetime) -> bool:
+        return self.sent_at is not None and now - self.sent_at > GIVE_UP_AFTER[self.action]
+
+
+async def _outstanding(session: AsyncSession) -> list[_Outstanding]:
+    rows = await session.execute(
+        select(
+            Invoice.provider,
+            Invoice.provider_serial,
+            Invoice.status,
+            Invoice.provider_sent_at,
+            Invoice.provider_polled_at,
+            Invoice.provider_polls,
+        )
+        .where(Invoice.provider_pending)
+        .order_by(Invoice.provider_polled_at.asc().nulls_first(), Invoice.id)
+        .limit(POLL_BATCH)
+    )
+    return [
+        _Outstanding(
+            provider, serial, "issue" if status == "issuing" else "reverse", sent, polled, polls
+        )
+        for provider, serial, status, sent, polled, polls in rows
+        if provider is not None and serial is not None
+    ]
+
+
+async def _mark_polled(session: AsyncSession, serial: str) -> None:
+    await session.execute(
+        update(Invoice)
+        .where(Invoice.provider_serial == serial, Invoice.provider_pending)
+        .values(provider_polled_at=func.now(), provider_polls=Invoice.provider_polls + 1)
+    )
+
+
+async def _expire(sm: async_sessionmaker[AsyncSession], call: _Outstanding) -> None:
+    hours = int(GIVE_UP_AFTER[call.action].total_seconds() // 3600)
     async with sm() as session:
-        rows = (
-            await session.execute(
-                select(Invoice.provider, Invoice.provider_serial)
-                .where(Invoice.provider_pending, Invoice.updated_at < now_utc() - POLL_AFTER)
-                .order_by(Invoice.updated_at)
-                .limit(POLL_BATCH)
-            )
-        ).all()
+        await _give_back(
+            session,
+            call.serial,
+            call.action,
+            f"no outcome from the e-invoice system after {hours} hours: check the invoice there"
+            " before sending it again",
+        )
+        await session.commit()
+
+
+async def _poll(
+    sm: async_sessionmaker[AsyncSession], cfg: RuntimeConfig, call: _Outstanding
+) -> bool | None:
+    """Query one call and apply its outcome; True = applied, False = no outcome yet, None = the
+    query failed. Both of the latter count as a question for the backoff."""
+    try:
+        result = await get_provider(call.provider, cfg).query(call.serial, call.action)
+    except Exception:
+        logger.exception("invoice_provider_query_failed", serial=call.serial)
+        result = None
+    async with sm() as session:
+        applied = result is not None and await apply_result(session, result)
+        if not applied:
+            await _mark_polled(session, call.serial)
+        await session.commit()
+    if applied:
+        return True
+    return None if result is None else False
+
+
+async def invoice_provider_patrol(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]:
+    """Ask the provider for the outcome of every outstanding call that is due; a call past
+    GIVE_UP_AFTER goes back to finance instead. One transaction each."""
+    counts = {"queried": 0, "applied": 0, "failed": 0, "expired": 0}
+    now = now_utc()
+    async with sm() as session:
+        calls = await _outstanding(session)
         cfg = await get_runtime_config(session)
-    for name, serial in rows:
-        if name is None or serial is None:
+    for call in calls:
+        if not call.due(now):
+            continue
+        if call.expired(now):
+            await _expire(sm, call)
+            counts["expired"] += 1
             continue
         counts["queried"] += 1
-        try:
-            result = await get_provider(name, cfg).query(serial)
-            async with sm() as session:
-                if await apply_result(session, result):
-                    counts["applied"] += 1
-                await session.commit()
-        except Exception:
+        outcome = await _poll(sm, cfg, call)
+        if outcome is None:
             counts["failed"] += 1
-            logger.exception("invoice_provider_query_failed", serial=serial)
+        elif outcome:
+            counts["applied"] += 1
     return counts
 
 

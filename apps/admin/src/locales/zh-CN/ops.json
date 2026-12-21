@@ -551,6 +551,7 @@
     "config_email_settings": "邮件设置不全：邮件发不出",
     "config_image_allowlist_empty": "没有允许的镜像来源：请填写镜像仓库地址",
     "config_invoice_auto_manual": "已开启自动开票但未接入电子发票系统:申请仍需财务处理",
+    "config_invoice_credentials": "电子发票系统凭据不全：无法开票",
     "config_invoice_seller_incomplete": "电子发票系统缺少销售方或开票项目信息:无法开票",
     "config_payment_currency": "{{channel}} 不支持 {{currency}} 结算：订单会被拒绝",
     "config_prod_forbidden_admin_mfa_enabled": "生产环境关闭了管理员两步验证：密码泄露即可登录",
