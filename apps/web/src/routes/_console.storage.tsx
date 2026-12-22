@@ -440,6 +440,7 @@ function StoragePage() {
           <Table<DiskOut>
             rowKey="uuid"
             loading={isLoading}
+            locale={{ emptyText: <Skeleton active title={false} paragraph={{ rows: 3 }} /> }}
             pagination={false}
             dataSource={disks}
             columns={[

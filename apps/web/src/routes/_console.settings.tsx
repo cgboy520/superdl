@@ -30,6 +30,7 @@ import { useMe, useMyDeletionRequest, usePolicies, useSiteConfig, useSshKeys } f
 import { ResponsiveTable } from "../components/ResponsiveTable";
 import { WarnThresholdField } from "../components/WarnThresholdField";
 import { ChangePasswordModal } from "../components/account/ChangePasswordModal";
+import { GenerateKey } from "../components/create/GenerateKey";
 import { HelpLink } from "../features/help/HelpLink";
 import { KycTab } from "../features/kyc/KycTab";
 import { requireAuth } from "../lib/guard";
@@ -193,6 +194,7 @@ function SshTab() {
             ]}
           />
         )}
+        <GenerateKey offered />
         <Form form={form} layout="vertical" onFinish={(v: { name: string; public_key: string }) => addKey.mutate(v)}>
           <Form.Item
             name="name"

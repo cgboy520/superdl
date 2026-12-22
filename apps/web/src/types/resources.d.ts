@@ -2414,6 +2414,15 @@ export default interface Resources {
       "toOnDemandOk": "已转为按量计费,这台实例不会再被回收",
       "toOnDemandTitle": "转为按量计费?"
     },
+    "sshKey": {
+      "downloadAgain": "重新下载",
+      "downloaded": "私钥已下载:{{file}}",
+      "failed": "密钥生成失败,请重试或粘贴已有公钥",
+      "generate": "生成密钥",
+      "generateNote": "私钥会下载到你的电脑,也可在下方粘贴已有公钥",
+      "howToUse": "如何使用",
+      "keepIt": "平台不保存私钥,请妥善保管"
+    },
     "storage": {
       "ackDataWipe": "我确认盘内数据将被清除且不可恢复",
       "addExpand": "扩容 {{path}}",
