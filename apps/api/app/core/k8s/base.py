@@ -46,8 +46,8 @@ STARTUP_PROBE_PERIOD_SECONDS = 10
 
 GATEWAY_NAMESPACE = "superdl"
 GATEWAY_NAME = "superdl"
-GATEWAY_APP_LISTENER = "app-https"
-GATEWAY_SVC_LISTENER = "svc-https"
+GATEWAY_APP_LISTENER = "app"
+GATEWAY_SVC_LISTENER = "svc"
 GATEWAY_API_GROUP = "gateway.networking.k8s.io"
 GATEWAY_API_VERSION = "v1"
 HTTPROUTE_PLURAL = "httproutes"
@@ -632,7 +632,7 @@ class ClusterProbe:
     kata_runtimeclass: bool = False
     nvidia_runtimeclass: bool = False
     gateway_ready: bool = False
-    cert_manager_ready: bool = False
+    tls_edge_ready: bool = False
     nodes_ready: int = 0
     nodes_total: int = 0
     ceph_csi_ready: bool = False

@@ -248,6 +248,7 @@ def _register_module_routers(app: FastAPI) -> None:
     from app.modules.publicip.router import router as public_ip_router
     from app.modules.services.endpoint_auth_router import router as endpoint_auth_router
     from app.modules.services.router import router as services_router
+    from app.modules.services.tls_allow_router import router as tls_allow_router
     from app.modules.tickets.router import router as tickets_router
 
     app.include_router(account_router, prefix="/api/v1")
@@ -269,6 +270,7 @@ def _register_module_routers(app: FastAPI) -> None:
     app.include_router(legal_router, prefix="/api/v1")
     app.include_router(admin_router, prefix="/api/admin/v1")
     app.include_router(endpoint_auth_router, prefix="/api/internal/v1")
+    app.include_router(tls_allow_router, prefix="/api/internal/v1")
 
 
 app = create_app()

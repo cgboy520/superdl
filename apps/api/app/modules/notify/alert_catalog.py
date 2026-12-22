@@ -65,25 +65,25 @@ PLATFORM_RULES: dict[str, AlertRule] = {
     "GpuTelemetryMissing": _r(
         JOURNEY_OBSERVABILITY, "No GPU metrics", "Check the GPU metrics collector on the nodes."
     ),
-    "CertExpiringSoon": _r(
-        JOURNEY_CERTS, "Certificate expires in 7 days", "Check automatic renewal."
-    ),
-    "CertExpiringCritical": _r(
-        JOURNEY_CERTS, "Certificate expires in 48 hours", "Renew the certificate by hand now."
-    ),
-    "CertManagerMetricsMissing": _r(
-        JOURNEY_CERTS,
-        "Certificate monitoring silent",
-        "Expiry warnings are blind. Check the certificate component.",
-    ),
     "PlatformCertExpiringSoon": _r(
-        JOURNEY_CERTS, "Site certificate expires in 14 days", "Check the renewal job on the host."
+        JOURNEY_CERTS,
+        "Site certificate expires in 14 days",
+        "Renewal is failing. Check the HTTPS entry under Platform status.",
     ),
     "PlatformCertExpiringCritical": _r(
-        JOURNEY_CERTS, "Site certificate expires in 3 days", "Renew the site certificate by hand."
+        JOURNEY_CERTS,
+        "Site certificate expires in 3 days",
+        "Renewal keeps failing. Fix the HTTPS entry now.",
     ),
-    "CertNotReady": _r(
-        JOURNEY_CERTS, "Certificate not issued", "Check the issuance events and the DNS records."
+    "PlatformCertProbeFailing": _r(
+        JOURNEY_CERTS,
+        "Site certificate cannot be read",
+        "Check the HTTPS entry under Platform status.",
+    ),
+    "InstanceCertIssueFailing": _r(
+        JOURNEY_CREATE,
+        "New instances get no certificate",
+        "Their web entry does not open. Check the HTTPS entry and its issuers.",
     ),
     "OutboxTaskDead": _r(
         JOURNEY_CREATE, "Background task failed", "Retry it under Platform status › Failed tasks."

@@ -1552,7 +1552,6 @@ export default interface Resources {
           "namespace": "命名空间",
           "node": "节点",
           "nodeSelector": "节点选择器",
-          "notAfter": "到期",
           "phase": "阶段",
           "pool": "池",
           "port": "端口",
@@ -1570,7 +1569,6 @@ export default interface Resources {
         "commands": "排查命令",
         "criterion": {
           "admission": "平台的准入策略全部存在，且绑定为 Deny",
-          "cert_manager": "cert-manager 的控制器、webhook、cainjector 均就绪",
           "dcgm": "dcgm-exporter DaemonSet 的就绪数等于期望数",
           "gateway": "Gateway superdl 的 Programmed 为 True，listener 逐个判断",
           "gpu_operator": "gpu-operator 命名空间下每个 operand DaemonSet 全部就绪",
@@ -1580,7 +1578,8 @@ export default interface Resources {
           "monitoring": "Prometheus StatefulSet 至少 1 个副本就绪",
           "nodes": "每个节点的 Ready 条件为 True 且未停售",
           "nvidia_runtimeclass": "RuntimeClass nvidia 存在",
-          "storage": "CephFS CSI 已注册，节点插件在每台节点运行，存储集群可达"
+          "storage": "CephFS CSI 已注册，节点插件在每台节点运行，存储集群可达",
+          "tls_edge": "Deployment superdl-caddy 的副本全部就绪"
         },
         "fact": {
           "address": "入口地址",
@@ -1593,9 +1592,6 @@ export default interface Resources {
           "cephError": "最近错误",
           "cephQuotaGib": "组配额(GiB)",
           "cephUsedGib": "已用(GiB)",
-          "certificates": "证书数",
-          "components": "组件就绪",
-          "controller": "控制器",
           "csiDriver": "CSI 驱动",
           "devicePlugin": "设备插件",
           "driverVersion": "驱动版本",
@@ -1619,11 +1615,11 @@ export default interface Resources {
           "prometheus": "Prometheus",
           "ready": "可调度",
           "reason": "原因",
+          "replicas": "副本就绪",
           "runtimeClass": "RuntimeClass",
           "sampleAgeSeconds": "最新样本(秒前)",
           "scheduler": "调度器",
           "scrapeTargets": "抓取目标",
-          "soonestExpiry": "最近到期",
           "unschedulable": "已封锁"
         },
         "fix": "修复命令",
@@ -1652,7 +1648,6 @@ export default interface Resources {
       "historyEmpty": "最近没有变化",
       "impact": {
         "admission": "实例启动时不再经过平台的安全检查，已移除的节点可以重新加入。",
-        "cert_manager": "证书无法签发和续期。",
         "dcgm": "节点和实例的显卡曲线没有数据。",
         "gateway": "用户打不开实例的网页入口。",
         "gpu_operator": "平台读不到显卡数量和驱动版本，共享型实例可能无法创建。",
@@ -1662,7 +1657,8 @@ export default interface Resources {
         "monitoring": "监控图表没有数据，告警可能发不出。",
         "nodes": "离线或停售节点上的卡不可售，新实例不会分到这些节点。",
         "nvidia_runtimeclass": "共享型实例里看不到显卡。",
-        "storage": "实例无法启动，数据盘无法创建或扩容；运行中的实例不受影响。"
+        "storage": "实例无法启动，数据盘无法创建或扩容；运行中的实例不受影响。",
+        "tls_edge": "控制台、API 和实例的网页入口都打不开。"
       },
       "journeys": "业务链路",
       "since": "{{time}}起",
@@ -2292,22 +2288,6 @@ export default interface Resources {
         "action": "实例无法启动，检查到存储集群的网络。",
         "title": "连不上存储"
       },
-      "CertExpiringCritical": {
-        "action": "立即手动续期。",
-        "title": "证书 48 小时内到期"
-      },
-      "CertExpiringSoon": {
-        "action": "检查自动续期是否正常。",
-        "title": "证书 7 天内到期"
-      },
-      "CertManagerMetricsMissing": {
-        "action": "到期提醒已失效，检查证书组件。",
-        "title": "证书监控没有数据"
-      },
-      "CertNotReady": {
-        "action": "查看签发事件和域名解析记录。",
-        "title": "证书没有签发成功"
-      },
       "EndpointAuthDenialSustained": {
         "action": "在日志里找到对应服务并更换密钥。",
         "title": "有人在猜服务密钥"
@@ -2331,6 +2311,10 @@ export default interface Resources {
       "HamiSchedulerDown": {
         "action": "共享型实例无法创建，到平台状态查看共享调度。",
         "title": "共享调度不可用"
+      },
+      "InstanceCertIssueFailing": {
+        "action": "实例的网页入口打不开，检查 HTTPS 入口和证书签发方。",
+        "title": "新实例拿不到证书"
       },
       "InstanceCreateFailureRateHigh": {
         "action": "查看平台状态和实例事件。",
@@ -2489,12 +2473,16 @@ export default interface Resources {
         "title": "查看实名信息次数偏多"
       },
       "PlatformCertExpiringCritical": {
-        "action": "手动续期站点证书。",
+        "action": "续期一直失败，立即处理 HTTPS 入口。",
         "title": "站点证书 3 天内到期"
       },
       "PlatformCertExpiringSoon": {
-        "action": "检查服务器上的续期任务。",
+        "action": "续期没有成功，到平台状态查看 HTTPS 入口。",
         "title": "站点证书 14 天内到期"
+      },
+      "PlatformCertProbeFailing": {
+        "action": "到平台状态查看 HTTPS 入口。",
+        "title": "读不到站点证书"
       },
       "ReconcileLeakAborted": {
         "action": "节点上来历不明的负载太多，请人工检查。",
@@ -2872,7 +2860,6 @@ export default interface Resources {
     },
     "component": {
       "admission": "准入策略",
-      "cert_manager": "证书",
       "dcgm": "显卡指标",
       "gateway": "实例入口",
       "gpu_operator": "显卡驱动",
@@ -2882,7 +2869,8 @@ export default interface Resources {
       "monitoring": "监控",
       "nodes": "节点",
       "nvidia_runtimeclass": "显卡运行环境",
-      "storage": "存储"
+      "storage": "存储",
+      "tls_edge": "HTTPS 入口"
     },
     "enroll": {
       "hostname_mismatch": "机器的主机名和填写的不一致",
@@ -2892,6 +2880,7 @@ export default interface Resources {
     },
     "job": {
       "balance_patrol": "检查余额",
+      "cert_probe": "检查站点证书",
       "cleanup_expired_rows": "清理过期记录",
       "close_expired_orders": "关闭过期订单",
       "custom_image_patrol": "检查用户镜像",

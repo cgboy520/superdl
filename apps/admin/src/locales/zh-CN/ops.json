@@ -48,22 +48,6 @@
       "action": "实例无法启动，检查到存储集群的网络。",
       "title": "连不上存储"
     },
-    "CertExpiringCritical": {
-      "action": "立即手动续期。",
-      "title": "证书 48 小时内到期"
-    },
-    "CertExpiringSoon": {
-      "action": "检查自动续期是否正常。",
-      "title": "证书 7 天内到期"
-    },
-    "CertManagerMetricsMissing": {
-      "action": "到期提醒已失效，检查证书组件。",
-      "title": "证书监控没有数据"
-    },
-    "CertNotReady": {
-      "action": "查看签发事件和域名解析记录。",
-      "title": "证书没有签发成功"
-    },
     "EndpointAuthDenialSustained": {
       "action": "在日志里找到对应服务并更换密钥。",
       "title": "有人在猜服务密钥"
@@ -87,6 +71,10 @@
     "HamiSchedulerDown": {
       "action": "共享型实例无法创建，到平台状态查看共享调度。",
       "title": "共享调度不可用"
+    },
+    "InstanceCertIssueFailing": {
+      "action": "实例的网页入口打不开，检查 HTTPS 入口和证书签发方。",
+      "title": "新实例拿不到证书"
     },
     "InstanceCreateFailureRateHigh": {
       "action": "查看平台状态和实例事件。",
@@ -245,12 +233,16 @@
       "title": "查看实名信息次数偏多"
     },
     "PlatformCertExpiringCritical": {
-      "action": "手动续期站点证书。",
+      "action": "续期一直失败，立即处理 HTTPS 入口。",
       "title": "站点证书 3 天内到期"
     },
     "PlatformCertExpiringSoon": {
-      "action": "检查服务器上的续期任务。",
+      "action": "续期没有成功，到平台状态查看 HTTPS 入口。",
       "title": "站点证书 14 天内到期"
+    },
+    "PlatformCertProbeFailing": {
+      "action": "到平台状态查看 HTTPS 入口。",
+      "title": "读不到站点证书"
     },
     "ReconcileLeakAborted": {
       "action": "节点上来历不明的负载太多，请人工检查。",
@@ -628,7 +620,6 @@
   },
   "component": {
     "admission": "准入策略",
-    "cert_manager": "证书",
     "dcgm": "显卡指标",
     "gateway": "实例入口",
     "gpu_operator": "显卡驱动",
@@ -638,7 +629,8 @@
     "monitoring": "监控",
     "nodes": "节点",
     "nvidia_runtimeclass": "显卡运行环境",
-    "storage": "存储"
+    "storage": "存储",
+    "tls_edge": "HTTPS 入口"
   },
   "enroll": {
     "hostname_mismatch": "机器的主机名和填写的不一致",
@@ -648,6 +640,7 @@
   },
   "job": {
     "balance_patrol": "检查余额",
+    "cert_probe": "检查站点证书",
     "cleanup_expired_rows": "清理过期记录",
     "close_expired_orders": "关闭过期订单",
     "custom_image_patrol": "检查用户镜像",

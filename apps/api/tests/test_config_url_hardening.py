@@ -51,8 +51,7 @@ def _prod_kwargs() -> dict:
         "cors_origins": ["https://console.superdl.cn"],
         "admin_host": "admin.superdl.cn",
         "admin_edge_token": "edge-token-for-tests",
-        "jupyter_domain_suffix": "app.superdl.cn",
-        "service_domain_suffix": "svc.superdl.cn",
+        "instance_domain_suffix": "app.superdl.cn",
         "public_base_url": "https://api.superdl.cn",
         "metrics_token": "mtoken",
         "config_encryption_key": _KEY,
@@ -93,11 +92,9 @@ class TestPublicBaseUrlShape:
     def test_accepts_normal_values(self, good: str):
         assert _settings(public_base_url=good).public_base_url == good
 
-    @pytest.mark.parametrize(
-        "name", ["jupyter_domain_suffix", "service_domain_suffix", "admin_host"]
-    )
+    @pytest.mark.parametrize("name", ["instance_domain_suffix", "admin_host", "tls_edge_addr"])
     def test_bare_hostname_settings_reject_metacharacters(self, name: str):
-        """The three domain settings refuse metacharacters alike."""
+        """The hostname settings refuse metacharacters alike."""
         with pytest.raises(ValidationError, match=name):
             _settings(**{name: 'evil.cn";id;#'})
 

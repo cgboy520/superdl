@@ -333,11 +333,11 @@ class TestClusterEndpoints:
         assert "detail" not in comp["nodes"]
         assert comp["nodes"]["headline"] == {"key": "ready", "value": "4/4", "tone": "normal"}
         gateway = comp["gateway"]
-        assert gateway["headline"]["value"] == "6/6"
+        assert gateway["headline"]["value"] == "5/5"
         names = {o["name"] for o in gateway["objects"]}
-        assert {"api-https", "app-https", "svc-https"} <= names
-        listener = next(o for o in gateway["objects"] if o["name"] == "svc-https")
-        assert listener["fields"]["port"] == "443"
+        assert {"api", "app", "svc"} <= names
+        listener = next(o for o in gateway["objects"] if o["name"] == "svc")
+        assert listener["fields"]["port"] == "8081"
         assert listener["fields"]["programmed"] == "true"
         for c in body["components"]:
             for f in [*c["facts"], c["headline"] or {"value": ""}]:
@@ -520,13 +520,13 @@ class TestClusterEndpoints:
         state."""
         from app.modules.nodes.patrol import node_spec_patrol
 
-        fake_auto_ready.probe_unprogrammed_listeners = ("svc-https",)
+        fake_auto_ready.probe_unprogrammed_listeners = ("svc",)
         await node_spec_patrol(sm)
         headers = await admin_headers(sm, client, role="readonly")
         body = (await client.get("/api/admin/v1/cluster/status", headers=headers)).json()
         gateway = {c["key"]: c for c in body["components"]}["gateway"]
-        assert gateway["state"] == "degraded" and gateway["headline"]["value"] == "5/6"
-        bad = next(o for o in gateway["objects"] if o["name"] == "svc-https")
+        assert gateway["state"] == "degraded" and gateway["headline"]["value"] == "4/5"
+        bad = next(o for o in gateway["objects"] if o["name"] == "svc")
         assert bad["fields"]["programmed"] == "false" and bad["fields"]["reason"] == "Invalid"
 
     async def test_test_connection_upserts_and_returns(self, sm, fake_auto_ready, client):

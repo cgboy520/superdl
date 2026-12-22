@@ -987,7 +987,7 @@ async def save_cluster_probe(session: AsyncSession, probe: ClusterProbe) -> Clus
     row.kata_runtimeclass = probe.kata_runtimeclass
     row.nvidia_runtimeclass = probe.nvidia_runtimeclass
     row.gateway_ready = probe.gateway_ready
-    row.cert_manager_ready = probe.cert_manager_ready
+    row.tls_edge_ready = probe.tls_edge_ready
     row.nodes_ready = probe.nodes_ready
     row.nodes_total = probe.nodes_total
     row.ceph_csi_ready = probe.ceph_csi_ready
@@ -1161,7 +1161,12 @@ _COMPONENT_META: tuple[tuple[ComponentKey, str | None, str], ...] = (
     ),
     ("storage", "ceph-csi-cephfs", "kubectl get csidriver; kubectl -n ceph-csi-cephfs get ds,pod"),
     ("gateway", "envoy-gateway", "kubectl -n superdl get gateway superdl -o yaml"),
-    ("cert_manager", "cert-manager", "kubectl -n superdl get certificate"),
+    (
+        "tls_edge",
+        None,
+        "kubectl -n superdl get deploy,pod -l app=superdl-caddy -o wide;"
+        " kubectl -n superdl logs deploy/superdl-caddy --tail=50",
+    ),
     ("monitoring", "kube-prometheus-stack", "kubectl -n monitoring get sts,ds"),
     (
         "admission",

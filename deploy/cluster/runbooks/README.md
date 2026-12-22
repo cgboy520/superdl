@@ -10,7 +10,7 @@ Write new incident-response runbooks in that structure and add `runbook_url` to 
 | [node-type-switch.md](./node-type-switch.md) | SOP | Moving a GPU node between dedicated and shared: prerequisites, execution, verification |
 | [ceph-storage.md](./ceph-storage.md) | SOP + incident response | External Ceph prerequisites, upload volume, cut-over from node-local storage, unreachable cluster, group capacity, tenant mounts |
 | [image-prewarm.md](./image-prewarm.md) | SOP | Harbor onboarding and pull credentials, platform image release, Spegel P2P and prewarming |
-| [acme-dns.md](./acme-dns.md) | SOP | Wildcard certificate DNS01 (acme-dns) deployment and credential rotation; **full tier only** |
+| [tls-entry.md](./tls-entry.md) | SOP + incident response | TLS entry (Caddy): DNS, credentials and volume, per-hostname certificate issuance, failed orders and renewals |
 | [loki-logging.md](./loki-logging.md) | Reference | Log retention definitions, LogQL troubleshooting queries, collection self-check |
 | [key-rotation.md](./key-rotation.md) | SOP | Platform master key (crypto) two-key read rotation and the conditions for dropping PREVIOUS |
 | [cluster-validation.md](./cluster-validation.md) | Checklist | Real-hardware validation that CI cannot cover and the per-release checklist |
@@ -34,7 +34,9 @@ Alerts with a dedicated runbook carry a `runbook_url` annotation on the rule; th
 | CephGroupNearlyFull | Subvolume group above 85 % of its quota | Ask the Ceph administrators to raise the group quota | [ceph-storage.md](./ceph-storage.md#capacity) |
 | OutboxTaskStalled | A storage task that must complete (data disk create / resize / delete, instance disk cleanup) keeps failing | Check the cluster worker logs and Ceph reachability; the task retries without end | [ceph-storage.md](./ceph-storage.md#unreachable) |
 | HamiSchedulerDown | Shared pool scheduler metrics missing | Check the `hami-scheduler` Pod; shared-tier orders report CLUSTER_NOT_READY meanwhile | [cluster-validation.md](./cluster-validation.md) section C |
-| CertExpiringSoon / CertExpiringCritical / CertNotReady / CertManagerMetricsMissing | Certificate renewal chain abnormal | `kubectl describe certificate`; full tier checks the DNS01 delegation and the acme-dns account, light tier confirms the manually loaded wildcard certificate has not expired | [acme-dns.md](./acme-dns.md) |
+| PlatformCertExpiringSoon / PlatformCertExpiringCritical | The TLS entry has failed to renew a platform certificate for weeks | The entry's log names the issuer's answer | [tls-entry.md](./tls-entry.md#issue) |
+| PlatformCertProbeFailing | No TLS handshake with the entry for a platform hostname | `kubectl -n superdl get pod -l app=superdl-caddy`, then its log | [tls-entry.md](./tls-entry.md#probe) |
+| InstanceCertIssueFailing | New instance and service hostnames get no certificate | The entry's log; reachability of 80/443 from outside and of the issuers from inside | [tls-entry.md](./tls-entry.md#issue) |
 | OutboxTaskDead | Orchestration task dead-lettered | Admin failed-task list: read the error, then replay or discard | `docs/reference/orchestrator.md` |
 | OutboxTaskTimeout | Outbox task execution timed out | Find the stuck task type in the worker logs | [loki-logging.md](./loki-logging.md) query 3 |
 | SettlementFailed / SettlementLagging | Settlement failed / watermark lagging | Find the failing instances in the worker logs; settlement is idempotent and can be re-run | `docs/reference/billing.md` |

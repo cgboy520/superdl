@@ -79,7 +79,7 @@ class TestRecreate:
                 f"/api/v1/services/{slug}/api-keys", json={"name": "k"}, headers=headers
             )
         ).json()
-        host = {"host": f"{slug}.{get_settings().service_domain_suffix}"}
+        host = {"host": f"{slug}.{get_settings().instance_domain_suffix}"}
         bearer = {**host, "authorization": f"Bearer {key['key']}"}
 
         resp = await client.post(

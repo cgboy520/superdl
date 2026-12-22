@@ -252,7 +252,7 @@
       register: infra_label
       changed_when: "'labeled' in infra_label.stdout"
 
-    - name: "k3s: keep ServiceLB (the Envoy LoadBalancer, 80/443) on control-plane nodes; once one node carries the label only labelled nodes run svclb, without it every agent does"
+    - name: "k3s: keep ServiceLB (the LoadBalancer of the TLS entry, 80/443) on control-plane nodes; once one node carries the label only labelled nodes run svclb, without it every agent does"
       command: >-
         {{ kubectl_bin }} --kubeconfig {{ kubeconfig_path }}
         label nodes -l node-role.kubernetes.io/control-plane

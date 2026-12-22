@@ -61,27 +61,26 @@ if kubectl -n superdl get secret superdl-auth >/dev/null 2>&1; then
 else
   miss "superdl/superdl-auth missing (JWT signing secret, template in ../app/secrets.example.yaml)"
 fi
-if grep -qE '^\s*acmeDns:\s*\{[^}]*enabled:\s*true' "environments/$env_name.yaml"; then
-  check_secret cert-manager acme-dns-account "acme-dns account credentials (acmeDNS solver, see runbooks/acme-dns.md)"
-  if kubectl -n cert-manager get secret acme-dns-account >/dev/null 2>&1; then
-    acmedns_keys="$(kubectl -n cert-manager get secret acme-dns-account       -o jsonpath='{.data.acmedns\.json}' 2>/dev/null | base64 -d 2>/dev/null || true)"
-    for zone in app svc; do
-      if [[ "$acmedns_keys" == *"\"$zone."* ]]; then
-        ok "acme-dns account has the delegation key for $zone.<domain>"
-      else
-        miss "acme-dns account lacks the key for $zone.<domain> (acmedns.json is keyed by the validated domain): without it that wildcard certificate is never issued, see runbooks/acme-dns.md"
-      fi
-    done
-  fi
+if kubectl -n superdl get secret superdl-caddy-acme >/dev/null 2>&1; then
+  eab_bad=0
+  for key in ZEROSSL_EAB_KID ZEROSSL_EAB_HMAC_KEY; do
+    eab_val=$(kubectl -n superdl get secret superdl-caddy-acme \
+      -o "jsonpath={.data.$key}" 2>/dev/null | base64 -d 2>/dev/null || true)
+    if [[ -z "$eab_val" || "$eab_val" == *CHANGE_ME* ]]; then
+      miss "superdl/superdl-caddy-acme lacks a real $key (the TLS entry refuses its configuration and does not start)"
+      eab_bad=1
+    fi
+  done
+  [[ "$eab_bad" == "0" ]] && ok "superdl/superdl-caddy-acme (ZeroSSL external account binding of the TLS entry)"
 else
-  ok "cert-manager/acme-dns-account not needed (environments/$env_name.yaml acmeDns.enabled=false: the wildcard certificate is loaded by hand as superdl/superdl-jupyter-wildcard-tls)"
+  miss "superdl/superdl-caddy-acme missing (ZeroSSL external account binding of the TLS entry, template in ../app/secrets.example.yaml)"
 fi
 if [[ "$env_name" == "full" ]]; then
   check_secret monitoring grafana-admin "Grafana admin password (the light tier turns Grafana off, not needed)"
 fi
 
 say "== Leftover placeholders in values/ (applying unreplaced values keeps components down; an unreplaced kps.yaml silences alerts) =="
-placeholder_files=(values/kps.yaml acme-dns.yaml)
+placeholder_files=(values/kps.yaml)
 if grep -qE '^\s*cilium:\s*\{[^}]*enabled:\s*true' "environments/$env_name.yaml"; then
   if [[ "$env_name" == "light" ]]; then
     placeholder_files+=(values/light/cilium-light.yaml)
@@ -93,10 +92,6 @@ else
 fi
 for f in "${placeholder_files[@]}"; do
   [[ -f "$f" ]] || continue
-  if [[ "$f" == acme-dns.yaml ]] && ! grep -qE '^\s*acmeDns:\s*\{[^}]*enabled:\s*true' "environments/$env_name.yaml"; then
-    ok "$f not applicable (environments/$env_name.yaml acmeDns.enabled=false)"
-    continue
-  fi
   if grep -vE '^\s*#' "$f" | grep -qE '<server-ip>|CHANGE_ME|example\.com'; then
     miss "$f still has unreplaced <server-ip>/CHANGE_ME/example.com placeholders"
   else
@@ -148,6 +143,19 @@ else
 fi
 
 say "== Application entry (../app) =="
+app_entry=../app/k8s/05-caddy.yaml
+if [[ -f "$app_entry" ]]; then
+  if grep -vE '^\s*#' "$app_entry" | grep -q 'example\.com'; then
+    miss "the Caddyfile in $app_entry still names example.com hostnames (the platform hostnames, the instance suffix and the ACME account email)"
+  else
+    ok "$app_entry names real hostnames"
+  fi
+fi
+if kubectl get pv superdl-caddy >/dev/null 2>&1; then
+  ok "PersistentVolume superdl-caddy (certificate store of the TLS entry)"
+else
+  miss "PersistentVolume superdl-caddy missing: create it with ceph/static-volume.sh --name superdl-caddy --size-gib 1 --uid 10002 --gid 10002 (see runbooks/tls-entry.md)"
+fi
 app_gateway=../app/k8s/04-gateway.yaml
 if [[ -f "$app_gateway" ]]; then
   if grep -vE '^\s*#' "$app_gateway" | grep -q '192\.0\.2\.0/24'; then
@@ -166,36 +174,27 @@ if [[ -f "$app_gateway" ]]; then
   done
   [[ "$admin_wide" == "0" ]] && ok "$app_gateway admin allow-list has no whole CGNAT/private range"
 fi
-# The client address rests on three values that describe one chain: the Pod range (Cilium pool,
-# SUPERDL_TENANT_POD_CIDR), the addresses the API trusts (FORWARDED_ALLOW_IPS) and the layers Envoy
-# skips (numTrustedHops).
+# The client address rests on values that describe one chain: the Pod range (Cilium pool,
+# SUPERDL_TENANT_POD_CIDR), the addresses the API trusts (FORWARDED_ALLOW_IPS, the Pod range: the
+# gateway and the TLS entry) and the one layer the gateway skips (numTrustedHops, the TLS entry).
+# Layers in front of the entry are registered in its Caddyfile.
 app_config=../app/k8s/00-namespace-config.yaml
 if [[ -f "$app_config" && -f "$app_gateway" ]]; then
   pod_cidr="$(sed -nE 's/^ *SUPERDL_TENANT_POD_CIDR: *"([^"]+)".*/\1/p' "$app_config" | head -1)"
   allow_ips="$(sed -nE 's/^ *FORWARDED_ALLOW_IPS: *"([^"]*)".*/\1/p' "$app_config" | head -1)"
   hops="$(grep -vE '^\s*#' "$app_gateway" | sed -nE 's/^ *numTrustedHops: *([0-9]+).*/\1/p' | head -1)"
   pool_cidr="$(awk '/^ipam:/{f=1} f && /cidrs:/{getline; gsub(/[ -]/, ""); print; exit}' values/cilium.yaml)"
-  upstream=0
-  has_pods=0
-  IFS=',' read -ra allow_list <<< "$allow_ips"
-  for entry in "${allow_list[@]}"; do
-    entry="${entry// /}"
-    [[ -z "$entry" ]] && continue
-    if [[ "$entry" == "$pod_cidr" ]]; then has_pods=1; else upstream=$((upstream + 1)); fi
-  done
   if [[ "$pool_cidr" == "$pod_cidr" ]]; then
     ok "the Pod range is $pod_cidr in values/cilium.yaml and $app_config"
   else
     miss "the Pod range differs: values/cilium.yaml has ${pool_cidr:-none}, SUPERDL_TENANT_POD_CIDR in $app_config has ${pod_cidr:-none}"
   fi
-  if [[ "$allow_ips" == *"*"* || "$has_pods" == "0" ]]; then
-    miss "FORWARDED_ALLOW_IPS in $app_config must list the Pod range $pod_cidr (the Envoy data plane) and never '*'"
-  elif [[ "${hops:-0}" == "0" && "$upstream" != "0" ]]; then
-    miss "FORWARDED_ALLOW_IPS lists $upstream upstream layer(s) but numTrustedHops in $app_gateway is 0: Envoy would take the upstream layer for the client (per-IP limits and the admin allow-list see its address)"
-  elif [[ "${hops:-0}" != "0" && "$upstream" == "0" ]]; then
-    miss "numTrustedHops in $app_gateway is $hops but FORWARDED_ALLOW_IPS lists no upstream layer: the API would record the upstream layer as the client"
+  if [[ "${allow_ips// /}" != "$pod_cidr" ]]; then
+    miss "FORWARDED_ALLOW_IPS in $app_config must be the Pod range $pod_cidr and nothing else (a layer in front of the TLS entry is registered in the Caddyfile of $app_entry)"
+  elif [[ "${hops:-0}" != "1" ]]; then
+    miss "numTrustedHops in $app_gateway is ${hops:-0}, expected 1 (the TLS entry): with any other count the per-IP limits and the admin allow-list read the wrong address"
   else
-    ok "client address chain: numTrustedHops=${hops:-0}, $upstream upstream layer(s) in FORWARDED_ALLOW_IPS"
+    ok "client address chain: numTrustedHops=1 (the TLS entry), FORWARDED_ALLOW_IPS=$pod_cidr"
   fi
 fi
 
@@ -410,7 +409,7 @@ check_sc() {
     miss "StorageClass $1 missing ($2)"
   fi
 }
-check_sc topolvm-provisioner "monitoring / logging / acme-dns / CloudNativePG volumes"
+check_sc topolvm-provisioner "monitoring / logging / CloudNativePG volumes"
 infra_nodes="$(kubectl get nodes -l superdl.io/infra-storage=true --no-headers 2>/dev/null | grep -c . || true)"
 if [[ "$infra_nodes" -ge 1 ]]; then
   ok "$infra_nodes node(s) labelled superdl.io/infra-storage=true"
@@ -447,7 +446,7 @@ if [[ "$env_name" == "light" ]]; then
     miss "RuntimeClass nvidia missing (k3s needs the NVIDIA driver + toolkit installed; node-join.sh puts it in place)"
   fi
   if kubectl -n kube-system get deploy traefik >/dev/null 2>&1; then
-    miss "traefik not disabled (the server config needs disable: traefik; the north-south entry is Envoy Gateway only)"
+    miss "traefik not disabled (the server config needs disable: traefik; the north-south entry is the platform's own TLS entry and gateway)"
   else
     ok "traefik disabled"
   fi

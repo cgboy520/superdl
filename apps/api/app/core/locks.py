@@ -57,6 +57,7 @@ def leader_key(component: WorkerComponent) -> int:
 _LABELLED_GAUGES: dict[str, tuple[Gauge, ...]] = {
     "instance_tick": (metrics.RECONCILE_STUCK_INSTANCES,),
     "health_sweep": (metrics.CAPACITY_SLOTS, metrics.INSTANCES),
+    "cert_probe": (metrics.CERT_NOT_AFTER, metrics.CERT_PROBE_SUCCESS),
     "storage_patrol": (metrics.CEPH_GROUP_BYTES,),
     "node_spec_patrol": (metrics.NODE_MIG_CONFIG_FAILED,),
     "balance_patrol": (metrics.SETTLEMENT_GAP_UNRESOLVED,),

@@ -140,7 +140,7 @@ class ClusterStatus(Base):
     kata_runtimeclass: Mapped[bool] = mapped_column(default=False)
     nvidia_runtimeclass: Mapped[bool] = mapped_column(default=False, server_default="false")
     gateway_ready: Mapped[bool] = mapped_column(default=False, server_default="false")
-    cert_manager_ready: Mapped[bool] = mapped_column(default=False, server_default="false")
+    tls_edge_ready: Mapped[bool] = mapped_column(default=False, server_default="false")
     nodes_ready: Mapped[int] = mapped_column(default=0, server_default="0")
     nodes_total: Mapped[int] = mapped_column(default=0, server_default="0")
     ceph_csi_ready: Mapped[bool] = mapped_column(default=False, server_default="false")

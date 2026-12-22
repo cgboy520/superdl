@@ -63,7 +63,7 @@ COMPONENT_JOURNEY: dict[str, str] = {
     "cluster": CREATE,
     "image-ops": CREATE,
 }
-CLUSTER_COMPONENT_JOURNEY: dict[str, str] = {"monitoring": OBSERVABILITY, "cert_manager": CERTS}
+CLUSTER_COMPONENT_JOURNEY: dict[str, str] = {"monitoring": OBSERVABILITY, "tls_edge": CERTS}
 
 _RANK: dict[str, int] = {"ok": 0, "disabled": 0, "unknown": 1, "degraded": 2, "down": 3}
 

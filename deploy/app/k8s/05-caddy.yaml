@@ -1,0 +1,188 @@
+# The public entry (80/443): Caddy terminates TLS for every hostname and hands plain HTTP to the
+# gateway (04-gateway.yaml), which keeps the routes and policies. Certificates come from ZeroSSL
+# over ACME with Let's Encrypt as the second issuer, one per hostname, TLS-ALPN-01 or HTTP-01
+# whichever the issuer offers. Platform hostnames are listed below and issued at start; a hostname
+# under the instance suffix is issued at its first handshake, after the API allowed it
+# (/api/internal/v1/tls-allow). Procedures: deploy/cluster/runbooks/tls-entry.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: superdl-caddy
+  namespace: superdl
+data:
+  # A changed Caddyfile takes effect with `kubectl -n superdl rollout restart deploy/superdl-caddy`.
+  # Every hostname listed needs a public DNS record that leads to this entry on 80 and 443: the
+  # issuers validate there. A layer in front of this entry is registered here and nowhere else:
+  # `trusted_proxies static <cidrs>` in the servers block for one that sends X-Forwarded-For,
+  # `listener_wrappers` with `proxy_protocol { allow <cidrs> }` before `tls` for one that speaks
+  # PROXY protocol.
+  Caddyfile: |
+    {
+    	admin off
+    	persist_config off
+    	http_port 8080
+    	https_port 8443
+    	email ops@superdl.example.com
+    	ocsp_stapling off
+    	grace_period 30s
+    	servers {
+    		protocols h1 h2
+    	}
+    	cert_issuer acme {
+    		dir https://acme.zerossl.com/v2/DV90
+    		eab {$ZEROSSL_EAB_KID} {$ZEROSSL_EAB_HMAC_KEY}
+    	}
+    	cert_issuer acme {
+    		dir https://acme-v02.api.letsencrypt.org/directory
+    	}
+    	on_demand_tls {
+    		ask http://superdl-api.superdl.svc.cluster.local/api/internal/v1/tls-allow
+    	}
+    }
+
+    # The gateway takes the client address from the one X-Forwarded-For value set here.
+    (gateway) {
+    	reverse_proxy superdl-gateway.envoy-gateway-system.svc.cluster.local:{args[0]} {
+    		flush_interval -1
+    		header_up X-Forwarded-For {client_ip}
+    	}
+    }
+
+    api.superdl.example.com, console.superdl.example.com, admin.superdl.example.com {
+    	import gateway 8080
+    }
+
+    # Instances and service endpoints share the suffix; the svc- label picks the gateway listener
+    # that authenticates service endpoints.
+    *.app.superdl.example.com {
+    	tls {
+    		on_demand
+    	}
+    	@service header_regexp Host ^svc-
+    	handle @service {
+    		import gateway 8081
+    	}
+    	handle {
+    		import gateway 8080
+    	}
+    }
+
+    :9180 {
+    	respond /healthz 200
+    }
+---
+# Certificates, keys, ACME accounts and the locks the replicas coordinate through. Bound to the
+# static CephFS PV superdl-caddy that deploy/cluster/ceph/static-volume.sh creates.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: superdl-caddy
+  namespace: superdl
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: ""
+  volumeName: superdl-caddy
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superdl-caddy
+  namespace: superdl
+  labels: {app: superdl-caddy}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: superdl-caddy}
+  template:
+    metadata:
+      labels: {app: superdl-caddy}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-cluster-critical
+      nodeSelector:
+        node-restriction.kubernetes.io/superdl-infra: "true"
+      tolerations:
+        - {key: CriticalAddonsOnly, operator: Exists, effect: NoExecute}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: {app: superdl-caddy}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: superdl-caddy}
+      terminationGracePeriodSeconds: 50
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        fsGroup: 10002
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: caddy
+          image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+          imagePullPolicy: IfNotPresent
+          command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+          envFrom:
+            - secretRef: {name: superdl-caddy-acme}
+          ports:
+            - {containerPort: 8080, name: http}
+            - {containerPort: 8443, name: https}
+            - {containerPort: 9180, name: health}
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/caddy, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - {name: config, configMap: {name: superdl-caddy}}
+        - {name: data, persistentVolumeClaim: {claimName: superdl-caddy}}
+---
+# externalTrafficPolicy Local keeps the client's address: per-IP limits, the admin allow-list and
+# the audit log all start from what Caddy sees.
+apiVersion: v1
+kind: Service
+metadata:
+  name: superdl-caddy
+  namespace: superdl
+  labels: {app: superdl-caddy}
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector: {app: superdl-caddy}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+    - {name: https, port: 443, targetPort: https}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: superdl-caddy
+  namespace: superdl
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: superdl-caddy}

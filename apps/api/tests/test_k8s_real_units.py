@@ -1049,7 +1049,7 @@ class TestServiceWorkloadObjects:
         svc: dict[str, Any] = {
             "restart_policy": "Always",
             "service_port": 8000,
-            "service_host": "svc-abc123.svc.example.com",
+            "service_host": "svc-abc123.app.example.com",
             "with_ssh": False,
         }
         svc.update(over)
@@ -1058,7 +1058,7 @@ class TestServiceWorkloadObjects:
     def test_dev_route_targets_jupyter_listener(self):
         body = _bare()._httproute_body(self._dev())
         parent = body["spec"]["parentRefs"][0]
-        assert parent["sectionName"] == "app-https"
+        assert parent["sectionName"] == "app"
         assert body["spec"]["hostnames"] == ["inst-1.app.example.com"]
         assert body["spec"]["rules"][0]["backendRefs"] == [{"name": "inst-1-jupyter", "port": 8888}]
 
@@ -1066,8 +1066,8 @@ class TestServiceWorkloadObjects:
         """The HTTPRoute attaches to the listener with extAuth."""
         body = _bare()._httproute_body(self._svc())
         parent = body["spec"]["parentRefs"][0]
-        assert parent["sectionName"] == "svc-https"
-        assert body["spec"]["hostnames"] == ["svc-abc123.svc.example.com"]
+        assert parent["sectionName"] == "svc"
+        assert body["spec"]["hostnames"] == ["svc-abc123.app.example.com"]
         assert body["spec"]["rules"][0]["backendRefs"] == [{"name": "inst-1-svc", "port": 8000}]
 
     def test_service_route_without_host_refuses(self):

@@ -32,6 +32,8 @@ KATA_RUNTIME_CLASS_PREFIX = "kata-qemu-nvidia-gpu"
 #: Most destinations of tenant_egress_allow: the node deny of the tenant policy holds one port
 #: range per listed port plus two, and a Cilium port rule holds 40.
 TENANT_EGRESS_ALLOW_MAX = 16
+#: A certificate's common name holds 64 characters; the instance label is 32 and one dot follows.
+_INSTANCE_SUFFIX_MAX = 31
 _HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{1,5})?$"
@@ -125,10 +127,12 @@ class Settings(BaseSettings):
     admin_host: str = "admin.superdl.example.com"
     admin_edge_token: str = ""
     process_role: Literal["api", "worker"] = "api"
-    jupyter_domain_suffix: str = "app.superdl.example.com"
-    jupyter_host_prefix: str = ""
-    jupyter_url_port: int = 443
-    service_domain_suffix: str = "svc.superdl.example.com"
+    # Instances are <uuid>.<suffix>, service endpoints svc-<slug>.<suffix>; the TLS entry issues
+    # one certificate per hostname under it.
+    instance_domain_suffix: str = "app.superdl.example.com"
+    # host:port of the TLS entry inside the cluster; empty = no certificate warm-up and no expiry
+    # probe of the platform certificates.
+    tls_edge_addr: str = ""
 
     netgw_image: str = ""
     netgw_max_per_user: int = Field(default=2, ge=0, le=20)
@@ -212,13 +216,7 @@ class Settings(BaseSettings):
             )
         if not _URL_RE.match(self.web_base_url):
             raise ValueError("web_base_url must be http(s)://<host>[:port][/path]")
-        for name in ("jupyter_domain_suffix", "service_domain_suffix", "admin_host"):
-            value = getattr(self, name)
-            if value and not _HOSTNAME_RE.match(value):
-                raise ValueError(
-                    f"{name} is malformed: must be a bare hostname (port allowed),"
-                    " no scheme or metacharacters"
-                )
+        self._validate_hostnames()
         if self.tenant_pod_cidr:
             try:
                 ipaddress.ip_network(self.tenant_pod_cidr, strict=False)
@@ -245,6 +243,34 @@ class Settings(BaseSettings):
                 " must carry the OLD key; identical keys mean no rotation happened"
             )
         return self
+
+    def _validate_hostnames(self) -> None:
+        """Hostname shapes, and no browser origin under the instance suffix among the CORS origins:
+        tenants serve their own pages there."""
+        for name in ("instance_domain_suffix", "admin_host", "tls_edge_addr"):
+            value = getattr(self, name)
+            if value and not _HOSTNAME_RE.match(value):
+                raise ValueError(
+                    f"{name} is malformed: must be a bare hostname (port allowed),"
+                    " no scheme or metacharacters"
+                )
+        if ":" in self.instance_domain_suffix:
+            raise ValueError("instance_domain_suffix takes no port: the entry serves it on 443")
+        if len(self.instance_domain_suffix) > _INSTANCE_SUFFIX_MAX:
+            raise ValueError(
+                f"instance_domain_suffix is longer than {_INSTANCE_SUFFIX_MAX} characters:"
+                " <uuid>.<suffix> must fit the 64 characters of a certificate's common name"
+            )
+        if self.tls_edge_addr and ":" not in self.tls_edge_addr:
+            raise ValueError("tls_edge_addr must be host:port")
+        suffix = f".{self.instance_domain_suffix.lower()}"
+        for origin in self.cors_origins:
+            host = origin.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
+            if host.endswith(suffix):
+                raise ValueError(
+                    f"cors_origins lists {origin}, a host under instance_domain_suffix: a tenant"
+                    " page there could renew a user's session"
+                )
 
     def _validate_netgw(self) -> None:
         """Service CIDR, gateway image shape and the displayed egress addresses."""
@@ -484,8 +510,7 @@ class Settings(BaseSettings):
         out.extend(
             f"{name} is still a placeholder domain"
             for name in (
-                "jupyter_domain_suffix",
-                "service_domain_suffix",
+                "instance_domain_suffix",
                 "public_base_url",
                 "web_base_url",
                 "admin_host",

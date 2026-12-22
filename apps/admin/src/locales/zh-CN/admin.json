@@ -1550,7 +1550,6 @@
         "namespace": "命名空间",
         "node": "节点",
         "nodeSelector": "节点选择器",
-        "notAfter": "到期",
         "phase": "阶段",
         "pool": "池",
         "port": "端口",
@@ -1568,7 +1567,6 @@
       "commands": "排查命令",
       "criterion": {
         "admission": "平台的准入策略全部存在，且绑定为 Deny",
-        "cert_manager": "cert-manager 的控制器、webhook、cainjector 均就绪",
         "dcgm": "dcgm-exporter DaemonSet 的就绪数等于期望数",
         "gateway": "Gateway superdl 的 Programmed 为 True，listener 逐个判断",
         "gpu_operator": "gpu-operator 命名空间下每个 operand DaemonSet 全部就绪",
@@ -1578,7 +1576,8 @@
         "monitoring": "Prometheus StatefulSet 至少 1 个副本就绪",
         "nodes": "每个节点的 Ready 条件为 True 且未停售",
         "nvidia_runtimeclass": "RuntimeClass nvidia 存在",
-        "storage": "CephFS CSI 已注册，节点插件在每台节点运行，存储集群可达"
+        "storage": "CephFS CSI 已注册，节点插件在每台节点运行，存储集群可达",
+        "tls_edge": "Deployment superdl-caddy 的副本全部就绪"
       },
       "fact": {
         "address": "入口地址",
@@ -1591,9 +1590,6 @@
         "cephError": "最近错误",
         "cephQuotaGib": "组配额(GiB)",
         "cephUsedGib": "已用(GiB)",
-        "certificates": "证书数",
-        "components": "组件就绪",
-        "controller": "控制器",
         "csiDriver": "CSI 驱动",
         "devicePlugin": "设备插件",
         "driverVersion": "驱动版本",
@@ -1617,11 +1613,11 @@
         "prometheus": "Prometheus",
         "ready": "可调度",
         "reason": "原因",
+        "replicas": "副本就绪",
         "runtimeClass": "RuntimeClass",
         "sampleAgeSeconds": "最新样本(秒前)",
         "scheduler": "调度器",
         "scrapeTargets": "抓取目标",
-        "soonestExpiry": "最近到期",
         "unschedulable": "已封锁"
       },
       "fix": "修复命令",
@@ -1650,7 +1646,6 @@
     "historyEmpty": "最近没有变化",
     "impact": {
       "admission": "实例启动时不再经过平台的安全检查，已移除的节点可以重新加入。",
-      "cert_manager": "证书无法签发和续期。",
       "dcgm": "节点和实例的显卡曲线没有数据。",
       "gateway": "用户打不开实例的网页入口。",
       "gpu_operator": "平台读不到显卡数量和驱动版本，共享型实例可能无法创建。",
@@ -1660,7 +1655,8 @@
       "monitoring": "监控图表没有数据，告警可能发不出。",
       "nodes": "离线或停售节点上的卡不可售，新实例不会分到这些节点。",
       "nvidia_runtimeclass": "共享型实例里看不到显卡。",
-      "storage": "实例无法启动，数据盘无法创建或扩容；运行中的实例不受影响。"
+      "storage": "实例无法启动，数据盘无法创建或扩容；运行中的实例不受影响。",
+      "tls_edge": "控制台、API 和实例的网页入口都打不开。"
     },
     "journeys": "业务链路",
     "since": "{{time}}起",

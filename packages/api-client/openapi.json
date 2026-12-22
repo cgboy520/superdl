@@ -4393,7 +4393,7 @@
               "kata_runtimeclass",
               "storage",
               "gateway",
-              "cert_manager",
+              "tls_edge",
               "monitoring",
               "admission"
             ],
@@ -4655,7 +4655,7 @@
               "kata_runtimeclass",
               "storage",
               "gateway",
-              "cert_manager",
+              "tls_edge",
               "monitoring",
               "admission"
             ],

@@ -64,8 +64,12 @@ data:
   SUPERDL_PUBLIC_BASE_URL: "https://api.superdl.example.com"
   # User console origin; payment return URLs (`/billing?recharge=`) are built from it.
   SUPERDL_WEB_BASE_URL: "https://console.superdl.example.com"
-  SUPERDL_JUPYTER_DOMAIN_SUFFIX: "app.superdl.example.com"
-  SUPERDL_SERVICE_DOMAIN_SUFFIX: "svc.superdl.example.com"
+  # Instances and service endpoints are <name>.<suffix>; the same suffix is the wildcard site of
+  # the Caddyfile (05-caddy.yaml) and the hostname of the app and svc listeners (04-gateway.yaml).
+  SUPERDL_INSTANCE_DOMAIN_SUFFIX: "app.superdl.example.com"
+  # The TLS entry inside the cluster: workers warm up certificates of new hostnames and read the
+  # expiry of the platform certificates there. Empty switches both off.
+  SUPERDL_TLS_EDGE_ADDR: "superdl-caddy.superdl.svc.cluster.local:443"
   # Private-network gateways: empty image = feature off. Set the digest-pinned image built from
   # deploy/netgw, label the gateway nodes node-restriction.kubernetes.io/superdl-netgw=true and list
   # their public egress addresses (shown to tenants for their firewall allow-lists).
@@ -103,8 +107,7 @@ data:
   SUPERDL_ADMIN_MFA_ENABLED: "true"
   SUPERDL_CAPTCHA_SCENE_ID: "CHANGE_ME"
   SUPERDL_CAPTCHA_PREFIX: "CHANGE_ME"
-  # Production must list everything: the Envoy data plane Pod range + every public upstream layer (CDN origin ranges, front proxy egress).
-  # Miss any hop and the client IP the application sees is that hop's address: every per-IP rate limit bucket merges into one and audit_log.ip is all the same.
-  # Change together with clientIPDetection.xForwardedFor.numTrustedHops in the 04-gateway.yaml ClientTrafficPolicy
-  # (deploy/cluster/preflight.sh refuses a hop count and a list that disagree).
+  # The Pod range and nothing else: the gateway and the TLS entry are the two hops the API skips to
+  # find the client address. A layer in front of the entry is registered in its Caddyfile
+  # (05-caddy.yaml); deploy/cluster/preflight.sh refuses any other value here.
   FORWARDED_ALLOW_IPS: "10.42.0.0/16"

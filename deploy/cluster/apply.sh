@@ -25,12 +25,5 @@ for _kind in validatingadmissionpolicybinding validatingadmissionpolicy; do
   done
 done
 
-if kubectl get namespace cert-manager > /dev/null 2>&1; then
-  kubectl label namespace cert-manager --overwrite \
-    pod-security.kubernetes.io/enforce=baseline \
-    pod-security.kubernetes.io/audit=restricted \
-    pod-security.kubernetes.io/warn=restricted
-fi
-
 exec env HELM_DIFF_USE_UPGRADE_DRY_RUN=true \
   helmfile -f helmfile.yaml.gotmpl -e "$env_name" apply --skip-diff-on-install "$@"

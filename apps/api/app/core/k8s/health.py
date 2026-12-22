@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 
 from app.core.k8s.base import (
     KATA_RUNTIME_CLASS,
-    ComponentDetail,
     ComponentFact,
     ComponentFacts,
     ComponentObject,
@@ -385,24 +384,13 @@ def gateway_facts(
     )
 
 
-def cert_manager_facts(deploys: Sequence[WorkloadRow]) -> ComponentFacts:
-    """Judged by the cert-manager controller readiness ratio; ok there but components not all ready
-    = degraded."""
-    ready, desired = _totals(deploys)
-    controller = next((d for d in deploys if d.name == "cert-manager"), WorkloadRow("cert-manager"))
-    state = rollout_state(controller.ready, controller.desired)
-    if state == "ok" and ready < desired:
-        state = "degraded"
+def tls_edge_facts(entry: WorkloadRow) -> ComponentFacts:
+    """Judged by the readiness ratio of the TLS entry's Deployment."""
     return ComponentFacts(
-        state=state,
-        headline=ComponentFact(
-            key="controller", value=_ratio(controller.ready, controller.desired)
-        ),
-        facts=(
-            ComponentFact(key="components", value=_ratio(ready, desired)),
-            ComponentFact(key="reason", value=_first_reason(deploys)),
-        ),
-        objects=workload_objects(deploys),
+        state=rollout_state(entry.ready, entry.desired),
+        headline=ComponentFact(key="replicas", value=_ratio(entry.ready, entry.desired)),
+        facts=(ComponentFact(key="reason", value=_first_reason((entry,))),),
+        objects=workload_objects((entry,)),
     )
 
 
@@ -465,7 +453,7 @@ class ProbeRows:
     hami_device_plugin: WorkloadRow = WorkloadRow("hami-device-plugin")
     gpu_operands: Sequence[WorkloadRow] = ()
     dcgm: Sequence[WorkloadRow] = ()
-    cert_manager: Sequence[WorkloadRow] = ()
+    tls_edge: WorkloadRow = WorkloadRow("superdl-caddy")
     kata_deploy: WorkloadRow = WorkloadRow("kata-deploy")
     prometheus: WorkloadRow = WorkloadRow("prometheus")
     alertmanager: WorkloadRow = WorkloadRow("alertmanager")
@@ -516,14 +504,7 @@ def build_facts(rows: ProbeRows, *, csi_driver: str) -> dict[str, ComponentFacts
         "gateway": gateway_facts(
             rows.gateway_programmed, rows.gateway_address, rows.listeners, rows.gateway_reason
         ),
-        "cert_manager": cert_manager_facts(rows.cert_manager),
+        "tls_edge": tls_edge_facts(rows.tls_edge),
         "monitoring": monitoring_facts(rows.prometheus, rows.alertmanager),
         "admission": admission_facts(rows.admission),
     }
-
-
-def merge_details(a: ComponentDetail, b: ComponentDetail) -> ComponentDetail:
-    """Merge two deep-probe results (e.g. cert-manager's Pod scene + certificate list)."""
-    return ComponentDetail(
-        facts=a.facts + b.facts, pods=a.pods + b.pods, events=a.events + b.events
-    )

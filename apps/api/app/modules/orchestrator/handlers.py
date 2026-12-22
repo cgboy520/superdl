@@ -3,6 +3,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tls_edge
 from app.core.components import WorkerComponent
 from app.core.k8s import ensure_registry_pull_secret, get_orchestrator
 from app.core.k8s.base import tenant_namespace
@@ -35,7 +36,8 @@ async def _load(session: AsyncSession, task: OutboxTask) -> Instance | None:
 async def _provision(session: AsyncSession, instance: Instance) -> None:
     """Objects of the instance's next boot: namespace, mapped ports, pull credentials, instance
     disk, data disks created together with it, the fabric network, the address pool of a bound
-    public IP, then the Pod, its Service and route."""
+    public IP, then the Pod, its Service and route; the certificate of its hostname is requested
+    on the way out."""
     orch = get_orchestrator()
     await orch.ensure_namespace(instance.k8s_namespace)
     await apply_ports(instance)
@@ -50,11 +52,11 @@ async def _provision(session: AsyncSession, instance: Instance) -> None:
         await orch.ensure_fabric_network(fabric.network)
     address = await publicip_service.instance_address(session, instance)
     ip_pool = await orch.apply_public_ip_pool(address) if address else None
-    await orch.create_instance(
-        await build_pod_spec_with_cluster(
-            session, instance, image_pull_secret=pull_secret, fabric=fabric, ip_pool=ip_pool
-        )
+    spec = await build_pod_spec_with_cluster(
+        session, instance, image_pull_secret=pull_secret, fabric=fabric, ip_pool=ip_pool
     )
+    await orch.create_instance(spec)
+    tls_edge.warm_soon(spec.service_host or spec.jupyter_host)
 
 
 async def act(session: AsyncSession, instance: Instance) -> None:

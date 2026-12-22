@@ -67,18 +67,25 @@ The instance layer exposes only read-only and purchase-mode endpoints for a serv
 
 ### Domain rules
 
-Endpoint hostname = `<public_slug>.<SUPERDL_SERVICE_DOMAIN_SUFFIX>`, e.g. `svc-a1b2c3d4e5.svc.superdl.example.com`.
+Endpoint hostname = `<public_slug>.<SUPERDL_INSTANCE_DOMAIN_SUFFIX>`, e.g. `svc-a1b2c3d4e5.app.superdl.example.com`. Instances use the same suffix (`<uuid>.<suffix>`).
 
 - The slug is `svc-` + 10 lowercase base32 characters, generated at deployment, UNIQUE, retried on collision (each insert wrapped in a SAVEPOINT). **Never `instances.uuid`.**
-- **Service endpoints and Jupyter must sit on two different listeners**; only the service listener carries `SecurityPolicy.extAuth`. Two ways to separate them:
-  - **By hostname (default)**: two different suffixes `SUPERDL_SERVICE_DOMAIN_SUFFIX` and `SUPERDL_JUPYTER_DOMAIN_SUFFIX` (`*.svc.<domain>` / `*.app.<domain>`), both listeners on 443, two wildcard certificates.
-  - **By port**: with only one **first-level** wildcard certificate (`*.<domain>`) both suffixes are the bare domain (Gateway API listener hostnames only allow whole-label wildcards); 443 stays with the service endpoints and Jupyter moves to a non-443 port via `SUPERDL_JUPYTER_URL_PORT`; the only remaining guard is the `svc-` prefix (`endpoint_slug_from_host`).
-- The wildcard DNS record points at the gateway entry (80/443 only); certificates are referenced through the listener's `certificateRefs` (default form: the wildcard certificate issued by `deploy/app/k8s/05-cert-manager.yaml`; the by-port form shares one first-level wildcard certificate).
+- **Service endpoints and Jupyter sit on two different gateway listeners** (`svc` on 8081, `app` on 8080, same hostname); only the service listener carries `SecurityPolicy.extAuth`. The TLS entry picks the listener by the `svc-` label of the hostname (`deploy/app/k8s/05-caddy.yaml`); `endpoint_slug_from_host` resolves a slug only from a `svc-` label under the suffix.
+- The wildcard DNS record `*.<suffix>` points at the TLS entry (80/443 only). No wildcard certificate exists: each hostname gets its own.
+
+### Certificates
+
+The TLS entry obtains a hostname's certificate at the first handshake that names it, and before loading or ordering one it asks `GET /api/internal/v1/tls-allow?domain=<hostname>` (`services/tls_allow_router.py`, not in the OpenAPI document): 200 allows, anything else refuses and the handshake fails.
+
+- Allowed: `svc-<slug>.<suffix>` of a service whose `released_at` is empty, and `<uuid>.<suffix>` of an instance that is not a service revision and is neither `releasing` nor `released`. A label of another shape, a nested label and a hostname outside the suffix are refused without a query (`service.tls_host_allowed`).
+- A stopped instance or service keeps its certificate; renewal (30 days before expiry) asks again, so a released hostname is not renewed.
+- The cluster worker makes the first handshake itself right after it applied the instance's route (`core/tls_edge.warm_soon`, in the background, never awaited by the task): `superdl_tls_warm_total{result}` counts the outcomes, and a failure leaves the order to the first visitor's handshake.
+- Issuers, challenge types, storage and limits are in [security.md](./security.md) and `deploy/cluster/runbooks/tls-entry.md`. Cases in `tests/test_tls_allow.py` and `tests/test_tls_edge.py`.
 
 ### Auth chain
 
 ```
-client ──HTTPS──▶ Envoy (svc-https listener)
+client ──HTTPS──▶ Caddy ──HTTP──▶ Envoy (svc listener)
                     │  SecurityPolicy.extAuth: one origin call per request
                     ├──▶ superdl-api /api/internal/v1/endpoint-auth
                     │      slug from the Host header → services (not deleted) → current instance running
@@ -88,11 +95,11 @@ client ──HTTPS──▶ Envoy (svc-https listener)
 ```
 
 - The slug **comes from the `Host` header, not from the path**: the manifest uses `extAuth.http.pathOverride` to rewrite the auth request path to a static value (`path` at the same position has prefix semantics and is mutually exclusive with `pathOverride`).
-- **The extAuth policy is attached to the `svc-https` listener and covers every service endpoint (O(1) objects).** Public endpoints (`require_api_key=false`) also go through the callback, which passes them anonymously and returns `x-superdl-key-id: anonymous`; **the control plane is a synchronous dependency of every public service — when it is down everything is 503** (ext_authz does not cache).
+- **The extAuth policy is attached to the `svc` listener and covers every service endpoint (O(1) objects).** Public endpoints (`require_api_key=false`) also go through the callback, which passes them anonymously and returns `x-superdl-key-id: anonymous`; **the control plane is a synchronous dependency of every public service — when it is down everything is 503** (ext_authz does not cache).
 - The origin side caches positive results in-process for 5 s (negative results are not cached); revocation / auth toggle / service deletion actively invalidate this process's entry, shutdown invalidates through the transition listener, and across replicas convergence takes at most one TTL; `last_used_at` is written at most once per key per 60 s.
 - **Keys belong to the service, not to the account.** The validation chain is always "service not deleted → current instance running → not revoked → belongs to this service". Cases in `tests/test_endpoint_auth.py`.
 - **API key plaintext appears exactly once.** The DB holds only the HMAC-SHA256 digest (`crypto.hash_api_key`, master key from env only). A lost key can only be revoked and recreated; revocation writes `revoked_at` and keeps the row.
-- **The edge cut-off of `/api/internal` is the callback endpoint's only protection.** In prod any request carrying `X-Forwarded-For` gets 404 (`core/edge_guard.py`, same criterion as `/metrics`).
+- **The edge cut-off of `/api/internal` is the only protection of the two endpoints under it** (this callback and `tls-allow`). In prod any request carrying `X-Forwarded-For` gets 404 (`core/edge_guard.py`, same criterion as `/metrics`); the gateway sends the callback and the TLS entry sends its question without that header.
 
 ### Gateway policy
 
@@ -104,7 +111,7 @@ Each item below fails silently when misconfigured; after a change confirm the ob
 - **`headersToBackend` has override semantics**: headers on the list come from the auth service, **same-named headers not listed pass through with the client's value**. Every header the tenant container must trust has to be listed.
 - **`mergeType` does not stack by default**: attaching any `SecurityPolicy` to a tenant route **replaces the listener-level extAuth entirely**. Stacking requires an explicit `mergeType: StrategicMerge`.
 - **The denial response body and headers pass through to the client unchanged**; the unified error body from `core/errors.py` can be reused; **this endpoint's 4xx reaches the public internet directly and must never carry a stack trace, internal hostnames or `Set-Cookie`**.
-- **Rate limiting is an independent per-endpoint quota**: one `BackendTrafficPolicy` (local) attached to the `svc-https` listener, buckets per route. The limit (20/s/endpoint) is hand-written in `deploy/app/k8s/04-gateway.yaml`; re-apply after changing it. Local counting is per Envoy instance; with several replicas the global cap is roughly the configured value × replicas. Values in [limits.md](./limits.md).
+- **Rate limiting is an independent per-endpoint quota**: one `BackendTrafficPolicy` (local) attached to the `svc` listener, buckets per route. The limit (20/s/endpoint) is hand-written in `deploy/app/k8s/04-gateway.yaml`; re-apply after changing it. Local counting is per Envoy instance; with several replicas the global cap is roughly the configured value × replicas. Values in [limits.md](./limits.md).
 
 ### Instance side
 
