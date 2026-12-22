@@ -220,7 +220,7 @@ COMPONENTS: dict[str, str] = {
     "kata_runtimeclass": "Whole-card passthrough",
     "storage": "Storage",
     "gateway": "Instance entry",
-    "cert_manager": "Certificates",
+    "tls_edge": "HTTPS entry",
     "monitoring": "Monitoring",
     "admission": "Admission policies",
     "logging": "Log collection",
@@ -325,5 +325,6 @@ JOBS: dict[str, str] = {
     "subscription_patrol": "Renew and expire subscriptions",
     "public_ip_renewal": "Renew public IPs",
     "health_sweep": "Check platform status",
+    "cert_probe": "Check site certificates",
     "ticket_stale_patrol": "Find waiting tickets",
 }

@@ -16,7 +16,6 @@ from app.modules.notify import alert_catalog
 VALUES = Path(__file__).resolve().parents[3] / "deploy" / "cluster" / "values"
 #: Written by host scripts through the node exporter's textfile collector, not by the application.
 HOST_SCRIPT_METRICS = {
-    "superdl_cert_not_after_seconds",
     "superdl_k3s_state_backup_last_success_timestamp_seconds",
     "superdl_pg_backup_last_success_timestamp_seconds",
     "superdl_pg_basebackup_last_success_timestamp_seconds",

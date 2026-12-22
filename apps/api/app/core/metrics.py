@@ -153,6 +153,22 @@ ENDPOINT_AUTH_DENIED_TOTAL = Counter(
     "service endpoint gateway auth callback denials (unknown / revoked key, service not ready);"
     " sustained non-zero = someone guessing keys",
 )
+CERT_NOT_AFTER = Gauge(
+    "superdl_cert_not_after_seconds",
+    "expiry (epoch seconds) of the certificate the TLS entry serves for a platform hostname",
+    ["domain"],
+)
+CERT_PROBE_SUCCESS = Gauge(
+    "superdl_cert_probe_success",
+    "1 when the last handshake with the TLS entry for the platform hostname completed, else 0",
+    ["domain"],
+)
+TLS_WARM_TOTAL = Counter(
+    "superdl_tls_warm_total",
+    "first handshakes the worker makes for new instance and service hostnames"
+    " (result=ok / failed); failures alone = certificates are not being issued",
+    ["result"],
+)
 USER_SIGNUP_TOTAL = Counter(
     "superdl_user_signup_total", "successful user sign-ups (drives the sign-up velocity alert)"
 )

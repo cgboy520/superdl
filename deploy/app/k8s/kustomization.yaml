@@ -6,7 +6,7 @@ resources:
   - 02-api.yaml
   - 03-worker.yaml
   - 04-gateway.yaml
-  - 05-cert-manager.yaml
+  - 05-caddy.yaml
   - 06-pg-backup.yaml
   - 07-frontends.yaml
   - 08-monitoring.yaml

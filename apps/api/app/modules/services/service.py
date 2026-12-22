@@ -2,6 +2,7 @@
 wallet."""
 
 import base64
+import re
 import secrets
 import time
 from collections.abc import Sequence
@@ -55,25 +56,53 @@ logger = get_logger(__name__)
 MAX_API_KEYS_PER_SERVICE = 20
 ENDPOINT_SLUG_PREFIX = "svc-"
 _SLUG_ATTEMPTS = 3
+_SLUG_RE = re.compile(r"^svc-[a-z2-7]{10}$")
+_INSTANCE_UUID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
 def service_url(slug: str) -> str:
     return f"https://{orchestrator_service.service_endpoint_host(slug)}"
 
 
-def endpoint_slug_from_host(host: str | None) -> str | None:
-    """Resolve the service slug from the Host header; None when it does not match this
-    environment's service domain suffix."""
+def _suffix_label(host: str | None) -> str | None:
+    """The single label in front of the instance domain suffix; None for any other host."""
     if not host:
         return None
     name = host.split(":")[0].strip().rstrip(".").lower()
-    suffix = f".{get_settings().service_domain_suffix.lower()}"
+    suffix = f".{get_settings().instance_domain_suffix.lower()}"
     if not name.endswith(suffix):
         return None
-    slug = name[: -len(suffix)]
-    if "." in slug or not slug.startswith(ENDPOINT_SLUG_PREFIX):
-        return None
-    return slug
+    label = name[: -len(suffix)]
+    return label if label and "." not in label else None
+
+
+def endpoint_slug_from_host(host: str | None) -> str | None:
+    """Resolve the service slug from the Host header; None for a host outside the instance domain
+    suffix and for an instance's own hostname (no svc- label)."""
+    label = _suffix_label(host)
+    return label if label and label.startswith(ENDPOINT_SLUG_PREFIX) else None
+
+
+async def tls_host_allowed(session: AsyncSession, host: str | None) -> bool:
+    """Whether the TLS entry may hold a certificate for the hostname: the endpoint of a service
+    that is not deleted, or the Jupyter host of a dev instance that is not being released. Labels
+    of another shape are refused without a query."""
+    label = _suffix_label(host)
+    if label is None:
+        return False
+    if _SLUG_RE.match(label):
+        found = await session.scalar(
+            select(Service.id).where(Service.public_slug == label, Service.released_at.is_(None))
+        )
+        return found is not None
+    if not _INSTANCE_UUID_RE.match(label):
+        return False
+    instance = await orchestrator_queries.instance_by_uuid(session, label)
+    return (
+        instance is not None
+        and instance.service_id is None
+        and instance.status not in (sm_def.RELEASING, sm_def.RELEASED)
+    )
 
 
 def _new_slug() -> str:

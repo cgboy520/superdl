@@ -126,7 +126,7 @@ ComponentKey = Literal[
     "kata_runtimeclass",
     "storage",
     "gateway",
-    "cert_manager",
+    "tls_edge",
     "monitoring",
     "admission",
 ]

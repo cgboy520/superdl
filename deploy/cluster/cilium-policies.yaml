@@ -83,3 +83,59 @@ spec:
         - ports:
             - {port: "465", protocol: TCP}
             - {port: "587", protocol: TCP}
+---
+# The TLS entry reaches the ACME directories of its two issuers (deploy/app/k8s/05-caddy.yaml).
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: superdl-caddy-acme-egress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: superdl
+      app: superdl-caddy
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: acme.zerossl.com
+        - matchName: acme-v02.api.letsencrypt.org
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+---
+# The gateway takes the client address from the X-Forwarded-For value of whoever connects, so its
+# listeners accept the TLS entry only; the probe ports stay open to the kubelet.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: superdl-gateway-from-entry
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: envoy-gateway-system
+      gateway.envoyproxy.io/owning-gateway-name: superdl
+      gateway.envoyproxy.io/owning-gateway-namespace: superdl
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: superdl
+            app: superdl-caddy
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+            - {port: "8081", protocol: TCP}
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "19002", protocol: TCP}
+            - {port: "19003", protocol: TCP}

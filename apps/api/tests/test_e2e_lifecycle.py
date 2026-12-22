@@ -273,7 +273,7 @@ async def test_service_container_drill(client, sm, fake):
     assert [i["uuid"] for i in listed] == []
     assert (await client.get(f"/api/v1/instances/{uuid}", headers=h)).status_code == 200
 
-    assert svc["url"].endswith(f"{slug}.{get_settings().service_domain_suffix}")
+    assert svc["url"].endswith(f"{slug}.{get_settings().instance_domain_suffix}")
     assert svc["require_api_key"] is True
     assert svc["container"]["env"] == {"MAX_MODEL_LEN": "8192"}
     assert svc["container"]["env_secret_keys"] == ["HF_TOKEN"]
@@ -287,7 +287,7 @@ async def test_service_container_drill(client, sm, fake):
     assert plain not in str(listed_keys)
 
     auth_url = "/api/internal/v1/endpoint-auth"
-    host = {"host": f"{slug}.{get_settings().service_domain_suffix}"}
+    host = {"host": f"{slug}.{get_settings().instance_domain_suffix}"}
     ok = await client.post(auth_url, headers={**host, "authorization": f"Bearer {plain}"})
     assert ok.status_code == 200
     assert ok.headers["x-superdl-endpoint"] == slug

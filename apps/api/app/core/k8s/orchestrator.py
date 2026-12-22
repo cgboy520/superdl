@@ -95,7 +95,6 @@ from app.core.k8s.health import (
 from app.core.k8s.kube import (
     ADMISSION_BINDING,
     ADMISSION_POLICY,
-    CERTIFICATE,
     CILIUM_NETWORK_POLICY,
     CILIUM_POD_IP_POOL,
     CONFIG_MAP,
@@ -654,7 +653,7 @@ def build_instance_pod(spec: InstancePodSpec) -> "client.V1Pod":
 
 _HAMI_SCHEDULER = "hami-scheduler"
 _HAMI_DEVICE_PLUGIN = "hami-device-plugin"
-_CERT_MANAGER_DEPLOYS = ("cert-manager", "cert-manager-webhook", "cert-manager-cainjector")
+_TLS_EDGE_DEPLOY = "superdl-caddy"
 _GPU_ALLOCATABLE = "nvidia.com/gpu"
 _DRIVER_LABEL = "nvidia.com/cuda.driver-version.full"
 
@@ -670,7 +669,7 @@ class _Workloads:
     gpu_operator_ns: str = ""
     gpu_operands: list[WorkloadRow] = field(default_factory=list)
     dcgm: list[WorkloadRow] = field(default_factory=list)
-    cert_manager: list[WorkloadRow] = field(default_factory=list)
+    tls_edge: WorkloadRow = field(default_factory=lambda: WorkloadRow(_TLS_EDGE_DEPLOY))
     kata_deploy: WorkloadRow = field(default_factory=lambda: WorkloadRow("kata-deploy"))
     ceph_nodeplugin: WorkloadRow = field(
         default_factory=lambda: WorkloadRow("ceph-csi-cephfs-nodeplugin")
@@ -790,13 +789,10 @@ _DETAIL_POD_PATTERNS: dict[str, tuple[str, ...]] = {
     "kata_runtimeclass": ("kata-deploy",),
     "storage": ("ceph-csi", "csi-cephfs"),
     "gateway": ("envoy-",),
-    "cert_manager": ("cert-manager",),
+    "tls_edge": ("superdl-caddy-",),
     "monitoring": ("prometheus-", "alertmanager-"),
 }
 _DETAIL_MAX_ROWS = 20
-_CERT_MANAGER_GROUP = "cert-manager.io"
-_CERT_MANAGER_VERSION = "v1"
-_CERTIFICATES_PLURAL = "certificates"
 
 
 def _pod_not_ready_reason(pod: Any) -> str:
@@ -845,8 +841,8 @@ def _index_deployment(out: "_Workloads", d: Any) -> None:
         out.gpu_operator_ns = str(d.metadata.namespace or "")
     if "kube-prometheus-stack" in name:
         out.kps_present = True
-    if name in _CERT_MANAGER_DEPLOYS:
-        out.cert_manager.append(_deploy_row(d))
+    if name == _TLS_EDGE_DEPLOY:
+        out.tls_edge = _deploy_row(d)
 
 
 def _index_daemonset(out: "_Workloads", ds: Any) -> None:
@@ -895,7 +891,7 @@ def _assemble_probe(
             hami_device_plugin=w.hami_device_plugin,
             gpu_operands=w.gpu_operands,
             dcgm=w.dcgm,
-            cert_manager=w.cert_manager,
+            tls_edge=w.tls_edge,
             kata_deploy=w.kata_deploy,
             prometheus=w.prometheus,
             alertmanager=w.alertmanager,
@@ -926,7 +922,7 @@ def _assemble_probe(
             rc.name: {"cpu_m": rc.cpu_m, "mem_mi": rc.mem_mi} for rc in rcs if rc.cpu_m or rc.mem_mi
         },
         gateway_ready=gw.programmed,
-        cert_manager_ready=any(d.name == "cert-manager" and d.ready > 0 for d in w.cert_manager),
+        tls_edge_ready=w.tls_edge.ready > 0,
         nodes_ready=nodes_ready,
         nodes_total=len(nodes.rows),
         ceph_csi_ready=any(d.name == CEPH_CSI_DRIVER for d in drivers)
@@ -1548,11 +1544,6 @@ class Orchestrator:
     async def probe_component_detail(self, key: str) -> ComponentDetail:
         if key == "nodes":
             return await self._detail_nodes()
-        if key == "cert_manager":
-            return health.merge_details(
-                await self._detail_pods(_DETAIL_POD_PATTERNS[key]),
-                await self._detail_certificates(),
-            )
         patterns = _DETAIL_POD_PATTERNS.get(key)
         return await self._detail_pods(patterns) if patterns else ComponentDetail()
 
@@ -1639,44 +1630,6 @@ class Orchestrator:
             )
         return ComponentDetail(
             facts=(ComponentFact(key="nodesWithPressure", value=str(len(rows))),),
-            pods=tuple(rows[:_DETAIL_MAX_ROWS]),
-        )
-
-    async def _detail_certificates(self) -> ComponentDetail:
-        """cert-manager certificate expiry dates. Needs the ClusterRole cert-manager.io/certificates
-        read; CRD not installed (404) is treated as no certificates."""
-        try:
-            items = await self.kube.list(CERTIFICATE)
-        except KubeError as exc:
-            if not exc.not_found:
-                raise
-            return ComponentDetail()
-        rows: list[ComponentObject] = []
-        soonest = ""
-        for cert in items:
-            status: dict[str, Any] = cert.get("status") or {}
-            not_after = str(status.get("notAfter") or "")
-            ready = next(
-                (c for c in (status.get("conditions") or []) if c.get("type") == "Ready"), {}
-            )
-            rows.append(
-                ComponentObject(
-                    name=name_of(cert),
-                    fields={
-                        "namespace": namespace_of(cert) or "",
-                        "ready": str(ready.get("status") or ""),
-                        "notAfter": not_after,
-                        "reason": str(ready.get("reason") or ""),
-                    },
-                )
-            )
-            if not_after and (not soonest or not_after < soonest):
-                soonest = not_after
-        return ComponentDetail(
-            facts=(
-                ComponentFact(key="certificates", value=str(len(rows))),
-                ComponentFact(key="soonestExpiry", value=soonest),
-            ),
             pods=tuple(rows[:_DETAIL_MAX_ROWS]),
         )
 

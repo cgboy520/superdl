@@ -17,8 +17,6 @@ repositories:
     url: https://ceph.github.io/csi-charts
   - name: topolvm
     url: https://topolvm.github.io/topolvm
-  - name: jetstack
-    url: https://charts.jetstack.io
   - name: cloudnative-pg
     url: https://cloudnative-pg.github.io/charts
   - name: grafana-community
@@ -130,25 +128,6 @@ releases:
         showlogs: true
         command: "kubectl"
         args: ["apply", "-f", "topolvm/lvm-config.configmap.yaml"]
-
-  - name: cert-manager
-    condition: certManager.enabled
-    namespace: cert-manager
-    chart: jetstack/cert-manager
-    version: "1.21.3"
-    values: [values/cert-manager.yaml]
-    set:
-      - name: crds.enabled
-        value: "true"
-    needs: [monitoring/kube-prometheus-stack]
-    disableValidationOnInstall: true
-    {{- if .Values.acmeDns.enabled }}
-    hooks:
-      - events: ["presync"]
-        showlogs: true
-        command: "kubectl"
-        args: ["apply", "-f", "acme-dns.yaml"]
-    {{- end }}
 
   - name: envoy-gateway
     condition: envoyGateway.enabled

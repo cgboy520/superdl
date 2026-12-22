@@ -7,7 +7,7 @@ Tenant instance disks, data disks, tenant storage mounts and the platform's uplo
 1. **Ceph side** (done by the Ceph administrators): a CephFS file system, a subvolume group for this platform with a quota, a data pool (pool layout) and a restricted key that may manage subvolumes in that group and authorize ids under one prefix (for example `client.cloud-admin` with prefix `cloud.`). Ask for: fsid, `mon_host`, file system name, group, pool layout, whether subvolumes must use an isolated RADOS namespace, the key id, its secret and the id prefix.
 2. **Network**: every node (the kernel mounts tenant volumes) and the cluster worker Pods (`superdl-worker-cluster`, the `ceph` CLI) reach the Ceph public network: monitors TCP 3300 (msgr2) / 6789, OSDs and MDS TCP 6800-7300. Replace `CHANGE_ME_CEPH_PUBLIC_CIDR` in `deploy/app/k8s/09-networkpolicy.yaml`. Check from a node: `nc -zv <mon> 3300`.
 3. **Nodes**: the `ceph` kernel module must exist (`modinfo ceph`; node-join refuses a node without it). Ubuntu ships it in `linux-modules-extra-$(uname -r)` on some kernels.
-4. **Platform component volumes (TopoLVM)**: on the host that carries Prometheus / Loki / acme-dns (the server in the light tier), create the volume group and label the node:
+4. **Platform component volumes (TopoLVM)**: on the host that carries Prometheus / Loki (the server in the light tier), create the volume group and label the node:
 
    ```bash
    wipefs -n /dev/<empty disk>            # must print nothing
@@ -27,7 +27,7 @@ Tenant instance disks, data disks, tenant storage mounts and the platform's uplo
        --namespace superdl --uid 10001 --gid 10001 --mode 700 --fsid <fsid> | kubectl apply -f -
    ```
 
-   Size it for the largest archives being uploaded at the same time (per-user cap `custom_image_max_upload_gb`). The PVC `superdl-uploads` ships with `deploy/app/k8s/03-worker.yaml`.
+   Size it for the largest archives being uploaded at the same time (per-user cap `custom_image_max_upload_gb`). The PVC `superdl-uploads` ships with `deploy/app/k8s/03-worker.yaml`. The certificate volume of the TLS entry, `superdl-caddy`, is created the same way ([tls-entry.md](./tls-entry.md)).
 
 ## 2. Cut-over from node-local storage
 

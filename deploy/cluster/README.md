@@ -22,7 +22,7 @@ kubectl -n monitoring create secret generic grafana-admin \
   --from-literal=admin-user=admin --from-literal=admin-password=<password>
 ```
 
-The full tier also needs `cert-manager/acme-dns-account` (the DNS01 account, see `runbooks/acme-dns.md`); the light tier issues no certificates and loads an existing wildcard certificate by hand as `superdl/superdl-jupyter-wildcard-tls` and `superdl/superdl-svc-wildcard-tls`. `grafana-admin` is needed by the full tier only; light turns Grafana off.
+Both tiers need `superdl/superdl-caddy-acme` (the ZeroSSL external account binding of the TLS entry) and the CephFS volume `superdl-caddy`, see `runbooks/tls-entry.md`. `grafana-admin` is needed by the full tier only; light turns Grafana off.
 
 With cnpg enabled, also pre-create `cnpg-backup-s3` in the `superdl` namespace with the keys `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`, and replace the object storage placeholders in `values/cnpg-cluster.yaml`. Feed credentials from files with restricted permissions, not on the command line.
 
@@ -47,9 +47,9 @@ Between the two steps the admin status page reads:
 - runtime logs `unreachable` until `loki-access` in `monitoring-netpol.yaml` admits the API (applied by the Loki release presync; with no release diff apply it by hand: `kubectl apply -f monitoring-netpol.yaml`);
 - the cluster-events source empty until the `alloy-events` release runs.
 
-## North-south entry: Envoy Gateway and the Gateway API CRDs (both tiers, read before the first install)
+## North-south entry: the TLS entry, Envoy Gateway and the Gateway API CRDs (both tiers, read before the first install)
 
-The only north-south entry is Gateway API + Envoy Gateway. The EG control plane and the Envoy data plane share `envoy-gateway-system` (Gateway Namespace Mode is off); everywhere the entry is recognised by namespace name (NetworkPolicy sources, the exemption list in `admission/tenant-restrictions.yaml`) uses that ns.
+The only north-south entry is Caddy (`../app/k8s/05-caddy.yaml`, LoadBalancer 80/443): it terminates TLS with one certificate per hostname and hands plain HTTP to Gateway API + Envoy Gateway, which is ClusterIP and keeps the routes and policies. Prerequisites, issuance and troubleshooting of the entry are in `runbooks/tls-entry.md`. The EG control plane and the Envoy data plane share `envoy-gateway-system` (Gateway Namespace Mode is off); everywhere the entry is recognised by namespace name (NetworkPolicy sources, the exemption list in `admission/tenant-restrictions.yaml`) uses that ns.
 
 **The CRDs are managed in one place by `./gateway-api-crds.sh`** (`crds.enabled=false` on the helmfile side); the script wraps `helm template | kubectl apply --server-side`. No manual run is needed at first install: `./apply.sh` runs it automatically through the envoy-gateway release presync hook.
 
@@ -58,7 +58,7 @@ The only north-south entry is Gateway API + Envoy Gateway. The EG control plane 
 
 **Upgrading Envoy Gateway**: change the version in `helmfile.yaml.gotmpl`, `gateway-api-crds.sh` and `scripts/check-gateway-manifests.py` together, then **upgrade the CRDs first with `./gateway-api-crds.sh`, the control plane second with `./apply.sh <full|light> -l name=envoy-gateway`**.
 
-The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 6 listeners / 8 routes / 9 policies; the data-plane Envoy replicas and resources are in its `EnvoyProxy`); `values/envoy-gateway.yaml` here manages the **control plane** only. The real public entry is the console domain (CDN → front proxy → `console-https`), `/api/v1` reaches the API directly through the HTTPRoute `superdl-console-api`; every upstream hop is registered both in the `ClientTrafficPolicy` `numTrustedHops` and in the ConfigMap `FORWARDED_ALLOW_IPS`, see `docs/architecture.md` "The real public path".
+The entry's **configuration** is `../app/k8s/04-gateway.yaml` (GatewayClass / 5 listeners / 7 routes / 9 policies; the data-plane Envoy replicas and resources are in its `EnvoyProxy`); `values/envoy-gateway.yaml` here manages the **control plane** only. Users reach the console domain, where `/api/v1` goes to the API directly through the HTTPRoute `superdl-console-api`; the client address is the single `X-Forwarded-For` value the TLS entry sets (`ClientTrafficPolicy` `numTrustedHops: 1`, ConfigMap `FORWARDED_ALLOW_IPS` = the Pod range), and a layer in front of the entry is registered in its Caddyfile, see `docs/architecture.md` "The real public path".
 
 **Light tier single machine**: tenant Jupyter is one HTTPRoute per instance; give the `EnvoyProxy` enough memory limit or set a hard cap on instances per machine, sized after a real load test.
 
@@ -160,7 +160,6 @@ kubectl label nodes -l node-role.kubernetes.io/control-plane \
    - kps / Loki trimmed (Prometheus keeps 15 days capped at 4GB; the kube-scheduler, kube-controller-manager, etcd and kube-proxy monitors are off; with tight disks the log stack can be turned off in `environments/light.yaml`, which also takes the admin runtime-log page offline); releases with ServiceMonitors enabled must `needs: [monitoring/kube-prometheus-stack]`.
    - Envoy Gateway control plane down to 1 replica with the PDB off.
    - Cilium installs alike and takes over kube-proxy; `values/light/cilium-light.yaml` overrides only `k8sServiceHost` (the server's real IP) and turns `l2announcements` off; the north-south LoadBalancer still belongs to k3s ServiceLB, pinned to the server by the node label `svccontroller.k3s.cattle.io/enablelb=true` (applied by `../ansible/site.yml`; without it every agent that joins also runs a svclb Pod for 80/443). An existing server gets it by hand: `kubectl label nodes -l node-role.kubernetes.io/control-plane svccontroller.k3s.cattle.io/enablelb=true --overwrite`.
-   - acme-dns is not installed; the tenant Jupyter wildcard certificate is loaded from an existing wildcard certificate as `superdl/superdl-jupyter-wildcard-tls`.
    - **TopoLVM must be on** for the platform components (the server carries the VG `superdl-infra` and the label `superdl.io/infra-storage=true`); **ceph-csi must be on** (tenant disks on the external Ceph cluster, `values/ceph-csi-cephfs.yaml`).
 
 ### Cilium notes

@@ -80,7 +80,6 @@ CILIUM_NETWORK_POLICY = Kind("cilium.io", "v2", "CiliumNetworkPolicy", "ciliumne
 CILIUM_POD_IP_POOL = Kind(
     "cilium.io", "v2alpha1", "CiliumPodIPPool", "ciliumpodippools", namespaced=False
 )
-CERTIFICATE = Kind("cert-manager.io", "v1", "Certificate", "certificates")
 ADMISSION_POLICY = Kind(
     "admissionregistration.k8s.io",
     "v1",

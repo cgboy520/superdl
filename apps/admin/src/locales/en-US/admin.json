@@ -1572,7 +1572,6 @@
         "namespace": "Namespace",
         "node": "Node",
         "nodeSelector": "Node selector",
-        "notAfter": "Expires",
         "phase": "Phase",
         "pool": "Pool",
         "port": "Port",
@@ -1590,7 +1589,6 @@
       "commands": "Diagnostic commands",
       "criterion": {
         "admission": "Every admission policy of the platform exists and is bound as Deny",
-        "cert_manager": "The cert-manager controller, webhook and cainjector are ready",
         "dcgm": "The dcgm-exporter DaemonSet is fully rolled out",
         "gateway": "Gateway superdl has Programmed=True; each listener is judged separately",
         "gpu_operator": "Every operand DaemonSet in the gpu-operator namespace is fully ready",
@@ -1600,7 +1598,8 @@
         "monitoring": "The Prometheus StatefulSet has at least 1 ready replica",
         "nodes": "Every node has Ready=True and is for sale",
         "nvidia_runtimeclass": "RuntimeClass nvidia exists",
-        "storage": "The CephFS CSI driver is registered, its node plugin runs on every node, and the storage cluster answers"
+        "storage": "The CephFS CSI driver is registered, its node plugin runs on every node, and the storage cluster answers",
+        "tls_edge": "Deployment superdl-caddy has every replica ready"
       },
       "fact": {
         "address": "Gateway address",
@@ -1613,9 +1612,6 @@
         "cephError": "Last error",
         "cephQuotaGib": "Group quota (GiB)",
         "cephUsedGib": "Used (GiB)",
-        "certificates": "Certificates",
-        "components": "Components ready",
-        "controller": "Controller",
         "csiDriver": "CSI driver",
         "devicePlugin": "Device plugin",
         "driverVersion": "Driver version",
@@ -1639,11 +1635,11 @@
         "prometheus": "Prometheus",
         "ready": "Schedulable",
         "reason": "Reason",
+        "replicas": "Replicas ready",
         "runtimeClass": "RuntimeClass",
         "sampleAgeSeconds": "Last sample (s ago)",
         "scheduler": "Scheduler",
         "scrapeTargets": "Scrape targets",
-        "soonestExpiry": "Soonest expiry",
         "unschedulable": "Cordoned"
       },
       "fix": "Fix commands",
@@ -1673,7 +1669,6 @@
     "historyEmpty": "No recent changes",
     "impact": {
       "admission": "Instances start without the platform's security checks, and removed nodes can join again.",
-      "cert_manager": "Certificates cannot be issued or renewed.",
       "dcgm": "GPU charts of nodes and instances have no data.",
       "gateway": "Users cannot open the web entry of their instances.",
       "gpu_operator": "The platform cannot read card counts and driver versions; shared instances may fail to create.",
@@ -1683,7 +1678,8 @@
       "monitoring": "Charts have no data and alerts may not be sent.",
       "nodes": "Cards on offline or not-for-sale nodes cannot be sold, and new instances are not placed there.",
       "nvidia_runtimeclass": "Shared instances do not see their cards.",
-      "storage": "Instances cannot start and data disks cannot be created or resized; running instances are unaffected."
+      "storage": "Instances cannot start and data disks cannot be created or resized; running instances are unaffected.",
+      "tls_edge": "Nobody can open the consoles, the API or the web entry of instances."
     },
     "journeys": "Business journeys",
     "since": "since {{time}}",

@@ -16,7 +16,7 @@ AUTH_PATH = "/api/internal/v1/endpoint-auth"
 
 
 def host_for(slug: str) -> str:
-    return f"{slug}.{get_settings().service_domain_suffix}"
+    return f"{slug}.{get_settings().instance_domain_suffix}"
 
 
 async def issue_key(client, headers, slug: str, name: str = "k") -> str:

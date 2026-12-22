@@ -28,7 +28,6 @@ prometheusOperator:
       - kube-system
       - gpu-operator
       - envoy-gateway-system
-      - cert-manager
       - topolvm-system
       - cnpg-system
   prometheusInstanceNamespaces: [monitoring]
@@ -386,33 +385,30 @@ additionalPrometheusRulesMap:
             for: 30m
             labels: {severity: warning}
             annotations: {summary: "GPU telemetry missing: quota escapes and abuse cannot be detected (dcgm-exporter or HAMi vGPUmonitor scrape broken)", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/cluster-validation.md#e-monitoring-and-alerts"}
-  superdl-certmanager:
+  superdl-certificates:
     groups:
-      - name: superdl.certmanager
+      - name: superdl.certificates
         rules:
-          - alert: CertExpiringSoon
-            expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < 7 * 24 * 3600
-            labels: {severity: warning}
-            annotations: {summary: "Certificate {{ $labels.name }} ({{ $labels.namespace }}) expires within 7 days: check cert-manager renewal", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
-          - alert: CertExpiringCritical
-            expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < 2 * 24 * 3600
-            labels: {severity: critical}
-            annotations: {summary: "Certificate {{ $labels.name }} ({{ $labels.namespace }}) expires within 48 hours: intervene now", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
-          - alert: CertManagerMetricsMissing
-            expr: absent(certmanager_clock_time_seconds_gauge)
-            for: 1h
-            labels: {severity: warning}
-            annotations: {summary: "cert-manager controller metrics missing for 1 hour: ServiceMonitor / component broken, certificate expiry would go unwarned", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
           - alert: PlatformCertExpiringSoon
             expr: (superdl_cert_not_after_seconds - time()) < 14 * 24 * 3600
             for: 1h
             labels: {severity: warning}
-            annotations: {summary: "Platform domain certificate {{ $labels.domain }} expires within 14 days: the three platform domains are renewed by the host acme script, check its cron log"}
+            annotations: {summary: "Platform domain certificate {{ $labels.domain }} expires within 14 days: the TLS entry renews it a month ahead, check its log for the issuers' answers", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/tls-entry.md"}
           - alert: PlatformCertExpiringCritical
             expr: (superdl_cert_not_after_seconds - time()) < 3 * 24 * 3600
             for: 1h
             labels: {severity: critical}
-            annotations: {summary: "Platform domain certificate {{ $labels.domain }} expires within 3 days: the three platform domains are renewed by the host acme script, renew by hand now and load the TLS Secret"}
+            annotations: {summary: "Platform domain certificate {{ $labels.domain }} expires within 3 days: renewal by the TLS entry keeps failing, intervene now", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/tls-entry.md"}
+          - alert: PlatformCertProbeFailing
+            expr: superdl_cert_probe_success == 0
+            for: 30m
+            labels: {severity: warning}
+            annotations: {summary: "No TLS handshake with the entry for {{ $labels.domain }} for 30 minutes: the entry is down or holds no certificate for the name", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/tls-entry.md"}
+          - alert: InstanceCertIssueFailing
+            expr: sum(increase(superdl_tls_warm_total{result="failed"}[30m])) > 2 unless sum(increase(superdl_tls_warm_total{result="ok"}[30m])) > 0
+            for: 15m
+            labels: {severity: warning}
+            annotations: {summary: "Certificates for new instance hostnames are not being issued: both issuers refuse or the challenge path (80/443 to the TLS entry) is broken", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/tls-entry.md"}
   superdl-platform:
     groups:
       - name: superdl.platform
@@ -582,11 +578,6 @@ additionalPrometheusRulesMap:
             expr: increase(superdl_payment_reversal_resolved_total{action="release"}[10m]) > 0
             labels: {severity: critical}
             annotations: {summary: "Channel reversal freezes lifted by hand ({{ $value }} times): single-operator actions, check each against the channel refund records"}
-          - alert: CertNotReady
-            expr: certmanager_certificate_ready_status{condition="False"} == 1
-            for: 10m
-            labels: {severity: warning}
-            annotations: {summary: "Certificate {{ $labels.name }} ({{ $labels.namespace }}) not ready for 10 minutes: check the cert-manager issuance events and the DNS01 solver", runbook_url: "https://github.com/CHANGE_ME_ORG/superdl/blob/main/deploy/cluster/runbooks/acme-dns.md"}
   superdl-security:
     groups:
       - name: superdl.security
@@ -659,7 +650,7 @@ prometheus-node-exporter:
   extraArgs:
     - --collector.textfile.directory=/host/textfile
     # the cpufreq collector scrape can hang on GB10 (cppc_cpufreq): stuck handlers fill --web.max-requests (40) and node-exporter answers 503 only,
-    # every textfile metric (backups / certificate chain) then goes absent; no rule uses cpufreq metrics
+    # every textfile metric (the backups) then goes absent; no rule uses cpufreq metrics
     - --no-collector.cpufreq
   extraHostVolumeMounts:
     - name: textfile

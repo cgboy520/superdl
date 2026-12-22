@@ -86,17 +86,16 @@ _DETAIL_CAPABLE = frozenset(
         "kata_runtimeclass",
         "storage",
         "gateway",
-        "cert_manager",
+        "tls_edge",
         "monitoring",
     }
 )
 _FAKE_LISTENERS = (
-    ("http", 80, "HTTP"),
-    ("api-https", 443, "HTTPS"),
-    ("console-https", 443, "HTTPS"),
-    ("admin-https", 443, "HTTPS"),
-    ("app-https", 443, "HTTPS"),
-    ("svc-https", 443, "HTTPS"),
+    ("api", 8080, "HTTP"),
+    ("console", 8080, "HTTP"),
+    ("admin", 8080, "HTTP"),
+    ("app", 8080, "HTTP"),
+    ("svc", 8081, "HTTP"),
 )
 _FAKE_NODE = "fake-node-1"
 _FAKE_POD_IP = "10.42.0.10"
@@ -702,7 +701,7 @@ class FakeOrchestrator(Orchestrator):
             kata_runtimeclass=True,
             nvidia_runtimeclass=True,
             gateway_ready=rows.gateway_programmed,
-            cert_manager_ready=True,
+            tls_edge_ready=True,
             nodes_ready=sum(pools_ready.values()),
             nodes_total=len(rows.nodes),
             ceph_csi_ready=self.probe_ceph_csi_ready,
@@ -726,7 +725,7 @@ class FakeOrchestrator(Orchestrator):
             )
         if key not in _DETAIL_CAPABLE:
             return ComponentDetail()
-        total = len(rows.nodes) if key != "cert_manager" else 3
+        total = len(rows.nodes) if key != "tls_edge" else 2
         return ComponentDetail(
             facts=(
                 ComponentFact(key="podsTotal", value=str(total)),
@@ -772,10 +771,7 @@ class FakeOrchestrator(Orchestrator):
             ),
             gpu_operands=operands,
             dcgm=dcgm,
-            cert_manager=[
-                WorkloadRow(name, "cert-manager", 1, 1, "cert-manager:v1.19.1")
-                for name in ("cert-manager", "cert-manager-webhook", "cert-manager-cainjector")
-            ],
+            tls_edge=WorkloadRow("superdl-caddy", "superdl", 2, 2, "caddy:2.11.9"),
             kata_deploy=_fake_ds(
                 "kata-deploy", pools_ready.get("kata", 0), pools_ready.get("kata", 0)
             ),

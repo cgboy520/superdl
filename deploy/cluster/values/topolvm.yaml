@@ -1,4 +1,4 @@
-# Local LVM volumes for platform components only (Prometheus, Loki, acme-dns, CloudNativePG):
+# Local LVM volumes for platform components only (Prometheus, Loki, CloudNativePG):
 # tenant system and data disks live on the external Ceph cluster. lvmd and the node plugin run on
 # the nodes labelled superdl.io/infra-storage=true, which carry the superdl-infra volume group
 # (see runbooks/ceph-storage.md); GPU nodes carry none.

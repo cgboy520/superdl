@@ -17,7 +17,7 @@ export const ClusterComponentOutKey = {
   kata_runtimeclass: 'kata_runtimeclass',
   storage: 'storage',
   gateway: 'gateway',
-  cert_manager: 'cert_manager',
+  tls_edge: 'tls_edge',
   monitoring: 'monitoring',
   admission: 'admission',
 } as const;

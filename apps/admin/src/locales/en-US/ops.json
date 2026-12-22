@@ -48,22 +48,6 @@
       "action": "Instances cannot start. Check the network path to the storage cluster.",
       "title": "Storage unreachable"
     },
-    "CertExpiringCritical": {
-      "action": "Renew the certificate by hand now.",
-      "title": "Certificate expires in 48 hours"
-    },
-    "CertExpiringSoon": {
-      "action": "Check automatic renewal.",
-      "title": "Certificate expires in 7 days"
-    },
-    "CertManagerMetricsMissing": {
-      "action": "Expiry warnings are blind. Check the certificate component.",
-      "title": "Certificate monitoring silent"
-    },
-    "CertNotReady": {
-      "action": "Check the issuance events and the DNS records.",
-      "title": "Certificate not issued"
-    },
     "EndpointAuthDenialSustained": {
       "action": "Find the service in the logs and rotate its keys.",
       "title": "Service keys being guessed"
@@ -87,6 +71,10 @@
     "HamiSchedulerDown": {
       "action": "Shared instances cannot be created. Check the scheduler under Platform status.",
       "title": "Shared scheduling down"
+    },
+    "InstanceCertIssueFailing": {
+      "action": "Their web entry does not open. Check the HTTPS entry and its issuers.",
+      "title": "New instances get no certificate"
     },
     "InstanceCreateFailureRateHigh": {
       "action": "Check Platform status and the events.",
@@ -245,12 +233,16 @@
       "title": "Many identity records viewed"
     },
     "PlatformCertExpiringCritical": {
-      "action": "Renew the site certificate by hand.",
+      "action": "Renewal keeps failing. Fix the HTTPS entry now.",
       "title": "Site certificate expires in 3 days"
     },
     "PlatformCertExpiringSoon": {
-      "action": "Check the renewal job on the host.",
+      "action": "Renewal is failing. Check the HTTPS entry under Platform status.",
       "title": "Site certificate expires in 14 days"
+    },
+    "PlatformCertProbeFailing": {
+      "action": "Check the HTTPS entry under Platform status.",
+      "title": "Site certificate cannot be read"
     },
     "ReconcileLeakAborted": {
       "action": "Too many unknown workloads on the nodes. Check them by hand.",
@@ -628,7 +620,6 @@
   },
   "component": {
     "admission": "Admission policies",
-    "cert_manager": "Certificates",
     "dcgm": "GPU metrics",
     "gateway": "Instance entry",
     "gpu_operator": "GPU driver",
@@ -638,7 +629,8 @@
     "monitoring": "Monitoring",
     "nodes": "Nodes",
     "nvidia_runtimeclass": "GPU runtime",
-    "storage": "Storage"
+    "storage": "Storage",
+    "tls_edge": "HTTPS entry"
   },
   "enroll": {
     "hostname_mismatch": "The machine's hostname differs from the one entered",
@@ -648,6 +640,7 @@
   },
   "job": {
     "balance_patrol": "Check balances",
+    "cert_probe": "Check site certificates",
     "cleanup_expired_rows": "Clean expired records",
     "close_expired_orders": "Close expired orders",
     "custom_image_patrol": "Check user images",

@@ -23,6 +23,45 @@ spec:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
 ---
+# The TLS entry (05-caddy.yaml): open to every client on 80/443 and to the workers' handshakes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: caddy-ingress
+  namespace: superdl
+spec:
+  podSelector:
+    matchLabels: {app: superdl-caddy}
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8443}
+---
+# To the gateway's listeners and to the API's tls-allow answer; the ACME directories are allowed by
+# FQDN in deploy/cluster/cilium-policies.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: caddy-egress
+  namespace: superdl
+spec:
+  podSelector:
+    matchLabels: {app: superdl-caddy}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8081}
+    - to:
+        - podSelector:
+            matchLabels: {app: superdl-api}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -74,7 +113,7 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: monitoring}
         - podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [superdl-web, superdl-admin]}
+              - {key: app, operator: In, values: [superdl-web, superdl-admin, superdl-caddy]}
       ports:
         - {protocol: TCP, port: 8000}
 ---
@@ -140,6 +179,11 @@ spec:
     matchLabels: {app: superdl-worker}
   policyTypes: ["Egress"]
   egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: superdl-caddy}
+      ports:
+        - {protocol: TCP, port: 8443}
     - to:
         - ipBlock: {cidr: "CHANGE_ME_PG_IP/32"}
       ports:

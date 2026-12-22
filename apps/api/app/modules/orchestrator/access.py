@@ -31,25 +31,21 @@ logger = get_logger(__name__)
 
 
 def jupyter_host(instance_uuid: str, settings: Settings | None = None) -> str:
-    """Instance Jupyter hostname: <jupyter_host_prefix><uuid>.<jupyter_domain_suffix>."""
+    """The instance's hostname, <uuid>.<instance_domain_suffix>: Jupyter's HTTPRoute and the SSH
+    connection string use it."""
     s = settings or get_settings()
-    return f"{s.jupyter_host_prefix}{instance_uuid}.{s.jupyter_domain_suffix}"
+    return f"{instance_uuid}.{s.instance_domain_suffix}"
 
 
 def jupyter_origin(instance_uuid: str, settings: Settings | None = None) -> str:
-    """Browser origin of the instance's Jupyter (with port); the HTTPRoute hostname and the SSH
-    connection string use jupyter_host."""
-    s = settings or get_settings()
-    host = jupyter_host(instance_uuid, s)
-    return (
-        f"https://{host}" if s.jupyter_url_port == 443 else f"https://{host}:{s.jupyter_url_port}"
-    )
+    """Browser origin of the instance's Jupyter."""
+    return f"https://{jupyter_host(instance_uuid, settings)}"
 
 
 def service_endpoint_host(slug: str, settings: Settings | None = None) -> str:
-    """Service endpoint hostname: <slug>.<service_domain_suffix>."""
+    """Service endpoint hostname: <slug>.<instance_domain_suffix>."""
     s = settings or get_settings()
-    return f"{slug}.{s.service_domain_suffix}"
+    return f"{slug}.{s.instance_domain_suffix}"
 
 
 def encode_token(plaintext: str, *, instance_uuid: str) -> str:

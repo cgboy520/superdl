@@ -53,7 +53,7 @@ class TestDeploy:
         assert svc["slug"].startswith("svc-") and len(svc["slug"]) == 14
         inst = svc["current_instance"]
         assert inst["uuid"] not in svc["slug"]
-        assert svc["url"] == f"https://{svc['slug']}.{get_settings().service_domain_suffix}"
+        assert svc["url"] == f"https://{svc['slug']}.{get_settings().instance_domain_suffix}"
         assert svc["status"] == "running" and svc["ready"] is True
         assert svc["revision"] == 1 and svc["desired_state"] == "running"
         assert svc["container"]["service_port"] == 8000
@@ -121,7 +121,7 @@ class TestDeploy:
         assert spec.command == ("python", "-m", "vllm.entrypoints.openai.api_server")
         assert spec.args == ("--port", "8000")
         assert spec.service_port == 8000 and spec.health_path == "/health"
-        assert spec.service_host == f"{svc['slug']}.{get_settings().service_domain_suffix}"
+        assert spec.service_host == f"{svc['slug']}.{get_settings().instance_domain_suffix}"
         assert "JUPYTER_TOKEN" not in spec.secret_env
         assert "JUPYTER_ALLOW_ORIGIN" not in spec.env
 
@@ -587,15 +587,15 @@ class TestApiKeyCrud:
 class TestSlugHostParsing:
     """Host → slug resolution."""
 
-    def test_matches_service_suffix_only(self):
-        suffix = get_settings().service_domain_suffix
+    def test_matches_the_instance_suffix_only(self):
+        suffix = get_settings().instance_domain_suffix
         assert service.endpoint_slug_from_host(f"svc-abc123.{suffix}") == "svc-abc123"
         assert service.endpoint_slug_from_host(f"svc-abc123.{suffix}:443") == "svc-abc123"
         assert service.endpoint_slug_from_host(f"SVC-ABC123.{suffix.upper()}.") == "svc-abc123"
 
     def test_rejects_other_domains(self):
-        assert service.endpoint_slug_from_host(f"x.{get_settings().jupyter_domain_suffix}") is None
+        assert service.endpoint_slug_from_host(f"x.{get_settings().instance_domain_suffix}") is None
         assert service.endpoint_slug_from_host("evil.example.com") is None
         assert service.endpoint_slug_from_host(None) is None
-        suffix = get_settings().service_domain_suffix
+        suffix = get_settings().instance_domain_suffix
         assert service.endpoint_slug_from_host(f"a.svc-abc123.{suffix}") is None

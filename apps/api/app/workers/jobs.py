@@ -20,7 +20,7 @@ from app.modules.catalog.prewarm import prewarm_patrol
 from app.modules.catalog.sizes import image_size_patrol
 from app.modules.customimages.patrol import custom_image_patrol
 from app.modules.fabric.patrol import fabric_patrol
-from app.modules.health.patrol import health_sweep
+from app.modules.health.patrol import cert_probe, health_sweep
 from app.modules.metering.service import aggregate_previous_hour
 from app.modules.netgw.patrol import netgw_patrol
 from app.modules.nodes.patrol import node_spec_patrol
@@ -224,6 +224,7 @@ JOBS: tuple[ScheduledJob, ...] = (
         max_instances=1,
     ),
     ScheduledJob("health_sweep", health_sweep, CORE, 60, _interval(seconds=60), max_instances=1),
+    ScheduledJob("cert_probe", cert_probe, CORE, 300, _interval(minutes=5), max_instances=1),
     ScheduledJob(
         "ticket_stale_patrol",
         stale_ticket_patrol,

@@ -6,8 +6,6 @@ kataDeploy: {enabled: true}
 kps: {enabled: true}
 topolvm: {enabled: true}
 cephCsi: {enabled: true}
-certManager: {enabled: true}
-acmeDns: {enabled: true}
 envoyGateway: {enabled: true}
 cnpg: {enabled: true}
 loki: {enabled: true}

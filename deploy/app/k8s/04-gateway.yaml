@@ -49,8 +49,8 @@ spec:
       envoyPDB:
         minAvailable: 1
       envoyService:
-        type: LoadBalancer
-        externalTrafficPolicy: Local
+        name: superdl-gateway
+        type: ClusterIP
   logging:
     level:
       default: warn
@@ -64,81 +64,46 @@ metadata:
   namespace: superdl
 spec:
   gatewayClassName: superdl
+  # Plain HTTP behind the TLS entry (05-caddy.yaml), reachable from its Pods only
+  # (deploy/cluster/cilium-policies.yaml). app and svc carry the same hostname on two ports: the
+  # entry sends svc- hosts to 8081, the listener that authenticates service endpoints.
   listeners:
-    - name: http
-      port: 80
+    - name: api
+      port: 8080
       protocol: HTTP
-      allowedRoutes:
-        namespaces: {from: Same}
-    - name: api-https
-      port: 443
-      protocol: HTTPS
       hostname: api.superdl.example.com
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - {kind: Secret, name: superdl-api-tls}
       allowedRoutes:
         namespaces: {from: Same}
-    - name: console-https
-      port: 443
-      protocol: HTTPS
+    - name: console
+      port: 8080
+      protocol: HTTP
       hostname: console.superdl.example.com
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - {kind: Secret, name: superdl-frontends-tls}
       allowedRoutes:
         namespaces: {from: Same}
-    - name: admin-https
-      port: 443
-      protocol: HTTPS
+    - name: admin
+      port: 8080
+      protocol: HTTP
       hostname: admin.superdl.example.com
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - {kind: Secret, name: superdl-admin-tls}
       allowedRoutes:
         namespaces: {from: Same}
-    - name: app-https
-      port: 443
-      protocol: HTTPS
+    - name: app
+      port: 8080
+      protocol: HTTP
       hostname: "*.app.superdl.example.com"
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - {kind: Secret, name: superdl-jupyter-wildcard-tls}
       allowedRoutes:
         namespaces:
           from: Selector
           selector:
             matchLabels: {superdl.io/managed: "true"}
-    - name: svc-https
-      port: 443
-      protocol: HTTPS
-      hostname: "*.svc.superdl.example.com"
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - {kind: Secret, name: superdl-svc-wildcard-tls}
+    - name: svc
+      port: 8081
+      protocol: HTTP
+      hostname: "*.app.superdl.example.com"
       allowedRoutes:
         namespaces:
           from: Selector
           selector:
             matchLabels: {superdl.io/managed: "true"}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: superdl-https-redirect
-  namespace: superdl
-spec:
-  parentRefs:
-    - {name: superdl, sectionName: http}
-  rules:
-    - filters:
-        - type: RequestRedirect
-          requestRedirect: {scheme: https, statusCode: 301}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -147,7 +112,7 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: api-https}
+    - {name: superdl, sectionName: api}
   rules:
     - backendRefs:
         - {name: superdl-api, port: 80}
@@ -164,7 +129,7 @@ spec:
       type: Inline
       inline: "not found"
 ---
-# Paths the public listeners never serve; the prefixes are longer than the /api/v1 and fallback
+# Paths the api and console listeners never serve; the prefixes are longer than the /api/v1 and fallback
 # routes, so Envoy matches them first.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -173,8 +138,8 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: api-https}
-    - {name: superdl, sectionName: console-https}
+    - {name: superdl, sectionName: api}
+    - {name: superdl, sectionName: console}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/admin}
@@ -190,7 +155,7 @@ spec:
             kind: HTTPRouteFilter
             name: superdl-edge-not-found
 ---
-# Callbacks arrive on the domain of SUPERDL_PUBLIC_BASE_URL: the route sits on both public
+# Callbacks arrive on the domain of SUPERDL_PUBLIC_BASE_URL: the route sits on the api and console
 # listeners so its limits (BackendTrafficPolicy superdl-api-webhooks) hold on either.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -199,8 +164,8 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: api-https}
-    - {name: superdl, sectionName: console-https}
+    - {name: superdl, sectionName: api}
+    - {name: superdl, sectionName: console}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/v1/webhooks}
@@ -214,7 +179,7 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: console-https}
+    - {name: superdl, sectionName: console}
   rules:
     - backendRefs:
         - {name: superdl-web, port: 80}
@@ -229,8 +194,8 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: api-https}
-    - {name: superdl, sectionName: console-https}
+    - {name: superdl, sectionName: api}
+    - {name: superdl, sectionName: console}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/v1/custom-images/}
@@ -240,8 +205,8 @@ spec:
       backendRefs:
         - {name: superdl-api, port: 80}
 ---
-# The real public entry is the console domain (CDN → front proxy → this listener); /api/v1 reaches the API directly here instead of the nginx same-origin proxy;
-# the prefix is longer than the superdl-console fallback, so Envoy matches it first. Rate limit and request body cap as api-https (BackendTrafficPolicy superdl-api-ratelimit).
+# The console domain is the entry users reach; /api/v1 goes to the API directly here instead of the nginx same-origin proxy;
+# the prefix is longer than the superdl-console fallback, so Envoy matches it first. Rate limit and request body cap as the api listener (BackendTrafficPolicy superdl-api-ratelimit).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -249,7 +214,7 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: console-https}
+    - {name: superdl, sectionName: console}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/v1}
@@ -263,7 +228,7 @@ metadata:
   namespace: superdl
 spec:
   parentRefs:
-    - {name: superdl, sectionName: admin-https}
+    - {name: superdl, sectionName: admin}
   rules:
     - backendRefs:
         - {name: superdl-admin, port: 80}
@@ -371,7 +336,7 @@ metadata:
   namespace: superdl
 spec:
   targetRefs:
-    - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl, sectionName: svc-https}
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl, sectionName: svc}
   extAuth:
     timeout: 1s
     statusOnError: 503
@@ -402,7 +367,7 @@ metadata:
   namespace: superdl
 spec:
   targetRefs:
-    - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl, sectionName: svc-https}
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl, sectionName: svc}
   rateLimit:
     local:
       rules:
@@ -415,7 +380,7 @@ metadata:
   namespace: superdl
 spec:
   targetRefs:
-    - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl, sectionName: app-https}
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl, sectionName: app}
   rateLimit:
     local:
       rules:
@@ -429,12 +394,12 @@ metadata:
 spec:
   targetRefs:
     - {group: gateway.networking.k8s.io, kind: Gateway, name: superdl}
-  # 0 = the TCP peer address is the client IP (the real source under externalTrafficPolicy: Local).
-  # With a public CDN / reverse proxy in front, set the hop count to the real number of upstream layers (counted from the right of XFF) and add those upstream addresses to the ConfigMap FORWARDED_ALLOW_IPS;
-  # with too few hops, the per-IP rate limit buckets and the admin allow-list both see the upstream layer address.
+  # 1 = the TLS entry: it sends one X-Forwarded-For value, the client address it resolved, and the
+  # per-IP rate limit buckets and the admin allow-list read it. Layers in front of the entry are
+  # registered in its Caddyfile (05-caddy.yaml), never here.
   clientIPDetection:
     xForwardedFor:
-      numTrustedHops: 0
+      numTrustedHops: 1
   timeout:
     http:
       streamIdleTimeout: 1h

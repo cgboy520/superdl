@@ -41,7 +41,7 @@ Click a component to see its cause and impact. What it means when each one is un
 - GPU metrics: the GPU charts of nodes and instances have no data.
 - Storage: instances cannot start and data disks cannot be created or resized; running instances are unaffected.
 - Instance entry: users cannot open the web entry of their instances.
-- Certificates: certificates cannot be issued or renewed.
+- HTTPS entry: nobody can open the consoles, the API or the web entry of instances.
 - Monitoring: the charts have no data and alerts may not be sent.
 - Log collection: runtime logs and instance logs cannot be queried.
 
@@ -79,7 +79,7 @@ What makes each component healthy:
 - GPU metrics: the DaemonSet `dcgm-exporter` has as many ready pods as desired.
 - Storage: the CephFS CSI driver is registered, its plugin runs on every node, and the external Ceph cluster answers.
 - Instance entry: the Gateway `superdl` in the namespace `superdl` has the Programmed condition True; each listener is judged on its own.
-- Certificates: the controller, webhook and cainjector Deployments of cert-manager are ready.
+- HTTPS entry: the Deployment `superdl-caddy` has every replica ready.
 - Monitoring: Prometheus has at least 1 ready replica.
 - Log collection: the Loki `up` metric in Prometheus is above 0.
 

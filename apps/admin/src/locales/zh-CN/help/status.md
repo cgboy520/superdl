@@ -41,7 +41,7 @@
 - 显卡指标：节点和实例的显卡曲线没有数据。
 - 存储：实例无法启动，数据盘无法创建或扩容；运行中的实例不受影响。
 - 实例入口：用户打不开实例的网页入口。
-- 证书：证书无法签发和续期。
+- HTTPS 入口：控制台、API 和实例的网页入口都打不开。
 - 监控：监控图表没有数据，告警可能发不出。
 - 日志采集：运行日志和实例日志查不到。
 
@@ -79,7 +79,7 @@
 - 显卡指标：DaemonSet `dcgm-exporter` 的就绪数等于期望数。
 - 存储：CephFS CSI 驱动已注册、每个节点上的插件在运行，并且外部 Ceph 集群有响应。
 - 实例入口：命名空间 `superdl` 里 Gateway `superdl` 的 Programmed 条件为 True，每个监听端口单独判断。
-- 证书：cert-manager 的控制器、webhook、cainjector 三个 Deployment 就绪。
+- HTTPS 入口：Deployment `superdl-caddy` 的副本全部就绪。
 - 监控：Prometheus 至少有 1 个副本就绪。
 - 日志采集：Prometheus 里 Loki 的 `up` 指标大于 0。
 
