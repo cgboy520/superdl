@@ -428,12 +428,14 @@ export function formatBytes(bytes: number): string {
 }
 
 /** Mask a login handle the way the API does: email → first local-part character + `***@domain`;
- *  phone (E.164 or bare digits) → first 3 + `****` + last 4; anything else → `***`. */
+ *  phone (E.164 or bare digits, a mainland China number without its +86) → first 3 + `****` +
+ *  last 4; anything else → `***`. */
 export function maskHandle(handle: string | null | undefined): string {
   if (!handle) return "***";
   const at = handle.indexOf("@");
   if (at >= 0) {
     return `${handle.slice(0, 1)}***@${handle.slice(at + 1)}`;
   }
-  return handle.length >= 7 ? `${handle.slice(0, 3)}****${handle.slice(-4)}` : "***";
+  const phone = handle.replace(/^\+86(?=1\d{10}$)/, "");
+  return phone.length >= 7 ? `${phone.slice(0, 3)}****${phone.slice(-4)}` : "***";
 }

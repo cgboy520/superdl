@@ -642,7 +642,7 @@ class TestAdminSearch:
         by_phone = (
             await client.get("/api/admin/v1/tenants", params={"q": "+8613622220002"}, headers=h)
         ).json()["items"]
-        assert [t["id"] for t in by_phone] == [b] and by_phone[0]["phone_masked"] == "+86****0002"
+        assert [t["id"] for t in by_phone] == [b] and by_phone[0]["phone_masked"] == "136****0002"
         suffix = (
             await client.get("/api/admin/v1/tenants", params={"q": "0002"}, headers=h)
         ).json()["items"]

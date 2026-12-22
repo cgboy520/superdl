@@ -59,7 +59,8 @@ describe("addAmounts", () => {
 
 describe("maskHandle", () => {
   it("phones keep 3 + 4, emails keep the first character and the domain, junk is fully masked", () => {
-    expect(maskHandle("+8613812345678")).toBe("+86****5678");
+    expect(maskHandle("+8613812345678")).toBe("138****5678");
+    expect(maskHandle("+14155550123")).toBe("+14****0123");
     expect(maskHandle("13812345678")).toBe("138****5678");
     expect(maskHandle("alice@example.com")).toBe("a***@example.com");
     expect(maskHandle("12345")).toBe("***");

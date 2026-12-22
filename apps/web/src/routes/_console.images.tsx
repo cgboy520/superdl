@@ -11,7 +11,15 @@ import {
   space,
   useApiErrorText,
 } from "@superdl/ui";
-import { CopyButton, EmptyState, PageContainer, StatusTag, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
+import {
+  CopyButton,
+  EmptyState,
+  GatedButton,
+  PageContainer,
+  StatusTag,
+  TableErrorEmpty,
+  useConfirm,
+} from "@superdl/ui/components";
 import { InboxOutlined } from "@ant-design/icons";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -45,10 +53,12 @@ import {
 import { useDeleteCustomImage, useStartImageUpload, useUpdateCustomImage } from "../api/mutations";
 import { useCustomImages, useMyOrg, usePolicies } from "../api/queries";
 import { keys } from "../api/keys";
+import { RealNameNotice } from "../components/Detour";
 import { Field } from "../components/Field";
 import { imageLabel } from "../components/create/MyImagePicker";
 import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
+import { useRealName } from "../lib/useRealName";
 import {
   cancelImageUpload,
   imageUploadStore,
@@ -343,6 +353,7 @@ function ImagesPage() {
   const { data: org } = useMyOrg();
   const inTenant = Boolean(org?.org);
   const uploads = useImageUploads();
+  const { missing: unverified } = useRealName();
   const [uploadOpen, setUploadOpen] = useState(false);
   const [resumeTarget, setResumeTarget] = useState<CustomImageOut | null>(null);
   const update = useUpdateCustomImage();
@@ -424,6 +435,16 @@ function ImagesPage() {
     );
   };
 
+  const uploadButton = (
+    <GatedButton
+      type="primary"
+      reason={unverified ? t("detour.realNameNeeded") : undefined}
+      onClick={() => setUploadOpen(true)}
+    >
+      {t("images.upload")}
+    </GatedButton>
+  );
+
   return (
     <PageContainer
       title={t("images.title")}
@@ -433,86 +454,80 @@ function ImagesPage() {
           <HelpLink topic="images" anchor="upload">
             {t("images.recipeTitle")}
           </HelpLink>
-          <Button type="primary" onClick={() => setUploadOpen(true)}>
-            {t("images.upload")}
-          </Button>
+          {uploadButton}
         </>
       }
     >
-      {q.isError ? (
-        <Card>
-          <TableErrorEmpty isError onRetry={() => void q.refetch()} />
-        </Card>
-      ) : images.length === 0 && !q.isLoading ? (
-        <Card>
-          <EmptyState
-            description={t("images.empty")}
-            action={
-              <Button type="primary" onClick={() => setUploadOpen(true)}>
-                {t("images.upload")}
-              </Button>
-            }
-          />
-        </Card>
-      ) : screens.md ? (
-        <Card>
-          <Table<CustomImageOut>
-            rowKey="uuid"
-            loading={q.isLoading}
-            pagination={false}
-            scroll={{ x: "max-content" }}
-            dataSource={images}
-            columns={[
-              { title: t("images.colImage"), render: (_, r) => nameOf(r) },
-              { title: t("images.colStatus"), render: (_, r) => <StatusCell image={r} upload={uploads[r.uuid]} /> },
-              {
-                title: t("images.colArch"),
-                render: (_, r) => (r.architecture ? <Tag variant="filled">{r.architecture}</Tag> : "—"),
-              },
-              { title: t("images.colSize"), render: (_, r) => formatBytes(imageBytes(r)) },
-              { title: t("images.colDev"), render: (_, r) => <UsableFor image={r} /> },
-              ...(showShared
-                ? [{ title: t("images.colShared"), render: (_: unknown, r: CustomImageOut) => sharedOf(r) }]
-                : []),
-              { title: t("images.colCreated"), render: (_, r) => formatDate(r.created_at) },
-              { title: t("images.colActions"), fixed: "right", render: (_, r) => actionsOf(r) },
-            ]}
-          />
-        </Card>
-      ) : q.isLoading ? (
-        <Card>
-          <Skeleton active title={false} paragraph={{ rows: 3 }} />
-        </Card>
-      ) : (
-        <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-          {images.map((r) => (
-            <Card key={r.uuid} size="small" data-row-key={r.uuid}>
-              <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
-                {nameOf(r)}
-                <StatusCell image={r} upload={uploads[r.uuid]} />
-                <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                  {[r.architecture, formatBytes(imageBytes(r)), formatDate(r.created_at)].filter(Boolean).join(" · ")}
-                </Typography.Text>
-                {r.status === "ready" && (
+      <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
+        <RealNameNotice />
+        {q.isError ? (
+          <Card>
+            <TableErrorEmpty isError onRetry={() => void q.refetch()} />
+          </Card>
+        ) : images.length === 0 && !q.isLoading ? (
+          <Card>
+            <EmptyState description={t("images.empty")} action={uploadButton} />
+          </Card>
+        ) : screens.md ? (
+          <Card>
+            <Table<CustomImageOut>
+              rowKey="uuid"
+              loading={q.isLoading}
+              pagination={false}
+              scroll={{ x: "max-content" }}
+              dataSource={images}
+              columns={[
+                { title: t("images.colImage"), render: (_, r) => nameOf(r) },
+                { title: t("images.colStatus"), render: (_, r) => <StatusCell image={r} upload={uploads[r.uuid]} /> },
+                {
+                  title: t("images.colArch"),
+                  render: (_, r) => (r.architecture ? <Tag variant="filled">{r.architecture}</Tag> : "—"),
+                },
+                { title: t("images.colSize"), render: (_, r) => formatBytes(imageBytes(r)) },
+                { title: t("images.colDev"), render: (_, r) => <UsableFor image={r} /> },
+                ...(showShared
+                  ? [{ title: t("images.colShared"), render: (_: unknown, r: CustomImageOut) => sharedOf(r) }]
+                  : []),
+                { title: t("images.colCreated"), render: (_, r) => formatDate(r.created_at) },
+                { title: t("images.colActions"), fixed: "right", render: (_, r) => actionsOf(r) },
+              ]}
+            />
+          </Card>
+        ) : q.isLoading ? (
+          <Card>
+            <Skeleton active title={false} paragraph={{ rows: 3 }} />
+          </Card>
+        ) : (
+          <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+            {images.map((r) => (
+              <Card key={r.uuid} size="small" data-row-key={r.uuid}>
+                <Space orientation="vertical" size={space.sm} style={{ width: "100%" }}>
+                  {nameOf(r)}
+                  <StatusCell image={r} upload={uploads[r.uuid]} />
                   <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
-                    {t("images.colDev")}: <UsableFor image={r} />
+                    {[r.architecture, formatBytes(imageBytes(r)), formatDate(r.created_at)].filter(Boolean).join(" · ")}
                   </Typography.Text>
-                )}
-                {showShared &&
-                  (r.owned && inTenant ? (
-                    <Space size={space.sm}>
-                      {sharedOf(r)}
-                      <Typography.Text>{t("images.shareWithTenant")}</Typography.Text>
-                    </Space>
-                  ) : (
-                    r.shared_with_org && sharedOf(r)
-                  ))}
-                {actionsOf(r)}
-              </Space>
-            </Card>
-          ))}
-        </Space>
-      )}
+                  {r.status === "ready" && (
+                    <Typography.Text type="secondary" style={{ fontSize: fontSize.caption }}>
+                      {t("images.colDev")}: <UsableFor image={r} />
+                    </Typography.Text>
+                  )}
+                  {showShared &&
+                    (r.owned && inTenant ? (
+                      <Space size={space.sm}>
+                        {sharedOf(r)}
+                        <Typography.Text>{t("images.shareWithTenant")}</Typography.Text>
+                      </Space>
+                    ) : (
+                      r.shared_with_org && sharedOf(r)
+                    ))}
+                  {actionsOf(r)}
+                </Space>
+              </Card>
+            ))}
+          </Space>
+        )}
+      </Space>
       <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} inTenant={inTenant} />
       <ResumeModal image={resumeTarget} onClose={() => setResumeTarget(null)} />
     </PageContainer>

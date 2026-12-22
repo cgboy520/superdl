@@ -871,7 +871,6 @@ export default interface Resources {
       "exportCsv": "导出 CSV",
       "genQr": "生成支付二维码",
       "goToCheckout": "前往支付页面",
-      "goVerify": "去认证",
       "gpuTotal": "GPU 费用",
       "hourlyEmpty": "暂无小时账单",
       "instanceRef": "实例 #{{id}}",
@@ -969,7 +968,6 @@ export default interface Resources {
       "presetAmounts": "常用金额",
       "qrFailed": "二维码生成失败,请重试",
       "qrRetry": "重新获取",
-      "realNameRequired": "充值前需完成实名认证",
       "recharge": "充值",
       "rechargeAmount": "充值金额",
       "rechargeCancelled": "已取消支付,订单过期前可继续支付",
@@ -992,6 +990,7 @@ export default interface Resources {
       "rulesLink": "计费说明",
       "save": "保存",
       "saved": "已保存",
+      "scanFromOtherDevice": "请用另一台设备的{{channel}}扫码支付",
       "scanToPay": "请用{{channel}}扫码支付",
       "summaryFailed": "消费概览加载失败",
       "tabBills": "小时账单",
@@ -1127,7 +1126,17 @@ export default interface Resources {
       "tabMine": "我的镜像",
       "tabPlatform": "平台镜像",
       "title": "租用实例",
+      "unverifiedGoVerify": "未实名,去认证",
       "walletQueryFailedRetry": "余额查询失败,重试后可创建"
+    },
+    "detour": {
+      "back": "返回上一页",
+      "goVerify": "去认证",
+      "realNameNeeded": "需先完成实名认证",
+      "toCreate": "继续创建",
+      "toDeploy": "继续部署",
+      "toMarket": "去选规格",
+      "toTopUp": "继续充值"
     },
     "emailClaim": {
       "action": "去绑定",
@@ -1405,6 +1414,7 @@ export default interface Resources {
         "step1": "注册并充值",
         "step1Link": "免费注册",
         "step1LinkIn": "去充值",
+        "step1Verify": "注册、实名并充值",
         "step2": "选规格,点「租用」",
         "step2Link": "去算力市场",
         "step3": "用 SSH 连接实例",
@@ -1714,14 +1724,10 @@ export default interface Resources {
       "title": "通知"
     },
     "onboarding": {
-      "step1": "充值",
-      "step1Action": "去充值",
-      "step1Done": "已充值",
-      "step2": "选规格",
-      "step2Action": "去算力市场",
-      "step3": "开机",
-      "step3Desc": "选好镜像后创建",
-      "title": "三步开始你的第一台实例"
+      "create": "选规格开机",
+      "title": "开始你的第一台实例",
+      "topUp": "充值",
+      "verify": "实名认证"
     },
     "org": {
       "accounts": {
@@ -1841,7 +1847,6 @@ export default interface Resources {
         "since": "统计起点",
         "title": "成员消费"
       },
-      "goVerify": "去认证",
       "invitations": {
         "colExpires": "过期时间",
         "colInviter": "邀请人",
@@ -1904,7 +1909,6 @@ export default interface Resources {
       "name": "租户名称",
       "overviewTitle": "租户信息",
       "ownerDangerNote": "所有者需先转让或解散租户才能退出",
-      "realNameReason": "创建租户前需完成实名认证",
       "received": {
         "accept": "接受并加入",
         "agreeFirst": "请先勾选同意",
@@ -2170,6 +2174,9 @@ export default interface Resources {
         "commandLabel": "启动命令",
         "commandPlaceholder": "留空则用镜像默认命令",
         "containerRow": "容器",
+        "detourBody": "启动命令、启动参数和环境变量不会保留",
+        "detourOk": "继续前往",
+        "detourTitle": "部分内容需重新填写",
         "diskCreatedButDeployFailed": "数据盘已创建并开始按日计费;服务部署未成功,可在「存储」页管理或删除该盘",
         "envLabel": "环境变量",
         "envNameAria": "第 {{index}} 个变量名",
@@ -2503,7 +2510,9 @@ export default interface Resources {
       "register": "免费注册",
       "themeToDark": "切换到暗色主题",
       "themeToLight": "切换到浅色主题",
+      "unverified": "未实名",
       "userMenu": "用户菜单",
+      "verified": "已实名",
       "viewAllNotifications": "查看全部通知"
     }
   }

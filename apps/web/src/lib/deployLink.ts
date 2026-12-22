@@ -8,6 +8,8 @@ export interface DeploySearch {
   period?: BillingPeriod;
   market?: "spot";
   count?: number;
+  /** Restore the form saved before a detour (top-up, verification). */
+  draft?: true;
 }
 
 export function parseDeployDeepLink(search: Record<string, unknown>): DeploySearch {
@@ -21,5 +23,6 @@ export function parseDeployDeepLink(search: Record<string, unknown>): DeploySear
     const c = Number(search.count);
     if (Number.isInteger(c) && c >= 1 && c <= MAX_PERIOD_COUNT) out.count = c;
   } else if (search.market === "spot") out.market = "spot";
+  if (search.draft === true) out.draft = true;
   return out;
 }

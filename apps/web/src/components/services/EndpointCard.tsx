@@ -3,10 +3,11 @@
 import type { ServiceOut } from "@superdl/api-client";
 import { space, TEST_IDS } from "@superdl/ui";
 import { CopyButton, GatedButton } from "@superdl/ui/components";
-import { Link } from "@tanstack/react-router";
 import { Alert, Button, Card, Space, Typography } from "antd";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+
+import { TopUpLink } from "../Detour";
 
 interface Banner {
   type: "warning" | "error";
@@ -36,11 +37,11 @@ export function EndpointCard({
       type: "error",
       title: t("services.detail.frozenHint"),
       action: (
-        <Link to="/billing">
+        <TopUpLink>
           <Button size="small" type="primary" danger>
             {t("attention.goRecharge")}
           </Button>
-        </Link>
+        </TopUpLink>
       ),
     },
     failed: {

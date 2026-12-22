@@ -3,7 +3,6 @@
 import type { InstanceOut } from "@superdl/api-client";
 import { compareAmounts, formatDateTime, publicIpStateMap, space, useFormat } from "@superdl/ui";
 import { CopyField, GatedButton, KeyValue, StatusTag, useConfirm } from "@superdl/ui/components";
-import { Link } from "@tanstack/react-router";
 import { App, Button, Card, Modal, Space, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +10,8 @@ import { useTranslation } from "react-i18next";
 import { useBindPublicIp, useUnbindPublicIp } from "../../api/mutations";
 import { usePublicIpConfig, useWallet } from "../../api/queries";
 import { HelpLink } from "../../features/help/HelpLink";
+import { useRealName } from "../../lib/useRealName";
+import { RealNameNotice, TopUpLink } from "../Detour";
 
 function BindModal({ instance, price, onClose }: { instance: InstanceOut; price: string; onClose: () => void }) {
   const { t } = useTranslation();
@@ -18,6 +19,7 @@ function BindModal({ instance, price, onClose }: { instance: InstanceOut; price:
   const { message } = App.useApp();
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const { data: wallet } = useWallet();
+  const { missing: unverified } = useRealName();
   const bind = useBindPublicIp(instance.uuid, {
     onSuccess: (bound) => {
       message.success(t("publicIp.bound", { address: bound.address }));
@@ -34,16 +36,16 @@ function BindModal({ instance, price, onClose }: { instance: InstanceOut; price:
       footer={
         <Space>
           <Button onClick={onClose}>{t("instances.actions.cancel")}</Button>
-          {balance !== null && !enough ? (
-            <Link to="/billing">
+          {!unverified && balance !== null && !enough ? (
+            <TopUpLink>
               <Button type="primary" danger onClick={onClose}>
                 {t("create.notEnoughGoRecharge")}
               </Button>
-            </Link>
+            </TopUpLink>
           ) : (
             <Button
               type="primary"
-              disabled={!enough}
+              disabled={unverified || !enough}
               loading={bind.isPending}
               onClick={() => bind.mutate({ idempotencyKey })}
             >
@@ -54,6 +56,7 @@ function BindModal({ instance, price, onClose }: { instance: InstanceOut; price:
       }
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+        <RealNameNotice />
         <KeyValue
           items={[
             { label: t("publicIp.price"), value: formatPeriodPrice(price, "month", 1) },

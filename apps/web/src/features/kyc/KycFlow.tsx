@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import { keys } from "../../api/keys";
 import { useCompleteKyc, useStartKyc } from "../../api/mutations";
 import { clockText } from "../../lib/clock";
-import { faceVerifyDevice, requestAutoStart } from "../../lib/faceVerify";
+import { isHandheld } from "../../lib/device";
+import { requestAutoStart } from "../../lib/faceVerify";
 import { ID_NUMBER_RE, isIdNumber } from "../../lib/idNumber";
 import { useLeavePage } from "../../lib/useLeavePage";
 import { HelpLink } from "../help/HelpLink";
@@ -35,14 +36,23 @@ function viewOf(status: KycStatusOut, qr: QrAttempt | null, canRegenerate: boole
   return "form";
 }
 
-export function KycFlow({ userId, status }: { userId: number; status: KycStatusOut }) {
+export function KycFlow({
+  userId,
+  status,
+  next,
+}: {
+  userId: number;
+  status: KycStatusOut;
+  /** Where the page that asked for the verification waits */
+  next: string | undefined;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [form] = Form.useForm<KycStartRequest>();
   const [qr, setQr] = useState<QrAttempt | null>(() => readQrAttempt(userId));
   const [submitted, setSubmitted] = useState<KycStartRequest | null>(null);
   const [editing, setEditing] = useState(false);
-  const [onPhone] = useState(() => faceVerifyDevice() === "mobile");
+  const [onPhone] = useState(() => isHandheld());
   const { leaving, leave } = useLeavePage();
   const start = useStartKyc();
   const complete = useCompleteKyc();
@@ -52,7 +62,7 @@ export function KycFlow({ userId, status }: { userId: number; status: KycStatusO
     start.mutate(body, {
       onSuccess: (out) => {
         if (onPhone) {
-          requestAutoStart();
+          requestAutoStart(next);
           leave(out.scan_url);
           return;
         }
