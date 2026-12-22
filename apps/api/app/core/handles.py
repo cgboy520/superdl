@@ -26,6 +26,7 @@ _USERNAME = re.compile(USERNAME_RE)
 _EMAIL = re.compile(EMAIL_RE)
 _PHONE_LIKE = re.compile(r"^\+?[0-9]{7,15}$")
 _PHONE_MASK_MIN_LEN = 11
+_MAINLAND_DIAL_CODE = re.compile(r"^\+86(?=1[0-9]{10}$)")
 _PHONE_SEPARATORS = re.compile(r"[\s\-().]")
 
 HandleKind = Literal["email", "phone", "username"]
@@ -69,14 +70,16 @@ def parse_handle(raw: str) -> Handle:
 
 def mask_handle(value: str | None) -> str:
     """Valid email → first local-part character + `***@domain`; phone (E.164 or bare digits, at
-    least 11 characters) → first 3 + `****` + last 4; anything else or empty → `******`."""
+    least 11 characters; a mainland China number without its +86) → first 3 + `****` + last 4;
+    anything else or empty → `******`."""
     if not value:
         return "******"
     if _EMAIL.match(value) and len(value) <= EMAIL_MAX_LEN:
         local, _, domain = value.partition("@")
         return f"{local[:1]}***@{domain}"
     if _PHONE_LIKE.match(value) and len(value) >= _PHONE_MASK_MIN_LEN:
-        return f"{value[:3]}****{value[-4:]}"
+        national = _MAINLAND_DIAL_CODE.sub("", value)
+        return f"{national[:3]}****{national[-4:]}"
     return "******"
 
 

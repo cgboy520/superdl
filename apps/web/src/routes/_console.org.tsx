@@ -13,7 +13,7 @@ import {
   TypeConfirmModal,
   useConfirm,
 } from "@superdl/ui/components";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { App, Card, Input, Modal, Select, Skeleton, Space, Tabs, Tag, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,15 +26,8 @@ import {
   useRenameOrg,
   useTransferOrg,
 } from "../api/mutations";
-import {
-  useMe,
-  useMyOrg,
-  useOrgMembers,
-  useOrgMounts,
-  usePolicies,
-  useReceivedInvitations,
-  useSiteConfig,
-} from "../api/queries";
+import { useMe, useMyOrg, useOrgMembers, useOrgMounts, useReceivedInvitations } from "../api/queries";
+import { RealNameNotice } from "../components/Detour";
 import { Field } from "../components/Field";
 import { ResponsiveTable } from "../components/ResponsiveTable";
 import { AcceptInvitationDrawer } from "../components/org/AcceptInvitationDrawer";
@@ -44,6 +37,7 @@ import { MembersTab } from "../components/org/MembersTab";
 import { StorageTab } from "../components/org/StorageTab";
 import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
+import { useRealName } from "../lib/useRealName";
 
 export const ORG_TABS = ["overview", "members", "invitations", "finance", "storage"] as const;
 export type OrgTab = (typeof ORG_TABS)[number];
@@ -68,18 +62,6 @@ export const Route = createFileRoute("/_console/org")({
   validateSearch: orgValidateSearch,
   component: OrgPage,
 });
-
-/** Same gate as the server's real-name check (inert without a KYC form). */
-function useRealNameReason(): string | undefined {
-  const { t } = useTranslation();
-  const { data: me } = useMe();
-  const { data: policies } = usePolicies();
-  const siteQ = useSiteConfig();
-  const kycMayBeRequired = siteQ.isError || Boolean(siteQ.data?.kyc_form);
-  return kycMayBeRequired && policies?.real_name_required_for_recharge && me != null && me.kyc_status !== "verified"
-    ? t("org.realNameReason")
-    : undefined;
-}
 
 function ReceivedCard({ onOpen }: { onOpen: (uuid: string) => void }) {
   const { t } = useTranslation();
@@ -239,9 +221,10 @@ function MountsCard() {
 function NoOrg({ onOpenInvite }: { onOpenInvite: (uuid: string) => void }) {
   const { t } = useTranslation();
   const [creating, setCreating] = useState(false);
-  const realName = useRealNameReason();
+  const { missing: unverified } = useRealName();
   return (
     <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
+      <RealNameNotice />
       <ReceivedCard onOpen={onOpenInvite} />
       <Card>
         <EmptyState
@@ -251,20 +234,13 @@ function NoOrg({ onOpenInvite }: { onOpenInvite: (uuid: string) => void }) {
             </>
           }
           action={
-            <Space orientation="vertical" size={space.sm} align="center">
-              <GatedButton type="primary" reason={realName} onClick={() => setCreating(true)}>
-                {t("org.create")}
-              </GatedButton>
-              {realName && (
-                <Typography.Text type="secondary">
-                  {realName}
-                  {" · "}
-                  <Link to="/settings" search={{ tab: "realname" }}>
-                    {t("org.goVerify")}
-                  </Link>
-                </Typography.Text>
-              )}
-            </Space>
+            <GatedButton
+              type="primary"
+              reason={unverified ? t("detour.realNameNeeded") : undefined}
+              onClick={() => setCreating(true)}
+            >
+              {t("org.create")}
+            </GatedButton>
           }
         />
       </Card>

@@ -56,7 +56,7 @@ const VERIFIED: TenantRow = {
   ...BASE,
   kyc_status: "verified",
   kyc_name: "Z****",
-  kyc_identity_masked: "1101************37",
+  kyc_identity_masked: "110***********1237",
   kyc_provider: "manual",
   kyc_verified_at: "2026-12-03T07:20:00Z",
 };
@@ -127,7 +127,7 @@ describe("RealNameCard", () => {
   it("ops sees edit and withdraw on a verified user, and only 'mark as verified' on an unverified one", () => {
     render(VERIFIED);
     expect(buttons()).toEqual(["Edit identity", "Withdraw verification"]);
-    expect(container.textContent).toContain("1101************37");
+    expect(container.textContent).toContain("110***********1237");
     expect(container.textContent).toContain("Operator");
 
     render({ ...BASE, kyc_status: "unverified" });

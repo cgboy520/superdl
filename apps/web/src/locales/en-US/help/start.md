@@ -7,14 +7,7 @@
 
 ## Before you create one {#before}
 
-**An SSH public key.** Instances accept key login only. If you do not have a key yet, generate one on your own computer:
-
-```
-ssh-keygen -t ed25519
-cat ~/.ssh/id_ed25519.pub
-```
-
-Add the output of the second command under SSH keys in [Account settings]({{console}}/settings).
+**An SSH public key.** Instances accept key login only. If you do not have a key yet, choose "Generate a key" when creating the instance and the private key is downloaded to your computer; or make one yourself, see [Generating an SSH key](connect.md#generate-key).
 
 **Balance.** Pay-as-you-go and spot instances need enough balance to cover a short stretch of running time; a subscription is paid in full up front. The create page tells you when the balance is short.
 

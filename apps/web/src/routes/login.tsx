@@ -20,6 +20,7 @@ import { RegisterForm } from "../features/auth/RegisterForm";
 import { ResetForm } from "../features/auth/ResetForm";
 import { useSiteBrand } from "../lib/brand";
 import { dedupAvailableTotal } from "../lib/inventory";
+import { inSitePath } from "../lib/returnTo";
 import { authStore } from "../stores/auth";
 
 interface LoginSearch {
@@ -32,17 +33,8 @@ interface LoginSearch {
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): LoginSearch => {
     const out: LoginSearch = {};
-    const r = search.redirect;
-    if (typeof r === "string" && r !== "") {
-      try {
-        const u = new URL(r, window.location.origin);
-        if (u.origin === window.location.origin && !u.pathname.startsWith("//")) {
-          out.redirect = `${u.pathname}${u.search}${u.hash}`;
-        }
-      } catch {
-        /* ignored */
-      }
-    }
+    const redirect = inSitePath(search.redirect);
+    if (redirect) out.redirect = redirect;
     if (search.mode === "register") out.mode = "register";
     if (typeof search.tenant === "string" && isTenantCode(search.tenant)) out.tenant = search.tenant.toLowerCase();
     return out;

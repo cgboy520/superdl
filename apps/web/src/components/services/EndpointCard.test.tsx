@@ -10,6 +10,8 @@ import { EndpointCard } from "./EndpointCard";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+  useLocation: () => "/services/svc-1",
+  useRouter: () => ({ history: { push: vi.fn() } }),
 }));
 
 function renderCard(status: string, onShowLogs = vi.fn(), onShowEvents = vi.fn()) {

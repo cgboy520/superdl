@@ -1,4 +1,4 @@
-/** SSH key selection of the order forms: a single key is selected automatically, several are multi-select, and a key can be added in place. A failed query is retryable, never shown as "no keys". */
+/** SSH key selection of the order forms: a single key is selected automatically, several are multi-select, and a key can be generated or added in place. A failed query is retryable, never shown as "no keys". */
 
 import { controlWidth, fontSize, space } from "@superdl/ui";
 import { DataErrorAlert } from "@superdl/ui/components";
@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useAddSshKey } from "../../api/mutations";
 import { useSshKeys } from "../../api/queries";
 import { HelpLink } from "../../features/help/HelpLink";
+import { GenerateKey } from "./GenerateKey";
 
 export function SshKeyPicker({ value, onChange }: { value: number[]; onChange: (ids: number[]) => void }) {
   const { t } = useTranslation();
@@ -51,6 +52,13 @@ export function SshKeyPicker({ value, onChange }: { value: number[]; onChange: (
           )}
         </Space>
       )}
+      <GenerateKey
+        offered={showForm}
+        onAdded={(key) => {
+          setAdding(false);
+          onChange([...value, key.id]);
+        }}
+      />
       {showForm && (
         <Form
           form={keyForm}

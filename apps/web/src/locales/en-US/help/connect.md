@@ -19,7 +19,16 @@ The port is assigned when the instance is created and stays the same across stop
 
 ## Generating an SSH key {#generate-key}
 
-Run this on your own computer:
+**On the page.** Choose "Generate a key" when creating an instance or in [Account settings]({{console}}/settings): the public key is added to your account and the private key is downloaded to your computer. The platform does not keep the private key; if you lose it, use a new one. Name the downloaded file with `-i` when you log in:
+
+```
+chmod 600 ~/Downloads/<private key file>
+ssh -i ~/Downloads/<private key file> -p <port> root@<host>
+```
+
+Windows does not need the first command. If the button is missing, the browser is too old; use the way below.
+
+**On your computer.** Run:
 
 ```
 ssh-keygen -t ed25519

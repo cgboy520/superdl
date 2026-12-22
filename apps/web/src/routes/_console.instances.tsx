@@ -390,7 +390,7 @@ function InstancesPage() {
       title={t("instances.title")}
       extra={
         <Link to="/market">
-          <Button type="primary">{t("instances.rentNew")}</Button>
+          <Button type={trueEmpty ? "default" : "primary"}>{t("instances.rentNew")}</Button>
         </Link>
       }
       freshness={{

@@ -1,37 +1,64 @@
-/** Three onboarding steps (top up → pick a spec → start): only in the instance list's true empty state; step 1 is done once a paid top-up exists. */
+/** The way to the first instance: verify (where the deployment asks for it) → top up → pick a spec
+ *  and start. One button leads to the first step still open; each step ends with the way to the next. */
 
 import { Link } from "@tanstack/react-router";
-import { Button, Space, Steps, Typography } from "antd";
+import { compareAmounts, space } from "@superdl/ui";
+import { Button, Skeleton, Steps, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
-import { useRefundableOrders } from "../api/queries";
-import { space } from "@superdl/ui";
+import { useWallet } from "../api/queries";
+import { useRealName } from "../lib/useRealName";
+
+const TOP_UP_THEN_MARKET = "/billing?next=%2Fmarket";
 
 export function OnboardingSteps() {
   const { t } = useTranslation();
-  const { data: orders } = useRefundableOrders();
-  const hasPaid = (orders?.length ?? 0) > 0;
+  const walletQ = useWallet();
+  const realName = useRealName();
+  if (!realName.settled || walletQ.isPending) {
+    return <Skeleton active paragraph={{ rows: 2 }} style={{ maxWidth: 560 }} />;
+  }
+  const funded = walletQ.data !== undefined && compareAmounts(walletQ.data.balance, "0") > 0;
+  const titles = [
+    ...(realName.required ? [t("onboarding.verify")] : []),
+    t("onboarding.topUp"),
+    t("onboarding.create"),
+  ];
+  const lastStep = titles.length - 1;
+  const current = realName.missing ? 0 : funded ? lastStep : lastStep - 1;
   return (
-    <Space orientation="vertical" size={space.lg} style={{ width: "100%", maxWidth: 720 }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: space.xl,
+        width: "100%",
+        maxWidth: 560,
+      }}
+    >
       <Typography.Text strong>{t("onboarding.title")}</Typography.Text>
       <Steps
         size="small"
-        current={hasPaid ? 1 : 0}
-        items={[
-          {
-            title: t("onboarding.step1"),
-            content: hasPaid ? t("onboarding.step1Done") : <Link to="/billing">{t("onboarding.step1Action")}</Link>,
-          },
-          {
-            title: t("onboarding.step2"),
-            content: <Link to="/market">{t("onboarding.step2Action")}</Link>,
-          },
-          { title: t("onboarding.step3"), content: t("onboarding.step3Desc") },
-        ]}
+        responsive={false}
+        titlePlacement="vertical"
+        current={current}
+        style={{ width: "100%" }}
+        items={titles.map((title) => ({ title }))}
       />
-      <Link to="/market">
-        <Button type="primary">{t("instances.goMarket")}</Button>
-      </Link>
-    </Space>
+      {realName.missing ? (
+        <Link to="/settings" search={{ tab: "realname", next: TOP_UP_THEN_MARKET }}>
+          <Button type="primary">{t("detour.goVerify")}</Button>
+        </Link>
+      ) : !funded ? (
+        <Link to="/billing" search={{ next: "/market" }}>
+          <Button type="primary">{t("attention.goRecharge")}</Button>
+        </Link>
+      ) : (
+        <Link to="/market">
+          <Button type="primary">{t("instances.goMarket")}</Button>
+        </Link>
+      )}
+    </div>
   );
 }

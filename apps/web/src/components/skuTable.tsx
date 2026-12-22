@@ -340,7 +340,7 @@ export function SkuList({
       columns={columns}
       pagination={false}
       scroll={{ x: compact ? 520 : 760 }}
-      locale={{ emptyText: empty }}
+      locale={{ emptyText: isLoading ? <Skeleton active title={false} paragraph={{ rows: 3 }} /> : empty }}
     />
   );
 }

@@ -48,6 +48,7 @@ export function LedgerTable() {
               tab: prev.tab as BillingTab | undefined,
               month: prev.month,
               ledger: v === "all" ? undefined : (v as LedgerFilter),
+              next: prev.next,
             }),
             replace: true,
           })

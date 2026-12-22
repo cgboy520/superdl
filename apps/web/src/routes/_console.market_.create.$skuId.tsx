@@ -49,7 +49,9 @@ import { parseDeployDeepLink, type DeploySearch } from "../lib/deployLink";
 import { DEFAULT_MOUNT_PATH, defaultDiskName } from "../lib/disks";
 import { requireAuth } from "../lib/guard";
 import { isPinnedImageRef } from "../lib/serviceSpec";
+import { useDetour } from "../lib/useDetour";
 import { useLeaveGuard } from "../lib/useLeaveGuard";
+import { useRealName } from "../lib/useRealName";
 import { useSkuTitle } from "../lib/useSkuTitle";
 import { useRememberedListSearch } from "../stores/listSearch";
 import { marketValidateSearch } from "./_console.market";
@@ -69,6 +71,23 @@ const ROW = { image: "row-image", ssh: "row-ssh" } as const;
 
 const RECOMMENDED_FRAMEWORK_ORDER = ["PyTorch", "TensorFlow", "Paddle", "Miniconda", "DataScience"];
 
+/** What a detour keeps of the form. */
+interface CreateDraft {
+  gpuCount: number;
+  billingMode: BillingMode;
+  periodCount: number;
+  imageSource: ImageSource;
+  platformImage: string[] | undefined;
+  imageTouched: boolean;
+  customImage: string;
+  myImage: string | undefined;
+  diskMode: DiskMode;
+  newDiskName: string;
+  newDiskGb: number | undefined;
+  keyIds: number[];
+  name: string;
+}
+
 /** platform = curated images; mine = uploaded archives (own and tenant-shared); custom = a registry reference. */
 type ImageSource = "platform" | "mine" | "custom";
 
@@ -84,7 +103,10 @@ function CreatePage() {
     period: periodFromLink,
     market: marketFromLink,
     count: countFromLink,
+    draft: fromDetour,
   } = Route.useSearch();
+  const detour = useDetour<CreateDraft>(`web-create-${skuId}`, fromDetour === true);
+  const { restored } = detour;
   const navigate = useNavigate();
   const { message } = App.useApp();
 
@@ -97,33 +119,37 @@ function CreatePage() {
   const walletQ = useWallet();
   const { data: wallet } = walletQ;
   const { data: policies } = usePolicies();
+  const { missing: unverified } = useRealName();
   const discounts = usePeriodDiscounts();
   const spotPolicy = useSpotPolicy();
 
-  const [gpuCount, setGpuCount] = useState(gpusFromLink ?? 1);
-  const [billingMode, setBillingMode] = useState<BillingMode>(
-    periodFromLink ?? (marketFromLink === "spot" ? "spot" : "on_demand"),
-  );
-  const [periodCount, setPeriodCount] = useState(countFromLink ?? 1);
-  const [imageSource, setImageSource] = useState<ImageSource>("platform");
-  const [platformImage, setPlatformImage] = useState<string[]>();
-  const [imageTouched, setImageTouched] = useState(false);
+  const [untouched] = useState(() => ({
+    gpuCount: gpusFromLink ?? 1,
+    billingMode: periodFromLink ?? (marketFromLink === "spot" ? ("spot" as const) : ("on_demand" as const)),
+    periodCount: countFromLink ?? 1,
+    newDiskName: defaultDiskName(),
+  }));
+  const [gpuCount, setGpuCount] = useState(restored.gpuCount ?? untouched.gpuCount);
+  const [billingMode, setBillingMode] = useState<BillingMode>(restored.billingMode ?? untouched.billingMode);
+  const [periodCount, setPeriodCount] = useState(restored.periodCount ?? untouched.periodCount);
+  const [imageSource, setImageSource] = useState<ImageSource>(restored.imageSource ?? "platform");
+  const [platformImage, setPlatformImage] = useState(restored.platformImage);
+  const [imageTouched, setImageTouched] = useState(restored.imageTouched ?? false);
   const [moreImages, setMoreImages] = useState(false);
-  const [customImage, setCustomImage] = useState("");
-  const [myImage, setMyImage] = useState<string>();
-  const [diskMode, setDiskMode] = useState<DiskMode>("none");
-  const [newDiskName, setNewDiskName] = useState(defaultDiskName);
-  const [newDiskGb, setNewDiskGb] = useState<number>();
-  const [keyIds, setKeyIds] = useState<number[]>([]);
-  const [name, setName] = useState("");
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [customImage, setCustomImage] = useState(restored.customImage ?? "");
+  const [myImage, setMyImage] = useState(restored.myImage);
+  const [diskMode, setDiskMode] = useState<DiskMode>(restored.diskMode ?? "none");
+  const [newDiskName, setNewDiskName] = useState(restored.newDiskName ?? untouched.newDiskName);
+  const [newDiskGb, setNewDiskGb] = useState(restored.newDiskGb);
+  const [keyIds, setKeyIds] = useState(restored.keyIds ?? []);
+  const [name, setName] = useState(restored.name ?? "");
+  const [moreOpen, setMoreOpen] = useState(Boolean(restored.name));
   const [phase, setPhase] = useState<"disk" | "instance" | null>(null);
   const [diskCreatedButFailed, setDiskCreatedButFailed] = useState<DiskOut | null>(null);
   const [noCapacity, setNoCapacity] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formNonce] = useState(() => crypto.randomUUID());
   const [mountedAt] = useState(() => Date.now());
-  const [mountSnapshot] = useState(() => ({ gpuCount, billingMode, newDiskName }));
 
   const isCpu = sku?.tier === "cpu";
   const diskGbValue = newDiskGb ?? policies?.disk_min_gb ?? 100;
@@ -175,19 +201,38 @@ function CreatePage() {
   const effectivePlatformImage = platformImage ?? (!imageTouched && defaultImage ? pathOf(defaultImage) : undefined);
 
   const formDirty =
-    gpuCount !== mountSnapshot.gpuCount ||
-    billingMode !== mountSnapshot.billingMode ||
-    periodCount !== (countFromLink ?? 1) ||
+    gpuCount !== untouched.gpuCount ||
+    billingMode !== untouched.billingMode ||
+    periodCount !== untouched.periodCount ||
     imageSource !== "platform" ||
     imageTouched ||
     customImage.trim() !== "" ||
     myImage != null ||
     diskMode !== "none" ||
-    newDiskName !== mountSnapshot.newDiskName ||
+    newDiskName !== untouched.newDiskName ||
     newDiskGb != null ||
     name.trim() !== "";
 
   const leave = useLeaveGuard(formDirty);
+
+  const leaveFor = (to: "verify" | "topUp") => {
+    leave.bypass();
+    detour.leaveFor(to, {
+      gpuCount,
+      billingMode,
+      periodCount,
+      imageSource,
+      platformImage,
+      imageTouched,
+      customImage,
+      myImage,
+      diskMode,
+      newDiskName,
+      newDiskGb,
+      keyIds,
+      name,
+    });
+  };
 
   const pageTitle = t("create.title");
   const errText = useApiErrorText();
@@ -196,6 +241,7 @@ function CreatePage() {
     onSuccess: (data) => {
       const inst = data as InstanceOut;
       message.success(t("create.creating", { name: inst.name }));
+      detour.clear();
       leave.bypass();
       void navigate({ to: "/instances/$uuid", params: { uuid: inst.uuid }, search: { tab: "access" } });
     },
@@ -595,6 +641,10 @@ function CreatePage() {
         <GatedButton type="primary" size="large" block={block} reason={t("create.walletQueryFailedRetry")}>
           {submitLabel}
         </GatedButton>
+      ) : unverified ? (
+        <Button type="primary" danger size="large" block={block} onClick={() => leaveFor("verify")}>
+          {t("create.unverifiedGoVerify")}
+        </Button>
       ) : !balanceReady ? (
         <Button type="primary" size="large" block={block} loading disabled>
           {submitLabel}
@@ -604,11 +654,9 @@ function CreatePage() {
           {phase === "disk" ? t("create.phaseDisk") : phase === "instance" ? t("create.phaseInstance") : submitLabel}
         </Button>
       ) : (
-        <Link to="/billing" style={block ? { display: "block" } : undefined}>
-          <Button type="primary" danger size="large" block={block}>
-            {t("create.notEnoughGoRecharge")}
-          </Button>
-        </Link>
+        <Button type="primary" danger size="large" block={block} onClick={() => leaveFor("topUp")}>
+          {t("create.notEnoughGoRecharge")}
+        </Button>
       )}
     </span>
   );

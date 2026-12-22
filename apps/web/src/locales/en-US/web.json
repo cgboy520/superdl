@@ -40,7 +40,6 @@
     "exportCsv": "Export CSV",
     "genQr": "Generate payment QR",
     "goToCheckout": "Continue to checkout",
-    "goVerify": "Verify now",
     "gpuTotal": "GPU cost",
     "hourlyEmpty": "No hourly bills yet",
     "instanceRef": "Instance #{{id}}",
@@ -139,7 +138,6 @@
     "presetAmounts": "Quick amounts",
     "qrFailed": "The payment QR code could not be generated. Please try again",
     "qrRetry": "Try again",
-    "realNameRequired": "Verify your identity before topping up",
     "recharge": "Top up",
     "rechargeAmount": "Top-up amount",
     "rechargeCancelled": "Checkout cancelled. The order stays open until it expires",
@@ -162,6 +160,7 @@
     "rulesLink": "How billing works",
     "save": "Save",
     "saved": "Saved",
+    "scanFromOtherDevice": "Scan with {{channel}} on another device to pay",
     "scanToPay": "Scan the code with the {{channel}} app to pay",
     "summaryFailed": "Spend overview failed to load",
     "tabBills": "Hourly bills",
@@ -297,7 +296,17 @@
     "tabMine": "My images",
     "tabPlatform": "Platform images",
     "title": "Rent an instance",
+    "unverifiedGoVerify": "Not verified — verify identity",
     "walletQueryFailedRetry": "Balance query failed. Retry before creating."
+  },
+  "detour": {
+    "back": "Back to the previous page",
+    "goVerify": "Verify identity",
+    "realNameNeeded": "Verify your identity first",
+    "toCreate": "Continue creating",
+    "toDeploy": "Continue deploying",
+    "toMarket": "Pick a spec",
+    "toTopUp": "Continue to top-up"
   },
   "emailClaim": {
     "action": "Add now",
@@ -548,16 +557,19 @@
     "tokenReset": "Token reset"
   },
   "kycScan": {
+    "checkAgain": "Check again",
     "checking": "Confirming the verification result",
-    "failed": "Not verified — generate a new QR code",
+    "failed": "Verification did not pass; try again in Account settings",
     "hint": "Tap the button below and follow the face check",
-    "noToken": "Invalid QR code — generate a new one on your computer",
+    "noToken": "This QR code is no longer valid; start again in Account settings",
     "passed": "Verified",
-    "pending": "The result is still being confirmed — check Account settings later",
+    "passedOnComputer": "Verified. Continue on your computer",
+    "pending": "The result is still being confirmed",
     "sdkFailed": "The verification component failed to load — try again later",
     "start": "Start face check",
     "title": "Identity verification",
     "toSettings": "Back to Account settings",
+    "unknown": "The result cannot be confirmed right now",
     "usePhone": "Scan the QR code with your phone to open this page"
   },
   "landing": {
@@ -576,6 +588,7 @@
       "step1": "Sign up and top up",
       "step1Link": "Sign up",
       "step1LinkIn": "Top up",
+      "step1Verify": "Sign up, verify and top up",
       "step2": "Pick a spec and rent it",
       "step2Link": "Open the marketplace",
       "step3": "Connect over SSH",
@@ -885,14 +898,10 @@
     "title": "Notifications"
   },
   "onboarding": {
-    "step1": "Top up",
-    "step1Action": "Go to billing",
-    "step1Done": "Done",
-    "step2": "Pick a spec",
-    "step2Action": "Go to the market",
-    "step3": "Start",
-    "step3Desc": "Pick an image and create",
-    "title": "Three steps to your first instance"
+    "create": "Pick a spec and start",
+    "title": "Start your first instance",
+    "topUp": "Top up",
+    "verify": "Verify identity"
   },
   "org": {
     "accounts": {
@@ -1012,7 +1021,6 @@
       "since": "Counted since",
       "title": "Member spending"
     },
-    "goVerify": "Verify now",
     "invitations": {
       "colExpires": "Expires",
       "colInviter": "Invited by",
@@ -1075,7 +1083,6 @@
     "name": "Tenant name",
     "overviewTitle": "Tenant",
     "ownerDangerNote": "To leave, the owner first transfers ownership or dissolves the tenant",
-    "realNameReason": "Complete identity verification before creating a tenant",
     "received": {
       "accept": "Accept and join",
       "agreeFirst": "Tick the agreement first",
@@ -1344,6 +1351,9 @@
       "commandLabel": "Command",
       "commandPlaceholder": "Leave empty to use the image default",
       "containerRow": "Container",
+      "detourBody": "The start command, arguments and environment variables are not kept",
+      "detourOk": "Go on",
+      "detourTitle": "Some fields will need refilling",
       "diskCreatedButDeployFailed": "The data disk was created and bills per day; the service was not deployed — manage or delete the disk under Storage",
       "envLabel": "Environment variables",
       "envNameAria": "Variable name {{index}}",
@@ -1491,7 +1501,7 @@
     "handleBound": "Contact updated",
     "handleModalTitleEmail": "Add / change email",
     "handleModalTitlePhone": "Add / change phone",
-    "idNumberPlaceholder": "ID number (18 digits)",
+    "idNumberChecksum": "This ID number is not valid; check the digits",
     "idNumberRule": "Enter the 18-digit ID number",
     "keyContentLabel": "Public key",
     "keyContentRequired": "Paste the public key",
@@ -1499,9 +1509,23 @@
     "keyNameHint": "e.g. work laptop",
     "keyNameRequired": "Enter a name",
     "kycBack": "Back",
+    "kycContinueOnPhone": "Continue on your phone",
     "kycDoneOnPhone": "I finished on my phone",
-    "kycFailed": "Face verification failed — check your details and try again",
+    "kycExpired": "The QR code has expired; generate a new one",
+    "kycFailed": "The face check did not pass. Check your details and try again",
+    "kycNameLabel": "Full name",
+    "kycNamePlaceholder": "As on your ID card",
+    "kycNumberLabel": "ID number",
+    "kycNumberPlaceholder": "18 characters",
     "kycScanHint": "Scan with your phone and finish the face check there",
+    "kycStartOnPhone": "Start face check",
+    "kycStatusLabel": "Status",
+    "kycStepDone": "Done",
+    "kycStepFace": "Face check",
+    "kycStepForm": "Your details",
+    "kycTimeLeft": "{{time}} left",
+    "kycUnfinished": "The face check is not finished yet",
+    "kycVerifiedAtLabel": "Verified at",
     "logout": "Log out",
     "logoutAll": "Log out of all devices",
     "logoutAllBody": "This signs the account out on every device, including this one.",
@@ -1528,7 +1552,6 @@
     "realNameDone": "Identity verified",
     "realNameNameRule": "Enter the name matching the ID card",
     "realNameNote": "Used for identity verification only",
-    "realNamePlaceholder": "Full name",
     "removePhone": "Remove phone",
     "removePhoneBody": "The phone can no longer sign in; email sign-in keeps working.",
     "removePhoneConfirm": "Remove phone number?",
@@ -1567,6 +1590,15 @@
     "toOnDemandMenu": "Switch to pay-as-you-go",
     "toOnDemandOk": "Switched to pay-as-you-go; this instance is no longer subject to reclaim",
     "toOnDemandTitle": "Switch to pay-as-you-go?"
+  },
+  "sshKey": {
+    "downloadAgain": "Download again",
+    "downloaded": "Private key downloaded: {{file}}",
+    "failed": "Key generation failed. Try again or paste a public key",
+    "generate": "Generate a key",
+    "generateNote": "The private key is downloaded to your computer; or paste an existing public key below",
+    "howToUse": "How to use it",
+    "keepIt": "The platform does not keep the private key. Store it safely"
   },
   "storage": {
     "ackDataWipe": "I understand the data on this disk will be wiped and cannot be recovered",
@@ -1664,7 +1696,9 @@
     "register": "Sign up free",
     "themeToDark": "Switch to dark theme",
     "themeToLight": "Switch to light theme",
+    "unverified": "Not verified",
     "userMenu": "User menu",
+    "verified": "Verified",
     "viewAllNotifications": "View all notifications"
   }
 }

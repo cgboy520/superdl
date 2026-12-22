@@ -215,10 +215,10 @@ class TestInvitations:
         assert (await client.get("/api/v1/org/invitations/received", headers=other)).json() == []
         received = (await client.get("/api/v1/org/invitations/received", headers=invitee)).json()
         assert [r["uuid"] for r in received] == [inv["uuid"]]
-        assert received[0]["invited_by"] == "+86****0011"
+        assert received[0]["invited_by"] == "138****0011"
         assert (await accept_invitation(client, invitee, inv["uuid"])).status_code == 200
         members = (await client.get("/api/v1/org/members", headers=owner)).json()
-        assert sorted(m["contact_masked"] for m in members) == ["+86****0011", "+86****0012"]
+        assert sorted(m["contact_masked"] for m in members) == ["138****0011", "138****0012"]
         assert invitee_phone not in str(members)
 
     async def test_members_with_an_email_never_show_their_phone(
@@ -239,7 +239,7 @@ class TestInvitations:
         inv = await invite_email(client, owner, phone)
         assert (await accept_invitation(client, member, inv["uuid"])).status_code == 200
         members = (await client.get("/api/v1/org/members", headers=owner)).json()
-        assert sorted(m["contact_masked"] for m in members) == ["+86****0021", "b***@test.local"]
+        assert sorted(m["contact_masked"] for m in members) == ["138****0021", "b***@test.local"]
 
     async def test_tenant_usernames_cannot_be_invited(self, client: AsyncClient):
         owner, _ = await org_user(client, 1)

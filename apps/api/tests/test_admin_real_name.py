@@ -67,7 +67,7 @@ class TestSet:
             "user_id": uid,
             "kyc_status": "verified",
             "kyc_name": "张**",  # cjk-ok
-            "kyc_identity_masked": "1101************37",
+            "kyc_identity_masked": "110***********1237",
             "kyc_provider": "manual",
             "kyc_verified_at": body["kyc_verified_at"],
         }
@@ -100,7 +100,7 @@ class TestSet:
             "after": {
                 "status": "verified",
                 "name": "张**",  # cjk-ok
-                "identity": "1101************37",
+                "identity": "110***********1237",
                 "provider": "manual",
             },
         }
@@ -113,7 +113,7 @@ class TestSet:
         assert (me["kyc_status"], me["kyc_provider"], me["kyc_identity_masked"]) == (
             "verified",
             "manual",
-            "1101************37",
+            "110***********1237",
         )
 
     async def test_works_with_the_provider_switched_off(self, client: AsyncClient, sm):

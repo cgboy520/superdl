@@ -40,7 +40,6 @@
     "exportCsv": "导出 CSV",
     "genQr": "生成支付二维码",
     "goToCheckout": "前往支付页面",
-    "goVerify": "去认证",
     "gpuTotal": "GPU 费用",
     "hourlyEmpty": "暂无小时账单",
     "instanceRef": "实例 #{{id}}",
@@ -138,7 +137,6 @@
     "presetAmounts": "常用金额",
     "qrFailed": "二维码生成失败,请重试",
     "qrRetry": "重新获取",
-    "realNameRequired": "充值前需完成实名认证",
     "recharge": "充值",
     "rechargeAmount": "充值金额",
     "rechargeCancelled": "已取消支付,订单过期前可继续支付",
@@ -161,6 +159,7 @@
     "rulesLink": "计费说明",
     "save": "保存",
     "saved": "已保存",
+    "scanFromOtherDevice": "请用另一台设备的{{channel}}扫码支付",
     "scanToPay": "请用{{channel}}扫码支付",
     "summaryFailed": "消费概览加载失败",
     "tabBills": "小时账单",
@@ -296,7 +295,17 @@
     "tabMine": "我的镜像",
     "tabPlatform": "平台镜像",
     "title": "租用实例",
+    "unverifiedGoVerify": "未实名,去认证",
     "walletQueryFailedRetry": "余额查询失败,重试后可创建"
+  },
+  "detour": {
+    "back": "返回上一页",
+    "goVerify": "去认证",
+    "realNameNeeded": "需先完成实名认证",
+    "toCreate": "继续创建",
+    "toDeploy": "继续部署",
+    "toMarket": "去选规格",
+    "toTopUp": "继续充值"
   },
   "emailClaim": {
     "action": "去绑定",
@@ -543,16 +552,19 @@
     "tokenReset": "Token 已重置"
   },
   "kycScan": {
+    "checkAgain": "重新查询",
     "checking": "正在确认认证结果",
-    "failed": "认证未通过,请重新生成二维码",
+    "failed": "认证未通过,请回到账户设置重试",
     "hint": "点击下方按钮,按提示完成刷脸",
-    "noToken": "二维码无效,请在电脑上重新生成",
+    "noToken": "二维码已失效,请回到账户设置重新认证",
     "passed": "认证通过",
-    "pending": "认证结果确认中,请稍后在账户设置查看",
+    "passedOnComputer": "认证通过,请回到电脑继续",
+    "pending": "认证结果还在确认中",
     "sdkFailed": "认证组件加载失败,请稍后重试",
     "start": "开始刷脸",
     "title": "实名认证",
     "toSettings": "返回账户设置",
+    "unknown": "暂时无法确认结果",
     "usePhone": "请用手机扫码打开此页面"
   },
   "landing": {
@@ -571,6 +583,7 @@
       "step1": "注册并充值",
       "step1Link": "免费注册",
       "step1LinkIn": "去充值",
+      "step1Verify": "注册、实名并充值",
       "step2": "选规格,点「租用」",
       "step2Link": "去算力市场",
       "step3": "用 SSH 连接实例",
@@ -880,14 +893,10 @@
     "title": "通知"
   },
   "onboarding": {
-    "step1": "充值",
-    "step1Action": "去充值",
-    "step1Done": "已充值",
-    "step2": "选规格",
-    "step2Action": "去算力市场",
-    "step3": "开机",
-    "step3Desc": "选好镜像后创建",
-    "title": "三步开始你的第一台实例"
+    "create": "选规格开机",
+    "title": "开始你的第一台实例",
+    "topUp": "充值",
+    "verify": "实名认证"
   },
   "org": {
     "accounts": {
@@ -1007,7 +1016,6 @@
       "since": "统计起点",
       "title": "成员消费"
     },
-    "goVerify": "去认证",
     "invitations": {
       "colExpires": "过期时间",
       "colInviter": "邀请人",
@@ -1070,7 +1078,6 @@
     "name": "租户名称",
     "overviewTitle": "租户信息",
     "ownerDangerNote": "所有者需先转让或解散租户才能退出",
-    "realNameReason": "创建租户前需完成实名认证",
     "received": {
       "accept": "接受并加入",
       "agreeFirst": "请先勾选同意",
@@ -1336,6 +1343,9 @@
       "commandLabel": "启动命令",
       "commandPlaceholder": "留空则用镜像默认命令",
       "containerRow": "容器",
+      "detourBody": "启动命令、启动参数和环境变量不会保留",
+      "detourOk": "继续前往",
+      "detourTitle": "部分内容需重新填写",
       "diskCreatedButDeployFailed": "数据盘已创建并开始按日计费;服务部署未成功,可在「存储」页管理或删除该盘",
       "envLabel": "环境变量",
       "envNameAria": "第 {{index}} 个变量名",
@@ -1483,7 +1493,7 @@
     "handleBound": "联系方式已更新",
     "handleModalTitleEmail": "绑定 / 更换邮箱",
     "handleModalTitlePhone": "绑定 / 更换手机号",
-    "idNumberPlaceholder": "身份证号(18 位)",
+    "idNumberChecksum": "身份证号有误,请核对",
     "idNumberRule": "请输入 18 位身份证号",
     "keyContentLabel": "公钥内容",
     "keyContentRequired": "请粘贴公钥",
@@ -1491,9 +1501,23 @@
     "keyNameHint": "如:办公电脑",
     "keyNameRequired": "请填写名称",
     "kycBack": "返回修改",
+    "kycContinueOnPhone": "请在手机上继续",
     "kycDoneOnPhone": "我已在手机上完成",
-    "kycFailed": "人脸认证未通过,请核对后重新认证",
+    "kycExpired": "二维码已过期,请重新生成",
+    "kycFailed": "人脸认证未通过,请核对信息后重试",
+    "kycNameLabel": "姓名",
+    "kycNamePlaceholder": "与身份证一致",
+    "kycNumberLabel": "身份证号",
+    "kycNumberPlaceholder": "18 位",
     "kycScanHint": "请用手机扫码,在手机上完成刷脸",
+    "kycStartOnPhone": "开始刷脸",
+    "kycStatusLabel": "状态",
+    "kycStepDone": "完成",
+    "kycStepFace": "手机刷脸",
+    "kycStepForm": "填写信息",
+    "kycTimeLeft": "剩余 {{time}}",
+    "kycUnfinished": "刷脸尚未完成",
+    "kycVerifiedAtLabel": "认证时间",
     "logout": "退出登录",
     "logoutAll": "登出全部设备",
     "logoutAllBody": "将退出该账号在全部设备上的登录(含本机)。",
@@ -1520,7 +1544,6 @@
     "realNameDone": "实名认证已完成",
     "realNameNameRule": "请输入与身份证一致的姓名",
     "realNameNote": "信息仅用于实名核验",
-    "realNamePlaceholder": "真实姓名",
     "removePhone": "解绑手机号",
     "removePhoneBody": "解绑后该手机号不再能登录;邮箱仍可登录。",
     "removePhoneConfirm": "解绑手机号?",
@@ -1559,6 +1582,15 @@
     "toOnDemandMenu": "转按量",
     "toOnDemandOk": "已转为按量计费,这台实例不会再被回收",
     "toOnDemandTitle": "转为按量计费?"
+  },
+  "sshKey": {
+    "downloadAgain": "重新下载",
+    "downloaded": "私钥已下载:{{file}}",
+    "failed": "密钥生成失败,请重试或粘贴已有公钥",
+    "generate": "生成密钥",
+    "generateNote": "私钥会下载到你的电脑,也可在下方粘贴已有公钥",
+    "howToUse": "如何使用",
+    "keepIt": "平台不保存私钥,请妥善保管"
   },
   "storage": {
     "ackDataWipe": "我确认盘内数据将被清除且不可恢复",
@@ -1656,7 +1688,9 @@
     "register": "免费注册",
     "themeToDark": "切换到暗色主题",
     "themeToLight": "切换到浅色主题",
+    "unverified": "未实名",
     "userMenu": "用户菜单",
+    "verified": "已实名",
     "viewAllNotifications": "查看全部通知"
   }
 }

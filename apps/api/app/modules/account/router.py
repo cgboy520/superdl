@@ -291,9 +291,16 @@ async def start_kyc(
 
 @router.get("/me/kyc")
 async def get_kyc_status(user: CurrentUser) -> KycStatusOut:
-    """Where the verification stands, polled by the console while the QR code is shown."""
+    """Where the verification stands, polled by the console while the QR code is shown; once
+    verified, the account's own name, masked ID number and verification time."""
     st = kycflow.kyc_status(user)
-    return KycStatusOut(state=st.state, expires_at=st.expires_at)
+    return KycStatusOut(
+        state=st.state,
+        expires_at=st.expires_at,
+        full_name=st.full_name,
+        identity_masked=st.identity_masked,
+        verified_at=st.verified_at,
+    )
 
 
 @router.post("/me/kyc/complete")

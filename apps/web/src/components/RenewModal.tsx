@@ -13,7 +13,6 @@ import {
   periodMap,
   space,
 } from "@superdl/ui";
-import { Link } from "@tanstack/react-router";
 import { App, Button, InputNumber, Modal, Space, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,6 +22,8 @@ import { useWallet } from "../api/queries";
 import { useFormat } from "@superdl/ui";
 import { ChipRow, KeyValue } from "@superdl/ui/components";
 import { HelpLink } from "../features/help/HelpLink";
+import { useRealName } from "../lib/useRealName";
+import { RealNameNotice, TopUpLink } from "./Detour";
 import { discountOff, PeriodCountUnit, PeriodQuoteRows, periodQuoteOf, usePeriodDiscounts } from "./periodBilling";
 
 type PeriodPurchaseMode = "renew" | "subscribe";
@@ -51,6 +52,7 @@ export function RenewModal({
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [mountedAt] = useState(() => Date.now());
   const { data: wallet } = useWallet();
+  const { missing: unverified } = useRealName();
   const discounts = usePeriodDiscounts();
 
   const onPaid = (data: RenewOut) => {
@@ -90,16 +92,16 @@ export function RenewModal({
       footer={
         <Space>
           <Button onClick={onClose}>{t("instances.actions.cancel")}</Button>
-          {quote != null && balance != null && !enough ? (
-            <Link to="/billing">
+          {!unverified && quote != null && balance != null && !enough ? (
+            <TopUpLink>
               <Button type="primary" danger onClick={onClose}>
                 {t("create.notEnoughGoRecharge")}
               </Button>
-            </Link>
+            </TopUpLink>
           ) : (
             <Button
               type="primary"
-              disabled={!enough}
+              disabled={unverified || !enough}
               loading={submit.isPending}
               onClick={() => submit.mutate({ body: { period, period_count: count }, idempotencyKey })}
             >
@@ -110,6 +112,7 @@ export function RenewModal({
       }
     >
       <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
+        <RealNameNotice />
         <KeyValue
           items={[
             isConvert

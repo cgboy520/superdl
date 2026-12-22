@@ -37,10 +37,14 @@ vi.mock("../api/mutations", () => ({
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+  useLocation: () => "/instances",
+  useRouter: () => ({ history: { push: vi.fn() } }),
   useNavigate: () => vi.fn(),
 }));
 
 vi.mock("../api/queries", () => ({
+  useMe: () => ({ data: undefined, isPending: false }),
+  useSiteConfig: () => ({ data: undefined, isPending: false, isError: false }),
   useInstanceAccess: () => ({
     data: { ssh_command: "ssh -p 30022 root@gpu.example.com", jupyter_url: "https://j.example.com" },
     isPending: false,

@@ -3,11 +3,13 @@ import type { DiskOut } from "@superdl/api-client";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "antd";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddStorageModal, DeleteDiskModal } from "./_console.storage";
 
-const { createMutate, updateMutate, deleteMutate } = vi.hoisted(() => ({
+const { realName, createMutate, updateMutate, deleteMutate } = vi.hoisted(() => ({
+  realName: { missing: false },
   createMutate: vi.fn(),
   updateMutate: vi.fn(),
   deleteMutate: vi.fn(),
@@ -24,6 +26,15 @@ vi.mock("../api/queries", () => ({
   usePolicies: () => ({ data: { disk_min_gb: 10, disk_max_gb: 2000, disk_price_gb_month: "0.0350" } }),
 }));
 
+vi.mock("../lib/useRealName", () => ({ useRealName: () => realName }));
+
+vi.mock("../lib/useHere", () => ({ useHere: () => "/storage" }));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+}));
+
 const DISK = { uuid: "d-1", name: "train-data", size_gb: 500 } as DiskOut;
 const DATA_DISK = {
   uuid: "d-2",
@@ -36,6 +47,7 @@ const DATA_DISK = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  realName.missing = false;
 });
 
 describe("DeleteDiskModal", () => {
@@ -72,6 +84,18 @@ describe("AddStorageModal", () => {
     await user.click(within(dialog).getByRole("button", { name: /^创\s*建$/ })); // cjk-ok
     const sent = createMutate.mock.calls[0]?.[0] as { body: { mount_path: string; size_gb: number } };
     expect(sent.body).toMatchObject({ mount_path: "/data", size_gb: 10 });
+  });
+
+  it("unverified: said before anything is filled in, and nothing is sent", async () => {
+    realName.missing = true;
+    render(
+      <App>
+        <AddStorageModal open disks={[]} onClose={vi.fn()} />
+      </App>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "去认证" })).toHaveAttribute("href", "/settings"); // cjk-ok
+    expect(within(dialog).getByRole("button", { name: /^创\s*建$/ })).toBeDisabled(); // cjk-ok
   });
 
   it("with a /data disk the default is expanding it by 50 GB; the new-disk form is the other choice", async () => {

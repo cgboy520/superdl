@@ -79,9 +79,17 @@ export function RowCards<T>({
   );
 }
 
+/** Holds the table body while the first answer is on its way: "no data" is not known yet. */
+function LoadingRows() {
+  return <Skeleton active title={false} paragraph={{ rows: 3 }} />;
+}
+
 export function ResponsiveTable<T extends object>(props: TableProps<T>) {
   const narrow = !Grid.useBreakpoint().md;
-  if (!narrow) return <Table<T> {...props} />;
+  if (!narrow) {
+    const pending = props.loading === true && !props.dataSource?.length;
+    return <Table<T> {...props} {...(pending ? { locale: { ...props.locale, emptyText: <LoadingRows /> } } : {})} />;
+  }
   const { rowKey } = props;
   const keyOf = (row: T, index: number): Key =>
     typeof rowKey === "function"

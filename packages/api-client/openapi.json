@@ -8864,7 +8864,7 @@
         "type": "object"
       },
       "KycStatusOut": {
-        "description": "scan = QR code waiting for a phone, face = the phone started, failed = the face check did\nnot pass, expired = the attempt timed out.",
+        "description": "scan = QR code waiting for a phone, face = the phone started, failed = the face check did\nnot pass, expired = the attempt timed out. The identity fields are set once verified; the ID\nnumber only as it is stored, masked.",
         "properties": {
           "expires_at": {
             "anyOf": [
@@ -8878,6 +8878,28 @@
             ],
             "title": "Expires At"
           },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "identity_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Masked"
+          },
           "state": {
             "enum": [
               "none",
@@ -8889,6 +8911,18 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
           }
         },
         "required": [
@@ -30707,7 +30741,7 @@
     },
     "/api/v1/me/kyc": {
       "get": {
-        "description": "Where the verification stands, polled by the console while the QR code is shown.",
+        "description": "Where the verification stands, polled by the console while the QR code is shown; once\nverified, the account's own name, masked ID number and verification time.",
         "operationId": "get_kyc_status_api_v1_me_kyc_get",
         "responses": {
           "200": {

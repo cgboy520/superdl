@@ -2,6 +2,8 @@
  *  for the scan start call (CSP script-src allows https://o.alicdn.com/yd-cloudauth/); the QR
  *  token travels in the URL fragment and is kept in sessionStorage across the provider page. */
 
+import { inSitePath } from "./returnTo";
+
 declare global {
   interface Window {
     getMetaInfo?: () => unknown;
@@ -74,9 +76,26 @@ export function forgetScanToken(): void {
   sessionStorage.removeItem(SCAN_TOKEN_KEY);
 }
 
-/** Phones and tablets (iPadOS reports a Mac) scan or open the QR page directly. */
-export function faceVerifyDevice(): "pc" | "mobile" {
-  const ua = navigator.userAgent;
-  if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)) return "mobile";
-  return ua.includes("Macintosh") && navigator.maxTouchPoints > 1 ? "mobile" : "pc";
+const AUTO_START_KEY = "superdl.kyc.autoStart";
+const NEXT_KEY = "superdl.kyc.next";
+
+/** The form was submitted on this phone: the phone page starts the face check without a second
+ *  tap, and its last page offers the way to `next`. */
+export function requestAutoStart(next: string | undefined): void {
+  sessionStorage.setItem(AUTO_START_KEY, "1");
+  if (next === undefined) sessionStorage.removeItem(NEXT_KEY);
+  else sessionStorage.setItem(NEXT_KEY, next);
+}
+
+export function nextAfterVerify(): string | undefined {
+  return inSitePath(sessionStorage.getItem(NEXT_KEY));
+}
+
+export function autoStartRequested(): boolean {
+  return sessionStorage.getItem(AUTO_START_KEY) === "1";
+}
+
+/** Called as the start begins, so that coming back from the provider page does not start again. */
+export function forgetAutoStart(): void {
+  sessionStorage.removeItem(AUTO_START_KEY);
 }
