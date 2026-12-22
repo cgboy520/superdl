@@ -1,4 +1,4 @@
-/** Three-step start guide: register and top up, pick a spec, connect over SSH. */
+/** Three-step start guide: register and top up (verifying in between where the deployment asks for it), pick a spec, connect over SSH. */
 
 import { brand, fontFamilyMono, fontSize, fontWeight, layout, space, textOnAccent } from "@superdl/ui";
 import { Link } from "@tanstack/react-router";
@@ -6,6 +6,7 @@ import { theme, Typography } from "antd";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { usePolicies, useSiteConfig } from "../../api/queries";
 import { useIsLoggedIn } from "../../stores/auth";
 import { LandingSection } from "./LandingSection";
 
@@ -35,6 +36,9 @@ function StepCard({ n, title, children }: { n: number; title: string; children?:
 export function QuickStartSection() {
   const { t } = useTranslation();
   const loggedIn = useIsLoggedIn();
+  const { data: site } = useSiteConfig();
+  const { data: policies } = usePolicies();
+  const verifies = Boolean(site?.kyc_form) && Boolean(policies?.real_name_required_for_recharge);
 
   return (
     <LandingSection id="quickstart" title={t("landing.quickStart.title")}>
@@ -46,7 +50,7 @@ export function QuickStartSection() {
           alignItems: "start",
         }}
       >
-        <StepCard n={1} title={t("landing.quickStart.step1")}>
+        <StepCard n={1} title={verifies ? t("landing.quickStart.step1Verify") : t("landing.quickStart.step1")}>
           <Link to={loggedIn ? "/billing" : "/login"} search={loggedIn ? {} : { mode: "register" }}>
             {loggedIn ? t("landing.quickStart.step1LinkIn") : t("landing.quickStart.step1Link")}
           </Link>

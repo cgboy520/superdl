@@ -19,7 +19,7 @@ import {
   useApiErrorText,
   useFormat,
 } from "@superdl/ui";
-import { DataErrorAlert, GatedButton, PageContainer, scrollToSection } from "@superdl/ui/components";
+import { DataErrorAlert, GatedButton, PageContainer, scrollToSection, useConfirm } from "@superdl/ui/components";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Alert, App, Button, Card, Checkbox, Input, Space } from "antd";
 import { useState } from "react";
@@ -51,7 +51,9 @@ import {
   type ArgRow,
   type EnvRow,
 } from "../lib/serviceSpec";
+import { useDetour } from "../lib/useDetour";
 import { useLeaveGuard } from "../lib/useLeaveGuard";
+import { useRealName } from "../lib/useRealName";
 import { useSkuTitle } from "../lib/useSkuTitle";
 
 export const Route = createFileRoute("/_console/services_/new")({
@@ -62,6 +64,24 @@ export const Route = createFileRoute("/_console/services_/new")({
 
 /** Row ids the "still missing" links scroll to, in fill-in order. */
 const ROW_IDS = ["row-spec", "row-container", "row-access", "row-more"] as const;
+
+/** What a detour keeps of the form: never the command, arguments or environment variables, which may hold secrets. */
+interface ServiceDraft {
+  name: string;
+  skuId: number | undefined;
+  gpuCount: number;
+  billingMode: BillingMode;
+  periodCount: number;
+  image: string;
+  diskMode: DiskMode;
+  newDiskName: string;
+  newDiskGb: number | undefined;
+  servicePort: number | null;
+  healthPath: string;
+  requireApiKey: boolean;
+  withSsh: boolean;
+  keyIds: number[];
+}
 
 function DeployPage() {
   const { t } = useTranslation(["web", "shared"]);
@@ -75,9 +95,13 @@ function DeployPage() {
     period: periodFromUrl,
     market: marketFromUrl,
     count: countFromUrl,
+    draft: fromDetour,
   } = Route.useSearch();
+  const detour = useDetour<ServiceDraft>("web-service-new", fromDetour === true);
+  const { restored } = detour;
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const confirm = useConfirm();
 
   const skusQ = useSkus({ refetchInterval: POLL.steady });
   const { data: skus } = skusQ;
@@ -85,49 +109,56 @@ function DeployPage() {
   const walletQ = useWallet();
   const { data: wallet } = walletQ;
   const { data: policies } = usePolicies();
+  const { missing: unverified } = useRealName();
   const discounts = usePeriodDiscounts();
   const spotPolicy = useSpotPolicy();
 
-  const [name, setName] = useState("");
-  const [skuId, setSkuId] = useState<number | undefined>(skuFromUrl);
-  const [gpuCount, setGpuCount] = useState(gpusFromUrl ?? 1);
-  const [billingMode, setBillingMode] = useState<BillingMode>(
-    periodFromUrl ?? (marketFromUrl === "spot" ? "spot" : "on_demand"),
-  );
-  const [periodCount, setPeriodCount] = useState(countFromUrl ?? 1);
-  const [image, setImage] = useState("");
+  const [untouched] = useState(() => ({
+    skuId: skuFromUrl,
+    gpuCount: gpusFromUrl ?? 1,
+    billingMode: periodFromUrl ?? (marketFromUrl === "spot" ? ("spot" as const) : ("on_demand" as const)),
+    periodCount: countFromUrl ?? 1,
+    newDiskName: defaultDiskName(),
+  }));
+  const [name, setName] = useState(restored.name ?? "");
+  const [skuId, setSkuId] = useState(restored.skuId ?? untouched.skuId);
+  const [gpuCount, setGpuCount] = useState(restored.gpuCount ?? untouched.gpuCount);
+  const [billingMode, setBillingMode] = useState<BillingMode>(restored.billingMode ?? untouched.billingMode);
+  const [periodCount, setPeriodCount] = useState(restored.periodCount ?? untouched.periodCount);
+  const [image, setImage] = useState(restored.image ?? "");
   const [command, setCommand] = useState("");
   const [argRows, setArgRows] = useState<ArgRow[]>([]);
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
-  const [diskMode, setDiskMode] = useState<DiskMode>("none");
-  const [newDiskName, setNewDiskName] = useState(defaultDiskName);
-  const [newDiskGb, setNewDiskGb] = useState<number>();
-  const [servicePort, setServicePort] = useState<number | null>(null);
-  const [healthPath, setHealthPath] = useState("");
-  const [requireApiKey, setRequireApiKey] = useState(true);
-  const [withSsh, setWithSsh] = useState(false);
-  const [keyIds, setKeyIds] = useState<number[]>([]);
+  const [diskMode, setDiskMode] = useState<DiskMode>(restored.diskMode ?? "none");
+  const [newDiskName, setNewDiskName] = useState(restored.newDiskName ?? untouched.newDiskName);
+  const [newDiskGb, setNewDiskGb] = useState(restored.newDiskGb);
+  const [servicePort, setServicePort] = useState(restored.servicePort ?? null);
+  const [healthPath, setHealthPath] = useState(restored.healthPath ?? "");
+  const [requireApiKey, setRequireApiKey] = useState(restored.requireApiKey ?? true);
+  const [withSsh, setWithSsh] = useState(restored.withSsh ?? false);
+  const [keyIds, setKeyIds] = useState(restored.keyIds ?? []);
   const [submitting, setSubmitting] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(Boolean(restored.name) || restored.withSsh === true);
   const [submitted, setSubmitted] = useState(false);
   const [noCapacity, setNoCapacity] = useState(false);
   const [diskCreatedButFailed, setDiskCreatedButFailed] = useState(false);
   const [formNonce] = useState(() => crypto.randomUUID());
   const [mountedAt] = useState(() => Date.now());
-  const [mountSnapshot] = useState(() => ({ skuId, gpuCount, billingMode, newDiskName }));
 
-  const formDirty =
-    name.trim() !== "" ||
-    skuId !== mountSnapshot.skuId ||
-    gpuCount !== mountSnapshot.gpuCount ||
-    billingMode !== mountSnapshot.billingMode ||
-    periodCount !== (countFromUrl ?? 1) ||
-    image.trim() !== "" ||
+  const runtimeFilled =
     command.trim() !== "" ||
     argRows.some((r) => r.value.trim() !== "") ||
-    envRows.some((r) => r.name.trim() !== "" || r.value.trim() !== "") ||
+    envRows.some((r) => r.name.trim() !== "" || r.value.trim() !== "");
+  const formDirty =
+    name.trim() !== "" ||
+    skuId !== untouched.skuId ||
+    gpuCount !== untouched.gpuCount ||
+    billingMode !== untouched.billingMode ||
+    periodCount !== untouched.periodCount ||
+    image.trim() !== "" ||
+    runtimeFilled ||
     diskMode !== "none" ||
-    newDiskName !== mountSnapshot.newDiskName ||
+    newDiskName !== untouched.newDiskName ||
     newDiskGb != null ||
     servicePort != null ||
     healthPath.trim() !== "" ||
@@ -136,11 +167,45 @@ function DeployPage() {
     keyIds.length > 0;
   const leave = useLeaveGuard(formDirty);
 
+  const leaveFor = (to: "verify" | "topUp") => {
+    const go = () => {
+      leave.bypass();
+      detour.leaveFor(to, {
+        name,
+        skuId,
+        gpuCount,
+        billingMode,
+        periodCount,
+        image,
+        diskMode,
+        newDiskName,
+        newDiskGb,
+        servicePort,
+        healthPath,
+        requireApiKey,
+        withSsh,
+        keyIds,
+      });
+    };
+    if (!runtimeFilled) {
+      go();
+      return;
+    }
+    confirm({
+      title: t("services.form.detourTitle"),
+      consequences: [t("services.form.detourBody")],
+      okText: t("services.form.detourOk"),
+      cancelText: t("create.cancel"),
+      onOk: go,
+    });
+  };
+
   const errText = useApiErrorText();
   const createService = useCreateService({
     silentError: true,
     onSuccess: (svc) => {
       message.success(t("services.deploying", { name: svc.name }));
+      detour.clear();
       leave.bypass();
       void navigate({ to: "/services/$slug", params: { slug: svc.slug } });
     },
@@ -463,6 +528,10 @@ function DeployPage() {
         <GatedButton type="primary" size="large" block={block} reason={t("services.form.walletQueryFailedRetry")}>
           {submitLabel}
         </GatedButton>
+      ) : unverified ? (
+        <Button type="primary" danger size="large" block={block} onClick={() => leaveFor("verify")}>
+          {t("create.unverifiedGoVerify")}
+        </Button>
       ) : !sku ? (
         <GatedButton type="primary" size="large" block={block} reason={t("services.form.specNeeded")}>
           {submitLabel}
@@ -483,11 +552,9 @@ function DeployPage() {
           {submitLabel}
         </GatedButton>
       ) : (
-        <Link to="/billing" style={block ? { display: "block" } : undefined}>
-          <Button type="primary" danger size="large" block={block}>
-            {t("create.notEnoughGoRecharge")}
-          </Button>
-        </Link>
+        <Button type="primary" danger size="large" block={block} onClick={() => leaveFor("topUp")}>
+          {t("create.notEnoughGoRecharge")}
+        </Button>
       )}
     </span>
   );

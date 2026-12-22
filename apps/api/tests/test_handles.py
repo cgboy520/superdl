@@ -67,7 +67,8 @@ class TestMaskHandle:
         assert mask_handle("alice@example.com") == "a***@example.com"
 
     def test_phone_keeps_first_3_and_last_4(self):
-        assert mask_handle("+8613800001111") == "+86****1111"
+        assert mask_handle("+8613800001111") == "138****1111"
+        assert mask_handle("+14155550123") == "+14****0123"
         assert mask_handle("13800001111") == "138****1111"
 
     @pytest.mark.parametrize(

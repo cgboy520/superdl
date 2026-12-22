@@ -30,9 +30,12 @@ import {
 } from "@superdl/ui/components";
 import { useFormat } from "@superdl/ui";
 
-import { useBillSummary, useDailySummary, useMe, usePolicies, useSiteConfig, useWallet } from "../api/queries";
+import { useBillSummary, useDailySummary, useMe, useWallet } from "../api/queries";
+import { RealNameNotice } from "../components/Detour";
 import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
+import { inSitePath } from "../lib/returnTo";
+import { useRealName } from "../lib/useRealName";
 import { RechargeModal } from "./-RechargeModal";
 import { MonthlyBillsTab } from "./-MonthlyBillsTab";
 import { LEDGER_FILTERS, LedgerFilter, LedgerTable } from "./-LedgerTable";
@@ -43,15 +46,25 @@ import { OrdersTab } from "./-OrdersTab";
 const BILLING_TABS = ["bills", "orders", "ledger", "refunds", "invoices"] as const;
 export type BillingTab = (typeof BILLING_TABS)[number];
 
+interface BillingSearch {
+  tab?: BillingTab;
+  month?: string;
+  ledger?: LedgerFilter;
+  recharge?: string;
+  cancelled?: boolean;
+  /** The page that sent the user to top up: the form opens at once and offers the way back once paid. */
+  next?: string;
+}
+
 /** Max rows of "by instance", the rest fold into one summary line */
 const BY_INSTANCE_ROWS = 8;
 
 export const Route = createFileRoute("/_console/billing")({
   beforeLoad: requireAuth,
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { tab?: BillingTab; month?: string; ledger?: LedgerFilter; recharge?: string; cancelled?: boolean } => {
-    const out: { tab?: BillingTab; month?: string; ledger?: LedgerFilter; recharge?: string; cancelled?: boolean } = {};
+  validateSearch: (search: Record<string, unknown>): BillingSearch => {
+    const out: BillingSearch = {};
+    const next = inSitePath(search.next);
+    if (next) out.next = next;
     if (typeof search.recharge === "string" && /^[A-Za-z0-9-]{1,40}$/.test(search.recharge)) {
       out.recharge = search.recharge;
     }
@@ -100,9 +113,11 @@ function BillingPage() {
   const { formatMoney } = useFormat();
   const { t } = useTranslation(["web", "shared"]);
   const navigate = useNavigate();
-  const { tab, month: monthParam, recharge: returnedOrderNo, cancelled } = Route.useSearch();
+  const { tab, month: monthParam, recharge: returnedOrderNo, cancelled, next } = Route.useSearch();
   const { message } = App.useApp();
-  const [rechargeOpen, setRechargeOpen] = useState(() => Boolean(returnedOrderNo));
+  const realName = useRealName();
+  const [rechargeSet, setRechargeOpen] = useState<boolean | null>(() => (returnedOrderNo ? true : null));
+  const rechargeOpen = rechargeSet ?? (next !== undefined && realName.settled && !realName.missing);
   // The provider's return is a full navigation, so the order to resume is captured at mount time.
   const [resumeOrderNo, setResumeOrderNo] = useState<string | undefined>(returnedOrderNo);
   useEffect(() => {
@@ -110,10 +125,11 @@ function BillingPage() {
     if (cancelled) message.info(t("billing.rechargeCancelled"));
     void navigate({
       to: "/billing",
-      search: (prev: { tab?: string; month?: string; ledger?: LedgerFilter }) => ({
+      search: (prev: { tab?: string; month?: string; ledger?: LedgerFilter; next?: string }) => ({
         tab: prev.tab as BillingTab | undefined,
         month: prev.month,
         ledger: prev.ledger,
+        next: prev.next,
       }),
       replace: true,
     });
@@ -123,9 +139,6 @@ function BillingPage() {
   const walletQ = useWallet({ refetchInterval: auto.refetchInterval });
   const { data: wallet } = walletQ;
   const { data: me } = useMe();
-  const { data: policies } = usePolicies();
-  const siteQ = useSiteConfig();
-  const { data: site } = siteQ;
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const month = monthParam ?? currentMonth;
@@ -138,10 +151,11 @@ function BillingPage() {
   const setSearch = (patch: { tab?: BillingTab; month?: string }) =>
     void navigate({
       to: "/billing",
-      search: (prev: { tab?: string; month?: string; ledger?: LedgerFilter }) => ({
+      search: (prev: { tab?: string; month?: string; ledger?: LedgerFilter; next?: string }) => ({
         tab: patch.tab ?? (prev.tab as BillingTab | undefined),
         month: patch.month ?? prev.month,
         ledger: prev.ledger,
+        next: prev.next,
       }),
       replace: true,
     });
@@ -201,16 +215,6 @@ function BillingPage() {
       ),
     });
   }
-  // Only a successful site-config answer without a KYC form lifts the gate; a failed
-  // /site-config keeps it because the server-side recharge gate stays active.
-  const kycMayBeRequired = siteQ.isError || Boolean(site?.kyc_form);
-  const needsRealName =
-    kycMayBeRequired &&
-    Boolean(policies?.real_name_required_for_recharge) &&
-    me != null &&
-    !me.managed &&
-    me.kyc_status !== "verified";
-
   // The button sits beside the tab bar, outside the tablist; a phone has no room there, so it moves below the table.
   const wide = Grid.useBreakpoint().md ?? false;
   const exportButton = (activeTab === "bills" || activeTab === "ledger") && (
@@ -234,6 +238,7 @@ function BillingPage() {
     >
       <Space orientation="vertical" size={space.lg} style={{ width: "100%" }}>
         {attention.length > 0 && <AttentionBar items={attention} />}
+        <RealNameNotice />
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card style={{ height: "100%" }}>
@@ -256,24 +261,12 @@ function BillingPage() {
                 </div>
                 <GatedButton
                   type="primary"
-                  reason={needsRealName ? t("billing.realNameRequired") : undefined}
+                  reason={realName.missing ? t("detour.realNameNeeded") : undefined}
                   onClick={() => setRechargeOpen(true)}
                 >
                   {t("billing.recharge")}
                 </GatedButton>
               </div>
-              {needsRealName && (
-                <Typography.Text
-                  type="secondary"
-                  style={{ display: "block", marginTop: space.sm, fontSize: fontSize.caption }}
-                >
-                  {t("billing.realNameRequired")}
-                  {" · "}
-                  <Link to="/settings" search={{ tab: "realname" }}>
-                    {t("billing.goVerify")}
-                  </Link>
-                </Typography.Text>
-              )}
               {me?.low_balance_warn_hours != null && (
                 <Typography.Text
                   type="secondary"
@@ -398,7 +391,12 @@ function BillingPage() {
           />
           {!wide && exportButton && <div style={{ marginTop: space.md }}>{exportButton}</div>}
         </Card>
-        <RechargeModal open={rechargeOpen} onClose={() => setRechargeOpen(false)} resumeOrderNo={resumeOrderNo} />
+        <RechargeModal
+          open={rechargeOpen}
+          onClose={() => setRechargeOpen(false)}
+          resumeOrderNo={resumeOrderNo}
+          next={next}
+        />
       </Space>
     </PageContainer>
   );

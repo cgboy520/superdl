@@ -5,6 +5,7 @@ import {
   BellOutlined,
   ExclamationCircleFilled,
   GlobalOutlined,
+  IdcardOutlined,
   LogoutOutlined,
   MoonOutlined,
   QuestionCircleOutlined,
@@ -27,7 +28,7 @@ import { COMMAND_KBD_HINT, COMMAND_PALETTE_OPEN_EVENT } from "../CommandPalette"
 import { NotificationListItem } from "../NotificationListItem";
 import { useNotificationOpen } from "../notificationNav";
 import { useLogout, useMarkAllNotificationsRead } from "../../api/mutations";
-import { useMe, useNotificationPages, useUnreadCount, useWallet } from "../../api/queries";
+import { useMe, useNotificationPages, useSiteConfig, useUnreadCount, useWallet } from "../../api/queries";
 import { useIsLoggedIn } from "../../stores/auth";
 import { useThemeMode, useThemeToggle } from "../../stores/theme";
 import { ThemeToggle } from "./AppTopBar";
@@ -124,6 +125,7 @@ export function TopBarUser() {
   const toggleTheme = useThemeToggle();
   const { data: me } = useMe({ enabled: loggedIn });
   const { data: wallet } = useWallet({ enabled: loggedIn });
+  const { data: site } = useSiteConfig();
 
   if (!loggedIn) {
     return (
@@ -139,6 +141,16 @@ export function TopBarUser() {
   };
   const menuItems: NonNullable<MenuProps["items"]> = [
     { key: "settings", icon: <SettingOutlined />, label: t("settings.title") },
+    ...(site?.kyc_form && me && !me.managed
+      ? [
+          {
+            key: "realname",
+            icon: <IdcardOutlined />,
+            label: t("settings.realNameCard"),
+            extra: me.kyc_status === "verified" ? t("topbar.verified") : t("topbar.unverified"),
+          },
+        ]
+      : []),
     { key: "org", icon: <TeamOutlined />, label: t("org.title") },
     { key: "notifications", icon: <BellOutlined />, label: t("notifications.title") },
     { key: "help", icon: <QuestionCircleOutlined />, label: t("topbar.help") },
@@ -201,6 +213,7 @@ export function TopBarUser() {
             else if (key === "help") void navigate({ to: "/help" });
             else if (key === "notifications") void navigate({ to: "/notifications" });
             else if (key === "settings") void navigate({ to: "/settings" });
+            else if (key === "realname") void navigate({ to: "/settings", search: { tab: "realname" } });
             else if (key === "org") void navigate({ to: "/org" });
             else if (key.startsWith("lang:")) chooseLanguage(key.slice(5));
           },

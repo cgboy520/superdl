@@ -21,11 +21,13 @@ import { useState } from "react";
 import { useFormat } from "@superdl/ui";
 import { useCreateDisk, useDeleteDisk, useUpdateDisk } from "../api/mutations";
 import { useDisks, usePolicies } from "../api/queries";
+import { RealNameNotice } from "../components/Detour";
 import { Field } from "../components/Field";
 import { UsageCell } from "../components/storage/UsageCell";
 import { HelpLink } from "../features/help/HelpLink";
 import { DEFAULT_MOUNT_PATH, defaultDiskName, isValidMountPath, suggestMountPath } from "../lib/disks";
 import { requireAuth } from "../lib/guard";
+import { useRealName } from "../lib/useRealName";
 
 export const Route = createFileRoute("/_console/storage")({
   beforeLoad: requireAuth,
@@ -186,6 +188,7 @@ export function AddStorageModal({ open, disks, onClose }: { open: boolean; disks
   const { t } = useTranslation();
   const { message } = App.useApp();
   const { data: policies } = usePolicies();
+  const { missing: unverified } = useRealName();
   const dataDisk = disks.find((d) => d.mount_path === DEFAULT_MOUNT_PATH) ?? null;
   const [mode, setMode] = useState<AddMode>(dataDisk ? "expand" : "new");
   const [targetGb, setTargetGb] = useState((dataDisk?.size_gb ?? 0) + EXPAND_DEFAULT_STEP_GB);
@@ -215,7 +218,7 @@ export function AddStorageModal({ open, disks, onClose }: { open: boolean; disks
       update.mutate({ uuid: dataDisk.uuid, body: { size_gb: targetGb } });
       return;
     }
-    if (pathError) return;
+    if (unverified || pathError) return;
     const trimmed = name.trim();
     create.mutate({
       body: { name: trimmed || defaultDiskName(), size_gb: sizeValue, mount_path: path.trim() },
@@ -223,7 +226,9 @@ export function AddStorageModal({ open, disks, onClose }: { open: boolean; disks
     });
   };
   const okDisabled =
-    mode === "expand" ? Boolean(expandReason) || !dataDisk || targetGb <= dataDisk.size_gb : Boolean(pathError);
+    mode === "expand"
+      ? Boolean(expandReason) || !dataDisk || targetGb <= dataDisk.size_gb
+      : unverified || Boolean(pathError);
   return (
     <Modal
       title={t("storage.addModalTitle")}
@@ -276,6 +281,7 @@ export function AddStorageModal({ open, disks, onClose }: { open: boolean; disks
         )}
         {mode === "new" && (
           <>
+            <RealNameNotice />
             <Field label={t("storage.nameLabel")}>
               <Input
                 maxLength={64}

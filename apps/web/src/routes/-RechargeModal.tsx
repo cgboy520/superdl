@@ -25,10 +25,25 @@ import { useFormat } from "@superdl/ui";
 import { keys } from "../api/keys";
 import { useCreateRecharge, useMockPay } from "../api/mutations";
 import { usePolicies, useRecharge, useSiteConfig, useWallet } from "../api/queries";
+import { ContinueButton } from "../components/Detour";
 import { clockText } from "../lib/clock";
+import { isHandheld } from "../lib/device";
+import { inSitePath } from "../lib/returnTo";
 
 /** Order number of the top-up in progress (sessionStorage): closing and reopening resumes the poll. */
 export const PENDING_ORDER_KEY = "superdl.web.pendingRecharge";
+/** Page to go back to once that order is paid, kept across the provider's checkout page. */
+const PENDING_NEXT_KEY = "superdl.web.pendingRechargeNext";
+
+function rememberNext(orderNo: string, next: string | undefined): void {
+  if (next === undefined) sessionStorage.removeItem(PENDING_NEXT_KEY);
+  else sessionStorage.setItem(PENDING_NEXT_KEY, `${orderNo} ${next}`);
+}
+
+function recallNext(orderNo: string): string | undefined {
+  const [no, next] = (sessionStorage.getItem(PENDING_NEXT_KEY) ?? "").split(" ");
+  return no === orderNo ? inSitePath(next) : undefined;
+}
 
 export function PayCountdown({ expiresAt }: { expiresAt: string }) {
   const { t } = useTranslation();
@@ -55,11 +70,14 @@ export function RechargeModal({
   open,
   onClose,
   resumeOrderNo,
+  next,
 }: {
   open: boolean;
   onClose: () => void;
   /** Order to resume (from `/billing?recharge=`); takes precedence over sessionStorage. */
   resumeOrderNo?: string;
+  /** In-site page that sent the user here */
+  next?: string | undefined;
 }) {
   const { currencySymbol, formatMoney, minorUnits } = useFormat();
   const { t } = useTranslation();
@@ -79,6 +97,7 @@ export function RechargeModal({
   const [pickedChannel, setPickedChannel] = useState<string | null>(null);
   const [resumedNo, setResumedNo] = useState(() => resumeOrderNo ?? sessionStorage.getItem(PENDING_ORDER_KEY) ?? "");
   const { data: wallet } = useWallet();
+  const [handheld] = useState(isHandheld);
 
   const siteQ = useSiteConfig();
   const channels: PaymentChannelOut[] = siteQ.data?.payment_channels ?? [];
@@ -92,6 +111,7 @@ export function RechargeModal({
       setOrder(o);
       setResumedNo(o.order_no);
       sessionStorage.setItem(PENDING_ORDER_KEY, o.order_no);
+      rememberNext(o.order_no, next);
       setOrderSeq((s) => s + 1);
       if (o.presentation === "redirect" && o.payment_url) window.location.assign(o.payment_url);
     },
@@ -116,6 +136,7 @@ export function RechargeModal({
   const shown = polled ?? order;
   const status = shown?.status;
   const paid = status === "paid";
+  const goOn = paid ? (next ?? recallNext(shown?.order_no ?? "")) : undefined;
 
   useEffect(() => {
     if (!status) return;
@@ -213,9 +234,12 @@ export function RechargeModal({
             {t("billing.paySuccess")}
           </Typography.Title>
           <Typography.Text>{t("billing.credited", { amount: formatMoney(shown.amount) })}</Typography.Text>
-          <Button type="primary" onClick={reset}>
-            {t("billing.done")}
-          </Button>
+          <Space wrap style={{ justifyContent: "center" }}>
+            {goOn && <ContinueButton to={goOn} />}
+            <Button type={goOn ? "default" : "primary"} onClick={reset}>
+              {t("billing.done")}
+            </Button>
+          </Space>
         </Space>
       ) : (
         <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
@@ -258,7 +282,9 @@ export function RechargeModal({
               </div>
               {shown.channel !== "mock" && (
                 <Typography.Text type="secondary" style={{ display: "block", textAlign: "center" }}>
-                  {t("billing.scanToPay", { channel: channelLabel(shown.channel) })}
+                  {handheld
+                    ? t("billing.scanFromOtherDevice", { channel: channelLabel(shown.channel) })
+                    : t("billing.scanToPay", { channel: channelLabel(shown.channel) })}
                 </Typography.Text>
               )}
             </>

@@ -11,8 +11,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useKycScanFinish } from "../api/mutations";
+import { ContinueButton } from "../components/Detour";
 import { KycPhoneShell } from "../features/kyc/KycPhoneShell";
-import { forgetScanToken, readScanToken } from "../lib/faceVerify";
+import { forgetScanToken, nextAfterVerify, readScanToken } from "../lib/faceVerify";
 import { authStore } from "../stores/auth";
 
 const RETRIES = 3;
@@ -38,6 +39,7 @@ function KycDonePage() {
   const { mutateAsync: finish } = useKycScanFinish({ silentError: true });
   const [token] = useState(() => readScanToken());
   const [signedIn] = useState(() => Boolean(authStore.getState().accessToken));
+  const [next] = useState(nextAfterVerify);
   const [outcome, setOutcome] = useState<Outcome | null>(() => (token ? null : "invalid"));
   const started = useRef(false);
 
@@ -72,6 +74,7 @@ function KycDonePage() {
     unknown: t("kycScan.unknown"),
   };
   const askAgain = outcome === "pending" || outcome === "unknown";
+  const goOn = outcome === "passed" && signedIn ? next : undefined;
   return (
     <KycPhoneShell>
       {outcome === null ? (
@@ -96,9 +99,10 @@ function KycDonePage() {
                   {t("kycScan.checkAgain")}
                 </Button>
               )}
+              {goOn && <ContinueButton to={goOn} />}
               {signedIn && (
-                <Link to="/settings" search={{ tab: "realname" }}>
-                  <Button type={askAgain ? "default" : "primary"}>{t("kycScan.toSettings")}</Button>
+                <Link to="/settings" search={{ tab: "realname", ...(next ? { next } : {}) }}>
+                  <Button type={askAgain || goOn ? "default" : "primary"}>{t("kycScan.toSettings")}</Button>
                 </Link>
               )}
             </Space>

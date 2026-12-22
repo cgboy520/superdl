@@ -12,9 +12,9 @@ import { useTranslation } from "react-i18next";
 
 import { useKycScanStart } from "../api/mutations";
 import { KycPhoneShell } from "../features/kyc/KycPhoneShell";
+import { isHandheld } from "../lib/device";
 import {
   autoStartRequested,
-  faceVerifyDevice,
   faceVerifyMetaInfo,
   forgetAutoStart,
   preloadFaceVerify,
@@ -30,7 +30,7 @@ function KycScanPage() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [token] = useState(() => takeScanToken());
-  const [onPhone] = useState(() => faceVerifyDevice() === "mobile");
+  const [onPhone] = useState(() => isHandheld());
   const [autoStart] = useState(() => token !== null && onPhone && autoStartRequested());
   const [preparing, setPreparing] = useState(autoStart);
   const [expired, setExpired] = useState(false);

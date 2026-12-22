@@ -23,9 +23,11 @@ import { useDeleteGateway, useDeleteOrgGateway, useDetachOwn } from "../api/muta
 import { useGateways, useMyAttachments, useMyOrg, useNetgwConfig, useOrgGateways } from "../api/queries";
 import { GatewayDetailDrawer } from "../components/network/GatewayDetailDrawer";
 import { type AnyGateway, type GatewayScope, GatewayFormDrawer } from "../components/network/GatewayFormDrawer";
+import { RealNameNotice } from "../components/Detour";
 import { ResponsiveTable } from "../components/ResponsiveTable";
 import { HelpLink } from "../features/help/HelpLink";
 import { requireAuth } from "../lib/guard";
+import { useRealName } from "../lib/useRealName";
 
 interface NetworkSearch {
   gw?: string;
@@ -132,6 +134,7 @@ function NetworkPage() {
   const openUuid = search.gw;
   const auto = useAutoRefresh(POLL.steady);
   const cfg = useNetgwConfig();
+  const { missing: unverified } = useRealName();
   const my = useMyOrg();
   const orgAdmin = my.data?.role === "owner" || my.data?.role === "admin";
   const scope: GatewayScope = orgAdmin && search.scope === "org" ? "org" : "personal";
@@ -163,9 +166,11 @@ function NetworkPage() {
   const max = (org ? cfg.data?.max_org_gateways : cfg.data?.max_gateways) ?? 0;
   const createReason = !enabled
     ? t("network.unavailable")
-    : gateways.length >= max
-      ? t(org ? "network.org.quotaReached" : "network.quotaReached", { max })
-      : undefined;
+    : unverified
+      ? t("detour.realNameNeeded")
+      : gateways.length >= max
+        ? t(org ? "network.org.quotaReached" : "network.quotaReached", { max })
+        : undefined;
   const openDetail = (uuid: string | undefined) =>
     void navigate({
       search: { ...(org ? { scope: "org" as const } : {}), ...(uuid ? { gw: uuid } : {}) },
@@ -214,6 +219,7 @@ function NetworkPage() {
           </Card>
         ) : (
           <>
+            <RealNameNotice />
             {orgAdmin && (
               <Segmented<GatewayScope>
                 value={scope}

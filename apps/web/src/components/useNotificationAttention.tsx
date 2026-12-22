@@ -6,6 +6,7 @@ import { Button } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useMyOrg, useNotifications } from "../api/queries";
+import { TopUpLink } from "./Detour";
 
 export function useNotificationAttention(): AttentionItem[] {
   const { t } = useTranslation();
@@ -45,11 +46,11 @@ export function useNotificationAttention(): AttentionItem[] {
       severity: "error",
       title: t("attention.arrears"),
       action: (
-        <Link to="/billing">
+        <TopUpLink>
           <Button size="small" type="primary" danger>
             {t("attention.goRecharge")}
           </Button>
-        </Link>
+        </TopUpLink>
       ),
     });
   } else if (list.some((n) => n.type === "balance_warn")) {
@@ -58,11 +59,11 @@ export function useNotificationAttention(): AttentionItem[] {
       severity: "warning",
       title: t("attention.balanceWarn"),
       action: (
-        <Link to="/billing">
+        <TopUpLink>
           <Button size="small" type="primary">
             {t("attention.goRecharge")}
           </Button>
-        </Link>
+        </TopUpLink>
       ),
     });
   }

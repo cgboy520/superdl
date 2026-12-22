@@ -24,12 +24,15 @@ export function KycTab({
   loading,
   error,
   onRetry,
+  next,
 }: {
   me: UserOut | undefined;
   enabled: boolean;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
+  /** Offered once verified: the page that asked for it */
+  next?: string | undefined;
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -67,11 +70,11 @@ export function KycTab({
       ) : loading || !me || !status ? (
         <Skeleton active paragraph={{ rows: 2 }} title={false} />
       ) : status.state === "verified" ? (
-        <VerifiedIdentity status={status} />
+        <VerifiedIdentity status={status} next={next} />
       ) : !enabled ? (
         <Typography.Text type="secondary">{t("settings.realNameDisabled")}</Typography.Text>
       ) : (
-        <KycFlow key={me.id} userId={me.id} status={status} />
+        <KycFlow key={me.id} userId={me.id} status={status} next={next} />
       )}
     </Card>
   );

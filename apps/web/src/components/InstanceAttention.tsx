@@ -1,7 +1,6 @@
 /** Instance items of the AttentionBar: expiring subscriptions ("Renew now" / "Enable auto-renew") and instances frozen for arrears. Failed instances are rows of the list, not banner items. */
 
 import { isBillingPeriod, periodMap, space } from "@superdl/ui";
-import { Link } from "@tanstack/react-router";
 import { App, Button, Space } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -11,6 +10,7 @@ import { useFormat } from "@superdl/ui";
 import { useSetAutoRenew } from "../api/mutations";
 import { useExpiringInstances, usePolicies } from "../api/queries";
 import type { AttentionItem } from "@superdl/ui/components";
+import { TopUpLink } from "./Detour";
 
 export function useInstanceAttention(rows: InstanceOut[], onRenew: (i: InstanceOut) => void): AttentionItem[] {
   const { t } = useTranslation(["web", "shared"]);
@@ -60,11 +60,11 @@ export function useInstanceAttention(rows: InstanceOut[], onRenew: (i: InstanceO
         left: inst.frozen_deadline ? formatReclaimCountdown(inst.frozen_deadline) : "",
       }),
       action: (
-        <Link to="/billing">
+        <TopUpLink>
           <Button size="small" type="primary" danger>
             {t("attention.goRecharge")}
           </Button>
-        </Link>
+        </TopUpLink>
       ),
     });
   }

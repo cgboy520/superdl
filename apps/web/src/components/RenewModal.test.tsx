@@ -13,7 +13,8 @@ interface MutateCall {
   idempotencyKey: string;
 }
 
-const { renewMutate, subscribeMutate, walletBalance } = vi.hoisted(() => ({
+const { realName, renewMutate, subscribeMutate, walletBalance } = vi.hoisted(() => ({
+  realName: { missing: false },
   renewMutate: vi.fn<(c: MutateCall) => void>(),
   subscribeMutate: vi.fn<(c: MutateCall) => void>(),
   walletBalance: { current: "3000.00" },
@@ -37,8 +38,12 @@ vi.mock("../api/queries", () => ({
   }),
 }));
 
+vi.mock("../lib/useRealName", () => ({ useRealName: () => realName }));
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+  useLocation: () => "/instances",
+  useRouter: () => ({ history: { push: vi.fn() } }),
 }));
 
 const STARTED_AT = "2026-08-04T04:00:00Z";
@@ -97,6 +102,7 @@ function renderConvert() {
 beforeEach(() => {
   vi.clearAllMocks();
   walletBalance.current = "3000.00";
+  realName.missing = false;
   vi.setSystemTime(new Date("2026-08-20T00:00:00Z"));
 });
 
@@ -198,6 +204,14 @@ describe("RenewModal", () => {
     const btn = within(link).getByRole("button");
     expect(btn).toBeEnabled();
     expect(renewMutate).not.toHaveBeenCalled();
+  });
+
+  it("unverified: the way to verify instead of a request the API refuses", async () => {
+    realName.missing = true;
+    renderModal();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "去认证" })).toHaveAttribute("href", "/settings"); // cjk-ok
+    expect(within(dialog).getByRole("button", { name: "确认续费" })).toBeDisabled(); // cjk-ok
   });
 
   it("sufficient balance: still a plain confirm button, no top-up link rendered", async () => {

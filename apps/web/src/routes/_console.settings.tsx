@@ -33,6 +33,7 @@ import { ChangePasswordModal } from "../components/account/ChangePasswordModal";
 import { HelpLink } from "../features/help/HelpLink";
 import { KycTab } from "../features/kyc/KycTab";
 import { requireAuth } from "../lib/guard";
+import { inSitePath } from "../lib/returnTo";
 import { CodeField } from "../components/CodeField";
 import { isEmail as isEmailHandle, isPhone as isPhoneHandle } from "../features/auth/handles";
 import { useHandleField } from "../features/auth/useHandleField";
@@ -43,10 +44,14 @@ export const SETTINGS_TABS = ["ssh", "notify", "realname", "account"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 /** Tab whitelist: unknown values are stripped (the page falls back to ssh; e2e goes straight to /settings). */
-export function settingsValidateSearch(search: Record<string, unknown>): { tab?: SettingsTab } {
-  const tab = search.tab;
-  if (typeof tab !== "string") return {};
-  return (SETTINGS_TABS as readonly string[]).includes(tab) ? { tab: tab as SettingsTab } : {};
+/** `next` = the page that asked for the verification, in-site only. */
+export function settingsValidateSearch(search: Record<string, unknown>): { tab?: SettingsTab; next?: string } {
+  const { tab } = search;
+  const next = inSitePath(search.next);
+  return {
+    ...((SETTINGS_TABS as readonly unknown[]).includes(tab) ? { tab: tab as SettingsTab } : {}),
+    ...(next ? { next } : {}),
+  };
 }
 
 export const Route = createFileRoute("/_console/settings")({
@@ -57,7 +62,7 @@ export const Route = createFileRoute("/_console/settings")({
 
 function SettingsPage() {
   const { t } = useTranslation();
-  const { tab } = Route.useSearch();
+  const { tab, next } = Route.useSearch();
   const navigate = useNavigate();
   const meQ = useMe();
   const { data: me } = meQ;
@@ -71,7 +76,13 @@ function SettingsPage() {
     <PageContainer width="narrow" title={t("settings.title")}>
       <Tabs
         activeKey={activeTab}
-        onChange={(k) => void navigate({ to: "/settings", search: { tab: k as SettingsTab }, replace: true })}
+        onChange={(k) =>
+          void navigate({
+            to: "/settings",
+            search: { tab: k as SettingsTab, ...(next ? { next } : {}) },
+            replace: true,
+          })
+        }
         items={[
           { key: "ssh", label: t("settings.sshCard"), children: <SshTab /> },
           {
@@ -94,6 +105,7 @@ function SettingsPage() {
                       enabled={policies?.real_name_enabled ?? false}
                       loading={meQ.isPending || siteQ.isPending}
                       error={meQ.isError || siteQ.isError}
+                      next={next}
                       onRetry={() => {
                         void meQ.refetch();
                         void siteQ.refetch();
