@@ -1202,7 +1202,7 @@ class TestRealNameIdentityCap:
             async with sm() as session:
                 ua = await account_service.get_user(session, a)
                 await verify_kyc(session, ua, "张三", "110101199001011237")  # cjk-ok
-                assert ua.kyc_identity_hmac and ua.kyc_identity_masked == "1101************37"
+                assert ua.kyc_identity_hmac and ua.kyc_identity_masked == "110***********1237"
             async with sm() as session:
                 ub = await account_service.get_user(session, b)
                 with pytest.raises(AppError) as exc:

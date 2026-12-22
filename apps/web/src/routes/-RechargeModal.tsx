@@ -25,6 +25,7 @@ import { useFormat } from "@superdl/ui";
 import { keys } from "../api/keys";
 import { useCreateRecharge, useMockPay } from "../api/mutations";
 import { usePolicies, useRecharge, useSiteConfig, useWallet } from "../api/queries";
+import { clockText } from "../lib/clock";
 
 /** Order number of the top-up in progress (sessionStorage): closing and reopening resumes the poll. */
 export const PENDING_ORDER_KEY = "superdl.web.pendingRecharge";
@@ -37,13 +38,7 @@ export function PayCountdown({ expiresAt }: { expiresAt: string }) {
     return () => clearInterval(timer);
   }, [expiresAt]);
   if (left <= 0) return <span>{t("billing.orderExpired")}</span>;
-  const total = Math.floor(left / 1000);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const sec = total % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const time = h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-  return <span>{t("billing.payCountdown", { time })}</span>;
+  return <span>{t("billing.payCountdown", { time: clockText(left) })}</span>;
 }
 
 /** Channel display name: shared status label when known, otherwise the API name. */

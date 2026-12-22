@@ -93,7 +93,7 @@ export function AppTopBar({ variant, right }: { variant: "public" | "console"; r
         </nav>
       )}
       <div className="app-topbar-right">
-        {isPublic ? (
+        {isPublic && right === undefined ? (
           <>
             {screens.md && (
               <>

@@ -579,7 +579,8 @@ export const getGetKycStatusApiV1MeKycGetUrl = () => {
 }
 
 /**
- * Where the verification stands, polled by the console while the QR code is shown.
+ * Where the verification stands, polled by the console while the QR code is shown; once
+ * verified, the account's own name, masked ID number and verification time.
  * @summary Get Kyc Status
  */
 export const getKycStatusApiV1MeKycGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<KycStatusOut> => {

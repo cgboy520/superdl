@@ -64,6 +64,7 @@ import {
   meApiV1MeGet,
 } from "@superdl/api-client";
 import type {
+  KycStatusOut,
   ApiError,
   ApiKeyOut,
   CustomImageOut,
@@ -134,7 +135,7 @@ function useCursorPages<TPage extends CursorPage, P extends CursorParams>(
 
 export const useMe = (opts?: QueryOpts) => useQuery({ queryKey: keys.me, queryFn: () => meApiV1MeGet(), ...opts });
 /** Identity verification state, polled while the QR code is shown. */
-export const useKycStatus = (opts?: QueryOpts) =>
+export const useKycStatus = (opts?: QueryOpts<KycStatusOut>) =>
   useQuery({ queryKey: keys.kyc, queryFn: () => getKycStatusApiV1MeKycGet(), ...opts });
 /** My deletion request: pending or the most recent; null = never requested. */
 export const useMyDeletionRequest = (opts?: QueryOpts) =>
