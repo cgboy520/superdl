@@ -1591,6 +1591,15 @@
     "toOnDemandOk": "Switched to pay-as-you-go; this instance is no longer subject to reclaim",
     "toOnDemandTitle": "Switch to pay-as-you-go?"
   },
+  "sshKey": {
+    "downloadAgain": "Download again",
+    "downloaded": "Private key downloaded: {{file}}",
+    "failed": "Key generation failed. Try again or paste a public key",
+    "generate": "Generate a key",
+    "generateNote": "The private key is downloaded to your computer; or paste an existing public key below",
+    "howToUse": "How to use it",
+    "keepIt": "The platform does not keep the private key. Store it safely"
+  },
   "storage": {
     "ackDataWipe": "I understand the data on this disk will be wiped and cannot be recovered",
     "addExpand": "Expand {{path}}",

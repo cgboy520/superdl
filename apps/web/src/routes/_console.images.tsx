@@ -473,6 +473,7 @@ function ImagesPage() {
             <Table<CustomImageOut>
               rowKey="uuid"
               loading={q.isLoading}
+              locale={{ emptyText: <Skeleton active title={false} paragraph={{ rows: 3 }} /> }}
               pagination={false}
               scroll={{ x: "max-content" }}
               dataSource={images}
