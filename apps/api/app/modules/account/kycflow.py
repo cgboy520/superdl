@@ -49,6 +49,9 @@ KycState = Literal["none", "scan", "face", "failed", "expired", "verified"]
 class KycStatus:
     state: KycState
     expires_at: datetime | None = None
+    full_name: str | None = None
+    identity_masked: str | None = None
+    verified_at: datetime | None = None
 
 
 def clear_kyc_pending(user: User) -> None:
@@ -147,17 +150,23 @@ async def start_kyc(
     user.kyc_pending_name = full_name.strip()
     user.kyc_pending_identity_masked = mask_identity(identity_number)
     user.kyc_pending_identity_hmac = digest_candidates[0]
-    user.kyc_pending_at = now_utc()
+    started_at = now_utc()
+    user.kyc_pending_at = started_at
     await session.commit()
     token = encrypt_str(f"{user.id}|{nonce}|{identity_number}", aad=_TOKEN_AAD)
     logger.info("kyc_qr_issued", user_id=user.id)
-    return _web_url(f"/kyc/scan#{token}"), now_utc() + KYC_SCAN_TTL
+    return _web_url(f"/kyc/scan#{token}"), started_at + KYC_SCAN_TTL
 
 
 def kyc_status(user: User) -> KycStatus:
-    """What the console shows while it waits; reads only."""
+    """What the console shows while it waits, and the verified identity afterwards; reads only."""
     if user.kyc_status == "verified":
-        return KycStatus("verified")
+        return KycStatus(
+            "verified",
+            full_name=user.kyc_name,
+            identity_masked=user.kyc_identity_masked,
+            verified_at=user.kyc_verified_at,
+        )
     state = user.kyc_pending_state
     if state == "failed":
         return KycStatus("failed")

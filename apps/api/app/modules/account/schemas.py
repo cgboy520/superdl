@@ -136,10 +136,14 @@ class KycStartOut(BaseModel):
 
 class KycStatusOut(BaseModel):
     """scan = QR code waiting for a phone, face = the phone started, failed = the face check did
-    not pass, expired = the attempt timed out."""
+    not pass, expired = the attempt timed out. The identity fields are set once verified; the ID
+    number only as it is stored, masked."""
 
     state: Literal["none", "scan", "face", "failed", "expired", "verified"]
     expires_at: datetime | None = None
+    full_name: str | None = None
+    identity_masked: str | None = None
+    verified_at: datetime | None = None
 
 
 class KycScanStartRequest(BaseModel):

@@ -8,9 +8,13 @@ import type { KycStatusOutState } from './kycStatusOutState';
 
 /**
  * scan = QR code waiting for a phone, face = the phone started, failed = the face check did
- * not pass, expired = the attempt timed out.
+ * not pass, expired = the attempt timed out. The identity fields are set once verified; the ID
+ * number only as it is stored, masked.
  */
 export interface KycStatusOut {
   expires_at?: string | null;
+  full_name?: string | null;
+  identity_masked?: string | null;
   state: KycStatusOutState;
+  verified_at?: string | null;
 }

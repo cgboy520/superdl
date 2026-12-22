@@ -209,8 +209,8 @@ async def get_kyc_provider(session: AsyncSession) -> KycProvider:
 
 
 def mask_identity(identity: str) -> str:
-    """First 4 + last 2 characters kept, the rest starred."""
-    return f"{identity[:4]}{'*' * (len(identity) - 6)}{identity[-2:]}"
+    """First 3 + last 4 characters kept, the rest starred."""
+    return f"{identity[:3]}{'*' * (len(identity) - 7)}{identity[-4:]}"
 
 
 def mask_id_name(name: str) -> str:

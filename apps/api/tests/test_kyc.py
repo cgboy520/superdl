@@ -124,7 +124,7 @@ class TestQrFlow:
         assert VALID_ID not in url and start.json()["expires_at"]
         pending = await _user(sm, user_id)
         assert (pending.kyc_pending_state, pending.kyc_status) == ("scan", "unverified")
-        assert pending.kyc_pending_identity_masked == "1101************37"
+        assert pending.kyc_pending_identity_masked == "110***********1237"
         assert VALID_ID not in " ".join(str(v) for v in vars(pending).values())
         assert await _state(client, headers) == "scan"
 
@@ -142,7 +142,7 @@ class TestQrFlow:
         assert await _state(client, headers) == "verified"
         user = await _user(sm, user_id)
         assert user.kyc_name == "张三"  # cjk-ok
-        assert user.kyc_identity_masked == "1101************37"
+        assert user.kyc_identity_masked == "110***********1237"
         assert user.kyc_provider == "fake" and user.kyc_ref == "ref-1"
         assert user.kyc_verified_at is not None and user.kyc_identity_hmac
         assert user.kyc_pending_state is None and user.kyc_pending_name is None
@@ -152,6 +152,44 @@ class TestQrFlow:
         assert (
             restart.status_code == 409 and restart.json()["message_key"] == "account.realNameDone"
         )
+
+    async def test_status_shows_the_verified_identity_to_its_owner(self, client, sm):
+        """The account page: name, first 3 + last 4 of the ID number and the time, only once
+        verified and only the caller's own; a mask stored in an older shape is returned as is."""
+        await set_platform_setting(sm, "real_name_enabled", "true")
+        set_kyc_provider(FakeKyc())
+        headers, user_id = await _phone_user(client, sm, "13800000174")
+        other, _ = await _phone_user(client, sm, "13800000175")
+        start = await client.post("/api/v1/me/kyc", json=_body(), headers=headers)
+        waiting = (await client.get("/api/v1/me/kyc", headers=headers)).json()
+        assert waiting == {
+            "state": "scan",
+            "expires_at": start.json()["expires_at"],
+            "full_name": None,
+            "identity_masked": None,
+            "verified_at": None,
+        }
+        token = scan_token(start.json()["scan_url"])
+        await _phone_start(client, token)
+        await _phone_finish(client, token)
+        shown = (await client.get("/api/v1/me/kyc", headers=headers)).json()
+        assert (shown["state"], shown["full_name"], shown["identity_masked"]) == (
+            "verified",
+            "张三",  # cjk-ok
+            "110***********1237",
+        )
+        assert shown["verified_at"] is not None and shown["expires_at"] is None
+        stranger = (await client.get("/api/v1/me/kyc", headers=other)).json()
+        assert (stranger["state"], stranger["full_name"]) == ("none", None)
+        async with sm() as session:
+            await session.execute(
+                update(User)
+                .where(User.id == user_id)
+                .values(kyc_identity_masked="1101************37")
+            )
+            await session.commit()
+        kept = (await client.get("/api/v1/me/kyc", headers=headers)).json()
+        assert kept["identity_masked"] == "1101************37"
 
     async def test_new_qr_voids_the_old_and_forged_is_refused(self, client, sm):
         await set_platform_setting(sm, "real_name_enabled", "true")

@@ -74,6 +74,22 @@ export function forgetScanToken(): void {
   sessionStorage.removeItem(SCAN_TOKEN_KEY);
 }
 
+const AUTO_START_KEY = "superdl.kyc.autoStart";
+
+/** The form was submitted on this phone: the phone page starts the face check without a second tap. */
+export function requestAutoStart(): void {
+  sessionStorage.setItem(AUTO_START_KEY, "1");
+}
+
+export function autoStartRequested(): boolean {
+  return sessionStorage.getItem(AUTO_START_KEY) === "1";
+}
+
+/** Called as the start begins, so that coming back from the provider page does not start again. */
+export function forgetAutoStart(): void {
+  sessionStorage.removeItem(AUTO_START_KEY);
+}
+
 /** Phones and tablets (iPadOS reports a Mac) scan or open the QR page directly. */
 export function faceVerifyDevice(): "pc" | "mobile" {
   const ua = navigator.userAgent;
