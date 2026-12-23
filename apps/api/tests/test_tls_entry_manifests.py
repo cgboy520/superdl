@@ -151,6 +151,26 @@ class TestQuestionAndHandshake:
             "ports": [{"protocol": "TCP", "port": target}],
         } in egress["spec"]["egress"]
 
+    def test_entry_reaches_every_hostname_of_its_issuers(self):
+        """Fails when the entry's egress names single hostnames again or misses an issuer's
+        domain: an endpoint the issuer hosts elsewhere (ZeroSSL's renewal information) holds
+        every order until it times out, and an issuer outside the list never issues."""
+        policy = _one(
+            _docs("deploy/cluster/cilium-policies.yaml"),
+            "CiliumClusterwideNetworkPolicy",
+            "superdl-caddy-acme-egress",
+        )
+        assert policy["spec"]["endpointSelector"]["matchLabels"]["app"] == "superdl-caddy"
+        (rule,) = [r for r in policy["spec"]["egress"] if "toFQDNs" in r]
+        assert rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
+        assert all(set(name) == {"matchPattern"} for name in rule["toFQDNs"])
+        patterns = {name["matchPattern"] for name in rule["toFQDNs"]}
+        directories = re.findall(r"\bdir https://([a-z0-9.-]+)/", _caddyfile())
+        assert len(directories) == 2
+        for host in directories:
+            assert "**." + ".".join(host.split(".")[-2:]) in patterns
+        assert "**.trust-provider.com" in patterns
+
     def test_entry_may_ask_the_api(self):
         """Fails when the API's ingress policy forgets the entry: every question times out and
         no hostname under the suffix gets a certificate."""
