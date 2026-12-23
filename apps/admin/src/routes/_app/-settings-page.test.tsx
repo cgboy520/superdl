@@ -187,9 +187,9 @@ function click(el: Element) {
   });
 }
 
-function type(el: HTMLInputElement, value: string) {
+function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el) as object, "value")?.set?.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -261,19 +261,21 @@ describe("settings page", () => {
     expect(document.querySelectorAll(".ant-menu-item [role=img]")).toHaveLength(2);
   });
 
-  it("a saved secret is not echoed; a new value is the only thing the save sends", async () => {
+  it("a saved secret is not echoed; a new value is the only thing the save sends, line breaks kept", async () => {
     renderPage("email");
     await flush();
     expect(text(document.body)).toContain("已设置****9f3c"); // cjk-ok
-    expect(document.querySelector("input[type=password]")).toBeNull();
+    expect(document.querySelector("textarea")).toBeNull();
     expect(must(findButton("保存")).disabled).toBe(true); // cjk-ok
     click(must(findButton("修改"))); // cjk-ok
-    const input = must(document.querySelector<HTMLInputElement>("input[type=password]"));
+    const input = must(document.querySelector<HTMLTextAreaElement>("textarea"));
     expect(input.value).toBe("");
-    type(input, "new-password");
+    type(input, "first line\nsecond line");
     click(must(findButton("保存"))); // cjk-ok
     await flush();
-    expect(stubs.updateConfig).toHaveBeenCalledWith({ data: { updates: { smtp_password: "new-password" } } });
+    expect(stubs.updateConfig).toHaveBeenCalledWith({
+      data: { updates: { smtp_password: "first line\nsecond line" } },
+    });
     expect(sessionStorage.length).toBe(0);
   });
 

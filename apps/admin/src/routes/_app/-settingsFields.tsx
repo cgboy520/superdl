@@ -1,6 +1,6 @@
 /** Platform-configuration fields: label with its source on hover, one control per kind, secrets never echoed. */
 
-import { Button, Form, Input, Popover, Select, Space, Switch, Tag, Typography } from "antd";
+import { Button, Flex, Form, Input, Popover, Select, Space, Switch, Tag, Typography } from "antd";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -54,7 +54,9 @@ function FieldLabel({ item, label, onReset }: { item: PlatformConfigItem; label:
   );
 }
 
-/** A saved secret shows only that it is set; typing a new value replaces it. */
+const MULTILINE_STYLE = { maxWidth: 640, fontFamily: "monospace", fontSize: fontSize.caption };
+
+/** A saved secret shows only that it is set; typing a new value replaces it. Multi-line, so a pasted key keeps its line breaks. */
 function SecretControl({
   item,
   label,
@@ -84,18 +86,21 @@ function SecretControl({
     );
   }
   const input = (
-    <Input.Password
+    <Input.TextArea
       aria-label={label}
       autoFocus={open}
+      style={MULTILINE_STYLE}
+      autoSize={{ minRows: 1, maxRows: 6 }}
       value={draft ?? ""}
       placeholder={item.configured ? undefined : t("settings.secretUnset")}
-      autoComplete="new-password"
+      autoComplete="off"
+      spellCheck={false}
       onChange={(e) => onChange(e.target.value)}
     />
   );
-  if (!item.configured) return <div style={{ maxWidth: CONTROL_WIDTH }}>{input}</div>;
+  if (!item.configured) return input;
   return (
-    <Space.Compact style={{ width: "100%", maxWidth: CONTROL_WIDTH }}>
+    <Flex gap={space.sm} align="flex-start">
       {input}
       <Button
         onClick={() => {
@@ -105,7 +110,7 @@ function SecretControl({
       >
         {t("common.cancel", { ns: "shared" })}
       </Button>
-    </Space.Compact>
+    </Flex>
   );
 }
 
@@ -158,7 +163,7 @@ function FieldControl({
       return (
         <Input.TextArea
           aria-label={label}
-          style={{ maxWidth: 640, fontFamily: "monospace", fontSize: fontSize.caption }}
+          style={MULTILINE_STYLE}
           rows={4}
           placeholder={placeholder}
           value={draft ?? item.value ?? ""}

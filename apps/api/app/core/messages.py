@@ -271,6 +271,9 @@ MESSAGES: dict[str, str] = {
     "billing.wechatCredentialsIncomplete": (
         "WeChat Pay merchant credentials incomplete (Admin · Platform Config)"
     ),
+    "billing.wechatCredentialsInvalid": (
+        "WeChat Pay merchant keys cannot be loaded (Admin · Platform Config)"
+    ),
     "billing.wechatQueryFailed": "WeChat Pay order query failed: {message}",
     "catalog.cpuSkuGpuFieldsMustBeZero": (
         "CPU specs carry no GPU: leave the GPU model and its display model empty, set compute "

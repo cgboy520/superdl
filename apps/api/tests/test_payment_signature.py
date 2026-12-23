@@ -253,6 +253,21 @@ class TestWechatCallbackSignature:
         assert str(result.amount) == "100"
         assert result.success is True
 
+    async def test_keys_stored_without_line_breaks_still_verify(self, keypair):
+        """A key stored as one line (a paste into a single-line field) builds a working channel."""
+        priv, pub = keypair
+        one_line = (priv.strip().replace("\n", " "), pub.strip().replace("\n", " "))
+        headers, body = _wechat_notify(priv, _wx_resource())
+        result = await _wechat_channel(one_line).parse_callback(headers, body)
+        assert result.success is True
+
+    async def test_unloadable_key_is_a_channel_error(self, keypair):
+        """A stored key the SDK cannot load is reported as the channel's fault, not a crash."""
+        _priv, pub = keypair
+        with pytest.raises(AppError) as exc:
+            _wechat_channel((pub.replace("PUBLIC", "PRIVATE"), pub))
+        assert exc.value.message_key == "billing.wechatCredentialsInvalid"
+
     async def test_wire_currency_passed_through(self, keypair):
         """The wire currency rides on the result; handle_callback compares it with the order."""
         priv, _pub = keypair

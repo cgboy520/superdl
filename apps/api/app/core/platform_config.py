@@ -12,6 +12,15 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Any, Literal, get_args
 
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+    load_pem_private_key,
+    load_pem_public_key,
+)
 from pydantic import create_model
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import String, Text, delete, func, select
@@ -66,6 +75,9 @@ PLATFORM_CONFIG_GROUPS: tuple[str, ...] = get_args(PlatformConfigGroup)
 POLICY_GROUP: SettingGroup = "policy"
 
 
+PemKind = Literal["private_key", "public_key"]
+
+
 @dataclass(frozen=True)
 class SettingSpec:
     """Rule of a setting: its default in string form (the env layer overrides it) and how a value
@@ -80,6 +92,7 @@ class SettingSpec:
     line_pattern: str | None = None
     must_contain: str | None = None
     forbid_contains: str | None = None
+    pem: PemKind | None = None
     max_len: int = 8192
     lo: Decimal | None = None
     hi: Decimal | None = None
@@ -201,7 +214,7 @@ class RuntimeConfig:
     wechat_private_key: str = _setting(
         "payment_wechat",
         "secret",
-        must_contain="-----BEGIN",
+        pem="private_key",
         hint="Paste the full PEM (contents of apiclient_key.pem, including -----BEGIN PRIVATE"
         " KEY-----)",
     )
@@ -221,7 +234,7 @@ class RuntimeConfig:
     wechat_public_key: str = _setting(
         "payment_wechat",
         "text",
-        must_contain="-----BEGIN PUBLIC KEY-----",
+        pem="public_key",
         hint="Paste the full WeChat Pay public key PEM (contents of pub_key.pem)",
     )
     payment_alipay_enabled: bool = _setting("payment_alipay", "bool", default="false")
@@ -1154,8 +1167,8 @@ def assert_prod_compliance_gates(cfg: RuntimeConfig, environment: str) -> None:
 
 
 def validate_setting_value(key: str, value: str) -> str:
-    """Validate and normalise (strip; numeric kinds normalised by kind). Unknown keys / malformed
-    values raise ValueError (the caller converts to AppError)."""
+    """Validate and normalise (strip; numeric kinds normalised by kind; PEM keys re-serialised).
+    Unknown keys / malformed values raise ValueError (the caller converts to AppError)."""
     spec = SETTING_SPECS.get(key)
     if spec is None:
         raise ValueError(f"unknown setting key: {key}")
@@ -1171,11 +1184,44 @@ def validate_setting_value(key: str, value: str) -> str:
     if _prod_forbids(spec, value):
         raise ValueError(f"{key} value {value} is forbidden in production{_hint_suffix(spec)}")
     _validate_shape(key, value, spec)
+    if spec.pem is not None:
+        try:
+            value = canonical_pem(value, spec.pem)
+        except ValueError as exc:
+            raise ValueError(f"{key} is malformed{_hint_suffix(spec)}") from exc
     return value
 
 
 def _hint_suffix(spec: SettingSpec) -> str:
     return f"({spec.hint})" if spec.hint else ""
+
+
+_PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.DOTALL)
+_PEM_LINE = 64
+
+
+def canonical_pem(value: str, kind: PemKind) -> str:
+    """The key in a PEM text, re-serialised as PKCS#8 / SubjectPublicKeyInfo with LF line ends:
+    line breaks a paste lost or changed come back in the form the SDKs load. ValueError when the
+    text holds no unencrypted key of that kind."""
+    block = _PEM_BLOCK.search(value)
+    if block is None:
+        raise ValueError("no PEM block")
+    label, body = block.group(1), "".join(block.group(2).split())
+    lines = [body[i : i + _PEM_LINE] for i in range(0, len(body), _PEM_LINE)]
+    pem = "\n".join([f"-----BEGIN {label}-----", *lines, f"-----END {label}-----", ""]).encode()
+    try:
+        if kind == "private_key":
+            canonical = load_pem_private_key(pem, password=None).private_bytes(
+                Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+            )
+        else:
+            canonical = load_pem_public_key(pem).public_bytes(
+                Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
+            )
+    except (TypeError, UnsupportedAlgorithm) as exc:
+        raise ValueError(str(exc)) from exc
+    return canonical.decode().strip()
 
 
 def _validate_shape(key: str, value: str, spec: SettingSpec) -> None:

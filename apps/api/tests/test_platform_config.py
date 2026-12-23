@@ -63,6 +63,77 @@ class TestSpecValidation:
         assert validate_setting_value("smtp_port", "587") == "587"
 
 
+@pytest.fixture(scope="module")
+def rsa_key():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+class TestPemKeySettings:
+    def test_private_key_is_stored_in_the_form_the_sdk_loads(self, rsa_key):
+        """A paste that lost its line breaks, has CRLF line ends or is PKCS#1 comes out as the same
+        PKCS#8 text, which the payment SDK takes as it is; without it the SDK cannot load the
+        stored key."""
+        from cryptography.hazmat.primitives import serialization as ser
+        from wechatpayv3.utils import format_private_key
+
+        def pem(fmt):
+            return rsa_key.private_bytes(ser.Encoding.PEM, fmt, ser.NoEncryption()).decode()
+
+        pkcs8 = pem(ser.PrivateFormat.PKCS8)
+        expected = pkcs8.strip()
+        assert format_private_key(expected) == expected
+        for pasted in (
+            pkcs8,
+            pkcs8.strip().replace("\n", " "),
+            pkcs8.replace("\n", "\r\n"),
+            pem(ser.PrivateFormat.TraditionalOpenSSL),
+        ):
+            assert validate_setting_value("wechat_private_key", pasted) == expected
+
+    def test_public_key_is_stored_in_the_form_the_sdk_loads(self, rsa_key):
+        from wechatpayv3.utils import format_public_key
+
+        spki = _public_pem(rsa_key)
+        assert format_public_key(spki.strip()) == spki.strip()
+        for pasted in (spki, spki.strip().replace("\n", " "), spki.replace("\n", "\r\n")):
+            assert validate_setting_value("wechat_public_key", pasted) == spki.strip()
+
+    def test_text_that_is_no_key_of_that_kind_is_refused(self, rsa_key):
+        """Refused on save, so a wrong paste is named on its field instead of failing a payment."""
+        from cryptography.hazmat.primitives import serialization as ser
+
+        public = _public_pem(rsa_key)
+        private = rsa_key.private_bytes(
+            ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()
+        ).decode()
+        encrypted = rsa_key.private_bytes(
+            ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.BestAvailableEncryption(b"x")
+        ).decode()
+        for pasted in (
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+            public.replace("PUBLIC", "PRIVATE"),
+            private.split("-----END")[0],
+            public,
+            encrypted,
+        ):
+            with pytest.raises(ValueError, match="wechat_private_key is malformed"):
+                validate_setting_value("wechat_private_key", pasted)
+        with pytest.raises(ValueError, match="wechat_public_key is malformed"):
+            validate_setting_value("wechat_public_key", public.split("-----END")[0])
+
+
+def _public_pem(key) -> str:
+    from cryptography.hazmat.primitives import serialization as ser
+
+    return (
+        key.public_key()
+        .public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+
+
 SERVER_NODE_TOKEN = "K10" + "ab" * 32 + "::server:secretpassword"
 
 
