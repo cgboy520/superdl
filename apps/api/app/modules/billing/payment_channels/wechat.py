@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
-from app.core.platform_config import RuntimeConfig
+from app.core.platform_config import RuntimeConfig, canonical_pem
 from app.core.servercopy import copy as server_copy
 from app.modules.billing.payment_channels.base import (
     SDK_TIMEOUT,
@@ -36,24 +36,30 @@ WECHAT_CFG_KEYS = (
 
 class WechatChannel:
     """WeChat Pay Native (QR), APIv3. Public-key mode only: wechat_public_key and
-    wechat_public_key_id are required."""
+    wechat_public_key_id are required. Both keys reach the SDK re-serialised (`canonical_pem`),
+    whatever line breaks the stored text has."""
 
     name = "wechat"
 
     def __init__(self, cfg: RuntimeConfig) -> None:  # pragma: no cover
         if not all(getattr(cfg, k) for k in WECHAT_CFG_KEYS):
             raise channel_error("billing.wechatCredentialsIncomplete")
+        try:
+            private_key = canonical_pem(cfg.wechat_private_key, "private_key")
+            public_key = canonical_pem(cfg.wechat_public_key, "public_key")
+        except ValueError as exc:
+            raise channel_error("billing.wechatCredentialsInvalid") from exc
         from wechatpayv3 import WeChatPay, WeChatPayType
 
         self._wxpay = WeChatPay(
             wechatpay_type=WeChatPayType.NATIVE,
             mchid=cfg.wechat_mchid,
-            private_key=cfg.wechat_private_key,
+            private_key=private_key,
             cert_serial_no=cfg.wechat_cert_serial_no,
             apiv3_key=cfg.wechat_apiv3_key,
             appid=cfg.wechat_appid,
             notify_url=f"{get_settings().public_base_url}/api/v1/webhooks/wechatpay",
-            public_key=cfg.wechat_public_key,
+            public_key=public_key,
             public_key_id=cfg.wechat_public_key_id,
             timeout=SDK_TIMEOUT,
         )

@@ -146,6 +146,7 @@
     "wechatCallbackVerifyFailed": "WeChat Pay callback signature verification failed",
     "wechatCreateFailed": "WeChat Pay order creation failed: {{message}}",
     "wechatCredentialsIncomplete": "WeChat Pay merchant credentials incomplete (Admin · Platform Config)",
+    "wechatCredentialsInvalid": "WeChat Pay merchant keys cannot be loaded (Admin · Platform Config)",
     "wechatQueryFailed": "WeChat Pay order query failed: {{message}}"
   },
   "catalog": {

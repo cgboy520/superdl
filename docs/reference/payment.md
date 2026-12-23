@@ -29,6 +29,7 @@ Top-up orders, pluggable payment channels (the `payment_channels/spec.py` regist
 - `PaymentChannel.query_order` is the unified order-query seam; the mock channel keeps its own channel-side ledger.
 - Every blocking SDK call (construction, order creation, order query, callback verification) runs on the dedicated thread pool `payment_channels.run_in_sdk_pool` (8 threads), never on the default executor shared with bcrypt; WeChat `timeout=(5, 10)`, Alipay `timeout=10`. Instances are cached by configuration fingerprint.
 - Channel credentials and switches are configured in the admin console, see [platform-config.md](./platform-config.md).
+- The WeChat channel hands both keys to the SDK re-serialised (`platform_config.canonical_pem`), whatever line breaks the stored or env-layer text has; a key that cannot be loaded makes the channel answer `billing.wechatCredentialsInvalid`.
 
 ### Callbacks and order queries
 
