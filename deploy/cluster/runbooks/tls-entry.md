@@ -17,7 +17,7 @@ The entry is the Deployment `superdl-caddy` in the namespace `superdl` (`deploy/
    ```
 
    The PVC `superdl-caddy` ships with the manifest. Losing the volume loses nothing that cannot be obtained again; the certificates are ordered anew at the next start and handshakes.
-5. **Egress.** The entry's Pods reach `acme.zerossl.com` and `acme-v02.api.letsencrypt.org` on 443 (`CiliumClusterwideNetworkPolicy superdl-caddy-acme-egress`); a site firewall has to allow the same.
+5. **Egress.** The entry's Pods reach every hostname under `zerossl.com`, `trust-provider.com` (ZeroSSL's renewal information) and `letsencrypt.org` on 443 (`CiliumClusterwideNetworkPolicy superdl-caddy-acme-egress`); a site firewall has to allow the same. An order whose renewal information cannot be fetched is held for minutes, until the requests time out, before its certificate is served.
 6. **A layer in front of the entry** (CDN, L4 proxy, NAT host) is registered in the Caddyfile and nowhere else: `trusted_proxies static <cidrs>` in the `servers` block for a layer that sends `X-Forwarded-For`, or `listener_wrappers { proxy_protocol { allow <cidrs> } tls }` for a layer that speaks PROXY protocol. Unregistered, every request appears to come from that layer. A TCP layer passes both challenge types; an HTTP layer that terminates TLS must forward `/.well-known/acme-challenge/` on port 80 unchanged.
 
 A changed Caddyfile takes effect with `kubectl -n superdl rollout restart deploy/superdl-caddy`.
@@ -27,7 +27,7 @@ A changed Caddyfile takes effect with `kubectl -n superdl rollout restart deploy
 - **Platform hostnames** (the ones listed in the Caddyfile) are obtained when the entry starts and renewed 30 days before they expire, whether or not the API runs.
 - **Instance and service hostnames** are obtained at the first handshake that names them. The entry first asks the API (`/api/internal/v1/tls-allow`); a refused or unanswered question fails the handshake. The cluster worker makes that first handshake itself right after it created the instance's route, so a user normally finds the certificate in place; an order takes seconds, the handshake waits for it.
 - **Issuers** are tried in order for every order: ZeroSSL, then Let's Encrypt. Let's Encrypt issues at most 50 certificates per registered domain per week: it bridges an outage of ZeroSSL and does not replace it.
-- **Running instances keep the hostname they booted with.** The route and Jupyter's allowed origin are written when the Pod is created; after `SUPERDL_INSTANCE_DOMAIN_SUFFIX` changes an instance answers on the new hostname from its next start.
+- **A running instance answers on the new suffix from its next start, and on no hostname until then.** The route and Jupyter's allowed origin are written when the Pod is created; after `SUPERDL_INSTANCE_DOMAIN_SUFFIX` changes, that route no longer matches the gateway's listener (404 on the new hostname) and the entry no longer serves the old one. Change the suffix with no instance running, or restart the running ones after it.
 
 ## Acceptance
 

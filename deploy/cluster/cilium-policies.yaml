@@ -84,7 +84,10 @@ spec:
             - {port: "465", protocol: TCP}
             - {port: "587", protocol: TCP}
 ---
-# The TLS entry reaches the ACME directories of its two issuers (deploy/app/k8s/05-caddy.yaml).
+# The TLS entry reaches its two issuers (deploy/app/k8s/05-caddy.yaml) under every name of their
+# domains: an issuer names the endpoints of an order in its ACME directory and hosts them where it
+# chooses (ZeroSSL serves renewal information from trust-provider.com). The DNS rule lets the
+# Cilium DNS proxy learn the addresses.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -107,8 +110,9 @@ spec:
             dns:
               - matchPattern: "*"
     - toFQDNs:
-        - matchName: acme.zerossl.com
-        - matchName: acme-v02.api.letsencrypt.org
+        - matchPattern: "**.zerossl.com"
+        - matchPattern: "**.trust-provider.com"
+        - matchPattern: "**.letsencrypt.org"
       toPorts:
         - ports:
             - {port: "443", protocol: TCP}
