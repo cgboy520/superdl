@@ -8,7 +8,9 @@ from httpx import AsyncClient, Response
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import get_settings
 from app.core.timeutil import now_utc
+from app.modules.account import router as account_router
 from app.modules.account.models import UsedRefreshToken
 from tests.helpers import (
     REFRESH_COOKIE,
@@ -155,8 +157,30 @@ class TestRefreshCookie:
         consumed = current_refresh_token(client)
         resp = await client.post("/api/v1/auth/logout", headers={"X-Requested-With": "fetch"})
         assert resp.status_code == 204
-        assert "superdl_refresh=" in resp.headers["set-cookie"]
+        cleared = resp.headers["set-cookie"]
+        assert "superdl_refresh=" in cleared and "Max-Age=0" in cleared
+        assert "HttpOnly" in cleared and "SameSite=strict" in cleared and "Path=/" in cleared
+        assert "Secure" not in cleared
         assert (await refresh_via_cookie(client, consumed)).status_code == 401
+
+    async def test_prod_logout_clears_the_host_prefixed_cookie(
+        self, client: AsyncClient, monkeypatch
+    ):
+        """Fails when the clearing header lacks an attribute the `__Host-` cookie needs: browsers
+        ignore it, the cookie outlives logout and its next use counts as a replay that revokes
+        every session of the account."""
+        prod = get_settings().model_copy(update={"environment": "prod"})
+        monkeypatch.setattr(account_router, "get_settings", lambda: prod)
+        resp = await client.post(
+            "/api/v1/auth/logout",
+            headers={"X-Requested-With": "fetch", "Cookie": "__Host-superdl_refresh=not-a-jwt"},
+        )
+        assert resp.status_code == 204
+        cleared = resp.headers["set-cookie"]
+        assert cleared.startswith("__Host-superdl_refresh=") and "Max-Age=0" in cleared
+        for attribute in ("Secure", "HttpOnly", "SameSite=strict", "Path=/"):
+            assert attribute in cleared
+        assert "Domain" not in cleared
 
 
 class TestLogout:

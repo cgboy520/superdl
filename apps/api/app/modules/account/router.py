@@ -61,6 +61,18 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
     )
 
 
+def _clear_refresh_cookie(response: Response) -> None:
+    """Expire the cookie with the attributes it was set with; a browser ignores a `__Host-`
+    header without Secure."""
+    response.delete_cookie(
+        _refresh_cookie_name(),
+        path="/",
+        httponly=True,
+        secure=get_settings().environment == "prod",
+        samesite="strict",
+    )
+
+
 def _refresh_token_from(request: Request) -> str:
     """Read the refresh token from the cookie, requiring X-Requested-With: fetch; missing cookie →
     422, wrong header → 403."""
@@ -213,7 +225,7 @@ async def logout(session: DbSession, request: Request) -> Response:
     invalid token."""
     await service.logout(session, _refresh_token_from(request))
     resp = Response(status_code=status.HTTP_204_NO_CONTENT)
-    resp.delete_cookie(_refresh_cookie_name(), path="/")
+    _clear_refresh_cookie(resp)
     return resp
 
 
