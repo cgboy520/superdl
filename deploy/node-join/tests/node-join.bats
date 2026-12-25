@@ -12,6 +12,8 @@ setup() {
   mkdir -p "$TMP/iommu_groups/0"
   export SUPERDL_JOIN_OS_RELEASE="$TMP/os-release"
   export SUPERDL_JOIN_CPUINFO="$TMP/cpuinfo"
+  export SUPERDL_JOIN_APPARMOR="$TMP/apparmor-enabled"
+  echo Y > "$TMP/apparmor-enabled"
   export SUPERDL_JOIN_KERNEL_RELEASE="6.8.0-90-generic"
   _write_os_release ubuntu debian "Ubuntu 24.04 LTS"
   _write_cpuinfo GenuineIntel
@@ -161,6 +163,10 @@ EOF
 [[ -n "${INSTALL_K3S_MIRROR:-}" ]] && echo "sh INSTALL_K3S_MIRROR=$INSTALL_K3S_MIRROR" >> "$SHIM_CALLS"
 [[ -n "${INSTALL_RKE2_MIRROR:-}" ]] && echo "sh INSTALL_RKE2_MIRROR=$INSTALL_RKE2_MIRROR" >> "$SHIM_CALLS"
 exit 0
+EOF
+  cat > "$TMP/bin/apparmor_parser" <<'EOF'
+#!/usr/bin/env bash
+echo "apparmor_parser $*" >> "$SHIM_CALLS"
 EOF
   cat > "$TMP/bin/gpg" <<'EOF'
 #!/usr/bin/env bash
@@ -733,6 +739,28 @@ EOF
   grep -q '"phase":"reboot","state":"failed"' "$CURL_LOG"
 }
 
+@test "container AppArmor profile: loaded before the agent starts, stacked container labels may signal and trace each other" {
+  run_script
+  [ "$status" -eq 0 ]
+  local profile="$TMP/etc/apparmor.d/cri-containerd.apparmor.d"
+  grep -qxF '  signal (send,receive) peer="{,**//&}cri-containerd.apparmor.d{,//&**}",' "$profile"
+  grep -qxF '  ptrace (trace,tracedby,read,readby) peer="{,**//&}cri-containerd.apparmor.d{,//&**}",' "$profile"
+  grep -qxF 'profile cri-containerd.apparmor.d flags=(attach_disconnected,mediate_deleted) {' "$profile"
+  grep -qxF '  deny mount,' "$profile"
+  local loaded started
+  loaded="$(grep -nF "apparmor_parser -r -K $profile" "$SHIM_CALLS" | head -1 | cut -d: -f1)"
+  started="$(grep -nF "systemctl enable --now rke2-agent.service" "$SHIM_CALLS" | head -1 | cut -d: -f1)"
+  [ "$loaded" -lt "$started" ]
+}
+
+@test "container AppArmor profile: skipped on a host without AppArmor" {
+  echo N > "$TMP/apparmor-enabled"
+  run_script
+  [ "$status" -eq 0 ]
+  [ ! -e "$TMP/etc/apparmor.d/cri-containerd.apparmor.d" ]
+  ! grep -q "apparmor_parser" "$SHIM_CALLS"
+}
+
 @test "--uninstall: stops the agent, removes everything this script wrote and the state dir, leaves the driver alone" {
   run_script
   [ "$status" -eq 0 ]
@@ -746,6 +774,7 @@ EOF
   [ ! -f "$TMP/etc/sysctl.d/99-superdl.conf" ]
   [ ! -f "$TMP/etc/modprobe.d/blacklist-nouveau.conf" ]
   [ ! -e "$TMP/etc/systemd/system/rke2-agent.service.d" ]
+  [ ! -e "$TMP/etc/apparmor.d/cri-containerd.apparmor.d" ]
   ! grep -q "apt-get remove" "$SHIM_CALLS"
 }
 

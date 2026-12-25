@@ -10,6 +10,7 @@ RANCHER_STATE_DIR="${SUPERDL_JOIN_RANCHER_STATE_DIR:-/var/lib/rancher}"
 IOMMU_GROUPS_DIR="${SUPERDL_JOIN_IOMMU_DIR:-/sys/kernel/iommu_groups}"
 OS_RELEASE_FILE="${SUPERDL_JOIN_OS_RELEASE:-/etc/os-release}"
 CPUINFO_FILE="${SUPERDL_JOIN_CPUINFO:-/proc/cpuinfo}"
+APPARMOR_FILE="${SUPERDL_JOIN_APPARMOR:-/sys/module/apparmor/parameters/enabled}"
 KERNEL_RELEASE="${SUPERDL_JOIN_KERNEL_RELEASE:-$(uname -r)}"
 # Node kernel floor: userns Pods need 6.3, Cilium BBR needs 5.18.
 MIN_KERNEL="6.3"
@@ -17,6 +18,7 @@ MIN_KERNEL="6.3"
 IOMMU_ARGS="${SUPERDL_JOIN_IOMMU_ARGS:-}"
 RESUME_UNIT="superdl-node-join-resume"
 GUARD_UNIT="superdl-node-guard"
+CONTAINER_PROFILE="cri-containerd.apparmor.d"
 TOKEN=""
 TOKEN_FILE=""
 FORCE=0
@@ -99,6 +101,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
   if [[ -n "$AGENT" && "$SERVER_HERE" == "0" ]]; then
     rm -f "$ETC_DIR/systemd/system/${AGENT}.d/50-superdl.conf"
     rmdir "$ETC_DIR/systemd/system/${AGENT}.d" 2>/dev/null || true
+    rm -f "$ETC_DIR/apparmor.d/$CONTAINER_PROFILE"
   fi
   systemctl daemon-reload || true
   rm -f "$ETC_DIR/sysctl.d/99-superdl.conf"
@@ -507,7 +510,61 @@ step_registries() {
   chmod 600 "$RANCHER_DIR"/registries.yaml
 }
 
+# containerd keeps a profile already loaded under its default name, so this file (loaded at boot by
+# apparmor.service, before the agent) replaces the built-in one for every container of the node.
+write_container_profile() {
+  if [[ "$(cat "$APPARMOR_FILE" 2>/dev/null)" != "Y" ]] || ! command -v apparmor_parser >/dev/null 2>&1; then
+    echo "-- AppArmor is not active on this host, no container profile installed"
+    return 0
+  fi
+  local profile="$ETC_DIR/apparmor.d/$CONTAINER_PROFILE"
+  mkdir -p "$ETC_DIR/apparmor.d"
+  cat > "$profile" <<'EOF'
+# SuperDL: containerd's default container profile with two wider rules (marked). containerd keeps a profile
+# that is already loaded under this name, so this file replaces its built-in one.
+include <tunables/global>
+
+profile cri-containerd.apparmor.d flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+
+  network,
+  capability,
+  file,
+  umount,
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
+  # SuperDL: here and in the ptrace rule the peer may carry a stacked label
+  # (cri-containerd.apparmor.d//&unconfined); the built-in rules match only the plain name.
+  signal (send,receive) peer="{,**//&}cri-containerd.apparmor.d{,//&**}",
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny mount,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  ptrace (trace,tracedby,read,readby) peer="{,**//&}cri-containerd.apparmor.d{,//&**}",
+}
+EOF
+  chmod 644 "$profile"
+  apparmor_parser -r -K "$profile"
+}
+
 step_agent_config() {
+  write_container_profile
   if is_server_node; then
     echo "-- this host is $SERVER_UNIT: no agent config written; the platform labels node $(hostname) with its pool"
     collect_driver_versions

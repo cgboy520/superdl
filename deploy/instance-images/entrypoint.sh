@@ -140,6 +140,11 @@ for kt in rsa ecdsa ed25519; do
   ln -sf "$key" "/etc/ssh/ssh_host_${kt}_key"
   ln -sf "$key.pub" "/etc/ssh/ssh_host_${kt}_key.pub"
 done
+
+# pam_limits drops an SSH session to 1024 open files; sessions get the container's own limit.
+nofile="$(ulimit -Hn)"
+printf '%s soft nofile %s\n' root "$nofile" '*' "$nofile" > /etc/security/limits.d/superdl.conf \
+  || warn "SSH open files limit could not be written (sessions keep 1024)"
 /usr/sbin/sshd
 
 lab_args=()
