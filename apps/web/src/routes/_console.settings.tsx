@@ -3,15 +3,8 @@
 
 import type { TokenPairOut, UserOut } from "@superdl/api-client";
 import { deletionStatusMap, fontSize, formatDateTime, maskHandle, metaOf, space, useFormat } from "@superdl/ui";
-import {
-  DangerZone,
-  PageContainer,
-  HandleField,
-  TableErrorEmpty,
-  TypeConfirmModal,
-  useConfirm,
-} from "@superdl/ui/components";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { DangerZone, PageContainer, HandleField, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { App, Alert, Button, Card, Form, Input, Modal, Skeleton, Space, Tabs, Tag, Typography } from "antd";
 import { useState } from "react";
@@ -20,7 +13,6 @@ import {
   useAddSshKey,
   useCancelDeletionRequest,
   useConfirmHandle,
-  useCreateDeletionRequest,
   useDeleteSshKey,
   useLogout,
   useRemovePhone,
@@ -35,6 +27,7 @@ import { HelpLink } from "../features/help/HelpLink";
 import { KycTab } from "../features/kyc/KycTab";
 import { requireAuth } from "../lib/guard";
 import { inSitePath } from "../lib/returnTo";
+import { DeleteAccountModal } from "../components/account/DeleteAccountModal";
 import { CodeField } from "../components/CodeField";
 import { isEmail as isEmailHandle, isPhone as isPhoneHandle } from "../features/auth/handles";
 import { useHandleField } from "../features/auth/useHandleField";
@@ -463,8 +456,8 @@ function PasswordModal({ open, handle, onClose }: { open: boolean; handle: strin
   );
 }
 
-/** Danger zone · account deletion: request (reason + retype the primary handle via the shared
- *  TypeConfirmModal) / cooling-off countdown + withdraw. */
+/** Danger zone · account deletion: request (reason + a code sent to the primary handle) /
+ *  cooling-off countdown + withdraw. */
 function DeletionZone({ handle }: { handle: string }) {
   const { t } = useTranslation(["web", "shared"]);
   const { message } = App.useApp();
@@ -472,17 +465,6 @@ function DeletionZone({ handle }: { handle: string }) {
   const reqQ = useMyDeletionRequest();
   const req = reqQ.data;
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const close = () => {
-    setOpen(false);
-    setReason("");
-  };
-  const create = useCreateDeletionRequest({
-    onSuccess: () => {
-      message.success(t("settings.deletion.submitted"));
-      close();
-    },
-  });
   const cancel = useCancelDeletionRequest({
     onSuccess: () => {
       message.success(t("settings.deletion.cancelled"));
@@ -549,53 +531,7 @@ function DeletionZone({ handle }: { handle: string }) {
         />
       )}
 
-      <TypeConfirmModal
-        open={open}
-        title={t("settings.deletion.modalTitle")}
-        targetName={handle}
-        maxLength={254}
-        body={
-          <Space orientation="vertical" size={space.md} style={{ width: "100%" }}>
-            <Alert
-              type="error"
-              showIcon
-              title={t("settings.deletion.notesTitle")}
-              description={
-                <>
-                  <ul style={{ margin: 0, paddingInlineStart: 20 }}>
-                    <li>{t("settings.deletion.noteResources")}</li>
-                    <li>{t("settings.deletion.noteCooldown")}</li>
-                  </ul>
-                  <Link to="/legal/deletion-notice" target="_blank" style={{ fontSize: fontSize.caption }}>
-                    {t("settings.deletion.viewFullNotice")}
-                  </Link>
-                </>
-              }
-            />
-            <Space orientation="vertical" size={space.xs} style={{ width: "100%" }}>
-              <Typography.Text>{t("settings.deletion.reasonLabel")}</Typography.Text>
-              <Input.TextArea
-                rows={2}
-                maxLength={256}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                aria-label={t("settings.deletion.reasonLabel")}
-              />
-              {reason !== "" && reason.trim().length < 2 && (
-                <Typography.Text type="danger" style={{ fontSize: fontSize.caption }}>
-                  {t("settings.deletion.reasonRequired")}
-                </Typography.Text>
-              )}
-            </Space>
-          </Space>
-        }
-        extraDisabled={reason.trim().length < 2}
-        confirmLabel={t("settings.deletion.confirmText")}
-        cancelLabel={t("create.cancel")}
-        loading={create.isPending}
-        onConfirm={() => create.mutate({ handle, reason: reason.trim() })}
-        onCancel={close}
-      />
+      <DeleteAccountModal open={open} handle={handle} onClose={() => setOpen(false)} />
     </>
   );
 }

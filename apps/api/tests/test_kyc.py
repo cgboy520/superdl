@@ -4,7 +4,7 @@ QR codes, real_name_enabled switch, compliance-profile gating (form + gate), PRC
 masked storage, per-identity cap at start and at confirm, and the recharge / instance / disk
 gates."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from app.core.config import get_settings
 from app.core.platform_config import env_layer
 from app.core.timeutil import now_utc
+from app.modules.account import kycflow
 from app.modules.account.kyc import set_kyc_provider
 from app.modules.account.models import User
 from tests.helpers import (
@@ -295,6 +296,25 @@ class TestQrFlow:
         assert resp.status_code == 400
         assert resp.json()["message_key"] == "account.kycIdentityInvalid"
         assert (await _user(sm, user_id)).kyc_pending_state is None
+
+    async def test_under_14_is_refused_until_the_birthday_in_the_billing_zone(
+        self, client, sm, monkeypatch
+    ):
+        """Fails when someone under 14 gets a QR code, when a 14th birthday is still refused, or
+        when the day is counted in UTC instead of the deployment's zone."""
+        await set_platform_setting(sm, "real_name_enabled", "true")
+        set_kyc_provider(FakeKyc())
+        headers, user_id = await _phone_user(client, sm, "13800000170")
+        monkeypatch.setattr(get_settings(), "billing_timezone", "Asia/Shanghai")
+        number = "110101201212250019"
+        monkeypatch.setattr(kycflow, "now_utc", lambda: datetime(2026, 12, 24, 15, 59, tzinfo=UTC))
+        refused = await client.post("/api/v1/me/kyc", json=_body(number), headers=headers)
+        assert refused.status_code == 400
+        assert refused.json()["message_key"] == "account.kycUnderAge"
+        assert refused.json()["params"] == {"age": 14}
+        assert (await _user(sm, user_id)).kyc_pending_state is None
+        monkeypatch.setattr(kycflow, "now_utc", lambda: datetime(2026, 12, 24, 16, 0, tzinfo=UTC))
+        assert kycflow.checked_identity(number) == number
 
     async def test_disabled_is_409(self, client, sm):
         set_kyc_provider(FakeKyc())

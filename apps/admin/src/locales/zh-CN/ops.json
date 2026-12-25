@@ -488,6 +488,7 @@
     "rename_instance": "重命名实例",
     "rename_org": "重命名组织",
     "renew_instance": "续费实例",
+    "request_deletion_code": "获取注销验证码",
     "request_handle_code": "获取绑定验证码",
     "request_invoice_reverse": "申请红冲发票",
     "reset_jupyter_token": "重置 Jupyter 令牌",

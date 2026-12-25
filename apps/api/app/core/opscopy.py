@@ -161,6 +161,7 @@ AUDIT_ACTIONS: dict[str, str] = {
     "confirm_handle": "Bind phone or email",
     "remove_phone": "Unbind phone",
     "set_warn_threshold": "Set low-balance warning",
+    "request_deletion_code": "Request code for account deletion",
     "create_deletion_request": "Request account deletion",
     "cancel_deletion_request": "Cancel account deletion",
     "create_org": "Create organization",

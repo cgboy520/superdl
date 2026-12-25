@@ -1,7 +1,7 @@
-/** Sign-in page: the account box, the code / password switch, sign-up through the code sign-in, tenant
- *  member sign-in, and the brand column. */
+/** Sign-in page: the account box, the code / password switch, tenant member sign-in, the consent checkbox,
+ *  and the brand column. */
 import type { SiteConfigOut, SkuMarketOut } from "@superdl/api-client";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "antd";
 import i18n from "i18next";
@@ -12,14 +12,14 @@ import { Route } from "./login";
 
 const LoginPage = (Route as unknown as { component: ComponentType }).component;
 
-const { skusState, siteState, breakpoints, searchState, loginMutate } = vi.hoisted(() => {
+const { skusState, siteState, breakpoints, searchState, loginMutate, sendCode } = vi.hoisted(() => {
   const skusState = {
     current: { data: undefined as SkuMarketOut[] | undefined, isLoading: false, isError: false },
   };
   const siteState: { current: Partial<SiteConfigOut> | undefined } = { current: undefined };
   const breakpoints: { current: Record<string, boolean> } = { current: {} };
   const searchState: { current: Record<string, string> } = { current: {} };
-  return { skusState, siteState, breakpoints, searchState, loginMutate: vi.fn() };
+  return { skusState, siteState, breakpoints, searchState, loginMutate: vi.fn(), sendCode: vi.fn() };
 });
 
 vi.mock("../api/queries", () => ({
@@ -34,8 +34,13 @@ vi.mock("../api/mutations", () => {
     useResetPassword: stub,
     useSendVerificationCode: stub,
     useRequestHandleCode: stub,
+    useRequestDeletionCode: stub,
   };
 });
+
+vi.mock("../lib/useVerificationCode", () => ({
+  useVerificationCode: () => ({ send: sendCode, countdown: 0, sending: false }),
+}));
 
 vi.mock("../components/layout/AppTopBar", () => ({ ThemeToggle: () => null }));
 
@@ -95,6 +100,7 @@ beforeEach(() => {
   siteState.current = CN_SITE;
   skusState.current = { data: undefined, isLoading: false, isError: false };
   loginMutate.mockClear();
+  sendCode.mockClear();
   localStorage.clear();
 });
 
@@ -109,6 +115,7 @@ describe("account sign-in", () => {
     await user.type(screen.getByLabelText("手机号或邮箱"), "138 0000 0001"); // cjk-ok
     expect(screen.queryByRole("combobox", { name: "国家或地区" })).not.toBeInTheDocument(); // cjk-ok
     await user.type(screen.getByLabelText("验证码"), "123456"); // cjk-ok
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
     expect(loginMutate).toHaveBeenCalledWith({ handle: "+8613800000001", code: "123456", accept_terms: true });
   });
@@ -122,8 +129,9 @@ describe("account sign-in", () => {
     expect(screen.getByRole("button", { name: "忘记密码?" })).toBeInTheDocument(); // cjk-ok
     await user.type(screen.getByLabelText("手机号或邮箱"), "a@b.co"); // cjk-ok
     await user.type(screen.getByLabelText("密码"), "hunter2-hunter2"); // cjk-ok
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
-    expect(loginMutate).toHaveBeenCalledWith({ handle: "a@b.co", password: "hunter2-hunter2" });
+    expect(loginMutate).toHaveBeenCalledWith({ handle: "a@b.co", password: "hunter2-hunter2", accept_terms: true });
     await user.click(screen.getByRole("button", { name: "验证码登录" })); // cjk-ok
     expect(screen.queryByRole("button", { name: "忘记密码?" })).not.toBeInTheDocument(); // cjk-ok
   });
@@ -157,6 +165,7 @@ describe("country picker", () => {
     await user.type(picker, "Singapore");
     await user.click(await screen.findByText("Singapore +65"));
     await user.type(screen.getByLabelText("Verification code"), "123456");
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Log in" }));
     expect(loginMutate).toHaveBeenCalledWith({ handle: "+6581234567", code: "123456", accept_terms: true });
   });
@@ -179,8 +188,13 @@ describe("tenant member sign-in", () => {
     await user.type(screen.getByLabelText("租户代码"), "Lab"); // cjk-ok
     await user.type(screen.getByLabelText("用户名"), "alice"); // cjk-ok
     await user.type(screen.getByLabelText("密码"), "hunter2-hunter2"); // cjk-ok
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
-    expect(loginMutate).toHaveBeenCalledWith({ handle: "lab.alice", password: "hunter2-hunter2" });
+    expect(loginMutate).toHaveBeenCalledWith({
+      handle: "lab.alice",
+      password: "hunter2-hunter2",
+      accept_terms: true,
+    });
   });
 
   it("a sign-in link with ?tenant= opens the member form with the code filled in", async () => {
@@ -190,23 +204,52 @@ describe("tenant member sign-in", () => {
   });
 });
 
-describe("sign-up", () => {
-  const line = () => screen.queryByRole("link", { name: "《用户协议》" })?.closest(".ant-typography") ?? null; // cjk-ok
+describe("consent", () => {
+  const PROMPT = "请先阅读并勾选同意用户协议与隐私政策"; // cjk-ok
+  const box = () => screen.getByRole("checkbox");
 
-  it("has no entry of its own: one form, with the consent line under the code sign-in only", async () => {
+  it("starts unticked, and neither a sign-in nor a code goes out until it is ticked", async () => {
     const user = userEvent.setup();
     await renderLogin();
-    expect(screen.queryByRole("button", { name: /注册/ })).not.toBeInTheDocument(); // cjk-ok
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(line()).toHaveTextContent("登录即同意《用户协议》《隐私政策》,并授权为未注册手机号自动注册"); // cjk-ok
-    await user.click(screen.getByRole("button", { name: "密码登录" })); // cjk-ok
-    expect(line()).not.toBeInTheDocument();
+    expect(box()).not.toBeChecked();
+    await user.type(screen.getByLabelText("手机号或邮箱"), "13800000001"); // cjk-ok
+    await user.click(screen.getByRole("button", { name: "获取验证码" })); // cjk-ok
+    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
+    expect(sendCode).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("验证码"), "123456"); // cjk-ok
+    await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
+    expect(loginMutate).not.toHaveBeenCalled();
+    await user.click(box());
+    await waitFor(() => expect(screen.queryByText(PROMPT)).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "获取验证码" })); // cjk-ok
+    await waitFor(() => expect(sendCode).toHaveBeenCalledTimes(1));
   });
 
-  it("names the handle that signs up on an email-primary site", async () => {
-    siteState.current = GENERIC_SITE;
+  it("is asked for by the password and the tenant member sign-in too", async () => {
+    const user = userEvent.setup();
     await renderLogin();
-    expect(line()).toHaveTextContent("未注册邮箱"); // cjk-ok
+    await user.click(screen.getByRole("button", { name: "密码登录" })); // cjk-ok
+    await user.type(screen.getByLabelText("手机号或邮箱"), "a@b.co"); // cjk-ok
+    await user.type(screen.getByLabelText("密码"), "hunter2-hunter2"); // cjk-ok
+    await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
+    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "租户成员登录" })); // cjk-ok
+    await user.type(screen.getByLabelText("租户代码"), "lab"); // cjk-ok
+    await user.type(screen.getByLabelText("用户名"), "alice"); // cjk-ok
+    await user.type(screen.getByLabelText("密码"), "hunter2-hunter2"); // cjk-ok
+    await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
+    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
+    expect(loginMutate).not.toHaveBeenCalled();
+  });
+
+  it("names the handle that signs up, in the code sign-in only", async () => {
+    const user = userEvent.setup();
+    await renderLogin();
+    const label = () => box().closest("label");
+    expect(label()).toHaveTextContent("我已阅读并同意《用户协议》《隐私政策》,并授权为未注册手机号自动注册"); // cjk-ok
+    expect(screen.queryByRole("button", { name: /注册/ })).not.toBeInTheDocument(); // cjk-ok
+    await user.click(screen.getByRole("button", { name: "密码登录" })); // cjk-ok
+    expect(label()).toHaveTextContent(/《隐私政策》$/); // cjk-ok
   });
 });
 

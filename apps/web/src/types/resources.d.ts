@@ -24,6 +24,7 @@ export default interface Resources {
       "kycNotAvailable": "当前站点未开放实名认证",
       "kycNotVerified": "该账号尚未实名",
       "kycScanExpired": "二维码已失效,请在电脑上重新生成",
+      "kycUnderAge": "不满 {{age}} 周岁不能进行实名认证",
       "loginDisabled": "租户管理员已停用该账号的登录",
       "loginFailed": "密码错误或未设置密码",
       "phoneRegionNotAllowed": "当前站点仅支持以下区号的手机号:{{codes}}",
@@ -1432,8 +1433,10 @@ export default interface Resources {
       "versionLine": "版本 v{{version}} · 更新于 {{date}}"
     },
     "login": {
-      "agreeEmail": "登录即同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>,并授权为未注册邮箱自动注册",
-      "agreePhone": "登录即同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>,并授权为未注册手机号自动注册",
+      "agree": "我已阅读并同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>",
+      "agreeEmail": "我已阅读并同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>,并授权为未注册邮箱自动注册",
+      "agreePhone": "我已阅读并同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>,并授权为未注册手机号自动注册",
+      "agreeRequired": "请先阅读并勾选同意用户协议与隐私政策",
       "backHome": "返回首页",
       "backToAccountLogin": "返回账号登录",
       "backToLogin": "返回登录",
@@ -2321,6 +2324,7 @@ export default interface Resources {
       "handleModalTitlePhone": "绑定 / 更换手机号",
       "idNumberChecksum": "身份证号有误,请核对",
       "idNumberRule": "请输入 18 位身份证号",
+      "idNumberUnderAge": "不满 {{age}} 周岁不能进行实名认证",
       "keyContentLabel": "公钥内容",
       "keyContentRequired": "请粘贴公钥",
       "keyFormatHint": "格式：ssh-ed25519 AAAA…（支持 ed25519、rsa、ecdsa 与安全密钥）",

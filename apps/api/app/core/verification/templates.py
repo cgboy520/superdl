@@ -20,6 +20,7 @@ _EMAIL_SUBJECT: dict[str, dict[str, str]] = {
         "login": "Your SuperDL sign-in code",
         "reset_password": "Reset your SuperDL password",
         "bind_handle": "Confirm your new SuperDL contact",
+        "delete_account": "Confirm the deletion of your SuperDL account",
         "test": "SuperDL email channel test",
     },
     "zh-CN": {
@@ -27,6 +28,7 @@ _EMAIL_SUBJECT: dict[str, dict[str, str]] = {
         "login": "您的 SuperDL 登录验证码",  # cjk-ok
         "reset_password": "重置 SuperDL 密码",  # cjk-ok
         "bind_handle": "确认新的 SuperDL 联系方式",  # cjk-ok
+        "delete_account": "确认注销 SuperDL 账号",  # cjk-ok
         "test": "SuperDL 邮件渠道测试",  # cjk-ok
     },
 }

@@ -80,15 +80,21 @@ async def get_public_doc(
     return row, row.locale != requested
 
 
-async def record_registration_consents(
-    session: AsyncSession, user_id: int, client_ip: str | None
-) -> None:
-    """Record terms/privacy consents in the registration transaction against the first published
-    version along the locale chain; nothing published → skip with a warning."""
+async def record_consents(session: AsyncSession, user_id: int, client_ip: str | None) -> None:
+    """Record the user's consent to the terms and the privacy policy, once per version: the first
+    published version along the locale chain; nothing published → skip with a warning. No commit."""
+    known = {
+        (doc_key, version)
+        for doc_key, version in await session.execute(
+            select(UserConsent.doc_key, UserConsent.version).where(UserConsent.user_id == user_id)
+        )
+    }
     for doc_key in CONSENT_DOC_KEYS:
         row = await _first_published(session, doc_key, locale_chain())
         if row is None:
             logger.warning("consent_published_missing", doc_key=doc_key, user_id=user_id)
+            continue
+        if (doc_key, row.version) in known:
             continue
         session.add(
             UserConsent(user_id=user_id, doc_key=doc_key, version=row.version, client_ip=client_ip)

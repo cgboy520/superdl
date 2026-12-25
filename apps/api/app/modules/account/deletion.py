@@ -8,11 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import ADMIN_LIST_CAP
 from app.core.errors import AppError, ErrorCode, conflict, not_found
-from app.core.handles import mask_handle
+from app.core.handles import Handle, mask_handle
+from app.core.locale import DEFAULT_LOCALE, Locale
 from app.core.logging import get_logger
 from app.core.money import money_label, money_str
 from app.core.servercopy import copy as server_copy
 from app.core.timeutil import now_utc
+from app.modules.account import verification
 from app.modules.account.models import DELETION_COOLDOWN, AccountDeletionRequest, User
 from app.modules.account.schemas import AdminDeletionRequestOut
 from app.modules.account.service import get_user, scrub_deleted_account
@@ -37,22 +39,49 @@ async def _pending_deletion_of_user(
     ).scalar_one_or_none()
 
 
-async def request_deletion(
-    session: AsyncSession, user: User, *, handle: str, reason: str
-) -> AccountDeletionRequest:
-    """The retyped handle must be one of the account's own; the owner of an organization with
-    other members is refused, an account created by a tenant admin is deleted by its tenant; an
-    existing pending request is returned unchanged."""
+async def _ensure_may_request(session: AsyncSession, user: User, handle: Handle) -> None:
+    """The handle must be one of the account's own; the owner of an organization with other
+    members is refused, an account created by a tenant admin is deleted by its tenant."""
     if user.managed_org_id is not None:
         raise conflict(key="account.deletionManaged")
-    if handle not in (user.email, user.phone):
+    if handle.value not in (user.email, user.phone):
         raise AppError(ErrorCode.VALIDATION_ERROR, key="account.deletionHandleMismatch")
     others = await orgs_service.owned_org_other_members(session, user.id)
     if others:
         raise conflict(key="account.deletionOrgOwner", params={"members": others})
+
+
+async def request_deletion_code(
+    session: AsyncSession,
+    user: User,
+    handle: Handle,
+    *,
+    client_ip: str | None = None,
+    locale: Locale = DEFAULT_LOCALE,
+) -> None:
+    """Send the code that confirms a deletion request to one of the account's own handles (no
+    CAPTCHA: the caller is signed in); a request that would be refused sends nothing."""
+    await _ensure_may_request(session, user, handle)
+    await verification.send_code(
+        session,
+        handle,
+        "delete_account",
+        client_ip=client_ip,
+        locale=locale,
+        require_captcha=False,
+    )
+
+
+async def request_deletion(
+    session: AsyncSession, user: User, *, handle: Handle, code: str, reason: str
+) -> AccountDeletionRequest:
+    """Open the request once the code sent to the account's own handle checks out; an existing
+    pending request is returned unchanged."""
+    await _ensure_may_request(session, user, handle)
     existing = await _pending_deletion_of_user(session, user.id)
     if existing is not None:
         return existing
+    await verification.consume_code(session, handle, code, "delete_account")
     req = AccountDeletionRequest(user_id=user.id, reason=reason)
     session.add(req)
     await session.commit()

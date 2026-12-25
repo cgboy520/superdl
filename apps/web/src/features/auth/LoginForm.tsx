@@ -1,16 +1,16 @@
-/** Account sign-in: one account box (phone or email), then a code or the password; a link on the label row switches between the two. A code for a primary handle without an account signs up, which the line under the button says. */
+/** Account sign-in: one account box (phone or email), then a code or the password; a link on the label row switches between the two. A code for a primary handle without an account signs up. Signing in and asking for a code both need the consent checkbox. */
 
 import type { TokenPairOut } from "@superdl/api-client";
 import { HandleField } from "@superdl/ui/components";
-import { fontSize, space } from "@superdl/ui";
-import { Button, Form, Input, Typography } from "antd";
+import { Button, Form, Input } from "antd";
 import { useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 
 import { useLogin } from "../../api/mutations";
 import { useSiteConfig } from "../../api/queries";
 import { CodeField } from "../../components/CodeField";
 import { useVerificationCode } from "../../lib/useVerificationCode";
+import { AgreeTerms } from "./AgreeTerms";
 import { isEmail, isPhone } from "./handles";
 import { LabelRow } from "./LabelRow";
 import { useHandleField } from "./useHandleField";
@@ -55,7 +55,7 @@ export function LoginForm({
         login.mutate(
           method === "code"
             ? { handle: v.handle, code: v.code, accept_terms: true }
-            : { handle: v.handle, password: v.password },
+            : { handle: v.handle, password: v.password, accept_terms: true },
         )
       }
     >
@@ -80,7 +80,7 @@ export function LoginForm({
           requiredMessage={t("login.codeRequired")}
           getCodeLabel={t("login.getCode")}
           onSend={() => {
-            form.validateFields(["handle"]).then(
+            form.validateFields(["handle", "agree"]).then(
               ({ handle }) => codes.send(handle),
               () => undefined,
             );
@@ -102,20 +102,7 @@ export function LoginForm({
       <Button type="primary" htmlType="submit" block size="large" loading={login.isPending}>
         {t("login.submitLogin")}
       </Button>
-      {method === "code" && (
-        <Typography.Paragraph
-          type="secondary"
-          style={{ fontSize: fontSize.caption, marginTop: space.sm, marginBottom: 0 }}
-        >
-          <Trans
-            i18nKey={site?.primary_handle === "phone" ? "login.agreePhone" : "login.agreeEmail"}
-            components={{
-              terms: <a href="/legal/terms" target="_blank" rel="noreferrer" />,
-              privacy: <a href="/legal/privacy" target="_blank" rel="noreferrer" />,
-            }}
-          />
-        </Typography.Paragraph>
-      )}
+      <AgreeTerms {...(method === "code" ? { signsUp: site?.primary_handle ?? "email" } : {})} />
     </Form>
   );
 }

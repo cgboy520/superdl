@@ -21,6 +21,7 @@ test("新用户实名后回到填好的创建页", async ({ page }) => {
   const phone = `139${String(Date.now()).slice(-8)}`;
   await page.goto("/login");
   await page.getByLabel("手机号或邮箱").fill(phone);
+  await page.getByRole("checkbox").check();
   const codeSent = page.waitForResponse((r) => r.url().includes("/api/v1/auth/verification-code"));
   await page.getByRole("button", { name: "获取验证码" }).click();
   expect((await codeSent).status()).toBe(204);

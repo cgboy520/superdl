@@ -5260,8 +5260,14 @@
         "type": "object"
       },
       "DeletionRequestCreate": {
-        "description": "Request deletion: retype one of the account's handles (email or phone) plus a reason.",
+        "description": "Request deletion: a code sent to one of the account's own handles plus a reason.",
         "properties": {
+          "code": {
+            "maxLength": 8,
+            "minLength": 4,
+            "title": "Code",
+            "type": "string"
+          },
           "handle": {
             "description": "Login handle: an email address, an E.164 phone number or a tenant username (<tenant code>.<name>)",
             "examples": [
@@ -5282,6 +5288,7 @@
         },
         "required": [
           "handle",
+          "code",
           "reason"
         ],
         "title": "DeletionRequestCreate",
@@ -6247,7 +6254,7 @@
         "type": "object"
       },
       "HandleCodeRequest": {
-        "description": "Start binding or replacing a contact handle on the signed-in account.",
+        "description": "The handle a signed-in account wants a code sent to: a new contact to bind, or one of its\nown to confirm a deletion.",
         "properties": {
           "handle": {
             "description": "Login handle: an email address, an E.164 phone number or a tenant username (<tenant code>.<name>)",
@@ -9435,7 +9442,7 @@
         "type": "object"
       },
       "LoginRequest": {
-        "description": "A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when\nno account holds it; that needs `accept_terms`.",
+        "description": "A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when\nno account holds it; that needs `accept_terms`, which any sign-in records as the consent to\nthe current terms and privacy policy.",
         "properties": {
           "accept_terms": {
             "default": false,
@@ -30560,7 +30567,7 @@
         ]
       },
       "post": {
-        "description": "Request deletion (7-day cooling-off); one of the account's handles must be retyped.\nAn existing pending request is returned unchanged (idempotent).",
+        "description": "Request deletion (7-day cooling-off) with the code sent to one of the account's handles.\nAn existing pending request is returned unchanged (idempotent).",
         "operationId": "create_deletion_request_api_v1_me_deletion_request_post",
         "requestBody": {
           "content": {
@@ -30627,6 +30634,46 @@
           }
         ],
         "summary": "Cancel Deletion Request",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/me/deletion-request/code": {
+      "post": {
+        "description": "Send the code that confirms a deletion request to one of the account's own handles.",
+        "operationId": "request_deletion_code_api_v1_me_deletion_request_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandleCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Deletion Code",
         "tags": [
           "account"
         ]

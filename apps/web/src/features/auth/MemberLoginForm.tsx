@@ -6,6 +6,7 @@ import { Button, Form, Input, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useLogin } from "../../api/mutations";
+import { AgreeTerms } from "./AgreeTerms";
 import { isMemberName, isTenantCode, lastTenantCode, memberHandle, rememberTenantCode } from "./handles";
 
 interface Values {
@@ -40,7 +41,9 @@ export function MemberLoginForm({
       layout="vertical"
       requiredMark={false}
       initialValues={{ tenant: tenantCode ?? lastTenantCode() }}
-      onFinish={(v) => login.mutate({ handle: memberHandle(v.tenant, v.name), password: v.password })}
+      onFinish={(v) =>
+        login.mutate({ handle: memberHandle(v.tenant, v.name), password: v.password, accept_terms: true })
+      }
     >
       <Form.Item name="tenant" label={t("login.tenantCode")} rules={[rule(isTenantCode, t("login.tenantCodeInvalid"))]}>
         <Input
@@ -75,6 +78,7 @@ export function MemberLoginForm({
       <Button type="primary" htmlType="submit" block size="large" loading={login.isPending}>
         {t("login.submitLogin")}
       </Button>
+      <AgreeTerms />
     </Form>
   );
 }

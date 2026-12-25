@@ -13,6 +13,7 @@ Some sites must verify your identity before you can top up or create resources. 
 - The QR code stays valid for 10 minutes; once it expires, click it to refresh.
 - The data is used for the check only, and the ID number is stored masked (first 3 and last 4 characters). Once verified, the same page shows your name, the masked number and the time.
 - One identity can verify a limited number of accounts.
+- People under 14 cannot verify an identity.
 - Member accounts created by a tenant need no verification.
 
 ## Phone number and email {#contact}
@@ -31,7 +32,7 @@ ed25519, rsa and ecdsa public keys are accepted, up to 50 per account. See [Conn
 
 ## Deleting your account {#delete}
 
-Request it in [Account settings]({{console}}/settings): give a reason and confirm by typing the account's phone number or email again.
+Request it in [Account settings]({{console}}/settings). You give a reason and enter the verification code sent to your account's phone number or email.
 
 - First release every instance, delete every data disk and bring the balance to zero (you can request a refund).
 - If you own a tenant that still has other members, transfer ownership or dissolve it first.
