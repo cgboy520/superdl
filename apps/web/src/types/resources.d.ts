@@ -1434,9 +1434,11 @@ export default interface Resources {
     },
     "login": {
       "agree": "我已阅读并同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>",
+      "agreeCancel": "不同意",
       "agreeEmail": "我已阅读并同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>,并授权为未注册邮箱自动注册",
+      "agreeOk": "同意并继续",
       "agreePhone": "我已阅读并同意<terms>《用户协议》</terms><privacy>《隐私政策》</privacy>,并授权为未注册手机号自动注册",
-      "agreeRequired": "请先阅读并勾选同意用户协议与隐私政策",
+      "agreeTitle": "是否同意用户协议与隐私政策?",
       "backHome": "返回首页",
       "backToAccountLogin": "返回账号登录",
       "backToLogin": "返回登录",

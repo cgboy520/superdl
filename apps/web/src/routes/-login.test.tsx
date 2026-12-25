@@ -205,41 +205,54 @@ describe("tenant member sign-in", () => {
 });
 
 describe("consent", () => {
-  const PROMPT = "请先阅读并勾选同意用户协议与隐私政策"; // cjk-ok
+  const AGREE = { name: "同意并继续" }; // cjk-ok
+  const DECLINE = { name: "不同意" }; // cjk-ok
   const box = () => screen.getByRole("checkbox");
+  const submit = () => screen.getByRole("button", { name: /^登\s*录$/ }); // cjk-ok
 
-  it("starts unticked, and neither a sign-in nor a code goes out until it is ticked", async () => {
+  it("starts unticked; asking for a code opens the dialog, declining sends nothing, agreeing ticks the box and sends", async () => {
     const user = userEvent.setup();
     await renderLogin();
     expect(box()).not.toBeChecked();
     await user.type(screen.getByLabelText("手机号或邮箱"), "13800000001"); // cjk-ok
-    await user.click(screen.getByRole("button", { name: "获取验证码" })); // cjk-ok
-    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
+    const getCode = screen.getByRole("button", { name: "获取验证码" }); // cjk-ok
+    await user.dblClick(getCode);
+    expect(await screen.findAllByRole("dialog")).toHaveLength(1);
+    await user.click(screen.getByRole("button", DECLINE));
     expect(sendCode).not.toHaveBeenCalled();
+    expect(box()).not.toBeChecked();
+
+    await user.click(getCode);
+    await user.click(await screen.findByRole("button", AGREE));
+    expect(sendCode).toHaveBeenCalledTimes(1);
+    expect(sendCode).toHaveBeenCalledWith("+8613800000001");
+    expect(box()).toBeChecked();
     await user.type(screen.getByLabelText("验证码"), "123456"); // cjk-ok
-    await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
-    expect(loginMutate).not.toHaveBeenCalled();
-    await user.click(box());
-    await waitFor(() => expect(screen.queryByText(PROMPT)).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "获取验证码" })); // cjk-ok
-    await waitFor(() => expect(sendCode).toHaveBeenCalledTimes(1));
+    await user.click(submit());
+    await waitFor(() => expect(loginMutate).toHaveBeenCalledTimes(1));
   });
 
-  it("is asked for by the password and the tenant member sign-in too", async () => {
+  it("is asked for by the password and the tenant member sign-in too, and agreeing signs in", async () => {
     const user = userEvent.setup();
     await renderLogin();
     await user.click(screen.getByRole("button", { name: "密码登录" })); // cjk-ok
     await user.type(screen.getByLabelText("手机号或邮箱"), "a@b.co"); // cjk-ok
     await user.type(screen.getByLabelText("密码"), "hunter2-hunter2"); // cjk-ok
-    await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
-    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
+    await user.click(submit());
+    await user.click(await screen.findByRole("button", DECLINE));
+    expect(loginMutate).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "租户成员登录" })); // cjk-ok
     await user.type(screen.getByLabelText("租户代码"), "lab"); // cjk-ok
     await user.type(screen.getByLabelText("用户名"), "alice"); // cjk-ok
     await user.type(screen.getByLabelText("密码"), "hunter2-hunter2"); // cjk-ok
-    await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
-    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
-    expect(loginMutate).not.toHaveBeenCalled();
+    await user.click(submit());
+    await user.click(await screen.findByRole("button", AGREE));
+    expect(loginMutate).toHaveBeenCalledTimes(1);
+    expect(loginMutate).toHaveBeenCalledWith({
+      handle: "lab.alice",
+      password: "hunter2-hunter2",
+      accept_terms: true,
+    });
   });
 
   it("names the handle that signs up, in the code sign-in only", async () => {

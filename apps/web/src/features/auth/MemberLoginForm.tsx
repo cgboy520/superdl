@@ -6,8 +6,8 @@ import { Button, Form, Input, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useLogin } from "../../api/mutations";
-import { AgreeTerms } from "./AgreeTerms";
 import { isMemberName, isTenantCode, lastTenantCode, memberHandle, rememberTenantCode } from "./handles";
+import { useAgreeTerms } from "./useAgreeTerms";
 
 interface Values {
   tenant: string;
@@ -31,6 +31,7 @@ export function MemberLoginForm({
       onLoggedIn(data as TokenPairOut);
     },
   });
+  const terms = useAgreeTerms(form);
   const rule = (ok: (v: string) => boolean, message: string) => ({
     validator: (_: unknown, v: string | undefined) =>
       v && ok(v) ? Promise.resolve() : Promise.reject(new Error(message)),
@@ -42,7 +43,9 @@ export function MemberLoginForm({
       requiredMark={false}
       initialValues={{ tenant: tenantCode ?? lastTenantCode() }}
       onFinish={(v) =>
-        login.mutate({ handle: memberHandle(v.tenant, v.name), password: v.password, accept_terms: true })
+        terms.whenAgreed(() =>
+          login.mutate({ handle: memberHandle(v.tenant, v.name), password: v.password, accept_terms: true }),
+        )
       }
     >
       <Form.Item name="tenant" label={t("login.tenantCode")} rules={[rule(isTenantCode, t("login.tenantCodeInvalid"))]}>
@@ -78,7 +81,7 @@ export function MemberLoginForm({
       <Button type="primary" htmlType="submit" block size="large" loading={login.isPending}>
         {t("login.submitLogin")}
       </Button>
-      <AgreeTerms />
+      {terms.field}
     </Form>
   );
 }

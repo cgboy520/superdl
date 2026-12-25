@@ -1,4 +1,4 @@
-/** Account sign-in: one account box (phone or email), then a code or the password; a link on the label row switches between the two. A code for a primary handle without an account signs up. Signing in and asking for a code both need the consent checkbox. */
+/** Account sign-in: one account box (phone or email), then a code or the password; a link on the label row switches between the two. A code for a primary handle without an account signs up. Signing in and asking for a code both need the consent (`useAgreeTerms`). */
 
 import type { TokenPairOut } from "@superdl/api-client";
 import { HandleField } from "@superdl/ui/components";
@@ -10,9 +10,9 @@ import { useLogin } from "../../api/mutations";
 import { useSiteConfig } from "../../api/queries";
 import { CodeField } from "../../components/CodeField";
 import { useVerificationCode } from "../../lib/useVerificationCode";
-import { AgreeTerms } from "./AgreeTerms";
 import { isEmail, isPhone } from "./handles";
 import { LabelRow } from "./LabelRow";
+import { useAgreeTerms } from "./useAgreeTerms";
 import { useHandleField } from "./useHandleField";
 
 type Method = "code" | "password";
@@ -31,6 +31,7 @@ export function LoginForm({
   const handleField = useHandleField();
   const codes = useVerificationCode("login", t("login.codeSent"));
   const login = useLogin({ onSuccess: (data) => onLoggedIn(data as TokenPairOut) });
+  const terms = useAgreeTerms(form, method === "code" ? (site?.primary_handle ?? "email") : undefined);
 
   const switchLink = (
     <Button
@@ -51,13 +52,10 @@ export function LoginForm({
       form={form}
       layout="vertical"
       requiredMark={false}
-      onFinish={(v) =>
-        login.mutate(
-          method === "code"
-            ? { handle: v.handle, code: v.code, accept_terms: true }
-            : { handle: v.handle, password: v.password, accept_terms: true },
-        )
-      }
+      onFinish={(v) => {
+        const credential = method === "code" ? { code: v.code } : { password: v.password };
+        terms.whenAgreed(() => login.mutate({ handle: v.handle, ...credential, accept_terms: true }));
+      }}
     >
       <Form.Item
         name="handle"
@@ -80,8 +78,8 @@ export function LoginForm({
           requiredMessage={t("login.codeRequired")}
           getCodeLabel={t("login.getCode")}
           onSend={() => {
-            form.validateFields(["handle", "agree"]).then(
-              ({ handle }) => codes.send(handle),
+            form.validateFields(["handle"]).then(
+              ({ handle }) => terms.whenAgreed(() => codes.send(handle)),
               () => undefined,
             );
           }}
@@ -102,7 +100,7 @@ export function LoginForm({
       <Button type="primary" htmlType="submit" block size="large" loading={login.isPending}>
         {t("login.submitLogin")}
       </Button>
-      <AgreeTerms {...(method === "code" ? { signsUp: site?.primary_handle ?? "email" } : {})} />
+      {terms.field}
     </Form>
   );
 }

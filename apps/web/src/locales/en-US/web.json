@@ -606,9 +606,11 @@
   },
   "login": {
     "agree": "I have read and agree to the <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy>",
+    "agreeCancel": "Decline",
     "agreeEmail": "I have read and agree to the <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy>; an unregistered email is signed up automatically",
+    "agreeOk": "Agree and continue",
     "agreePhone": "I have read and agree to the <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy>; an unregistered phone number is signed up automatically",
-    "agreeRequired": "Please read and accept the Terms and Privacy Policy first",
+    "agreeTitle": "Accept the Terms and the Privacy Policy?",
     "backHome": "Back to home",
     "backToAccountLogin": "Back to account sign-in",
     "backToLogin": "Back to sign in",
