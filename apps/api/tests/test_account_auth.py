@@ -225,30 +225,22 @@ class TestLogin:
         assert resp.status_code == 200
         assert resp.json()["access_token"]
 
-    async def test_login_failure_is_indistinguishable(self, client: AsyncClient):
-        """Unknown account and wrong password produce byte-identical bodies (minus request_id)."""
+    async def test_password_failure_names_its_reason(self, client: AsyncClient):
+        """Fails when an unknown account and a wrong password stop being told apart, or when an
+        account without a password reads as unknown."""
         await register(client, password="secret123456")
-        registered = await client.post(
-            "/api/v1/auth/login", json={"handle": EMAIL, "password": "wrong-pass"}
-        )
-        unknown = await client.post(
-            "/api/v1/auth/login", json={"handle": "nobody@test.local", "password": "wrong-pass"}
-        )
-        assert registered.status_code == unknown.status_code
-        r, u = registered.json(), unknown.json()
-        r.pop("request_id")
-        u.pop("request_id")
-        assert r == u
-        bad_code_registered = await client.post(
-            "/api/v1/auth/login", json={"handle": EMAIL, "code": "000000"}
-        )
-        bad_code_unknown = await client.post(
-            "/api/v1/auth/login", json={"handle": "nobody2@test.local", "code": "000000"}
-        )
-        br, bu = bad_code_registered.json(), bad_code_unknown.json()
-        br.pop("request_id")
-        bu.pop("request_id")
-        assert br == bu
+        no_password = "u13800000003@test.local"
+        await register(client, no_password)
+        for handle, key in (
+            (EMAIL, "account.loginFailed"),
+            (no_password, "account.loginFailed"),
+            ("nobody@test.local", "account.userNotFound"),
+        ):
+            resp = await client.post(
+                "/api/v1/auth/login", json={"handle": handle, "password": "wrong-pass"}
+            )
+            assert resp.status_code == 400
+            assert (resp.json()["code"], resp.json()["message_key"]) == ("LOGIN_FAILED", key)
 
     async def test_login_with_code(self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]):
         await register(client)
@@ -312,6 +304,83 @@ class TestLogin:
         )
         assert resp.status_code == 429
         assert resp.json()["code"] == "RATE_LIMITED"
+
+
+class TestCodeLoginSignsUp:
+    async def _login(self, client: AsyncClient, handle: str, code: str = "123456", **extra: object):
+        return await client.post(
+            "/api/v1/auth/login",
+            json={"handle": handle, "code": code, "accept_terms": True, **extra},
+        )
+
+    async def test_unknown_primary_handle_signs_up_then_signs_in(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """Fails when a phone code needs a separate sign-up under cn, when a second code makes a
+        second account, or when the audit row of the sign-up reads as a sign-in."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        await issue_code(sm, PHONE, "login")
+        first = await self._login(client, PHONE)
+        assert first.status_code == 200, first.text
+        user = first.json()["user"]
+        assert user["phone"] == PHONE and user["email"] is None
+        await issue_code(sm, PHONE, "login")
+        second = await self._login(client, PHONE)
+        assert second.status_code == 200 and second.json()["user"]["id"] == user["id"]
+        async with sm() as session:
+            rows = await session.execute(
+                select(AuditLog.target, AuditLog.detail)
+                .where(AuditLog.action == "POST /api/v1/auth/login")
+                .order_by(AuditLog.id)
+            )
+            assert [(target, detail["action"]) for target, detail in rows] == [
+                (f"user:{user['id']}", "register"),
+                (f"user:{user['id']}", "login"),
+            ]
+
+    async def test_email_primary_site_signs_up_by_email(self, client: AsyncClient, sm):
+        await issue_code(sm, EMAIL, "login")
+        resp = await self._login(client, EMAIL)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["user"]["email_verified_at"] is not None
+
+    async def test_other_handle_kind_never_signs_up(self, client: AsyncClient, sm, monkeypatch):
+        """Fails when an email code opens an account without the phone the cn profile requires."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        await issue_code(sm, EMAIL, "login")
+        resp = await self._login(client, EMAIL)
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "account.userNotFound"
+        await issue_code(sm, "+14155550123", "login")
+        resp = await self._login(client, "+14155550123")
+        assert resp.json()["message_key"] == "account.phoneRegionNotAllowed"
+        async with sm() as session:
+            assert (await session.execute(select(User.id))).first() is None
+
+    async def test_wrong_code_signs_nobody_up(self, client: AsyncClient, sm):
+        await issue_code(sm, EMAIL, "login")
+        resp = await self._login(client, EMAIL, "999999")
+        assert resp.status_code == 400
+        assert resp.json()["message_key"] == "account.codeInvalid"
+        async with sm() as session:
+            assert (await session.execute(select(User.id))).first() is None
+
+    async def test_sign_up_needs_the_terms_and_keeps_the_code(self, client: AsyncClient, sm):
+        """Fails when an account appears without consent, or when the refusal burns the code."""
+        await issue_code(sm, EMAIL, "login")
+        refused = await self._login(client, EMAIL, accept_terms=False)
+        assert refused.status_code == 400
+        assert refused.json()["code"] == "TERMS_NOT_ACCEPTED"
+        assert (await self._login(client, EMAIL)).status_code == 200
+
+    async def test_one_code_sent_twice_at_once_makes_one_account(self, client: AsyncClient, sm):
+        import asyncio
+
+        await issue_code(sm, EMAIL, "login")
+        responses = await asyncio.gather(*(self._login(client, EMAIL) for _ in range(4)))
+        assert sorted(r.status_code for r in responses) == [200, 400, 400, 400]
+        async with sm() as session:
+            assert len((await session.execute(select(User.id))).all()) == 1
 
 
 class TestHandles:

@@ -75,7 +75,6 @@ import {
   markReadApiV1NotificationsNotificationIdReadPost,
   mockWebhookApiV1WebhooksMockPost,
   patchServiceApiV1ServicesSlugPatch,
-  registerApiV1AuthRegisterPost,
   resetPasswordApiV1AuthPasswordResetPost,
   releaseInstanceApiV1InstancesUuidDelete,
   removePhoneApiV1MeHandlesPhoneDelete,
@@ -150,7 +149,6 @@ import type {
   RechargeCreate,
   RefundCreate,
   PasswordResetRequest,
-  RegisterRequest,
   RenewOut,
   ServiceCreate,
   ServiceOut,
@@ -215,8 +213,6 @@ export const useConfirmHandle = (o?: CallerOpts<UserOut>) =>
   });
 export const useRemovePhone = (o?: CallerOpts<UserOut>) =>
   useApiMutation(() => removePhoneApiV1MeHandlesPhoneDelete(), { ...o, invalidates: [keys.me] });
-export const useRegister = (o?: CallerOpts) =>
-  useApiMutation((body: RegisterRequest) => registerApiV1AuthRegisterPost(body), { ...o, invalidates: [] });
 export const useLogin = (o?: CallerOpts) =>
   useApiMutation((body: LoginRequest) => loginApiV1AuthLoginPost(body), { ...o, invalidates: [] });
 /** Change the password of the signed-in account with the current one; returns a fresh token pair (other sessions end). */

@@ -42,7 +42,7 @@ MESSAGES: dict[str, str] = {
         "This QR code is no longer valid — generate a new one on the computer"
     ),
     "account.loginDisabled": "Sign-in to this account is turned off by your tenant's admins",
-    "account.loginFailed": "Incorrect account or credentials",
+    "account.loginFailed": "Wrong password, or no password has been set",
     "account.phoneRegionNotAllowed": (
         "This site only accepts phone numbers with dial codes: {codes}"
     ),

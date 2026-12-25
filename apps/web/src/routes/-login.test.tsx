@@ -1,5 +1,5 @@
-/** Sign-in page: the account box, the code / password switch, tenant member sign-in, sign-up by the
- *  deployment's primary handle, and the brand column. */
+/** Sign-in page: the account box, the code / password switch, sign-up through the code sign-in, tenant
+ *  member sign-in, and the brand column. */
 import type { SiteConfigOut, SkuMarketOut } from "@superdl/api-client";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,27 +12,25 @@ import { Route } from "./login";
 
 const LoginPage = (Route as unknown as { component: ComponentType }).component;
 
-const { skusState, siteState, siteQuery, breakpoints, searchState, loginMutate, registerMutate } = vi.hoisted(() => {
+const { skusState, siteState, breakpoints, searchState, loginMutate } = vi.hoisted(() => {
   const skusState = {
     current: { data: undefined as SkuMarketOut[] | undefined, isLoading: false, isError: false },
   };
   const siteState: { current: Partial<SiteConfigOut> | undefined } = { current: undefined };
-  const siteQuery = { isError: false, refetch: vi.fn() };
   const breakpoints: { current: Record<string, boolean> } = { current: {} };
   const searchState: { current: Record<string, string> } = { current: {} };
-  return { skusState, siteState, siteQuery, breakpoints, searchState, loginMutate: vi.fn(), registerMutate: vi.fn() };
+  return { skusState, siteState, breakpoints, searchState, loginMutate: vi.fn() };
 });
 
 vi.mock("../api/queries", () => ({
   useSkus: () => skusState.current,
-  useSiteConfig: () => ({ data: siteState.current, ...siteQuery }),
+  useSiteConfig: () => ({ data: siteState.current }),
 }));
 
 vi.mock("../api/mutations", () => {
   const stub = () => ({ mutate: vi.fn(), isPending: false });
   return {
     useLogin: () => ({ mutate: loginMutate, isPending: false }),
-    useRegister: () => ({ mutate: registerMutate, isPending: false }),
     useResetPassword: stub,
     useSendVerificationCode: stub,
     useRequestHandleCode: stub,
@@ -95,11 +93,8 @@ beforeEach(() => {
   breakpoints.current = {};
   searchState.current = {};
   siteState.current = CN_SITE;
-  siteQuery.isError = false;
-  siteQuery.refetch.mockClear();
   skusState.current = { data: undefined, isLoading: false, isError: false };
   loginMutate.mockClear();
-  registerMutate.mockClear();
   localStorage.clear();
 });
 
@@ -115,7 +110,7 @@ describe("account sign-in", () => {
     expect(screen.queryByRole("combobox", { name: "国家或地区" })).not.toBeInTheDocument(); // cjk-ok
     await user.type(screen.getByLabelText("验证码"), "123456"); // cjk-ok
     await user.click(screen.getByRole("button", { name: /^登\s*录$/ })); // cjk-ok
-    expect(loginMutate).toHaveBeenCalledWith({ handle: "+8613800000001", code: "123456" });
+    expect(loginMutate).toHaveBeenCalledWith({ handle: "+8613800000001", code: "123456", accept_terms: true });
   });
 
   it("the label-row link switches to the password, where alone the recovery link shows", async () => {
@@ -163,7 +158,7 @@ describe("country picker", () => {
     await user.click(await screen.findByText("Singapore +65"));
     await user.type(screen.getByLabelText("Verification code"), "123456");
     await user.click(screen.getByRole("button", { name: "Log in" }));
-    expect(loginMutate).toHaveBeenCalledWith({ handle: "+6581234567", code: "123456" });
+    expect(loginMutate).toHaveBeenCalledWith({ handle: "+6581234567", code: "123456", accept_terms: true });
   });
 
   it("is read-only when the deployment allows one dial code", async () => {
@@ -196,41 +191,22 @@ describe("tenant member sign-in", () => {
 });
 
 describe("sign-up", () => {
-  it("a phone-primary deployment asks for the phone, its code and the terms, and sends no email or password", async () => {
+  const line = () => screen.queryByRole("link", { name: "《用户协议》" })?.closest(".ant-typography") ?? null; // cjk-ok
+
+  it("has no entry of its own: one form, with the consent line under the code sign-in only", async () => {
     const user = userEvent.setup();
     await renderLogin();
-    await user.click(screen.getByRole("button", { name: "免费注册" })); // cjk-ok
-    expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument(); // cjk-ok
-    expect(screen.queryByLabelText(/密码/)).not.toBeInTheDocument(); // cjk-ok
-    await user.type(screen.getByLabelText("手机号"), "13800000001"); // cjk-ok
-    await user.type(screen.getByLabelText("验证码"), "123456"); // cjk-ok
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(screen.getByRole("button", { name: /^注\s*册$/ })); // cjk-ok
-    expect(registerMutate).toHaveBeenCalledWith({ phone: "+8613800000001", phone_code: "123456", accept_terms: true });
+    expect(screen.queryByRole("button", { name: /注册/ })).not.toBeInTheDocument(); // cjk-ok
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(line()).toHaveTextContent("登录即同意《用户协议》《隐私政策》,并授权为未注册手机号自动注册"); // cjk-ok
+    await user.click(screen.getByRole("button", { name: "密码登录" })); // cjk-ok
+    expect(line()).not.toBeInTheDocument();
   });
 
-  it("an email-primary deployment asks for the email and its code", async () => {
+  it("names the handle that signs up on an email-primary site", async () => {
     siteState.current = GENERIC_SITE;
-    const user = userEvent.setup();
     await renderLogin();
-    await user.click(screen.getByRole("button", { name: "免费注册" })); // cjk-ok
-    await user.type(screen.getByLabelText("邮箱"), "a@b.co"); // cjk-ok
-    await user.type(screen.getByLabelText("验证码"), "123456"); // cjk-ok
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(screen.getByRole("button", { name: /^注\s*册$/ })); // cjk-ok
-    expect(registerMutate).toHaveBeenCalledWith({ email: "a@b.co", email_code: "123456", accept_terms: true });
-  });
-});
-
-describe("sign-up without site-config", () => {
-  it("offers a retry when site-config failed, instead of loading forever", async () => {
-    siteState.current = undefined;
-    siteQuery.isError = true;
-    const user = userEvent.setup();
-    await renderLogin();
-    await user.click(screen.getByRole("button", { name: "免费注册" })); // cjk-ok
-    await user.click(screen.getByRole("button", { name: /^重\s*试$/ })); // cjk-ok
-    expect(siteQuery.refetch).toHaveBeenCalledTimes(1);
+    expect(line()).toHaveTextContent("未注册邮箱"); // cjk-ok
   });
 });
 

@@ -164,12 +164,19 @@ async def register(
 async def login(
     body: LoginRequest, session: DbSession, request: Request, response: Response
 ) -> TokenPairOut:
+    """Sign in with a password or a code; a code for an unknown primary handle signs up."""
     _mark_credential_attempt(request, body.handle, "login")
     pair = await service.login(
-        session, parse_handle(body.handle), body.code, body.password, client_ip=client_ip(request)
+        session,
+        parse_handle(body.handle),
+        body.code,
+        body.password,
+        accept_terms=body.accept_terms,
+        client_ip=client_ip(request),
     )
     set_audit_actor(request, "user", pair.user.id)
-    set_audit_target(request, f"user:{pair.user.id}", detail={"action": "login"})
+    action = "register" if pair.created else "login"
+    set_audit_target(request, f"user:{pair.user.id}", detail={"action": action})
     _set_refresh_cookie(response, pair.refresh_token)
     return _token_pair_out(pair)
 

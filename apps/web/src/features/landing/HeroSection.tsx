@@ -45,7 +45,7 @@ export function HeroSection() {
         >
           {slogan ?? t("landing.hero.subtitle")}
         </Typography.Paragraph>
-        <Link to={loggedIn ? "/instances" : "/login"} search={loggedIn ? {} : { mode: "register" }}>
+        <Link to={loggedIn ? "/instances" : "/login"}>
           <Button size="large" style={{ ...brandInverseButtonStyle, paddingInline: space.xxl }}>
             {loggedIn ? t("common.enterConsole") : t("landing.hero.ctaPrimary")}
           </Button>

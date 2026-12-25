@@ -30,9 +30,13 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    """A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when
+    no account holds it; that needs `accept_terms`."""
+
     handle: NormalizedHandle
     code: str | None = Field(default=None, min_length=4, max_length=8)
     password: str | None = Field(default=None, min_length=1, max_length=128)
+    accept_terms: bool = False
 
 
 class PasswordResetRequest(BaseModel):
@@ -84,12 +88,12 @@ class PasswordChange(BaseModel):
 
 class TokenPair(BaseModel):
     """Service-layer token pair (refresh_token is only used by the router to set the cookie, never
-    in
-    the response body)."""
+    in the response body); created = this sign-in made the account."""
 
     access_token: str
     refresh_token: str
     user: UserOut
+    created: bool = False
 
 
 class TokenPairOut(BaseModel):

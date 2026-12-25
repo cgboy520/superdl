@@ -5,7 +5,12 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when
+ * no account holds it; that needs `accept_terms`.
+ */
 export interface LoginRequest {
+  accept_terms?: boolean;
   code?: string | null;
   /**
      * Login handle: an email address, an E.164 phone number or a tenant username (<tenant code>.<name>)

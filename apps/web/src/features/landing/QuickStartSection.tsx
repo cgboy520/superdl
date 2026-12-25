@@ -51,7 +51,7 @@ export function QuickStartSection() {
         }}
       >
         <StepCard n={1} title={verifies ? t("landing.quickStart.step1Verify") : t("landing.quickStart.step1")}>
-          <Link to={loggedIn ? "/billing" : "/login"} search={loggedIn ? {} : { mode: "register" }}>
+          <Link to={loggedIn ? "/billing" : "/login"}>
             {loggedIn ? t("landing.quickStart.step1LinkIn") : t("landing.quickStart.step1Link")}
           </Link>
         </StepCard>

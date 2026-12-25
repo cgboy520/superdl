@@ -64,6 +64,7 @@ export const getLoginApiV1AuthLoginPostUrl = () => {
 }
 
 /**
+ * Sign in with a password or a code; a code for an unknown primary handle signs up.
  * @summary Login
  */
 export const loginApiV1AuthLoginPost = async (loginRequest: LoginRequest, options?: Parameters<typeof customFetch>[1]): Promise<TokenPairOut> => {

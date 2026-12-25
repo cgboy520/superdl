@@ -9435,7 +9435,13 @@
         "type": "object"
       },
       "LoginRequest": {
+        "description": "A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when\nno account holds it; that needs `accept_terms`.",
         "properties": {
+          "accept_terms": {
+            "default": false,
+            "title": "Accept Terms",
+            "type": "boolean"
+          },
           "code": {
             "anyOf": [
               {
@@ -27410,6 +27416,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
+        "description": "Sign in with a password or a code; a code for an unknown primary handle signs up.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {

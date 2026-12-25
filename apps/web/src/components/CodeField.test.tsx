@@ -67,8 +67,10 @@ function expectBusy(button: HTMLElement) {
 }
 
 async function expectUsable(button: HTMLElement) {
-  await waitFor(() => expect(button).toBeEnabled());
-  expect(button).not.toHaveClass("ant-btn-loading");
+  await waitFor(() => {
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveClass("ant-btn-loading");
+  });
   expect(button).toHaveTextContent("Get code");
 }
 
