@@ -1,8 +1,8 @@
 ## Signing up and signing in {#sign-in}
 
-Signing up takes only a verification code: enter the phone number or email the sign-up page asks for. No password is needed. You can bind the other contact later in [Account settings]({{console}}/settings).
+Signing up and signing in are one step: log in with a verification code and an unregistered account is created for you, no password needed. Sites in mainland China sign up by phone number, other sites by email. You can bind the other contact later in [Account settings]({{console}}/settings).
 
-- **Code**: receive a verification code on the phone number or email you signed up with.
+- **Code**: receive a verification code on your phone number or email. "Account not found" means no account uses that contact: try the one you signed up with.
 - **Password**: set one first in [Account settings]({{console}}/settings), at least 12 characters. If you forget it, choose **Forgot password?** on the login page and set a new one with a code.
 - **Tenant member sign-in**: for an account a tenant created for you. Choose it on the login page and enter the tenant code, username and password. If you forget the password, ask a tenant admin to reset it.
 

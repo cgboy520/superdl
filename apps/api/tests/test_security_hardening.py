@@ -526,7 +526,7 @@ class TestSmsCodeBruteForce:
         await register(client, email)
         for _ in range(5):
             resp = await client.post("/api/v1/auth/login", json={"handle": email, "code": "000000"})
-            assert resp.json()["code"] == "LOGIN_FAILED"
+            assert resp.json()["code"] == "CODE_INVALID"
         resp = await client.post("/api/v1/auth/login", json={"handle": email, "code": "000000"})
         assert resp.status_code == 429
         assert resp.json()["code"] == "RATE_LIMITED"

@@ -106,14 +106,9 @@ export function AppTopBar({ variant, right }: { variant: "public" | "console"; r
                 <Button ghost>{t("common.enterConsole")}</Button>
               </Link>
             ) : (
-              <Space size={space.sm}>
-                <Link to="/login" className="topbar-link">
-                  {t("topbar.login")}
-                </Link>
-                <Link to="/login" search={{ mode: "register" }}>
-                  <Button style={brandInverseButtonStyle}>{t("topbar.register")}</Button>
-                </Link>
-              </Space>
+              <Link to="/login">
+                <Button style={brandInverseButtonStyle}>{t("topbar.loginRegister")}</Button>
+              </Link>
             )}
           </>
         ) : (

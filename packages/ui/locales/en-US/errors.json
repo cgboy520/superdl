@@ -23,7 +23,7 @@
     "kycNotVerified": "This account has no verified identity",
     "kycScanExpired": "This QR code is no longer valid — generate a new one on the computer",
     "loginDisabled": "Sign-in to this account is turned off by your tenant's admins",
-    "loginFailed": "Incorrect account or credentials",
+    "loginFailed": "Wrong password, or no password has been set",
     "phoneRegionNotAllowed": "This site only accepts phone numbers with dial codes: {{codes}}",
     "phoneRequired": "This site requires a phone number: enter it together with the SMS code",
     "phoneRequiredByProfile": "This site requires a phone number on file; it cannot be removed",

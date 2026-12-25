@@ -1824,7 +1824,7 @@ export default interface Resources {
       "kycNotVerified": "该账号尚未实名",
       "kycScanExpired": "二维码已失效,请在电脑上重新生成",
       "loginDisabled": "租户管理员已停用该账号的登录",
-      "loginFailed": "账号或凭证错误",
+      "loginFailed": "密码错误或未设置密码",
       "phoneRegionNotAllowed": "当前站点仅支持以下区号的手机号:{{codes}}",
       "phoneRequired": "当前站点要求绑定手机号,请填写手机号与短信验证码",
       "phoneRequiredByProfile": "当前站点要求保留手机号,不能解绑",
@@ -1840,7 +1840,7 @@ export default interface Resources {
       "sshKeyLimitReached": "SSH 公钥已达上限({{max}} 个),请删除不用的公钥后再添加",
       "termsNotAccepted": "请先阅读并同意《用户协议》与《隐私政策》",
       "userFrozen": "账号已被冻结,请联系客服",
-      "userNotFound": "账号不存在",
+      "userNotFound": "用户不存在",
       "usernameNoCode": "租户用户名没有邮箱或短信通道:请用密码登录,或请租户管理员重置密码"
     },
     "adminapi": {

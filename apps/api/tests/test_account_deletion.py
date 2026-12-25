@@ -298,25 +298,22 @@ class TestPatrolCompletes:
         refresh = await refresh_via_cookie(client, old_refresh)
         assert refresh.status_code == 401
         assert refresh.json()["message_key"] == "account.accountDeleted"
-        await client.post(
-            "/api/v1/auth/verification-code",
-            json={"handle": PHONE, "purpose": "login"},
+        by_password = await client.post(
+            "/api/v1/auth/login", json={"handle": PHONE, "password": "secret123456"}
         )
-        relogin = await client.post("/api/v1/auth/login", json={"handle": PHONE, "code": "123456"})
-        assert relogin.status_code == 400
-        assert relogin.json()["message_key"] == "account.loginFailed"
+        assert by_password.status_code == 400
+        assert by_password.json()["message_key"] == "account.userNotFound"
         await age_sms_codes(sm)
         send = await client.post(
             "/api/v1/auth/verification-code",
-            json={"handle": PHONE, "purpose": "register"},
+            json={"handle": PHONE, "purpose": "login"},
         )
         assert send.status_code == 204, send.text
-        reregister = await client.post(
-            "/api/v1/auth/register",
-            json={"email": PHONE, "email_code": "123456", "accept_terms": True},
+        by_code = await client.post(
+            "/api/v1/auth/login", json={"handle": PHONE, "code": "123456", "accept_terms": True}
         )
-        assert reregister.status_code == 201, reregister.text
-        assert reregister.json()["user"]["id"] != user_id
+        assert by_code.status_code == 200, by_code.text
+        assert by_code.json()["user"]["id"] != user_id
 
     async def test_deleted_handles_are_null_and_reusable(self, client: AsyncClient, sm):
         """Two deletions of the same handle both leave NULL handles (no derivable placeholder),

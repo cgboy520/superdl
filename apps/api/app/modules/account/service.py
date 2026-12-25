@@ -174,11 +174,30 @@ async def register(
                 reason="handle_taken",
             )
             raise AppError(ErrorCode.HANDLE_TAKEN, key=key)
+    user = await _create_account(
+        session,
+        email=email,
+        phone=phone,
+        password_hash=await hash_password(password) if password else None,
+        client_ip=client_ip,
+    )
+    return _issue_tokens(user)
+
+
+async def _create_account(
+    session: AsyncSession,
+    *,
+    email: str | None,
+    phone: str | None,
+    password_hash: str | None = None,
+    client_ip: str | None,
+) -> User:
+    """Insert the account with its consents and commit, the caller's consumed code included."""
     user = User(
         email=email,
         email_verified_at=now_utc() if email else None,
         phone=phone,
-        password_hash=await hash_password(password) if password else None,
+        password_hash=password_hash,
     )
     session.add(user)
     await session.flush()
@@ -187,7 +206,7 @@ async def register(
     await session.refresh(user)
     USER_SIGNUP_TOTAL.inc()
     logger.info("user_registered", user_id=user.id)
-    return _issue_tokens(user)
+    return user
 
 
 LOGIN_IP_MAX, LOGIN_IP_WINDOW = 60, 3600.0
@@ -218,39 +237,60 @@ def _login_buckets(handle_key: str, client_ip: str | None) -> list[LoginBucket]:
 
 
 class _LoginFailed(AppError):
-    """Wrong credentials ("not registered" and "wrong credential" are indistinguishable outside);
-    registered goes to the log only."""
+    """Refused credentials, counted by the login buckets; registered goes to the log."""
 
-    def __init__(self, *, registered: bool) -> None:
-        super().__init__(ErrorCode.LOGIN_FAILED, key="account.loginFailed")
+    def __init__(
+        self, key: str, *, registered: bool, code: ErrorCode = ErrorCode.LOGIN_FAILED
+    ) -> None:
+        super().__init__(code, key=key)
         self.registered = registered
 
 
-async def _verify_credentials(
-    session: AsyncSession, handle: Handle, *, code: str | None, password: str | None
-) -> User:
-    """A code wins over a password; invalid credentials and unknown accounts both raise
-    _LoginFailed (indistinguishable to the caller)."""
+async def _login_by_code(
+    session: AsyncSession,
+    handle: Handle,
+    code: str,
+    *,
+    accept_terms: bool,
+    client_ip: str | None,
+) -> tuple[User, bool]:
+    """(user, created). A valid code for the profile's primary handle signs up when no account
+    holds it; any other unknown handle is refused. The refusals after the code check leave the
+    code usable."""
+    _require_contact(handle)
+    try:
+        await verification.consume_code(session, handle, code, "login")
+    except AppError as exc:
+        if exc.code is not ErrorCode.CODE_INVALID:
+            raise
+        registered = await _user_by_handle(session, handle) is not None
+        raise _LoginFailed(
+            "account.codeInvalid", registered=registered, code=ErrorCode.CODE_INVALID
+        ) from exc
     user = await _user_by_handle(session, handle)
-    if code is not None:
-        _require_contact(handle)
-        try:
-            await verification.consume_code(session, handle, code, "login")
-        except AppError as exc:
-            raise _LoginFailed(registered=user is not None) from exc
-        if user is None:
-            raise _LoginFailed(registered=False)
+    if user is not None:
         await session.commit()
-        return user
-    if password is None:
-        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.credentialRequired")
+        return user, False
+    if handle.kind != current_profile().primary_handle:
+        raise _LoginFailed("account.userNotFound", registered=False)
+    if not accept_terms:
+        raise AppError(ErrorCode.TERMS_NOT_ACCEPTED, key="account.termsNotAccepted")
+    email = handle.value if handle.kind == "email" else None
+    phone = handle.value if handle.kind == "phone" else None
+    _check_phone_policy(phone)
+    return await _create_account(session, email=email, phone=phone, client_ip=client_ip), True
+
+
+async def _login_by_password(session: AsyncSession, handle: Handle, password: str) -> User:
+    """An unknown account and a wrong password are told apart; an account without a password
+    answers like a wrong one."""
+    user = await _user_by_handle(session, handle)
     await session.commit()
-    stored = (
-        user.password_hash if (user is not None and user.password_hash) else dummy_password_hash()
-    )
-    password_ok = await verify_password(password, stored)
-    if user is None or user.password_hash is None or not password_ok:
-        raise _LoginFailed(registered=user is not None)
+    if user is None:
+        raise _LoginFailed("account.userNotFound", registered=False)
+    password_ok = await verify_password(password, user.password_hash or dummy_password_hash())
+    if user.password_hash is None or not password_ok:
+        raise _LoginFailed("account.loginFailed", registered=True)
     return user
 
 
@@ -281,18 +321,28 @@ async def login(
     code: str | None,
     password: str | None,
     *,
+    accept_terms: bool = False,
     client_ip: str | None = None,
 ) -> TokenPair:
-    """Password or code login. The password path counts the four buckets before bcrypt and then
-    decides; failures leave a trace;
-    success refunds the pre-count, resets the pair bucket and checks for anomalies. The code path
-    counts only after a failure."""
+    """Password or code login; a code wins over a password and may sign up (`TokenPair.created`).
+    The password path counts the four buckets before bcrypt and then decides; failures leave a
+    trace; success refunds the pre-count, resets the pair bucket and checks for anomalies. The
+    code path counts only after a failure."""
+    if code is None and password is None:
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.credentialRequired")
     buckets = _login_buckets(ratelimit_key(handle.value), client_ip)
     precounted = password is not None
+    created = False
     if precounted:
         await login_attempt(buckets)
     try:
-        user = await _verify_credentials(session, handle, code=code, password=password)
+        if code is not None:
+            user, created = await _login_by_code(
+                session, handle, code, accept_terms=accept_terms, client_ip=client_ip
+            )
+        else:
+            assert password is not None
+            user = await _login_by_password(session, handle, password)
     except _LoginFailed as exc:
         await login_failed(buckets, precounted=precounted)
         LOGIN_FAILED_TOTAL.labels(actor_type="user").inc()
@@ -317,7 +367,9 @@ async def login(
             key="account.loginDisabled",
             http_status=status.HTTP_403_FORBIDDEN,
         )
-    return _issue_tokens(user)
+    pair = _issue_tokens(user)
+    pair.created = created
+    return pair
 
 
 async def reset_password(
@@ -346,7 +398,7 @@ async def reset_password(
             ip=client_ip,
             reason="no_such_user",
         )
-        raise AppError(ErrorCode.LOGIN_FAILED, key="account.loginFailed")
+        raise AppError(ErrorCode.LOGIN_FAILED, key="account.userNotFound")
     if user.status == "frozen":
         raise AppError(
             ErrorCode.USER_FROZEN, key="account.userFrozen", http_status=status.HTTP_403_FORBIDDEN

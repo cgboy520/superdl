@@ -19,14 +19,13 @@ test("新用户实名后回到填好的创建页", async ({ page }) => {
   page.setDefaultTimeout(15_000);
 
   const phone = `139${String(Date.now()).slice(-8)}`;
-  await page.goto("/login?mode=register");
-  await page.getByLabel("手机号", { exact: true }).fill(phone);
+  await page.goto("/login");
+  await page.getByLabel("手机号或邮箱").fill(phone);
   const codeSent = page.waitForResponse((r) => r.url().includes("/api/v1/auth/verification-code"));
   await page.getByRole("button", { name: "获取验证码" }).click();
   expect((await codeSent).status()).toBe(204);
   await page.getByLabel("验证码").fill("123456");
-  await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: /^注\s*册$/ }).click();
+  await page.getByRole("button", { name: /^登\s*录$/ }).click();
 
   await expect(page).toHaveURL(/instances/);
   await expect(page.getByRole("button", { name: "用户菜单" })).toContainText(`139****${phone.slice(-4)}`);

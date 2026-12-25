@@ -1,5 +1,5 @@
 /** Sign-in page: account sign-in (phone or email, by code or password), tenant member sign-in,
- *  sign-up and password recovery; the brand column carries the slogan and one live price line. */
+ *  and password recovery; the brand column carries the slogan and one live price line. */
 
 import type { SkuMarketOut, TokenPairOut } from "@superdl/api-client";
 import { brand, compareAmounts, fontSize, space, useFormat } from "@superdl/ui";
@@ -16,7 +16,6 @@ import { BrandLogo } from "../components/layout/BrandLogo";
 import { isTenantCode } from "../features/auth/handles";
 import { LoginForm } from "../features/auth/LoginForm";
 import { MemberLoginForm } from "../features/auth/MemberLoginForm";
-import { RegisterForm } from "../features/auth/RegisterForm";
 import { ResetForm } from "../features/auth/ResetForm";
 import { useSiteBrand } from "../lib/brand";
 import { dedupAvailableTotal } from "../lib/inventory";
@@ -25,7 +24,6 @@ import { authStore } from "../stores/auth";
 
 interface LoginSearch {
   redirect?: string;
-  mode?: "register";
   /** Tenant code of a member sign-in link: opens the member form with the code filled in. */
   tenant?: string;
 }
@@ -35,14 +33,13 @@ export const Route = createFileRoute("/login")({
     const out: LoginSearch = {};
     const redirect = inSitePath(search.redirect);
     if (redirect) out.redirect = redirect;
-    if (search.mode === "register") out.mode = "register";
     if (typeof search.tenant === "string" && isTenantCode(search.tenant)) out.tenant = search.tenant.toLowerCase();
     return out;
   },
   component: LoginPage,
 });
 
-type View = "login" | "member" | "register" | "reset";
+type View = "login" | "member" | "reset";
 
 /** Lowest per-card hourly price among GPU specs (amount-string comparison, no float); null without GPU specs on sale. */
 function minGpuHourlyPrice(skus: readonly SkuMarketOut[]): string | null {
@@ -97,12 +94,12 @@ function LoginPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const router = useRouter();
-  const { redirect: redirectTo, mode: searchMode, tenant } = Route.useSearch();
+  const { redirect: redirectTo, tenant } = Route.useSearch();
   const { message } = App.useApp();
   const screens = Grid.useBreakpoint();
   const { token } = theme.useToken();
   const { name: brandName } = useSiteBrand();
-  const [view, setView] = useState<View>(tenant ? "member" : searchMode === "register" ? "register" : "login");
+  const [view, setView] = useState<View>(tenant ? "member" : "login");
 
   const onLoggedIn = async (pair: TokenPairOut) => {
     await authStore.getState().login(pair.access_token);
@@ -122,7 +119,6 @@ function LoginPage() {
   const title = {
     login: t("login.title", { name: brandName }),
     member: t("login.memberLogin"),
-    register: t("login.registerTitle", { name: brandName }),
     reset: t("login.resetTitle"),
   }[view];
 
@@ -160,10 +156,6 @@ function LoginPage() {
           {view === "login" && (
             <>
               <LoginForm onLoggedIn={loggedIn} onForgot={() => setView("reset")} />
-              <div style={{ marginTop: space.md }}>
-                <Typography.Text type="secondary">{t("login.noAccount")} </Typography.Text>
-                {linkTo("register", t("login.goRegister"))}
-              </div>
               <Divider plain style={{ marginBlock: space.lg }}>
                 <Typography.Text type="secondary">{t("login.or")}</Typography.Text>
               </Divider>
@@ -176,15 +168,6 @@ function LoginPage() {
             <>
               <MemberLoginForm tenantCode={tenant} onLoggedIn={loggedIn} />
               <div style={{ marginTop: space.md }}>{linkTo("login", t("login.backToAccountLogin"))}</div>
-            </>
-          )}
-          {view === "register" && (
-            <>
-              <RegisterForm onLoggedIn={loggedIn} />
-              <div style={{ marginTop: space.md }}>
-                <Typography.Text type="secondary">{t("login.hasAccount")} </Typography.Text>
-                {linkTo("login", t("login.goLogin"))}
-              </div>
             </>
           )}
           {view === "reset" && (

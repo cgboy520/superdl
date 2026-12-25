@@ -1,6 +1,6 @@
 ## Four steps to a running instance {#steps}
 
-1. **Sign up and log in.** Enter the phone number or email the sign-up page asks for and confirm the code. No password is needed to start.
+1. **Sign up and log in.** Enter your phone number or email on the login page and log in with the code; a new account is created automatically. No password is needed to start.
 2. **Top up.** Add funds under [Billing]({{console}}/billing). Sites that require identity verification ask for it first; see [Account and security](account.md#real-name).
 3. **Rent.** Pick a spec in the [Marketplace]({{console}}/market), choose **Rent**, then select an image and an SSH key and create the instance.
 4. **Connect.** Once the instance is Running, copy the SSH command from **Connect** on the instance page, or open JupyterLab. See [Connecting](connect.md).
