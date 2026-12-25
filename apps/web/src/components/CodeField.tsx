@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { LabelRow } from "../features/auth/LabelRow";
 import type { VerificationCodeSender } from "../lib/useVerificationCode";
 
-/** One-time code input with the "send code" button and its countdown. */
+/** One-time code input with the "send code" button: grey with a spinner while sending, then the countdown. */
 export function CodeField({
   code,
   label,
@@ -41,7 +41,7 @@ export function CodeField({
           {...(label === undefined ? { "aria-label": placeholder } : {})}
         />
       </Form.Item>
-      <Button disabled={code.countdown > 0} loading={code.sending} onClick={onSend}>
+      <Button disabled={code.sending || code.countdown > 0} loading={code.sending} onClick={onSend}>
         {code.countdown > 0 ? `${code.countdown}s` : getCodeLabel}
       </Button>
     </Space.Compact>
