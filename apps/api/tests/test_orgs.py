@@ -520,10 +520,17 @@ class TestListeners:
 
 
 class TestAccountDeletion:
-    async def _request(self, client: AsyncClient, headers: dict[str, str], n: int) -> Any:
+    async def _request(
+        self,
+        client: AsyncClient,
+        sm: async_sessionmaker[AsyncSession],
+        headers: dict[str, str],
+        n: int,
+    ) -> Any:
+        await issue_code(sm, org_email(n), "delete_account")
         return await client.post(
             "/api/v1/me/deletion-request",
-            json={"handle": org_email(n), "reason": "no longer needed"},
+            json={"handle": org_email(n), "code": "123456", "reason": "no longer needed"},
             headers=headers,
         )
 
@@ -552,10 +559,10 @@ class TestAccountDeletion:
         """Fails when deleting an owner would orphan an organization with members."""
         owner, owner_uid = await org_user(client, 1)
         await create_org(client, owner)
-        assert (await self._request(client, owner, 1)).status_code == 201
+        assert (await self._request(client, sm, owner, 1)).status_code == 201
         await join_org(client, owner, 2)
         assert await self._decide(sm, owner_uid) == "rejected"
-        resp = await self._request(client, owner, 1)
+        resp = await self._request(client, sm, owner, 1)
         assert resp.status_code == 409
         assert resp.json()["message_key"] == "account.deletionOrgOwner"
 
@@ -581,7 +588,7 @@ class TestAccountDeletion:
     ):
         owner, owner_uid = await org_user(client, 1)
         await create_org(client, owner)
-        assert (await self._request(client, owner, 1)).status_code == 201
+        assert (await self._request(client, sm, owner, 1)).status_code == 201
         assert await self._decide(sm, owner_uid) == "completed"
         async with sm() as session:
             org = await session.scalar(select(Organization))
@@ -594,7 +601,7 @@ class TestAccountDeletion:
         owner, _ = await org_user(client, 1)
         await create_org(client, owner)
         member, member_uid, _ = await join_org(client, owner, 2)
-        assert (await self._request(client, member, 2)).status_code == 201
+        assert (await self._request(client, sm, member, 2)).status_code == 201
         assert await self._decide(sm, member_uid) == "completed"
         members = (await client.get("/api/v1/org/members", headers=owner)).json()
         assert len(members) == 1

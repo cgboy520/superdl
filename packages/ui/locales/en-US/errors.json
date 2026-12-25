@@ -22,6 +22,7 @@
     "kycNotAvailable": "Identity verification is not available on this site",
     "kycNotVerified": "This account has no verified identity",
     "kycScanExpired": "This QR code is no longer valid — generate a new one on the computer",
+    "kycUnderAge": "Identity verification is not open to people under {{age}}",
     "loginDisabled": "Sign-in to this account is turned off by your tenant's admins",
     "loginFailed": "Wrong password, or no password has been set",
     "phoneRegionNotAllowed": "This site only accepts phone numbers with dial codes: {{codes}}",

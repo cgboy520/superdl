@@ -31,7 +31,8 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     """A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when
-    no account holds it; that needs `accept_terms`."""
+    no account holds it; that needs `accept_terms`, which any sign-in records as the consent to
+    the current terms and privacy policy."""
 
     handle: NormalizedHandle
     code: str | None = Field(default=None, min_length=4, max_length=8)
@@ -48,7 +49,8 @@ class PasswordResetRequest(BaseModel):
 
 
 class HandleCodeRequest(BaseModel):
-    """Start binding or replacing a contact handle on the signed-in account."""
+    """The handle a signed-in account wants a code sent to: a new contact to bind, or one of its
+    own to confirm a deletion."""
 
     handle: NormalizedHandle
 
@@ -173,9 +175,10 @@ class KycScanFinishOut(BaseModel):
 
 
 class DeletionRequestCreate(BaseModel):
-    """Request deletion: retype one of the account's handles (email or phone) plus a reason."""
+    """Request deletion: a code sent to one of the account's own handles plus a reason."""
 
     handle: NormalizedHandle
+    code: str = CodeStr
     reason: str = Field(min_length=2, max_length=256)
 
 

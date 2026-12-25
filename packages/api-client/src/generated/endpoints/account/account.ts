@@ -416,7 +416,7 @@ export const getCreateDeletionRequestApiV1MeDeletionRequestPostUrl = () => {
 }
 
 /**
- * Request deletion (7-day cooling-off); one of the account's handles must be retyped.
+ * Request deletion (7-day cooling-off) with the code sent to one of the account's handles.
  * An existing pending request is returned unchanged (idempotent).
  * @summary Create Deletion Request
  */
@@ -466,6 +466,44 @@ export const cancelDeletionRequestApiV1MeDeletionRequestCancelPost = async ( opt
     method: 'POST'
 
 
+  }
+);}
+
+
+export const getRequestDeletionCodeApiV1MeDeletionRequestCodePostUrl = () => {
+
+
+
+
+  return `/api/v1/me/deletion-request/code`
+}
+
+/**
+ * Send the code that confirms a deletion request to one of the account's own handles.
+ * @summary Request Deletion Code
+ */
+export const requestDeletionCodeApiV1MeDeletionRequestCodePost = async (handleCodeRequest: HandleCodeRequest, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<void>(getRequestDeletionCodeApiV1MeDeletionRequestCodePostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(handleCodeRequest)
   }
 );}
 

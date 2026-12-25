@@ -23,6 +23,7 @@ from tests.helpers import (
     create_user_with_key,
     current_refresh_token,
     funded_user,
+    issue_code,
     refresh_via_cookie,
     seed_disk,
     seed_instance,
@@ -33,11 +34,17 @@ HANDLE = PHONE
 
 
 async def _create_request(
-    client: AsyncClient, headers: dict, handle: str = HANDLE, reason: str = "no longer needed"
+    client: AsyncClient,
+    sm: async_sessionmaker[AsyncSession],
+    headers: dict,
+    handle: str = HANDLE,
+    reason: str = "no longer needed",
 ):
+    """Request deletion with a code that was issued to the handle."""
+    await issue_code(sm, handle, "delete_account")
     return await client.post(
         "/api/v1/me/deletion-request",
-        json={"handle": handle, "reason": reason},
+        json={"handle": handle, "code": "123456", "reason": reason},
         headers=headers,
     )
 
@@ -56,16 +63,47 @@ async def _backdate_request(sm: async_sessionmaker[AsyncSession], user_id: int, 
 class TestCreate:
     async def test_handle_mismatch_400(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
-        resp = await _create_request(client, headers, handle="somebody-else@test.local")
+        resp = await _create_request(client, sm, headers, handle="somebody-else@test.local")
         assert resp.status_code == 400
         assert resp.json()["message_key"] == "account.deletionHandleMismatch"
 
+    async def test_needs_the_code_sent_to_an_own_handle(self, client: AsyncClient, sm):
+        """Fails when a signed-in session alone can request deletion, when a sign-in code passes,
+        or when a code goes to somebody else's handle."""
+        headers, _, _ = await create_user_with_key(client, PHONE)
+        await age_sms_codes(sm)
+        foreign = await client.post(
+            "/api/v1/me/deletion-request/code",
+            json={"handle": "somebody-else@test.local"},
+            headers=headers,
+        )
+        assert foreign.status_code == 400
+        assert foreign.json()["message_key"] == "account.deletionHandleMismatch"
+        body = {"handle": HANDLE, "code": "123456", "reason": "no longer needed"}
+        await issue_code(sm, HANDLE, "login")
+        refused = await client.post("/api/v1/me/deletion-request", json=body, headers=headers)
+        assert refused.status_code == 400
+        assert refused.json()["message_key"] == "account.codeInvalid"
+        await age_sms_codes(sm)
+        sent = await client.post(
+            "/api/v1/me/deletion-request/code", json={"handle": HANDLE}, headers=headers
+        )
+        assert sent.status_code == 204, sent.text
+        wrong = await client.post(
+            "/api/v1/me/deletion-request", json={**body, "code": "999999"}, headers=headers
+        )
+        assert wrong.json()["message_key"] == "account.codeInvalid"
+        async with sm() as session:
+            assert (await session.execute(select(AccountDeletionRequest.id))).first() is None
+        created = await client.post("/api/v1/me/deletion-request", json=body, headers=headers)
+        assert created.status_code == 201, created.text
+
     async def test_idempotent_returns_existing(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
-        first = await _create_request(client, headers, reason="first")
+        first = await _create_request(client, sm, headers, reason="first")
         assert first.status_code == 201, first.text
         assert first.json()["status"] == "pending"
-        second = await _create_request(client, headers, reason="second")
+        second = await _create_request(client, sm, headers, reason="second")
         assert second.status_code == 201
         assert second.json()["id"] == first.json()["id"]
         assert second.json()["reason"] == "first"
@@ -78,7 +116,7 @@ class TestCreate:
 
     async def test_get_returns_pending_with_cooldown(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
-        created = await _create_request(client, headers)
+        created = await _create_request(client, sm, headers)
         assert created.status_code == 201
         resp = await client.get("/api/v1/me/deletion-request", headers=headers)
         assert resp.status_code == 200
@@ -90,7 +128,7 @@ class TestCreate:
 class TestCancel:
     async def test_cancel_twice_409(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
-        assert (await _create_request(client, headers)).status_code == 201
+        assert (await _create_request(client, sm, headers)).status_code == 201
         first = await client.post("/api/v1/me/deletion-request/cancel", headers=headers)
         assert first.status_code == 200, first.text
         assert first.json()["status"] == "cancelled"
@@ -106,10 +144,10 @@ class TestCancel:
     async def test_reapply_after_cancel(self, client: AsyncClient, sm):
         """cancelled does not hold the partial unique index: a new request after cancelling."""
         headers, _, _ = await create_user_with_key(client, PHONE)
-        assert (await _create_request(client, headers)).status_code == 201
+        assert (await _create_request(client, sm, headers)).status_code == 201
         cancelled = await client.post("/api/v1/me/deletion-request/cancel", headers=headers)
         assert cancelled.status_code == 200
-        resp = await _create_request(client, headers)
+        resp = await _create_request(client, sm, headers)
         assert resp.status_code == 201
         assert resp.json()["status"] == "pending"
 
@@ -135,7 +173,7 @@ class TestCooldown:
     async def test_patrol_leaves_a_cooling_off_request_alone(self, client: AsyncClient, sm):
         """A request inside the cooling-off stays pending: the user can still cancel."""
         headers, user_id, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         await _backdate_request(sm, user_id, days=6)
         assert await deletion_patrol(sm) == {"completed": 0, "rejected": 0, "failed": 0}
         assert (await _request_row(sm, req_id)).status == "pending"
@@ -145,7 +183,7 @@ class TestCooldown:
 
     async def test_reject_not_limited_by_cooldown(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         admin = await admin_headers(sm, client)
         resp = await client.post(
             f"/api/admin/v1/deletion-requests/{req_id}/reject",
@@ -158,7 +196,7 @@ class TestCooldown:
 
     async def test_admin_rejection_tells_the_user_why(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         admin = await admin_headers(sm, client)
         await client.post(
             f"/api/admin/v1/deletion-requests/{req_id}/reject",
@@ -170,7 +208,7 @@ class TestCooldown:
     async def test_admin_cannot_approve(self, client: AsyncClient, sm):
         """Completing a deletion is the patrol's job; the approve route is gone."""
         headers, _, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         admin = await admin_headers(sm, client)
         resp = await client.post(
             f"/api/admin/v1/deletion-requests/{req_id}/approve", json={}, headers=admin
@@ -183,7 +221,7 @@ class TestPatrolBlockers:
 
     async def test_running_instance_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         _, uuid = await seed_instance(sm, user_id, status="running", wallet_credit=False)
         await _backdate_request(sm, user_id, days=8)
         assert await deletion_patrol(sm) == {"completed": 0, "rejected": 1, "failed": 0}
@@ -199,7 +237,7 @@ class TestPatrolBlockers:
         """released/failed instances and deleted data disks are terminal and not leftovers; the
         deleted account keeps no saved invoice title."""
         headers, user_id, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         await seed_instance(sm, user_id, status="released", wallet_credit=False)
         await seed_instance(sm, user_id, status="failed", wallet_credit=False)
         await seed_disk(sm, user_id, status="deleted")
@@ -219,7 +257,7 @@ class TestPatrolBlockers:
 
     async def test_active_disk_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await create_user_with_key(client, PHONE)
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         _, uuid = await seed_disk(sm, user_id, status="active")
         await _backdate_request(sm, user_id, days=8)
         assert (await deletion_patrol(sm))["rejected"] == 1
@@ -228,7 +266,7 @@ class TestPatrolBlockers:
 
     async def test_nonzero_balance_blocks(self, client: AsyncClient, sm):
         headers, user_id, _ = await funded_user(client, sm, PHONE, "88.00")
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         await _backdate_request(sm, user_id, days=8)
         assert (await deletion_patrol(sm))["rejected"] == 1
         req = await _request_row(sm, req_id)
@@ -238,7 +276,7 @@ class TestPatrolBlockers:
     async def test_rejected_request_is_not_decided_again(self, client: AsyncClient, sm):
         """A second patrol run finds nothing due: one rejection, one notification."""
         headers, user_id, _ = await funded_user(client, sm, PHONE, "5.00")
-        await _create_request(client, headers)
+        await _create_request(client, sm, headers)
         await _backdate_request(sm, user_id, days=8)
         assert (await deletion_patrol(sm))["rejected"] == 1
         assert await deletion_patrol(sm) == {"completed": 0, "rejected": 0, "failed": 0}
@@ -273,7 +311,7 @@ class TestPatrolCompletes:
         old_refresh = current_refresh_token(client)
         old_access = login.json()["access_token"]
 
-        req_id = (await _create_request(client, headers)).json()["id"]
+        req_id = (await _create_request(client, sm, headers)).json()["id"]
         await _backdate_request(sm, user_id, days=8)
         assert await deletion_patrol(sm) == {"completed": 1, "rejected": 0, "failed": 0}
         req = await _request_row(sm, req_id)
@@ -322,7 +360,7 @@ class TestPatrolCompletes:
         for _ in range(2):
             headers, user_id, _ = await create_user_with_key(client, PHONE)
             ids.append(user_id)
-            await _create_request(client, headers)
+            await _create_request(client, sm, headers)
             await _backdate_request(sm, user_id, days=8)
             assert (await deletion_patrol(sm))["completed"] == 1
             async with sm() as session:
@@ -363,7 +401,7 @@ class TestPatrolCompletes:
             await session.commit()
             done_id = done.id
         assert await stale_ticket_patrol(sm) == 1
-        await _create_request(client, headers)
+        await _create_request(client, sm, headers)
         await _backdate_request(sm, user_id, days=8)
         assert (await deletion_patrol(sm))["completed"] == 1
         async with sm() as session:
@@ -403,7 +441,7 @@ class TestPatrolCompletes:
                 update(Wallet).where(Wallet.user_id == user_id).values(balance=Decimal("0.00"))
             )
             await session.commit()
-        await _create_request(client, headers)
+        await _create_request(client, sm, headers)
         await _backdate_request(sm, user_id, days=8)
         assert (await deletion_patrol(sm))["completed"] == 1
         async with sm() as session:
@@ -420,7 +458,7 @@ class TestPatrolCompletes:
 class TestAdminRoles:
     async def test_admin_list_status_filter(self, client: AsyncClient, sm):
         headers, _, _ = await create_user_with_key(client, PHONE)
-        assert (await _create_request(client, headers)).status_code == 201
+        assert (await _create_request(client, sm, headers)).status_code == 201
         admin = await admin_headers(sm, client)
         pending = await client.get("/api/admin/v1/deletion-requests?status=pending", headers=admin)
         assert pending.status_code == 200

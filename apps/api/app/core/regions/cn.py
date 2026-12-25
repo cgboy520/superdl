@@ -2,6 +2,7 @@
 code (GB 32100) validators."""
 
 import re
+from datetime import date
 
 from app.core.regions.base import RegionRules
 
@@ -16,10 +17,20 @@ _ID_CHECK_CHARS = "10X98765432"
 _ID_NUMBER_PATTERN = re.compile(ID_NUMBER_RE)
 
 
+def id_birth_date(value: str) -> date | None:
+    """Birth date in a resident ID (characters 7-14); None when it is not a calendar date."""
+    digits = value.strip()[6:14]
+    try:
+        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+    except ValueError:
+        return None
+
+
 def validate_id_number(value: str) -> bool:
-    """18-character resident ID: shape plus the ISO 7064 MOD 11-2 check character (`x` accepted)."""
+    """18-character resident ID: shape, birth date and the ISO 7064 MOD 11-2 check character
+    (`x` accepted)."""
     candidate = value.strip().upper()
-    if not _ID_NUMBER_PATTERN.match(candidate):
+    if not _ID_NUMBER_PATTERN.match(candidate) or id_birth_date(candidate) is None:
         return False
     total = sum(int(d) * w for d, w in zip(candidate[:17], _ID_WEIGHTS, strict=True))
     return _ID_CHECK_CHARS[total % 11] == candidate[17]

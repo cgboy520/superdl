@@ -359,13 +359,30 @@ async def kyc_scan_finish(
     return KycScanFinishOut(state=outcome.state)
 
 
+@router.post("/me/deletion-request/code", status_code=status.HTTP_204_NO_CONTENT)
+async def request_deletion_code(
+    body: HandleCodeRequest, user: CurrentUser, session: DbSession, request: Request
+) -> Response:
+    """Send the code that confirms a deletion request to one of the account's own handles."""
+    await deletion.request_deletion_code(
+        session,
+        user,
+        parse_handle(body.handle),
+        client_ip=client_ip(request),
+        locale=_locale_of(request),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/me/deletion-request", status_code=status.HTTP_201_CREATED)
 async def create_deletion_request(
     body: DeletionRequestCreate, user: CurrentUser, session: DbSession, request: Request
 ) -> DeletionRequestOut:
-    """Request deletion (7-day cooling-off); one of the account's handles must be retyped.
+    """Request deletion (7-day cooling-off) with the code sent to one of the account's handles.
     An existing pending request is returned unchanged (idempotent)."""
-    req = await deletion.request_deletion(session, user, handle=body.handle, reason=body.reason)
+    req = await deletion.request_deletion(
+        session, user, handle=parse_handle(body.handle), code=body.code, reason=body.reason
+    )
     set_audit_target(request, f"user:{user.id}", detail={"action": "account_deletion_request"})
     return DeletionRequestOut.model_validate(req)
 

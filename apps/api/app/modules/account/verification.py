@@ -33,7 +33,7 @@ from app.modules.account.models import VerificationCode
 
 logger = get_logger(__name__)
 
-CodePurpose = Literal["register", "login", "reset_password", "bind_handle"]
+CodePurpose = Literal["register", "login", "reset_password", "bind_handle", "delete_account"]
 
 MOCK_CODE = "123456"
 MAX_CODE_ATTEMPTS = 5

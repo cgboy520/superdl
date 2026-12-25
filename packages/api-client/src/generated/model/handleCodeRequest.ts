@@ -6,7 +6,8 @@
  */
 
 /**
- * Start binding or replacing a contact handle on the signed-in account.
+ * The handle a signed-in account wants a code sent to: a new contact to bind, or one of its
+ * own to confirm a deletion.
  */
 export interface HandleCodeRequest {
   /**

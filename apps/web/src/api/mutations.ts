@@ -79,6 +79,7 @@ import {
   releaseInstanceApiV1InstancesUuidDelete,
   removePhoneApiV1MeHandlesPhoneDelete,
   renameInstanceApiV1InstancesUuidPatch,
+  requestDeletionCodeApiV1MeDeletionRequestCodePost,
   requestHandleCodeApiV1MeHandlesCodePost,
   renewInstanceApiV1InstancesUuidRenewPost,
   resetJupyterTokenApiV1InstancesUuidResetJupyterTokenPost,
@@ -203,6 +204,11 @@ export const useSendVerificationCode = (o?: { onSuccess?: () => void; silentErro
   });
 export const useRequestHandleCode = (o?: { onSuccess?: () => void; silentError?: boolean }) =>
   useApiMutation((body: HandleCodeRequest) => requestHandleCodeApiV1MeHandlesCodePost(body), {
+    ...o,
+    invalidates: [],
+  });
+export const useRequestDeletionCode = (o?: { onSuccess?: () => void; silentError?: boolean }) =>
+  useApiMutation((body: HandleCodeRequest) => requestDeletionCodeApiV1MeDeletionRequestCodePost(body), {
     ...o,
     invalidates: [],
   });

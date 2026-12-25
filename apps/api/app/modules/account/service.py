@@ -21,7 +21,6 @@ from app.core.metrics import LOGIN_FAILED_TOTAL, USER_SIGNUP_TOTAL
 from app.core.pagination import RawPage, clamp_limit, decode_cursor_int, slice_page
 from app.core.platform_config import get_runtime_config
 from app.core.ratelimit import check_rate_limit, clear_rate_limit, read_hits
-from app.core.regions import cn
 from app.core.security import (
     create_token,
     decode_token,
@@ -34,7 +33,11 @@ from app.core.sqlutil import like_escape
 from app.core.timeutil import ensure_utc, local_day_range, now_utc
 from app.modules.account import verification
 from app.modules.account.kyc import mask_id_name, mask_identity
-from app.modules.account.kycflow import clear_kyc_pending, ensure_identity_capacity
+from app.modules.account.kycflow import (
+    checked_identity,
+    clear_kyc_pending,
+    ensure_identity_capacity,
+)
 from app.modules.account.models import (
     SshKey,
     UsedRefreshToken,
@@ -201,7 +204,7 @@ async def _create_account(
     )
     session.add(user)
     await session.flush()
-    await legal_service.record_registration_consents(session, user.id, client_ip)
+    await legal_service.record_consents(session, user.id, client_ip)
     await session.commit()
     await session.refresh(user)
     USER_SIGNUP_TOTAL.inc()
@@ -324,7 +327,8 @@ async def login(
     accept_terms: bool = False,
     client_ip: str | None = None,
 ) -> TokenPair:
-    """Password or code login; a code wins over a password and may sign up (`TokenPair.created`).
+    """Password or code login; a code wins over a password and may sign up (`TokenPair.created`);
+    `accept_terms` records the consent to the current terms and privacy policy.
     The password path counts the four buckets before bcrypt and then decides; failures leave a
     trace; success refunds the pre-count, resets the pair bucket and checks for anomalies. The
     code path counts only after a failure."""
@@ -367,6 +371,9 @@ async def login(
             key="account.loginDisabled",
             http_status=status.HTTP_403_FORBIDDEN,
         )
+    if accept_terms and not created:
+        await legal_service.record_consents(session, user.id, client_ip)
+        await session.commit()
     pair = _issue_tokens(user)
     pair.created = created
     return pair
@@ -693,9 +700,7 @@ async def admin_set_kyc(
     verification is switched on. The form validation and the per-identity account limit of
     the console start apply; only the masked identity and its digest are stored. No commit."""
     user = await _kyc_editable_user(session, user_id)
-    if not cn.validate_id_number(identity_number):
-        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
-    identity_number = identity_number.strip().upper()
+    identity_number = checked_identity(identity_number)
     digest_candidates = hash_kyc_identity_candidates(identity_number)
     await ensure_identity_capacity(session, user, digest_candidates)
     user.kyc_name = full_name.strip()

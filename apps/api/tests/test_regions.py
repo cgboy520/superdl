@@ -35,6 +35,7 @@ class TestCnIdNumber:
             "1101051949123100",
             "11010519491231002XY",
             "abcdefghijklmnopqr",
+            "110101199013010004",  # month 13, correct check character
             "١١٠١٠٥١٩٤٩١٢٣١٠٠٢X",  # Arabic-Indic digits are not GB 11643 digits
         ],
     )

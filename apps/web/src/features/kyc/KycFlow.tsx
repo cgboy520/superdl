@@ -15,7 +15,7 @@ import { useCompleteKyc, useStartKyc } from "../../api/mutations";
 import { clockText } from "../../lib/clock";
 import { isHandheld } from "../../lib/device";
 import { requestAutoStart } from "../../lib/faceVerify";
-import { ID_NUMBER_RE, isIdNumber } from "../../lib/idNumber";
+import { ID_NUMBER_RE, isIdNumber, isOldEnough, KYC_MIN_AGE } from "../../lib/idNumber";
 import { useLeavePage } from "../../lib/useLeavePage";
 import { HelpLink } from "../help/HelpLink";
 import { forgetQrAttempt, readQrAttempt, saveQrAttempt, type QrAttempt } from "./qrAttempt";
@@ -198,7 +198,10 @@ function KycForm({
             validator: (_, value: string | undefined) => {
               const id = (value ?? "").trim();
               if (!ID_NUMBER_RE.test(id)) return Promise.reject(new Error(t("settings.idNumberRule")));
-              return isIdNumber(id) ? Promise.resolve() : Promise.reject(new Error(t("settings.idNumberChecksum")));
+              if (!isIdNumber(id)) return Promise.reject(new Error(t("settings.idNumberChecksum")));
+              return isOldEnough(id)
+                ? Promise.resolve()
+                : Promise.reject(new Error(t("settings.idNumberUnderAge", { age: KYC_MIN_AGE })));
             },
           },
         ]}

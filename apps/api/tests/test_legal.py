@@ -4,7 +4,7 @@ version flow (draft → edit → publish → archive) including the seeded en-US
 import hashlib
 
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.audit import AuditLog
@@ -87,6 +87,36 @@ class TestRegistrationConsents:
             assert row.version == 1
             assert row.client_ip
             assert row.accepted_at is not None
+
+
+class TestSignInConsents:
+    async def test_each_version_is_recorded_once(
+        self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]
+    ):
+        """Fails when a sign-in that accepts the terms leaves no trace of the version in force,
+        or adds a row at every sign-in."""
+        email, password = "u13800000032@test.local", "secret123456"
+        user_id = (await register(client, email, password=password))["user"]["id"]
+
+        async def sign_in(accept: bool) -> list[tuple[str, int]]:
+            body = {"handle": email, "password": password, "accept_terms": accept}
+            assert (await client.post("/api/v1/auth/login", json=body)).status_code == 200
+            async with sm() as session:
+                rows = await session.execute(
+                    select(UserConsent.doc_key, UserConsent.version)
+                    .where(UserConsent.user_id == user_id)
+                    .order_by(UserConsent.id)
+                )
+                return [(doc_key, version) for doc_key, version in rows]
+
+        first = [("terms", 1), ("privacy", 1)]
+        assert await sign_in(True) == first
+        async with sm() as session:
+            await session.execute(update(LegalDocVersion).values(version=2))
+            await session.commit()
+        assert await sign_in(False) == first
+        assert await sign_in(True) == [*first, ("terms", 2), ("privacy", 2)]
+        assert await sign_in(True) == [*first, ("terms", 2), ("privacy", 2)]
 
 
 class TestVersionFlow:

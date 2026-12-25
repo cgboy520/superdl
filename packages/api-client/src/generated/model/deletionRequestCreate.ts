@@ -6,9 +6,14 @@
  */
 
 /**
- * Request deletion: retype one of the account's handles (email or phone) plus a reason.
+ * Request deletion: a code sent to one of the account's own handles plus a reason.
  */
 export interface DeletionRequestCreate {
+  /**
+     * @minLength 4
+     * @maxLength 8
+     */
+  code: string;
   /**
      * Login handle: an email address, an E.164 phone number or a tenant username (<tenant code>.<name>)
      * @maxLength 254

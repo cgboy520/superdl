@@ -22,7 +22,7 @@ from app.core.logging import get_logger
 from app.core.platform_config import get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.regions import cn
-from app.core.timeutil import ensure_utc, now_utc
+from app.core.timeutil import billing_local_date, ensure_utc, now_utc
 from app.modules.account.kyc import (
     KycError,
     KycOutcome,
@@ -36,6 +36,8 @@ from app.modules.account.models import User
 logger = get_logger(__name__)
 
 #: How long the QR code can be scanned.
+#: Full years of age identity verification requires.
+KYC_MIN_AGE = 14
 KYC_SCAN_TTL = timedelta(minutes=10)
 #: How long a face verification started on the phone can be settled (the provider page lives 30
 #: minutes).
@@ -130,16 +132,29 @@ def _web_url(path: str) -> str:
     return f"{get_settings().web_base_url.rstrip('/')}{path}"
 
 
+def checked_identity(identity_number: str) -> str:
+    """The normalised PRC ID number; malformed or held by someone under KYC_MIN_AGE → 400."""
+    if not cn.validate_id_number(identity_number):
+        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
+    born = cn.id_birth_date(identity_number)
+    assert born is not None
+    today = billing_local_date(now_utc())
+    age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+    if age < KYC_MIN_AGE:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR, key="account.kycUnderAge", params={"age": KYC_MIN_AGE}
+        )
+    return identity_number.strip().upper()
+
+
 async def start_kyc(
     session: AsyncSession, user: User, *, full_name: str, identity_number: str
 ) -> tuple[str, datetime]:
-    """Validate name and PRC ID number, the per-identity cap and the switches, then open a scan
+    """Validate name, PRC ID number and age, the per-identity cap and the switches, then open a scan
     attempt. Returns the URL the QR code carries (`/kyc/scan#<token>`, the token in the fragment
     never reaches server logs) and its expiry; a new attempt voids the previous QR code."""
     await _ensure_kyc_open(session, user)
-    if not cn.validate_id_number(identity_number):
-        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.kycIdentityInvalid")
-    identity_number = identity_number.strip().upper()
+    identity_number = checked_identity(identity_number)
     await check_rate_limit(f"real-name-qr:{user.id}", max_attempts=10, window_seconds=3600.0)
     digest_candidates = hash_kyc_identity_candidates(identity_number)
     await ensure_identity_capacity(session, user, digest_candidates)

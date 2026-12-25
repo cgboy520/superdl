@@ -488,6 +488,7 @@
     "rename_instance": "Rename instance",
     "rename_org": "Rename organization",
     "renew_instance": "Renew instance",
+    "request_deletion_code": "Request code for account deletion",
     "request_handle_code": "Request code for phone or email",
     "request_invoice_reverse": "Request invoice red-flush",
     "reset_jupyter_token": "Reset Jupyter token",

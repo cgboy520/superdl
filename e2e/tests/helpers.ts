@@ -61,6 +61,7 @@ export function genEd25519Key(): string {
 export async function registerViaUi(page: Page, email: string): Promise<void> {
   await page.goto("/login");
   await page.getByLabel("邮箱或手机号").fill(email);
+  await page.getByRole("checkbox").check();
   const codeSent = page.waitForResponse((r) => r.url().includes("/api/v1/auth/verification-code"));
   await page.getByRole("button", { name: "获取验证码" }).click();
   expect((await codeSent).status()).toBe(204);

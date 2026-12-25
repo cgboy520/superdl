@@ -3,16 +3,16 @@ import { App } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useRequestHandleCode, useSendVerificationCode } from "../api/mutations";
+import { useRequestDeletionCode, useRequestHandleCode, useSendVerificationCode } from "../api/mutations";
 import { CaptchaDismissedError, requestCaptchaToken } from "./captcha";
 
 const RESEND_SECONDS = 60;
 
-export type CodePurpose = VerificationCodeRequest["purpose"] | "bind_handle";
+export type CodePurpose = VerificationCodeRequest["purpose"] | "bind_handle" | "delete_account";
 
 /** Send a verification code to an email or E.164 phone handle with a 60 s resend countdown.
- *  Public purposes go through CAPTCHA (when enabled) and `/auth/verification-code`; `bind_handle`
- *  uses the signed-in `/me/handles/code` route. `sending` spans the CAPTCHA and the request;
+ *  Public purposes go through CAPTCHA (when enabled) and `/auth/verification-code`; `bind_handle` and
+ *  `delete_account` use the signed-in `/me/handles/code` and `/me/deletion-request/code` routes. `sending` spans the CAPTCHA and the request;
  *  `send` is ignored meanwhile. */
 export function useVerificationCode(purpose: CodePurpose, sentText: string) {
   const { t } = useTranslation();
@@ -41,9 +41,10 @@ export function useVerificationCode(purpose: CodePurpose, sentText: string) {
   };
   const sendPublic = useSendVerificationCode({ onSuccess: started });
   const sendBind = useRequestHandleCode({ onSuccess: started });
+  const sendDeletion = useRequestDeletionCode({ onSuccess: started });
   const deliver = async (handle: string): Promise<void> => {
-    if (purpose === "bind_handle") {
-      await sendBind.mutateAsync({ handle });
+    if (purpose === "bind_handle" || purpose === "delete_account") {
+      await (purpose === "bind_handle" ? sendBind : sendDeletion).mutateAsync({ handle });
       return;
     }
     let captcha_token: string | undefined;
