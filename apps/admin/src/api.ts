@@ -36,7 +36,10 @@ import {
   adminGpuModelAggregatesApiAdminV1ClusterGpuModelsGet,
   adminGetPoliciesApiAdminV1PoliciesGet,
   adminTestRegistryApiAdminV1PlatformConfigTestRegistryPost,
+  adminListMailTemplatesApiAdminV1MailTemplatesGet,
   adminTestEmailApiAdminV1PlatformConfigTestEmailPost,
+  adminTestMailTemplateApiAdminV1MailTemplatesKindTestPost,
+  adminUpdateMailTemplateApiAdminV1MailTemplatesKindPut,
   adminTestSmsApiAdminV1PlatformConfigTestSmsPost,
   adminUpdatePlatformConfigApiAdminV1PlatformConfigPut,
   adminListDeadTasksApiAdminV1OutboxDeadGet,
@@ -201,6 +204,11 @@ import type {
   PlatformConfigUpdateRequest,
   PolicyUpdateRequest,
   EmailTestRequest,
+  MailCopyOut,
+  MailTemplateOut,
+  MailTemplateOutKind as MailKind,
+  MailTemplateTest,
+  MailTemplateUpdate,
   SmsTestRequest,
   InvoiceFileUpload,
   InvoiceIssue,
@@ -1245,6 +1253,21 @@ export const useTestSms = adminMutation((v: { data: SmsTestRequest }) =>
 );
 export const useTestEmail = adminMutation((v: { data: EmailTestRequest }) =>
   adminTestEmailApiAdminV1PlatformConfigTestEmailPost(v.data),
+);
+
+export type { MailCopyOut, MailKind, MailTemplateOut };
+
+/** Notification mails: switch, copy per locale, sample values. */
+export function useMailTemplates() {
+  return useKeyedQuery(["admin", "mail-templates"], () => adminListMailTemplatesApiAdminV1MailTemplatesGet());
+}
+
+export const useUpdateMailTemplate = adminMutation((v: { kind: MailKind; data: MailTemplateUpdate }) =>
+  adminUpdateMailTemplateApiAdminV1MailTemplatesKindPut(v.kind, v.data),
+);
+
+export const useTestMailTemplate = adminMutation((v: { kind: MailKind; data: MailTemplateTest }) =>
+  adminTestMailTemplateApiAdminV1MailTemplatesKindTestPost(v.kind, v.data),
 );
 
 export function useAdminAccounts() {

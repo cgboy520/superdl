@@ -40,6 +40,7 @@ from app.modules.billing.payment_channels import (
     get_channel,
 )
 from app.modules.billing.schemas import RechargeOut
+from app.modules.notify import service as notify_service
 
 logger = get_logger(__name__)
 
@@ -250,7 +251,7 @@ async def _credit_paid_order(
     order.channel_txn_id = channel_txn_id
     order.paid_at = now_utc()
     await session.flush()
-    await wallet.credit(
+    credited = await wallet.credit(
         session,
         order.user_id,
         order.amount,
@@ -258,6 +259,16 @@ async def _credit_paid_order(
         ref_type="order",
         ref_id=order.order_no,
         remark=remark,
+    )
+    await notify_service.queue_mail(
+        session,
+        order.user_id,
+        "recharge",
+        {
+            "amount": money_label(order.amount, order.currency),
+            "balance": money_label(wallet.available_of(credited)),
+            "order_no": order.order_no,
+        },
     )
 
 

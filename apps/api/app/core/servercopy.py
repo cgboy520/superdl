@@ -1,4 +1,5 @@
-"""Server-rendered user-facing copy (in-app notifications, admin alerts, ledger remarks).
+"""Server-rendered user-facing copy (in-app notifications, notification mails, admin alerts, ledger
+remarks).
 
 These strings are stored rendered and read later by any client, so they are rendered in the
 deployment's audience language - the compliance profile's default locale - not the request
@@ -274,6 +275,93 @@ _COPY: dict[str, dict[str, str]] = {
     "notify.subscription.default": {
         "en-US": "Subscription notice",
         "zh-CN": "包周期通知",  # cjk-ok
+    },
+    "mail.low_balance.subject": {
+        "en-US": "Your {site} balance is running low",
+        "zh-CN": "{site} 余额不足提醒",  # cjk-ok
+    },
+    "mail.low_balance.body": {
+        "en-US": (
+            "Hello,\n\nYour balance is {balance} and lasts for about {remaining}. Your instances"
+            " stop once it is used up, so please top up in time."
+        ),
+        "zh-CN": (
+            "您好，\n\n您的余额剩余 {balance}，预计还能使用 {remaining}。"  # cjk-ok
+            "余额用完后实例会停机，请及时充值。"  # cjk-ok
+        ),
+    },
+    "mail.arrears_stop.subject": {
+        "en-US": "Your {site} instances have stopped",
+        "zh-CN": "{site} 实例已停机",  # cjk-ok
+    },
+    "mail.arrears_stop.body": {
+        "en-US": (
+            "Hello,\n\nYour balance is used up and your running instances were stopped. The"
+            " current balance is {balance}.\n\nStart them again after topping up. Instances that"
+            " stay in arrears are frozen and then reclaimed, which erases the instance disk."
+        ),
+        "zh-CN": (
+            "您好，\n\n您的余额已用完，运行中的实例已自动停机。当前余额 {balance}。\n\n"  # cjk-ok
+            "充值后可以重新开机。长时间欠费的实例会被冻结并回收，"  # cjk-ok
+            "实例盘数据会被清除。"  # cjk-ok
+        ),
+    },
+    "mail.subscription_expiring.subject": {
+        "en-US": "Your {site} instance expires soon",
+        "zh-CN": "{site} 实例即将到期",  # cjk-ok
+    },
+    "mail.subscription_expiring.body": {
+        "en-US": (
+            "Hello,\n\nInstance {instance} expires at {expires}, {days} days from now. It stops"
+            " automatically on expiry, so please renew in time."
+        ),
+        "zh-CN": (
+            "您好，\n\n实例 {instance} 将于 {expires} 到期，还剩 {days} 天。"  # cjk-ok
+            "到期后会自动停机，请及时续费。"  # cjk-ok
+        ),
+    },
+    "mail.recharge.subject": {
+        "en-US": "Your {site} top-up has arrived",
+        "zh-CN": "{site} 充值到账",  # cjk-ok
+    },
+    "mail.recharge.body": {
+        "en-US": (
+            "Hello,\n\nYour top-up of {amount} has arrived. The current balance is {balance}."
+            "\n\nOrder number: {order_no}"
+        ),
+        "zh-CN": (
+            "您好，\n\n您充值的 {amount} 已到账，当前余额 {balance}。\n\n"  # cjk-ok
+            "订单号：{order_no}"  # cjk-ok
+        ),
+    },
+    "mail.retention_warn.subject": {
+        "en-US": "Your stopped {site} instance will be released soon",
+        "zh-CN": "{site} 停机实例即将释放",  # cjk-ok
+    },
+    "mail.retention_warn.body": {
+        "en-US": (
+            "Hello,\n\nInstance {instance} has been stopped for more than {stopped_days} days."
+            " After {release_days} days it is released automatically, which erases the instance"
+            " disk; data disks are not affected.\n\nTo keep it, start it or back up your data"
+            " first."
+        ),
+        "zh-CN": (
+            "您好，\n\n实例 {instance} 已停机超过 {stopped_days} 天。"  # cjk-ok
+            "停机满 {release_days} 天会自动释放，实例盘数据会被清除，"  # cjk-ok
+            "数据盘不受影响。\n\n如需保留，请开机或先备份数据。"  # cjk-ok
+        ),
+    },
+    "mail.button.top_up": {"en-US": "Top up", "zh-CN": "去充值"},  # cjk-ok
+    "mail.button.view_instance": {"en-US": "View instance", "zh-CN": "查看实例"},  # cjk-ok
+    "mail.button.view_billing": {"en-US": "View billing", "zh-CN": "查看账单"},  # cjk-ok
+    "mail.value.hours": {"en-US": "{hours} hours", "zh-CN": "{hours} 小时"},  # cjk-ok
+    "mail.test.subject": {
+        "en-US": "{site} notification mail test",
+        "zh-CN": "{site} 通知邮件测试",  # cjk-ok
+    },
+    "mail.test.body": {
+        "en-US": "Notification mail works: this message went through the SMTP server.",
+        "zh-CN": "通知邮件可以正常发送，本邮件经 SMTP 服务器发出。",  # cjk-ok
     },
     "notify.preempted.title": {
         "en-US": "Spot instance about to be reclaimed",
@@ -804,6 +892,12 @@ def copy(key: str, *, locale: str | None = None, **params: object) -> str:
     table = _COPY[key]
     loc = locale or current_profile().default_locale
     return (table.get(loc) or table[DEFAULT_LOCALE]).format(**params)
+
+
+def copy_template(key: str, *, locale: str) -> str:
+    """The copy for key with its placeholders left in."""
+    table = _COPY[key]
+    return table.get(locale) or table[DEFAULT_LOCALE]
 
 
 _PAYMENT_CHANNELS: dict[str, dict[str, str]] = {

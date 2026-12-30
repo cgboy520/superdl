@@ -9,6 +9,7 @@ from app.modules.adminapi import (
     router_finance,
     router_health,
     router_legal,
+    router_mail,
     router_netgw,
     router_nodes,
     router_ops,
@@ -28,6 +29,7 @@ router.include_router(router_finance.router)
 router.include_router(router_health.router)
 router.include_router(router_tenants.router)
 router.include_router(router_legal.router)
+router.include_router(router_mail.router)
 router.include_router(router_netgw.router)
 router.include_router(router_orgs.router)
 router.include_router(router_publicip.router)

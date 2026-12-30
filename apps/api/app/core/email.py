@@ -1,6 +1,7 @@
-"""Email channel for verification codes (Protocol + factory): `mock` logs, `smtp` delivers the
-built-in copy through aiosmtplib, `aliyun` sends the Direct Mail template `email_template_verify`
-(variable `VerifyCode`) through SingleSendMail. Settings come from the platform config center."""
+"""Email channel for verification codes (Protocol + factory) and the SMTP server of the notification
+mails (`build_smtp_channel`). Codes: `mock` logs, `smtp` delivers the built-in copy, `aliyun` sends
+the Direct Mail template `email_template_verify` (variable `VerifyCode`) through SingleSendMail.
+Settings come from the platform config center."""
 
 import json
 from email.headerregistry import Address
@@ -44,6 +45,10 @@ async def ensure_email_platform_quota(kind: EmailQuotaKind = "verify") -> None:
 
 class EmailError(RuntimeError):
     """The mail server refused or the connection failed."""
+
+
+class EmailRecipientRefusedError(EmailError):
+    """The server refuses the recipient for good; sending again does not help."""
 
 
 class EmailChannel(Protocol):
@@ -179,6 +184,13 @@ class SmtpEmailChannel:
             await aiosmtplib.send(
                 self.build_message(to, subject, text, html), **self.connect_kwargs()
             )
+        except aiosmtplib.SMTPRecipientsRefused as exc:
+            kind = (
+                EmailRecipientRefusedError
+                if all(r.code >= 500 for r in exc.recipients)
+                else EmailError
+            )
+            raise kind(f"smtp send failed: {exc}") from exc
         except (aiosmtplib.SMTPException, OSError) as exc:
             raise EmailError(f"smtp send failed: {exc}") from exc
 
@@ -219,6 +231,11 @@ def build_email_channel(cfg: RuntimeConfig) -> EmailChannel:
             template_id=cfg.email_template_verify,
             sender=sender_of(cfg),
         )
+    return build_smtp_channel(cfg)
+
+
+def build_smtp_channel(cfg: RuntimeConfig) -> SmtpEmailChannel:
+    """The SMTP server of the notification mails, also of the codes with `email_provider=smtp`."""
     if not (cfg.smtp_host and cfg.email_from):
         raise EmailError("SMTP email configuration incomplete (smtp_host / email_from)")
     security: SmtpSecurity = cfg.smtp_security  # type: ignore[assignment]

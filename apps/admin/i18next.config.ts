@@ -15,6 +15,8 @@ export default defineConfig({
     ignoreNamespaces: ["shared", "errors", "ops"],
     preservePatterns: [
       "menu.*",
+      "settings.mail.kind.*",
+      "settings.mail.variable.*",
       "roles.*",
       "monitoring.panel.*",
       "monitoring.series.*",

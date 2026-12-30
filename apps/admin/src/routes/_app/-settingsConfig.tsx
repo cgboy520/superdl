@@ -13,10 +13,12 @@ import { HelpLink } from "../../components/HelpLink";
 import { settingsSectionOfGroup, type SettingsSection } from "../../lib/links";
 import { useOps } from "../../lib/ops";
 import { ConfigField, useSettingsCopy } from "./-settingsFields";
+import { MailCards } from "./-settingsMail";
 import {
   brokenPairs,
   cardsOfSection,
   changedEntries,
+  type ConfigCard,
   CHANNEL_HELP,
   type ConfigGroup,
   type ConfigWarning,
@@ -240,15 +242,44 @@ export function ConfigSection({
       </Card>
     );
   }
-  const value = effectiveValues(config.byKey, config.draft);
   const cards = cardsOfSection(section, config.items);
-  const keys = cards.flatMap((card) => card.items.map((it) => it.key));
-  const dirty = changedEntries(config.draft, config.byKey).some(([k]) => keys.includes(k));
   const incomplete = sectionLevel(section, config) !== null;
   const help = sectionHelp(section);
   return (
     <Card title={title} extra={incomplete ? <Tag color="warning">{t("settings.incomplete")}</Tag> : null}>
       <PendingLines section={section} config={config} onGo={onGo} />
+      {section === "email" ? (
+        <MailCards config={config} />
+      ) : (
+        <SectionForm section={section} cards={cards} config={config} />
+      )}
+      {help && (
+        <div>
+          <HelpLink topic={help}>
+            {CREDENTIAL_SECTIONS.includes(section) ? t("settings.help.credentials") : t("settings.help.meaning")}
+          </HelpLink>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Fields of a section with one save for all of them, plus its test. */
+function SectionForm({
+  section,
+  cards,
+  config,
+}: {
+  section: SettingsSection;
+  cards: ConfigCard[];
+  config: ConfigState;
+}) {
+  const { t } = useTranslation(["admin", "shared"]);
+  const value = effectiveValues(config.byKey, config.draft);
+  const keys = cards.flatMap((card) => card.items.map((it) => it.key));
+  const dirty = changedEntries(config.draft, config.byKey).some(([k]) => keys.includes(k));
+  return (
+    <>
       {cards.map((card) => {
         const fields = (
           <Form layout="vertical">
@@ -288,13 +319,6 @@ export function ConfigSection({
           <SectionTest section={section} blocked={dirty ? t("settings.test.saveFirst") : undefined} />
         )}
       </Space>
-      {help && (
-        <div>
-          <HelpLink topic={help}>
-            {CREDENTIAL_SECTIONS.includes(section) ? t("settings.help.credentials") : t("settings.help.meaning")}
-          </HelpLink>
-        </div>
-      )}
-    </Card>
+    </>
   );
 }

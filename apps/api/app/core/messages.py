@@ -550,6 +550,7 @@ MESSAGES: dict[str, str] = {
         "Cluster storage is not ready, so this cannot be provisioned right now — please contact "
         "platform operations"
     ),
+    "notify.mailVariableUnknown": "There is no variable {name}",
     "orchestrator.accessNeedsRunning": "Connection info is available while the instance is running",
     "orchestrator.convertNeedsRunningOrStopped": (
         "Only running or stopped instances can be converted to a subscription"

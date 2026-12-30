@@ -1,13 +1,13 @@
-/** Tests of a settings section against the saved configuration: test email / SMS, registry and cluster probes; the result shows inline. */
+/** Tests of a settings section against the saved configuration: test SMS, registry and cluster probes; the result shows inline. */
 
-import { Input, Space, Typography } from "antd";
+import { Flex, Input, Space, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { fontSize, space, useApiErrorText } from "@superdl/ui";
 import { GatedButton } from "@superdl/ui/components";
 
-import { useTestClusterConnection, useTestEmail, useTestRegistry, useTestSms } from "../../api";
+import { useTestClusterConnection, useTestRegistry, useTestSms } from "../../api";
 import type { SettingsSection } from "../../lib/links";
 
 interface TestResult {
@@ -36,47 +36,57 @@ const RECIPIENT = {
   sms: { pattern: /^\+[1-9]\d{6,14}$/, maxLength: 16, width: 200, example: "+14155550123" },
 } as const;
 
-function SendTest({ kind, blocked }: { kind: "email" | "sms"; blocked?: string }) {
+/** Recipient and "Send test"; send = the call that delivers to it. */
+export function SendTest({
+  kind,
+  blocked,
+  send,
+}: {
+  kind: "email" | "sms";
+  blocked?: string;
+  send: (to: string) => Promise<unknown>;
+}) {
   const { t } = useTranslation();
   const errText = useApiErrorText();
   const [to, setTo] = useState("");
   const [result, setResult] = useState<TestResult | null>(null);
-  const email = useTestEmail();
-  const sms = useTestSms();
+  const [sending, setSending] = useState(false);
   const rule = RECIPIENT[kind];
-  const send = async () => {
+  const run = async () => {
     setResult(null);
+    setSending(true);
     try {
-      if (kind === "email") await email.mutateAsync({ data: { email: to } });
-      else await sms.mutateAsync({ data: { phone: to } });
+      await send(to);
       setResult({ ok: true, text: t("settings.test.sent") });
     } catch (e) {
       setResult({ ok: false, text: errText(e, t("settings.test.failed")) });
+    } finally {
+      setSending(false);
     }
   };
   return (
-    <Space size={space.sm} wrap>
-      <Space.Compact>
+    <Flex gap={space.sm} align="center" wrap style={{ minWidth: 0, maxWidth: "100%" }}>
+      <Space.Compact style={{ maxWidth: "100%" }}>
         <Input
-          style={{ width: rule.width }}
+          style={{ width: rule.width, flexShrink: 1, minWidth: 0 }}
           aria-label={kind === "email" ? t("settings.test.email") : t("settings.test.phone")}
           placeholder={rule.example}
           maxLength={rule.maxLength}
           value={to}
           onChange={(e) => setTo(e.target.value.trim())}
         />
-        <GatedButton
-          reason={blocked}
-          disabled={!rule.pattern.test(to)}
-          loading={email.isPending || sms.isPending}
-          onClick={() => void send()}
-        >
+        <GatedButton reason={blocked} disabled={!rule.pattern.test(to)} loading={sending} onClick={() => void run()}>
           {t("settings.test.send")}
         </GatedButton>
       </Space.Compact>
       <ResultLine result={result} />
-    </Space>
+    </Flex>
   );
+}
+
+function SmsTest({ blocked }: { blocked?: string }) {
+  const sms = useTestSms();
+  return <SendTest kind="sms" blocked={blocked} send={(phone) => sms.mutateAsync({ data: { phone } })} />;
 }
 
 function RegistryTest({ blocked }: { blocked?: string }) {
@@ -136,10 +146,8 @@ function ClusterTest({ blocked }: { blocked?: string }) {
 /** The test action of a section; blocked = why it cannot run yet (unsaved changes). */
 export function SectionTest({ section, blocked }: { section: SettingsSection; blocked?: string }) {
   switch (section) {
-    case "email":
-      return <SendTest kind="email" blocked={blocked} />;
     case "sms":
-      return <SendTest kind="sms" blocked={blocked} />;
+      return <SmsTest blocked={blocked} />;
     case "registry":
       return <RegistryTest blocked={blocked} />;
     case "cluster":
@@ -150,5 +158,5 @@ export function SectionTest({ section, blocked }: { section: SettingsSection; bl
 }
 
 export function hasSectionTest(section: SettingsSection): boolean {
-  return section === "email" || section === "sms" || section === "registry" || section === "cluster";
+  return section === "sms" || section === "registry" || section === "cluster";
 }

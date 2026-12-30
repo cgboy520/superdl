@@ -45,6 +45,7 @@ from tests.helpers import (
     provision_running,
     seed_instance,
     seed_node_spec,
+    set_platform_setting,
 )
 
 pytestmark = pytest.mark.usefixtures("fake")
@@ -498,10 +499,18 @@ class TestRetentionGC:
         await reconcile_once(sm)
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
 
+        await set_platform_setting(sm, "email_notify_enabled", "true")
         await _backdate_status(sm, uuid, "stopped", timedelta(days=24))
         await _backdate_created(sm, uuid, timedelta(days=24))
-        counts = await retention_pass(sm)
-        assert counts["gc_warned"] == 1 and counts["gc_released"] == 0
+        for _ in range(2):
+            counts = await retention_pass(sm)
+            assert counts["gc_warned"] == 1 and counts["gc_released"] == 0
+        async with sm() as session:
+            mails = await session.execute(
+                select(OutboxTask.payload).where(OutboxTask.type == "notify.mail")
+            )
+        (mail,) = mails.scalars().all()
+        assert mail["kind"] == "retention_warn" and mail["target"] == uuid
         assert (await get_instance(client, headers, uuid))["status"] == "stopped"
         notes = (await client.get("/api/v1/notifications", headers=headers)).json()["items"]
         assert any("released soon" in n["title"] for n in notes)

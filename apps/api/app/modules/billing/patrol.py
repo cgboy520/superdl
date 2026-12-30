@@ -213,12 +213,15 @@ async def _check_user_burn(
             for fresh in locked_instances:
                 await orchestrator_transitions.system_stop(session, fresh, reason="arrears_stop")
                 counts["stopped"] += 1
-            await notify_service.send_arrears_notice(
+            if await notify_service.send_arrears_notice(
                 session,
                 user_id,
                 action="auto_stop",
                 detail=server_copy("billing.arrears.auto_stop.detail"),
-            )
+            ):
+                await notify_service.queue_mail(
+                    session, user_id, "arrears_stop", {"balance": money_label(available)}
+                )
             await session.commit()
             return
     if warn_hours is None or burn_per_hour <= 0:

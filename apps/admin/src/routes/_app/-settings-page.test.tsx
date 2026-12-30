@@ -96,6 +96,10 @@ vi.mock("../../api", () => {
     useUpdateAdminAccount: mutation,
     useTestClusterConnection: mutation,
     useTestEmail: mutation,
+    useTestMailTemplate: mutation,
+    useUpdateMailTemplate: mutation,
+    useMailTemplates: list,
+    useSiteConfig: () => ({ data: { site_name: null } }),
     useTestRegistry: mutation,
     useTestSms: mutation,
   };
@@ -271,7 +275,7 @@ describe("settings page", () => {
     const input = must(document.querySelector<HTMLTextAreaElement>("textarea"));
     expect(input.value).toBe("");
     type(input, "first line\nsecond line");
-    click(must(findButton("保存"))); // cjk-ok
+    click(must([...document.querySelectorAll("button")].find((b) => text(b) === "保存" && !b.disabled))); // cjk-ok
     await flush();
     expect(stubs.updateConfig).toHaveBeenCalledWith({
       data: { updates: { smtp_password: "first line\nsecond line" } },

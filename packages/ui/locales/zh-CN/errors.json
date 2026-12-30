@@ -322,6 +322,9 @@
     "typePassthroughUnsupported": "{{model}} 不支持整卡直通,不能做专用型",
     "typeUnchanged": "节点已经是这个类型"
   },
+  "notify": {
+    "mailVariableUnknown": "没有这个变量：{{name}}"
+  },
   "orchestrator": {
     "accessNeedsRunning": "实例运行中才能获取接入信息",
     "convertNeedsRunningOrStopped": "只有运行中或已关机的实例可以转包周期",

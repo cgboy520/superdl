@@ -14,6 +14,8 @@ CAUSES: dict[str, str] = {
     "config.sms_credentials": "SMS settings are incomplete: verification codes cannot be sent"
     " by SMS",
     "config.email_settings": "Email settings are incomplete: emails cannot be sent",
+    "config.email_notify_settings": "Notification mail is on but its SMTP settings are"
+    " incomplete: no notification mail is sent",
     "config.registry_secret": "The image registry account has no secret: private images cannot"
     " be pulled",
     "config.image_allowlist_empty": "No image source is allowed: set the registry address",

@@ -1,5 +1,5 @@
-"""In-app notifications and the admin alert surface (alerts.py); dedup_key deduplicates. SMS
-carries verification codes only, never notifications."""
+"""In-app notifications, the notification mails (mail.py) and the admin alert surface (alerts.py);
+dedup_key deduplicates. SMS carries verification codes only, never notifications."""
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -19,7 +19,7 @@ from app.core.servercopy import copy as server_copy
 from app.core.timeutil import now_utc
 from app.modules.account import service as account_service
 from app.modules.account.service import list_active_user_ids
-from app.modules.notify import alerts
+from app.modules.notify import alerts, mail
 from app.modules.notify.models import Announcement, Notification
 from app.modules.notify.schemas import NotificationOut
 
@@ -73,8 +73,9 @@ async def notify(
 async def send_low_balance_warning(
     session: AsyncSession, user_id: int, *, est_hours: float, balance: str
 ) -> None:
-    """Write the balance notification deduplicated per user and UTC calendar day, then commit."""
-    await notify(
+    """Write the balance notification and queue its mail, deduplicated per user and UTC calendar
+    day, then commit."""
+    fresh = await notify(
         session,
         user_id,
         type_="balance_warn",
@@ -85,15 +86,23 @@ async def send_low_balance_warning(
         severity="warning",
         dedup_key=f"balance_warn:{user_id}:{_day_bucket(now_utc())}",
     )
+    if fresh:
+        await mail.queue_mail(
+            session,
+            user_id,
+            "low_balance",
+            {"balance": balance, "remaining": mail.remaining_label(est_hours)},
+        )
     await session.commit()
 
 
 async def send_arrears_notice(
     session: AsyncSession, user_id: int, *, action: str, detail: str
-) -> None:
-    """Write the arrears notification per action, user and UTC day bucket; the caller commits."""
+) -> bool:
+    """Write the arrears notification per action, user and UTC day bucket; False when that day has
+    one already. The caller commits."""
     key = action if action in ("auto_stop", "freeze", "reclaim") else "default"
-    await notify(
+    return await notify(
         session,
         user_id,
         type_="arrears",
@@ -112,11 +121,11 @@ async def send_subscription_notice(
     detail: str,
     dedup_suffix: str,
     target_id: str | None = None,
-) -> None:
-    """Write the subscription notification per action, dedup_suffix and UTC day bucket; the caller
-    commits."""
+) -> bool:
+    """Write the subscription notification per action, dedup_suffix and UTC day bucket; False when
+    that day has one already. The caller commits."""
     key = action if action in ("expiring", "expired", "renewed", "renew_failed") else "default"
-    await notify(
+    return await notify(
         session,
         user_id,
         type_="subscription",
@@ -367,3 +376,10 @@ ack_alerts = alerts.ack_alerts
 expire_stale_alerts = alerts.expire_stale_alerts
 alert_delivery_last_seen = alerts.alert_delivery_last_seen
 firing_rules = alerts.firing_rules
+
+queue_mail = mail.queue_mail
+expires_label = mail.expires_label
+list_mail_templates = mail.list_mail_templates
+update_mail_template = mail.update_mail_template
+send_mail_template_test = mail.send_mail_template_test
+send_smtp_test = mail.send_smtp_test

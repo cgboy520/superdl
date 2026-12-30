@@ -854,6 +854,15 @@ async def active_user_id_by_contact(session: AsyncSession, contact: str) -> int 
     return await session.scalar(select(User.id).where(owns, User.status == "active"))
 
 
+async def mail_address(session: AsyncSession, user_id: int) -> str | None:
+    """The verified email of an active account, else None."""
+    return await session.scalar(
+        select(User.email).where(
+            User.id == user_id, User.email_verified_at.is_not(None), User.status == "active"
+        )
+    )
+
+
 async def require_real_name_if_required(session: AsyncSession, user: User, *, key: str) -> None:
     """With real_name_required_for_recharge=true, unverified users get 403 — only when the
     compliance profile offers a KYC form (no form, no gate). Accounts created by a tenant admin

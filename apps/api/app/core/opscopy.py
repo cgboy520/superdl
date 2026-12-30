@@ -87,6 +87,8 @@ AUDIT_ACTIONS: dict[str, str] = {
     "admin_update_policies": "Change billing rules",
     "admin_update_platform_config": "Change settings",
     "admin_test_email": "Send test email",
+    "admin_update_mail_template": "Change notification mail",
+    "admin_test_mail_template": "Send test notification mail",
     "admin_test_sms": "Send test text message",
     "admin_test_registry": "Test image registry",
     "admin_create_admin": "Create admin",
@@ -258,6 +260,7 @@ CHECKS: dict[str, str] = {
 
 TASKS: dict[str, str] = {
     "orgs.invite_notify": "Send organization invitation",
+    "notify.mail": "Send notification mail",
     "billing.invoice_issue": "Issue invoice through the e-invoice system",
     "billing.invoice_reverse": "Red-flush invoice through the e-invoice system",
     "instance.converge": "Apply instance state",
