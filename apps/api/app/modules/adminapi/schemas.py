@@ -19,9 +19,13 @@ class AdminLoginRequest(BaseModel):
 
 
 class AdminOut(BaseModel):
+    """password_change_required = signed in with a password another admin set; every endpoint but
+    the own account's answers 403 until it is changed."""
+
     id: int
     username: str
     role: str
+    password_change_required: bool = False
 
     model_config = {"from_attributes": True}
 

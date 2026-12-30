@@ -1508,6 +1508,7 @@
     "keyNameHint": "e.g. work laptop",
     "keyNameRequired": "Enter a name",
     "kycBack": "Back",
+    "kycBindPhone": "Bind and continue",
     "kycContinueOnPhone": "Continue on your phone",
     "kycDoneOnPhone": "I finished on my phone",
     "kycExpired": "The QR code has expired; generate a new one",

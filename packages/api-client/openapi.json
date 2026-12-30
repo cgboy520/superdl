@@ -2227,10 +2227,16 @@
         "type": "object"
       },
       "AdminOut": {
+        "description": "password_change_required = signed in with a password another admin set; every endpoint but\nthe own account's answers 403 until it is changed.",
         "properties": {
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "password_change_required": {
+            "default": false,
+            "title": "Password Change Required",
+            "type": "boolean"
           },
           "role": {
             "title": "Role",
@@ -18120,6 +18126,7 @@
         ]
       },
       "post": {
+        "description": "The account changes the given password at its first sign-in.",
         "operationId": "admin_create_admin_api_admin_v1_admins_post",
         "requestBody": {
           "content": {
@@ -18272,6 +18279,7 @@
     },
     "/api/admin/v1/admins/{admin_id}/reset-password": {
       "post": {
+        "description": "The account changes the given password at its next sign-in; one's own stays as set.",
         "operationId": "admin_reset_password_api_admin_v1_admins__admin_id__reset_password_post",
         "parameters": [
           {
@@ -30820,7 +30828,7 @@
         ]
       },
       "post": {
-        "description": "Start identity verification: returns the URL for the QR code the user scans with a phone\n(valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /\nswitched off / not offered / identity cap.",
+        "description": "Start identity verification: returns the URL for the QR code the user scans with a phone\n(valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /\nswitched off / not offered / no phone bound where the profile requires one / identity cap.",
         "operationId": "start_kyc_api_v1_me_kyc_post",
         "requestBody": {
           "content": {

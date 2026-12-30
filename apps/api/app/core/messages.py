@@ -38,6 +38,7 @@ MESSAGES: dict[str, str] = {
     "account.kycIdentityInvalid": "The identity number is malformed or fails its checksum",
     "account.kycNotAvailable": "Identity verification is not available on this site",
     "account.kycNotVerified": "This account has no verified identity",
+    "account.kycPhoneRequired": "Bind a phone number before verifying your identity",
     "account.kycUnderAge": "Identity verification is not open to people under {age}",
     "account.kycScanExpired": (
         "This QR code is no longer valid — generate a new one on the computer"
@@ -98,6 +99,7 @@ MESSAGES: dict[str, str] = {
         "You cannot reset your own 2FA — use a recovery code or ask another super admin"
     ),
     "adminapi.mfaTicketInvalid": "Login ticket expired — sign in with username and password again",
+    "adminapi.passwordChangeRequired": "Change the password you were given before going on",
     "adminapi.roleRequired": "Required role: {roles}",
     "adminapi.roleRequiredAdmin": "Super admin privileges required",
     "adminapi.smsTestFailed": "Send failed: {message}",

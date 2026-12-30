@@ -8,7 +8,12 @@ from app.core.db import DbSession
 from app.core.http import client_ip
 from app.core.platform_config import get_runtime_config
 from app.modules.adminapi import auth_service
-from app.modules.adminapi.deps import CurrentAdmin, get_current_admin, require_roles
+from app.modules.adminapi.deps import (
+    CurrentAdmin,
+    SignedInAdmin,
+    get_signed_in_admin,
+    require_roles,
+)
 from app.modules.adminapi.schemas import (
     AdminAccountOut,
     AdminLoginRequest,
@@ -119,11 +124,11 @@ async def admin_refresh(body: AdminRefreshRequest, session: DbSession) -> AdminR
 
 
 @router.get("/me")
-async def admin_me(admin: CurrentAdmin) -> AdminOut:
+async def admin_me(admin: SignedInAdmin) -> AdminOut:
     return AdminOut.model_validate(admin)
 
 
-@router.get("/site", dependencies=[Depends(get_current_admin)])
+@router.get("/site", dependencies=[Depends(get_signed_in_admin)])
 async def admin_site(session: DbSession) -> AdminSiteOut:
     """Site name and identity form of the deployment, read by the console shell; the admin host
     does not route the user API."""
@@ -132,7 +137,7 @@ async def admin_site(session: DbSession) -> AdminSiteOut:
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def admin_logout(admin: CurrentAdmin, session: DbSession, request: Request) -> Response:
+async def admin_logout(admin: SignedInAdmin, session: DbSession, request: Request) -> Response:
     """Server-side logout: token_version+1, every outstanding session of the admin becomes
     invalid."""
     await auth_service.logout(session, admin.id)
@@ -142,7 +147,7 @@ async def admin_logout(admin: CurrentAdmin, session: DbSession, request: Request
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
 async def admin_change_own_password(
-    body: AdminSelfPasswordRequest, admin: CurrentAdmin, session: DbSession, request: Request
+    body: AdminSelfPasswordRequest, admin: SignedInAdmin, session: DbSession, request: Request
 ) -> Response:
     """Self-service password change. Success bumps token_version+1 and revokes every outstanding
     session."""

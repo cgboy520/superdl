@@ -8,7 +8,7 @@ Signing up and signing in are one step: log in with a verification code and an u
 
 ## Identity verification {#real-name}
 
-Some sites must verify your identity before you can top up or create resources. Enter your name and ID number in [Account settings]({{console}}/settings), scan the QR code on the page with your phone and finish the face scan there.
+Some sites must verify your identity before you can top up or create resources. Enter your name and ID number in [Account settings]({{console}}/settings), scan the QR code on the page with your phone and finish the face scan there. An account without a phone number may be asked to bind one first.
 
 - The QR code stays valid for 10 minutes; once it expires, click it to refresh.
 - The data is used for the check only, and the ID number is stored masked (first 3 and last 4 characters). Once verified, the same page shows your name, the masked number and the time.

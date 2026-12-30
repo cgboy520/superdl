@@ -1,7 +1,7 @@
 /** Identity tab: what each server state shows, and that the QR code on screen survives a reload
  *  only while it is still the current one. */
 import type { KycStatusOut, UserOut } from "@superdl/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,12 +13,20 @@ import { readQrAttempt, saveQrAttempt } from "./qrAttempt";
 const api = vi.hoisted(() => ({
   status: undefined as unknown as KycStatusOut,
   start: vi.fn(),
+  sendCode: vi.fn(),
+  bind: vi.fn(),
+  me: undefined as unknown as UserOut,
 }));
 
 vi.mock("@superdl/api-client", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getKycStatusApiV1MeKycGet: () => Promise.resolve(api.status),
   startKycApiV1MeKycPost: api.start,
+  requestHandleCodeApiV1MeHandlesCodePost: api.sendCode,
+  confirmHandleApiV1MeHandlesConfirmPost: api.bind,
+}));
+vi.mock("../auth/useHandleField", () => ({
+  useHandleField: () => ({ dialCodes: ["86"], defaultDial: "86", picker: false, locale: "zh-CN", dialCodeLabel: "" }),
 }));
 vi.mock("../help/HelpLink", () => ({ HelpLink: () => null }));
 
@@ -32,16 +40,28 @@ const BAD_NUMBER = "身份证号有误,请核对"; // cjk-ok
 const FAILED = "人脸认证未通过"; // cjk-ok
 const TIME_LEFT = /^剩余 \d+:\d\d$/; // cjk-ok
 
-const ME = { id: 7, kyc_status: "unverified" } as UserOut;
+const PHONE = "手机号"; // cjk-ok
+const PHONE_STEP = "绑定手机号"; // cjk-ok
+const CODE = "验证码"; // cjk-ok
+const SEND_CODE = "获取验证码"; // cjk-ok
+const BIND = "绑定并继续"; // cjk-ok
+
+const ME = { id: 7, kyc_status: "unverified", phone: "+8613800000001" } as UserOut;
 const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString();
+
+function Tab() {
+  const { data } = useQuery({ queryKey: keys.me, queryFn: () => Promise.resolve(api.me), staleTime: Infinity });
+  return <KycTab me={data} enabled phoneRequired loading={false} error={false} onRetry={() => undefined} />;
+}
 
 function show(status: KycStatusOut, me: UserOut = ME) {
   api.status = status;
+  api.me = me;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
       <App>
-        <KycTab me={me} enabled loading={false} error={false} onRetry={() => undefined} />
+        <Tab />
       </App>
     </QueryClientProvider>,
   );
@@ -51,6 +71,8 @@ function show(status: KycStatusOut, me: UserOut = ME) {
 beforeEach(() => {
   sessionStorage.clear();
   api.start.mockReset();
+  api.sendCode.mockReset().mockResolvedValue(undefined);
+  api.bind.mockReset();
 });
 
 describe("KycTab", () => {
@@ -68,6 +90,25 @@ describe("KycTab", () => {
     expect(screen.getByText("110***********1237")).toBeInTheDocument();
     expect(screen.getByText(/2026-12-01/)).toBeInTheDocument();
     expect(screen.queryByLabelText(NUMBER)).toBeNull();
+  });
+
+  it("an account without a phone binds one with a code first, then gets the form", async () => {
+    show({ state: "none" }, { ...ME, phone: null });
+    fireEvent.change(await screen.findByLabelText(PHONE), { target: { value: "13800000002" } });
+    expect(screen.queryByLabelText(NUMBER)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: SEND_CODE }));
+    await waitFor(() => expect(api.sendCode).toHaveBeenCalledWith({ handle: "+8613800000002" }));
+
+    api.bind.mockImplementation(() => {
+      api.me = { ...ME, phone: "+8613800000002" };
+      return Promise.resolve(api.me);
+    });
+    fireEvent.change(screen.getByLabelText(CODE), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: BIND }));
+    expect(await screen.findByLabelText(NUMBER)).toBeInTheDocument();
+    expect(api.bind).toHaveBeenCalledWith({ handle: "+8613800000002", code: "123456" });
+    expect(screen.queryByLabelText(PHONE)).toBeNull();
+    expect(screen.getByText(PHONE_STEP)).toBeInTheDocument();
   });
 
   it("refuses a wrong check digit without calling the API", async () => {

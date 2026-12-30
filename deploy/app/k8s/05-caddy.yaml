@@ -48,7 +48,13 @@ data:
     	}
     }
 
+    # A certificate of its own for every platform hostname, one under the instance suffix included:
+    # force_automate keeps Caddy from leaving such a name to the wildcard site, and key_type (the
+    # default type) gives these names their own policy instead of the wildcard's on-demand one.
     api.superdl.example.com, console.superdl.example.com, admin.superdl.example.com {
+    	tls force_automate {
+    		key_type p256
+    	}
     	import gateway 8080
     }
 

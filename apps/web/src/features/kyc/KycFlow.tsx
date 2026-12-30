@@ -1,9 +1,10 @@
-/** The verification in three steps: name and ID number → face check on a phone → done. A computer
+/** The verification in three steps: name and ID number → face check on a phone → done, after binding
+ *  a phone when the deployment requires one and the account has none. A computer
  *  shows the QR code of the phone page and follows the state the tab polls; on a phone the form
  *  opens the phone page itself. A code still valid survives a reload of the page. */
 
 import { MobileOutlined } from "@ant-design/icons";
-import type { KycStartRequest, KycStatusOut } from "@superdl/api-client";
+import type { KycStartRequest, KycStatusOut, UserOut } from "@superdl/api-client";
 import { controlWidth, fontSize, space, useNow } from "@superdl/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, QRCode, Space, Steps, Typography } from "antd";
@@ -11,18 +12,20 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { keys } from "../../api/keys";
-import { useCompleteKyc, useStartKyc } from "../../api/mutations";
+import { useCompleteKyc, useConfirmHandle, useStartKyc } from "../../api/mutations";
+import { HandleFields, type HandleValues } from "../../components/account/HandleFields";
 import { clockText } from "../../lib/clock";
 import { isHandheld } from "../../lib/device";
 import { requestAutoStart } from "../../lib/faceVerify";
 import { ID_NUMBER_RE, isIdNumber, isOldEnough, KYC_MIN_AGE } from "../../lib/idNumber";
 import { useLeavePage } from "../../lib/useLeavePage";
+import { useVerificationCode } from "../../lib/useVerificationCode";
 import { HelpLink } from "../help/HelpLink";
 import { forgetQrAttempt, readQrAttempt, saveQrAttempt, type QrAttempt } from "./qrAttempt";
 
 const QR_SIZE = 200;
 
-type View = "form" | "qr" | "expired" | "face";
+type View = "phone" | "form" | "qr" | "expired" | "face";
 
 /** A newer attempt (another tab) voids the code on screen; its expiry then differs from the server's. */
 function isCurrent(qr: QrAttempt | null, status: KycStatusOut): boolean {
@@ -38,10 +41,13 @@ function viewOf(status: KycStatusOut, qr: QrAttempt | null, canRegenerate: boole
 
 export function KycFlow({
   userId,
+  needsPhone,
   status,
   next,
 }: {
   userId: number;
+  /** No phone bound where one is required: binding it is the first step */
+  needsPhone: boolean;
   status: KycStatusOut;
   /** Where the page that asked for the verification waits */
   next: string | undefined;
@@ -53,10 +59,12 @@ export function KycFlow({
   const [submitted, setSubmitted] = useState<KycStartRequest | null>(null);
   const [editing, setEditing] = useState(false);
   const [onPhone] = useState(() => isHandheld());
+  const [withPhoneStep] = useState(needsPhone);
   const { leaving, leave } = useLeavePage();
   const start = useStartKyc();
   const complete = useCompleteKyc();
-  const view = editing ? "form" : viewOf(status, qr, submitted !== null);
+  const attempt = editing ? "form" : viewOf(status, qr, submitted !== null);
+  const view = attempt === "form" && needsPhone ? "phone" : attempt;
 
   const submit = (body: KycStartRequest) =>
     start.mutate(body, {
@@ -66,9 +74,9 @@ export function KycFlow({
           leave(out.scan_url);
           return;
         }
-        const attempt = { userId, scanUrl: out.scan_url, expiresAt: out.expires_at };
-        saveQrAttempt(attempt);
-        setQr(attempt);
+        const issued = { userId, scanUrl: out.scan_url, expiresAt: out.expires_at };
+        saveQrAttempt(issued);
+        setQr(issued);
         setSubmitted(body);
         setEditing(false);
         queryClient.setQueryData<KycStatusOut>(keys.kyc, { state: "scan", expires_at: out.expires_at });
@@ -81,7 +89,9 @@ export function KycFlow({
   };
 
   let body: ReactNode;
-  if (view === "form") {
+  if (view === "phone") {
+    body = <PhoneForm onPhone={onPhone} />;
+  } else if (view === "form") {
     const failed = !editing && status.state === "failed";
     const expired = !editing && status.state === "expired";
     body = (
@@ -130,8 +140,9 @@ export function KycFlow({
         size="small"
         responsive={false}
         titlePlacement="vertical"
-        current={view === "form" ? 0 : 1}
+        current={(withPhoneStep ? 1 : 0) + (view === "phone" ? -1 : view === "form" ? 0 : 1)}
         items={[
+          ...(withPhoneStep ? [{ title: t("settings.addPhone") }] : []),
           { title: t("settings.kycStepForm") },
           { title: t("settings.kycStepFace") },
           { title: t("settings.kycStepDone") },
@@ -157,6 +168,34 @@ function TimeLeft({ expiresAt }: { expiresAt: string }) {
     <Typography.Text type="secondary" style={{ fontVariantNumeric: "tabular-nums" }}>
       {t("settings.kycTimeLeft", { time: clockText(left) })}
     </Typography.Text>
+  );
+}
+
+/** Bind a phone with an SMS code; the account it returns moves the flow on to the next step. */
+function PhoneForm({ onPhone }: { onPhone: boolean }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm<HandleValues>();
+  const codes = useVerificationCode("bind_handle", t("settings.codeSent"));
+  const bind = useConfirmHandle({
+    onSuccess: (me) => {
+      queryClient.setQueryData<UserOut>(keys.me, me);
+    },
+  });
+  return (
+    <Form
+      form={form}
+      layout="vertical"
+      requiredMark={false}
+      validateTrigger="onBlur"
+      style={{ maxWidth: controlWidth.lg }}
+      onFinish={(v) => bind.mutate({ handle: v.handle, code: v.code })}
+    >
+      <HandleFields form={form} kind="phone" codes={codes} />
+      <Button type="primary" htmlType="submit" block={onPhone} loading={bind.isPending}>
+        {t("settings.kycBindPhone")}
+      </Button>
+    </Form>
   );
 }
 

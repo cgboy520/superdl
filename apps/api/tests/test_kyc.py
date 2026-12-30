@@ -154,6 +154,29 @@ class TestQrFlow:
             restart.status_code == 409 and restart.json()["message_key"] == "account.realNameDone"
         )
 
+    async def test_account_without_a_phone_binds_one_first(self, client, sm):
+        """Fails = an account with no phone number passes identity verification under a profile
+        that requires one, or stays locked out after binding it."""
+        await set_platform_setting(sm, "real_name_enabled", "true")
+        set_kyc_provider(FakeKyc())
+        headers, user_id = await _phone_user(client, sm, "13800000161")
+        async with sm() as session:
+            await session.execute(update(User).where(User.id == user_id).values(phone=None))
+            await session.commit()
+        refused = await client.post("/api/v1/me/kyc", json=_body(), headers=headers)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["message_key"] == "account.kycPhoneRequired"
+        assert await _state(client, headers) == "none"
+
+        await issue_code(sm, "+8613800000162", "bind_handle")
+        bound = await client.post(
+            "/api/v1/me/handles/confirm",
+            json={"handle": "+8613800000162", "code": "123456"},
+            headers=headers,
+        )
+        assert bound.status_code == 200, bound.text
+        await _verify(client, headers, VALID_ID, "张三")  # cjk-ok
+
     async def test_status_shows_the_verified_identity_to_its_owner(self, client, sm):
         """The account page: name, first 3 + last 4 of the ID number and the time, only once
         verified and only the caller's own; a mask stored in an older shape is returned as is."""

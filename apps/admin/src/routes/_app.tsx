@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 
 import { fetchAdminMe, useAlertGroups, useAlertSummary, useSiteConfig } from "../api";
 import { COMMAND_KBD_HINT, COMMAND_PALETTE_OPEN_EVENT, CommandPalette } from "../components/CommandPalette";
+import { SetPassword } from "../components/SetPassword";
 import { AdminQuickHelp } from "../features/help/AdminQuickHelp";
 import { useAckAlertsWithFeedback, useAlertText } from "../lib/alertLink";
 import { useEnvironment } from "../lib/environment";
@@ -43,7 +44,7 @@ export const Route = createFileRoute("/_app")({
         queryFn: fetchAdminMe,
         staleTime: 15_000,
       });
-      if (!authStore.getState().setAdmin({ id: me.id, username: me.username, role: me.role }, session.sessionId)) {
+      if (!authStore.getState().setAdmin(me, session.sessionId)) {
         throw new DOMException("Authentication session changed", "AbortError");
       }
     } catch (error) {
@@ -52,8 +53,14 @@ export const Route = createFileRoute("/_app")({
       throw redirect({ to: "/login", search: { returnTo: location.href } });
     }
   },
-  component: AppLayout,
+  component: AppRoot,
 });
+
+/** The console opens once the account has a password of its own; until then its API answers 403. */
+function AppRoot() {
+  const { admin } = useAuth();
+  return admin?.password_change_required ? <SetPassword /> : <AppLayout />;
+}
 
 /** Open problems by rule: the badge counts what nobody has acknowledged yet. */
 function AlertBell() {

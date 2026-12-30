@@ -15,13 +15,13 @@ from app.modules.adminapi.models import AdminUser
 _bearer = HTTPBearer(auto_error=False)
 
 
-async def get_current_admin(
+async def get_signed_in_admin(
     request: Request,
     session: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)] = None,
 ) -> AdminUser:
     """Validate the admin access token and active status; a missing or mismatching version is
-    rejected, success sets the audit actor."""
+    rejected, success sets the audit actor. On its own only for the own account's endpoints."""
     if credentials is None:
         raise unauthorized()
     payload = decode_token(credentials.credentials, "admin")
@@ -31,6 +31,16 @@ async def get_current_admin(
     if payload.get("ver") != admin.token_version:
         raise unauthorized()
     request.state.audit_actor = AuditActor("admin", str(admin.id))
+    return admin
+
+
+SignedInAdmin = Annotated[AdminUser, Depends(get_signed_in_admin)]
+
+
+async def get_current_admin(admin: SignedInAdmin) -> AdminUser:
+    """403 while the account still uses a password another admin set."""
+    if admin.password_change_required:
+        raise forbidden(key="adminapi.passwordChangeRequired")
     return admin
 
 

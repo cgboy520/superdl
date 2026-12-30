@@ -1,7 +1,6 @@
 /** Admins: the account list with create, role, enable / disable, password and two-factor reset (super admin), and every role's own password and recovery codes. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { Alert, App, Button, Card, Form, Input, Modal, Select, Space, Table, Tag } from "antd";
 import type { TableColumnsType } from "antd";
 import { useState } from "react";
@@ -14,7 +13,6 @@ import { CopyButton, EmptyState, Mono, RowActions, RowMoreMenu, TableErrorEmpty 
 import {
   isApiError,
   useAdminAccounts,
-  useChangeOwnPassword,
   useCreateAdminAccount,
   useRegenerateRecoveryCodes,
   useResetAdminMfa,
@@ -24,21 +22,16 @@ import {
 import { ActionButton } from "../../components/ActionButton";
 import { HelpLink } from "../../components/HelpLink";
 import { ALL_ROLES, ROLE_LABEL_KEY, type Role } from "../../lib/menu";
+import { MIN_PASSWORD, useOwnPasswordChange } from "../../lib/useOwnPasswordChange";
 import { useAuth } from "../../stores/auth";
-
-const MIN_PASSWORD = 12;
 
 /** Own password and recovery codes; changing the password signs this session out. */
 function MyAccount() {
   const { t } = useTranslation();
-  const errText = useApiErrorText();
-  const { message } = App.useApp();
-  const navigate = useNavigate();
-  const { logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [form] = Form.useForm<{ current_password: string; new_password: string }>();
-  const changeOwn = useChangeOwnPassword();
+  const change = useOwnPasswordChange(() => setOpen(false));
   const regenerate = useRegenerateRecoveryCodes();
 
   const submit = async () => {
@@ -48,15 +41,7 @@ function MyAccount() {
     } catch {
       return;
     }
-    try {
-      await changeOwn.mutateAsync({ data: values });
-      message.success(t("admins.ownPasswordChanged"));
-      setOpen(false);
-      await logout();
-      void navigate({ to: "/login" });
-    } catch (e) {
-      message.error(errText(e));
-    }
+    await change.submit(values);
   };
 
   return (
@@ -84,7 +69,7 @@ function MyAccount() {
         open={open}
         title={t("admins.changeOwnPassword")}
         okText={t("admins.changeOwnPassword")}
-        okButtonProps={{ loading: changeOwn.isPending }}
+        okButtonProps={{ loading: change.pending }}
         onCancel={() => setOpen(false)}
         onOk={() => void submit()}
       >

@@ -1500,6 +1500,7 @@
     "keyNameHint": "如:办公电脑",
     "keyNameRequired": "请填写名称",
     "kycBack": "返回修改",
+    "kycBindPhone": "绑定并继续",
     "kycContinueOnPhone": "请在手机上继续",
     "kycDoneOnPhone": "我已在手机上完成",
     "kycExpired": "二维码已过期,请重新生成",

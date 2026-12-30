@@ -645,7 +645,7 @@ export const getStartKycApiV1MeKycPostUrl = () => {
 /**
  * Start identity verification: returns the URL for the QR code the user scans with a phone
  * (valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /
- * switched off / not offered / identity cap.
+ * switched off / not offered / no phone bound where the profile requires one / identity cap.
  * @summary Start Kyc
  */
 export const startKycApiV1MeKycPost = async (kycStartRequest: KycStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<KycStartOut> => {

@@ -47,6 +47,15 @@ async def login_headers(client: AsyncClient, username: str, password: str) -> di
     return {"Authorization": f"Bearer {token}"}
 
 
+async def _change_required(sm: async_sessionmaker[AsyncSession], admin_id: int) -> bool:
+    from app.modules.adminapi.models import AdminUser
+
+    async with sm() as session:
+        admin = await session.get(AdminUser, admin_id)
+        assert admin is not None
+        return admin.password_change_required
+
+
 class TestAdminAccounts:
     async def test_create_list_and_login(
         self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]
@@ -72,6 +81,50 @@ class TestAdminAccounts:
         assert {a["username"] for a in listing} == {"admin-user", "finance01"}
 
         assert (await admin_login(client, "finance01", STRONG)).status_code == 200
+
+    async def test_a_given_password_opens_nothing_but_its_change(
+        self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]
+    ):
+        """Fails = an admin keeps working with a password somebody else knows, at the first sign-in
+        or after a reset, or cannot get out of that state."""
+        h = await admin_headers(sm, client)
+        created = await client.post(
+            "/api/admin/v1/admins",
+            json={"username": "given01", "password": STRONG, "role": "admin"},
+            headers=h,
+        )
+        target_id = created.json()["id"]
+        first = await login_headers(client, "given01", STRONG)
+        me = await client.get("/api/admin/v1/me", headers=first)
+        assert me.status_code == 200 and me.json()["password_change_required"] is True
+        for path in ("/api/admin/v1/admins", "/api/admin/v1/overview"):
+            held = await client.get(path, headers=first)
+            assert held.status_code == 403, path
+            assert held.json()["message_key"] == "adminapi.passwordChangeRequired"
+
+        chosen = "my-0wn-passw0rd"
+        changed = await client.post(
+            "/api/admin/v1/me/password",
+            json={"current_password": STRONG, "new_password": chosen},
+            headers=first,
+        )
+        assert changed.status_code == 204, changed.text
+        assert await _change_required(sm, target_id) is False
+
+        reset = await client.post(
+            f"/api/admin/v1/admins/{target_id}/reset-password",
+            json={"password": STRONG},
+            headers=h,
+        )
+        assert reset.status_code == 200, reset.text
+        assert await _change_required(sm, target_id) is True
+
+        my_id = (await client.get("/api/admin/v1/me", headers=h)).json()["id"]
+        own = await client.post(
+            f"/api/admin/v1/admins/{my_id}/reset-password", json={"password": STRONG}, headers=h
+        )
+        assert own.status_code == 200, own.text
+        assert await _change_required(sm, my_id) is False
 
     async def test_username_conflict_is_409_not_500(
         self, client: AsyncClient, sm: async_sessionmaker[AsyncSession]

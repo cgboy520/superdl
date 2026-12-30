@@ -326,6 +326,7 @@ export const getAdminCreateAdminApiAdminV1AdminsPostUrl = () => {
 }
 
 /**
+ * The account changes the given password at its first sign-in.
  * @summary Admin Create Admin
  */
 export const adminCreateAdminApiAdminV1AdminsPost = async (adminCreateRequest: AdminCreateRequest, options?: Parameters<typeof customFetch>[1]): Promise<AdminAccountOut> => {
@@ -428,6 +429,7 @@ export const getAdminResetPasswordApiAdminV1AdminsAdminIdResetPasswordPostUrl = 
 }
 
 /**
+ * The account changes the given password at its next sign-in; one's own stays as set.
  * @summary Admin Reset Password
  */
 export const adminResetPasswordApiAdminV1AdminsAdminIdResetPasswordPost = async (adminId: number,

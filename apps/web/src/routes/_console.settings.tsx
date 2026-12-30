@@ -3,7 +3,7 @@
 
 import type { TokenPairOut, UserOut } from "@superdl/api-client";
 import { deletionStatusMap, fontSize, formatDateTime, maskHandle, metaOf, space, useFormat } from "@superdl/ui";
-import { DangerZone, PageContainer, HandleField, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
+import { DangerZone, PageContainer, TableErrorEmpty, useConfirm } from "@superdl/ui/components";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { App, Alert, Button, Card, Form, Input, Modal, Skeleton, Space, Tabs, Tag, Typography } from "antd";
@@ -28,9 +28,8 @@ import { KycTab } from "../features/kyc/KycTab";
 import { requireAuth } from "../lib/guard";
 import { inSitePath } from "../lib/returnTo";
 import { DeleteAccountModal } from "../components/account/DeleteAccountModal";
+import { HandleFields, type HandleValues } from "../components/account/HandleFields";
 import { CodeField } from "../components/CodeField";
-import { isEmail as isEmailHandle, isPhone as isPhoneHandle } from "../features/auth/handles";
-import { useHandleField } from "../features/auth/useHandleField";
 import { useVerificationCode } from "../lib/useVerificationCode";
 import { authStore } from "../stores/auth";
 
@@ -97,6 +96,7 @@ function SettingsPage() {
                     <KycTab
                       me={me}
                       enabled={policies?.real_name_enabled ?? false}
+                      phoneRequired={siteQ.data?.phone_required ?? false}
                       loading={meQ.isPending || siteQ.isPending}
                       error={meQ.isError || siteQ.isError}
                       next={next}
@@ -353,8 +353,7 @@ function AccountTab({ me }: { me: UserOut | undefined }) {
 function HandleModal({ kind, onClose }: { kind: "email" | "phone" | null; onClose: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const [form] = Form.useForm<{ handle: string; code: string }>();
-  const handleField = useHandleField();
+  const [form] = Form.useForm<HandleValues>();
   const codes = useVerificationCode("bind_handle", t("settings.codeSent"));
   const confirmHandle = useConfirmHandle({
     onSuccess: () => {
@@ -363,10 +362,9 @@ function HandleModal({ kind, onClose }: { kind: "email" | "phone" | null; onClos
       onClose();
     },
   });
-  const isEmail = kind === "email";
   return (
     <Modal
-      title={isEmail ? t("settings.handleModalTitleEmail") : t("settings.handleModalTitlePhone")}
+      title={kind === "email" ? t("settings.handleModalTitleEmail") : t("settings.handleModalTitlePhone")}
       open={kind !== null}
       onCancel={onClose}
       okText={t("settings.saveHandle")}
@@ -377,33 +375,7 @@ function HandleModal({ kind, onClose }: { kind: "email" | "phone" | null; onClos
       destroyOnHidden
     >
       <Form form={form} layout="vertical" requiredMark={false}>
-        <Form.Item
-          name="handle"
-          label={isEmail ? t("login.emailLabel") : t("login.phoneLabel")}
-          rules={[
-            {
-              validator: (_, v: string | undefined) =>
-                v && (isEmail ? isEmailHandle(v) : isPhoneHandle(v))
-                  ? Promise.resolve()
-                  : Promise.reject(new Error(isEmail ? t("login.emailInvalid") : t("login.phoneInvalid"))),
-            },
-          ]}
-        >
-          <HandleField {...handleField} accept={isEmail ? "email" : "phone"} />
-        </Form.Item>
-        <CodeField
-          code={codes}
-          label={t("login.codeLabel")}
-          placeholder={t("login.codePlaceholder")}
-          requiredMessage={t("settings.codeRequired")}
-          getCodeLabel={t("settings.getCode")}
-          onSend={() => {
-            form.validateFields(["handle"]).then(
-              ({ handle }) => codes.send(handle),
-              () => undefined,
-            );
-          }}
-        />
+        {kind && <HandleFields form={form} kind={kind} codes={codes} />}
       </Form>
     </Modal>
   );
