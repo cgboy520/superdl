@@ -321,9 +321,10 @@ class RuntimeConfig:
         "email",
         "choice",
         default="mock",
-        choices=("mock", "smtp"),
+        choices=("mock", "smtp", "aliyun"),
         prod_forbidden=("mock",),
-        hint="mock only logs the message (development); smtp delivers through the server below",
+        hint="mock only logs the message (development); smtp delivers through the server below;"
+        " aliyun sends a Direct Mail template through its API",
         prod_hint="Email provider is mock in production: verification codes are a fixed value",
     )
     smtp_host: str = _setting(
@@ -350,6 +351,20 @@ class RuntimeConfig:
     )
     smtp_username: str = _setting("email", "str", max_len=128, hint="Leave empty for no auth")
     smtp_password: str = _setting("email", "secret", max_len=256)
+    email_access_key_id: str = _setting(
+        "email",
+        "str",
+        pattern=r"[0-9A-Za-z]{16,30}",
+        hint="AccessKey ID (a RAM sub-account that may call dm:SingleSendMail)",
+    )
+    email_access_key_secret: str = _setting("email", "secret", max_len=128)
+    email_template_verify: str = _setting(
+        "email",
+        "str",
+        pattern=r"[0-9]{1,20}",
+        hint="ID of the verification-code template (Direct Mail console, digits only); its variable"
+        " must be code. Subject and body come from the template",
+    )
     email_from: str = _setting(
         "email",
         "str",
@@ -1123,6 +1138,21 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "error",
                 "Email provider is SMTP but smtp_host / email_from are missing: "
                 "every email will fail",
+                "config.email_settings",
+            )
+        )
+    if cfg.email_provider == "aliyun" and not (
+        cfg.email_access_key_id
+        and cfg.email_access_key_secret
+        and cfg.email_template_verify
+        and cfg.email_from
+    ):
+        out.append(
+            ConfigWarning(
+                "email_provider",
+                "error",
+                "Email provider is Aliyun but the AccessKey, verification template or sender is"
+                " missing: every email will fail",
                 "config.email_settings",
             )
         )

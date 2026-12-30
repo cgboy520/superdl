@@ -866,6 +866,19 @@ class TestConfigWarnings:
             email_from="no-reply@example.com",
         )
         assert compute_config_warnings(rc(full), "test") == []
+        direct_mail = dict(
+            full,
+            email_provider="aliyun",
+            smtp_host="",
+            email_access_key_id="LTAI0000000000000000",
+            email_access_key_secret="sk",
+            email_template_verify="123456",
+        )
+        assert compute_config_warnings(rc(direct_mail), "test") == []
+        no_template = dict(direct_mail, email_template_verify="")
+        assert [w.key for w in compute_config_warnings(rc(no_template), "test")] == [
+            "email_provider"
+        ]
         turnstile_on = dict(base, captcha_enabled="true", captcha_provider="turnstile")
         assert ("captcha_enabled", "error") in {
             (w.key, w.level) for w in compute_config_warnings(rc(turnstile_on), "test")

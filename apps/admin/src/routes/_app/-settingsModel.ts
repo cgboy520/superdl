@@ -134,6 +134,7 @@ const CHANNEL_SWITCH: Partial<Record<ConfigGroup, string>> = {
 
 const CAPTCHA_ALIYUN = ["captcha_scene_id", "captcha_prefix", "captcha_access_key_id", "captcha_access_key_secret"];
 const CAPTCHA_TURNSTILE = ["captcha_turnstile_site_key", "captcha_turnstile_secret_key"];
+const EMAIL_ALIYUN = ["email_access_key_id", "email_access_key_secret", "email_template_verify"];
 const SMS_TWILIO = ["sms_twilio_account_sid", "sms_twilio_auth_token", "sms_twilio_from"];
 const INVOICE_NUONUO = ["invoice_nuonuo_app_key", "invoice_nuonuo_app_secret"];
 const INVOICE_BAIWANG_CREDENTIALS = [
@@ -154,8 +155,9 @@ const PROVIDER_FIELDS: readonly (readonly [string, string, readonly string[]])[]
   [
     "email_provider",
     "smtp",
-    ["smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "email_from", "email_reply_to"],
+    ["smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "email_reply_to"],
   ],
+  ["email_provider", "aliyun", EMAIL_ALIYUN],
   ["invoice_provider", "nuonuo", INVOICE_NUONUO],
   ["invoice_provider", "baiwang", INVOICE_BAIWANG],
 ];
@@ -229,7 +231,7 @@ export function requiredFields(code: string, saved: ValueOf): readonly string[] 
     case "config.sms_credentials":
       return SMS_TWILIO;
     case "config.email_settings":
-      return ["smtp_host", "email_from"];
+      return saved("email_provider") === "aliyun" ? [...EMAIL_ALIYUN, "email_from"] : ["smtp_host", "email_from"];
     case "config.registry_secret":
       return ["registry_robot_secret"];
     case "config.stripe_credentials":
@@ -317,7 +319,8 @@ export function refusalOf(
 export const FIELD_EXAMPLES: Record<string, string> = {
   smtp_host: "smtp.example.com",
   smtp_port: "587",
-  email_from: "SuperDL <no-reply@example.com>",
+  email_from: "no-reply@example.com",
+  email_template_verify: "123456",
   email_reply_to: "support@example.com",
   sms_template_verify: "SMS_123456789",
   sms_twilio_account_sid: "AC…",
