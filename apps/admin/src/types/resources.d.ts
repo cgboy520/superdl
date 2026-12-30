@@ -1026,6 +1026,7 @@ export default interface Resources {
         "email_access_key_id": "AccessKey ID",
         "email_access_key_secret": "AccessKey Secret",
         "email_from": "发件人",
+        "email_notify_enabled": "启用",
         "email_provider": "服务商",
         "email_reply_to": "回复地址",
         "email_template_verify": "验证码模板 ID",
@@ -1153,6 +1154,60 @@ export default interface Resources {
         "statusPublished": "已发布 v{{version}}"
       },
       "listSep": "、",
+      "mail": {
+        "body": "正文",
+        "code": "验证码邮件",
+        "colMail": "邮件",
+        "colStatus": "状态",
+        "colWhen": "发送时机",
+        "edit": "编辑",
+        "editTitle": "编辑邮件：{{name}}",
+        "from": "发件人",
+        "insert": "插入变量",
+        "kind": {
+          "arrears_stop": {
+            "name": "欠费停机",
+            "when": "余额不足，实例自动停机时"
+          },
+          "low_balance": {
+            "name": "余额预警",
+            "when": "预计可用时长低于用户设的小时数"
+          },
+          "recharge": {
+            "name": "充值到账",
+            "when": "支付成功后"
+          },
+          "retention_warn": {
+            "name": "数据回收提醒",
+            "when": "停机实例自动释放前"
+          },
+          "subscription_expiring": {
+            "name": "到期提醒",
+            "when": "包周期到期前"
+          }
+        },
+        "notify": "通知邮件（SMTP）",
+        "preview": "预览（示例数据）",
+        "required": "不能为空",
+        "sender": "发件人",
+        "senderName": "收件人看到的名称：{{name}}",
+        "subject": "标题",
+        "templates": "邮件模板",
+        "unknownVariable": "没有这个变量：{{name}}",
+        "variable": {
+          "amount": "充值金额",
+          "balance": "余额",
+          "days": "剩余天数",
+          "expires": "到期时间",
+          "instance": "实例名称",
+          "order_no": "订单号",
+          "release_days": "释放天数",
+          "remaining": "剩余时长",
+          "site": "站点名称",
+          "stopped_days": "已停机天数"
+        },
+        "viaSmtp": "通过下方的 SMTP 服务器发送"
+      },
       "off": {
         "admin_mfa_enabled": "关闭后管理员只凭密码即可登录。",
         "captcha_enabled": "关闭后验证码接口不再做人机验证，只靠限流保护。",
@@ -2131,6 +2186,9 @@ export default interface Resources {
       "typePassthroughUnsupported": "{{model}} 不支持整卡直通,不能做专用型",
       "typeUnchanged": "节点已经是这个类型"
     },
+    "notify": {
+      "mailVariableUnknown": "没有这个变量：{{name}}"
+    },
     "orchestrator": {
       "accessNeedsRunning": "实例运行中才能获取接入信息",
       "convertNeedsRunningOrStopped": "只有运行中或已关机的实例可以转包周期",
@@ -2658,6 +2716,7 @@ export default interface Resources {
       "admin_set_tenant_real_name": "修改实名",
       "admin_switch_node_type": "切换节点类型",
       "admin_test_email": "发送测试邮件",
+      "admin_test_mail_template": "发送通知邮件测试",
       "admin_test_registry": "测试镜像仓库",
       "admin_test_sms": "发送测试短信",
       "admin_transfer_org": "转让组织",
@@ -2666,6 +2725,7 @@ export default interface Resources {
       "admin_update_admin": "修改管理员",
       "admin_update_image": "修改镜像",
       "admin_update_legal_doc_version": "修改法务文档",
+      "admin_update_mail_template": "修改通知邮件",
       "admin_update_platform_config": "修改设置",
       "admin_update_policies": "修改计费规则",
       "admin_update_public_ip": "编辑公网 IP",
@@ -2793,6 +2853,7 @@ export default interface Resources {
       "component_unknown": "状态未知：集群检查缺失或已过期",
       "config_captcha_credentials": "人机验证已开启但凭据不全：验证码发不出",
       "config_captcha_off": "人机验证已关闭：验证码只靠限流保护",
+      "config_email_notify_settings": "通知邮件已启用，但 SMTP 设置不全：通知邮件发不出",
       "config_email_settings": "邮件设置不全：邮件发不出",
       "config_image_allowlist_empty": "没有允许的镜像来源：请填写镜像仓库地址",
       "config_invoice_auto_manual": "已开启自动开票但未接入电子发票系统:申请仍需财务处理",
@@ -2960,6 +3021,7 @@ export default interface Resources {
       "node_decommission": "移除节点",
       "node_mig_layout": "设置显卡切分",
       "node_switch_pool": "切换节点类型",
+      "notify_mail": "发送通知邮件",
       "orgs_invite_notify": "发送组织邀请",
       "orgs_mount_check": "检查共享存储",
       "orgs_mount_sweep": "清理共享存储",

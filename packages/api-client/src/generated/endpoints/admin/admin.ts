@@ -113,6 +113,9 @@ import type {
   LegalDocVersionOut,
   LegalDocVersionUpdate,
   LogsOut,
+  MailTemplateOut,
+  MailTemplateTest,
+  MailTemplateUpdate,
   MfaChallengeOut,
   MfaCodeRequest,
   MfaLoginOut,
@@ -2508,6 +2511,110 @@ export const adminRuntimeLogsApiAdminV1LogsGet = async (params?: AdminRuntimeLog
 );}
 
 
+export const getAdminListMailTemplatesApiAdminV1MailTemplatesGetUrl = () => {
+
+
+
+
+  return `/api/admin/v1/mail-templates`
+}
+
+/**
+ * Every notification mail with its switch, the copy in effect, the built-in copy and sample
+ * values for a preview.
+ * @summary Admin List Mail Templates
+ */
+export const adminListMailTemplatesApiAdminV1MailTemplatesGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<MailTemplateOut[]> => {
+
+  return customFetch<MailTemplateOut[]>(getAdminListMailTemplatesApiAdminV1MailTemplatesGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+export const getAdminUpdateMailTemplateApiAdminV1MailTemplatesKindPutUrl = (kind: 'low_balance' | 'arrears_stop' | 'subscription_expiring' | 'recharge' | 'retention_warn',) => {
+
+
+
+
+  return `/api/admin/v1/mail-templates/${kind}`
+}
+
+/**
+ * Switch a mail on or off and edit its copy per locale; a copy equal to the built-in one
+ * restores it.
+ * @summary Admin Update Mail Template
+ */
+export const adminUpdateMailTemplateApiAdminV1MailTemplatesKindPut = async (kind: 'low_balance' | 'arrears_stop' | 'subscription_expiring' | 'recharge' | 'retention_warn',
+    mailTemplateUpdate: MailTemplateUpdate, options?: Parameters<typeof customFetch>[1]): Promise<MailTemplateOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<MailTemplateOut>(getAdminUpdateMailTemplateApiAdminV1MailTemplatesKindPutUrl(kind),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mailTemplateUpdate)
+  }
+);}
+
+
+export const getAdminTestMailTemplateApiAdminV1MailTemplatesKindTestPostUrl = (kind: 'low_balance' | 'arrears_stop' | 'subscription_expiring' | 'recharge' | 'retention_warn',) => {
+
+
+
+
+  return `/api/admin/v1/mail-templates/${kind}/test`
+}
+
+/**
+ * Send the copy as typed with sample values through the SMTP settings (rate-limited).
+ * @summary Admin Test Mail Template
+ */
+export const adminTestMailTemplateApiAdminV1MailTemplatesKindTestPost = async (kind: 'low_balance' | 'arrears_stop' | 'subscription_expiring' | 'recharge' | 'retention_warn',
+    mailTemplateTest: MailTemplateTest, options?: Parameters<typeof customFetch>[1]): Promise<EmailTestOut> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<EmailTestOut>(getAdminTestMailTemplateApiAdminV1MailTemplatesKindTestPostUrl(kind),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mailTemplateTest)
+  }
+);}
+
+
 export const getAdminMeApiAdminV1MeGetUrl = () => {
 
 
@@ -3385,8 +3492,7 @@ export const getAdminTestEmailApiAdminV1PlatformConfigTestEmailPostUrl = () => {
 }
 
 /**
- * Send one test verification email through the effective email configuration
- * (rate-limited, audited).
+ * Send one test email through the effective settings of the channel (rate-limited, audited).
  * @summary Admin Test Email
  */
 export const adminTestEmailApiAdminV1PlatformConfigTestEmailPost = async (emailTestRequest: EmailTestRequest, options?: Parameters<typeof customFetch>[1]): Promise<EmailTestOut> => {

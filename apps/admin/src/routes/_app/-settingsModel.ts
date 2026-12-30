@@ -152,11 +152,6 @@ const PROVIDER_FIELDS: readonly (readonly [string, string, readonly string[]])[]
   ["captcha_provider", "turnstile", CAPTCHA_TURNSTILE],
   ["sms_provider", "aliyun", ["sms_access_key_id", "sms_access_key_secret", "sms_sign_name", "sms_template_verify"]],
   ["sms_provider", "twilio", SMS_TWILIO],
-  [
-    "email_provider",
-    "smtp",
-    ["smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "email_reply_to"],
-  ],
   ["email_provider", "aliyun", EMAIL_ALIYUN],
   ["invoice_provider", "nuonuo", INVOICE_NUONUO],
   ["invoice_provider", "baiwang", INVOICE_BAIWANG],
@@ -232,6 +227,8 @@ export function requiredFields(code: string, saved: ValueOf): readonly string[] 
       return SMS_TWILIO;
     case "config.email_settings":
       return saved("email_provider") === "aliyun" ? [...EMAIL_ALIYUN, "email_from"] : ["smtp_host", "email_from"];
+    case "config.email_notify_settings":
+      return ["smtp_host", "email_from"];
     case "config.registry_secret":
       return ["registry_robot_secret"];
     case "config.stripe_credentials":

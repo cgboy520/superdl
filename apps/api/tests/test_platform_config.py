@@ -875,6 +875,10 @@ class TestConfigWarnings:
             email_template_verify="123456",
         )
         assert compute_config_warnings(rc(direct_mail), "test") == []
+        notify_on = dict(direct_mail, email_notify_enabled="true")
+        assert [w.key for w in compute_config_warnings(rc(notify_on), "test")] == [
+            "email_notify_enabled"
+        ]
         no_template = dict(direct_mail, email_template_verify="")
         assert [w.key for w in compute_config_warnings(rc(no_template), "test")] == [
             "email_provider"

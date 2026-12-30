@@ -687,7 +687,7 @@ async def _warn_expiring(
     row.warned_for_expiry = expires
     days = max(0, round((expires - now).total_seconds() / 86400))
     instance = await orchestrator_queries.instance_by_id(session, row.instance_id)
-    await notify_service.send_subscription_notice(
+    if await notify_service.send_subscription_notice(
         session,
         row.user_id,
         action="expiring",
@@ -699,7 +699,18 @@ async def _warn_expiring(
         ),
         dedup_suffix=str(row.id),
         target_id=instance.uuid,
-    )
+    ):
+        await notify_service.queue_mail(
+            session,
+            row.user_id,
+            "subscription_expiring",
+            {
+                "instance": instance.name,
+                "expires": notify_service.expires_label(expires),
+                "days": str(days),
+            },
+            target=instance.uuid,
+        )
     return True
 
 

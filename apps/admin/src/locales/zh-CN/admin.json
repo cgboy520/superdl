@@ -1024,6 +1024,7 @@
       "email_access_key_id": "AccessKey ID",
       "email_access_key_secret": "AccessKey Secret",
       "email_from": "发件人",
+      "email_notify_enabled": "启用",
       "email_provider": "服务商",
       "email_reply_to": "回复地址",
       "email_template_verify": "验证码模板 ID",
@@ -1151,6 +1152,60 @@
       "statusPublished": "已发布 v{{version}}"
     },
     "listSep": "、",
+    "mail": {
+      "body": "正文",
+      "code": "验证码邮件",
+      "colMail": "邮件",
+      "colStatus": "状态",
+      "colWhen": "发送时机",
+      "edit": "编辑",
+      "editTitle": "编辑邮件：{{name}}",
+      "from": "发件人",
+      "insert": "插入变量",
+      "kind": {
+        "arrears_stop": {
+          "name": "欠费停机",
+          "when": "余额不足，实例自动停机时"
+        },
+        "low_balance": {
+          "name": "余额预警",
+          "when": "预计可用时长低于用户设的小时数"
+        },
+        "recharge": {
+          "name": "充值到账",
+          "when": "支付成功后"
+        },
+        "retention_warn": {
+          "name": "数据回收提醒",
+          "when": "停机实例自动释放前"
+        },
+        "subscription_expiring": {
+          "name": "到期提醒",
+          "when": "包周期到期前"
+        }
+      },
+      "notify": "通知邮件（SMTP）",
+      "preview": "预览（示例数据）",
+      "required": "不能为空",
+      "sender": "发件人",
+      "senderName": "收件人看到的名称：{{name}}",
+      "subject": "标题",
+      "templates": "邮件模板",
+      "unknownVariable": "没有这个变量：{{name}}",
+      "variable": {
+        "amount": "充值金额",
+        "balance": "余额",
+        "days": "剩余天数",
+        "expires": "到期时间",
+        "instance": "实例名称",
+        "order_no": "订单号",
+        "release_days": "释放天数",
+        "remaining": "剩余时长",
+        "site": "站点名称",
+        "stopped_days": "已停机天数"
+      },
+      "viaSmtp": "通过下方的 SMTP 服务器发送"
+    },
     "off": {
       "admin_mfa_enabled": "关闭后管理员只凭密码即可登录。",
       "captcha_enabled": "关闭后验证码接口不再做人机验证，只靠限流保护。",

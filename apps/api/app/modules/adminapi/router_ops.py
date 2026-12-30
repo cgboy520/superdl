@@ -47,7 +47,7 @@ from app.modules.account import service as account_service
 from app.modules.adminapi import export as admin_export, overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
 from app.modules.adminapi.models import AdminUser
-from app.modules.adminapi.router_shared import ExportLang
+from app.modules.adminapi.router_shared import ExportLang, email_test_failed
 from app.modules.adminapi.schemas import (
     AnnouncementOut,
     AnnouncementResultOut,
@@ -505,30 +505,31 @@ async def admin_test_sms(body: SmsTestRequest, session: DbSession, request: Requ
 
 
 class EmailTestRequest(BaseModel):
+    """channel: the verification code channel or the SMTP server of the notification mails."""
+
     email: NormalizedEmail
+    channel: Literal["code", "notify"] = "code"
 
 
 @router.post("/platform-config/test-email", dependencies=[require_roles()])
 async def admin_test_email(
     body: EmailTestRequest, session: DbSession, request: Request
 ) -> EmailTestOut:
-    """Send one test verification email through the effective email configuration
-    (rate-limited, audited)."""
+    """Send one test email through the effective settings of the channel (rate-limited, audited)."""
     await check_rate_limit("admin:test-email", max_attempts=10, window_seconds=3600.0)
-    await ensure_email_platform_quota()
-    cfg = await get_runtime_config(session)
+    await ensure_email_platform_quota("verify" if body.channel == "code" else "notify")
+    provider = "smtp"
     try:
-        channel = await get_email_channel(session)
-        await channel.send_code(body.email, f"{secrets.randbelow(10**6):06d}", "test")
+        if body.channel == "notify":
+            await notify_service.send_smtp_test(session, body.email)
+        else:
+            provider = (await get_runtime_config(session)).email_provider
+            channel = await get_email_channel(session)
+            await channel.send_code(body.email, f"{secrets.randbelow(10**6):06d}", "test")
     except EmailError as exc:
-        raise AppError(
-            ErrorCode.CODE_SEND_FAILED,
-            key="adminapi.emailTestFailed",
-            params={"message": str(exc)},
-            http_status=502,
-        ) from exc
+        raise email_test_failed(exc) from exc
     set_audit_target(request, f"test-email:{mask_handle(body.email)}")
-    return EmailTestOut(ok=True, provider=cfg.email_provider)
+    return EmailTestOut(ok=True, provider=provider)
 
 
 @router.post("/platform-config/test-registry", dependencies=[require_roles()])

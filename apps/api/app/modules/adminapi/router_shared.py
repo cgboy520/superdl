@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.email import EmailError
+from app.core.errors import AppError, ErrorCode
 from app.core.params import ExportLang
 from app.core.timeutil import billing_day_range, billing_local_date
 from app.modules.adminapi.models import AdminUser
@@ -18,6 +20,7 @@ __all__ = [
     "DayRange",
     "ExportLang",
     "day_suffix",
+    "email_test_failed",
     "note_detail",
     "operator_names",
     "parse_day",
@@ -58,6 +61,16 @@ def note_detail(body: NoteBody | None, **extra: Any) -> dict[str, Any] | None:
     reason = (body.reason or "").strip() if body else ""
     detail = {**extra, **({"reason": reason} if reason else {})}
     return detail or None
+
+
+def email_test_failed(exc: EmailError) -> AppError:
+    """502 with what the mail server or the settings said."""
+    return AppError(
+        ErrorCode.CODE_SEND_FAILED,
+        key="adminapi.emailTestFailed",
+        params={"message": str(exc)},
+        http_status=502,
+    )
 
 
 def parse_day(day: str) -> tuple[datetime, datetime]:

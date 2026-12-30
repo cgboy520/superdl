@@ -5684,7 +5684,17 @@
         "type": "object"
       },
       "EmailTestRequest": {
+        "description": "channel: the verification code channel or the SMTP server of the notification mails.",
         "properties": {
+          "channel": {
+            "default": "code",
+            "enum": [
+              "code",
+              "notify"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "email": {
             "description": "Email address; trimmed and lower-cased",
             "examples": [
@@ -9544,6 +9554,212 @@
           "available"
         ],
         "title": "LogsOut",
+        "type": "object"
+      },
+      "MailCopyIn": {
+        "properties": {
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "locale": {
+            "enum": [
+              "en-US",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^[^\\r\\n]*$",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "locale",
+          "subject",
+          "body"
+        ],
+        "title": "MailCopyIn",
+        "type": "object"
+      },
+      "MailCopyOut": {
+        "description": "Copy of one locale; `samples` holds a preview value per variable.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "button": {
+            "title": "Button",
+            "type": "string"
+          },
+          "default_body": {
+            "title": "Default Body",
+            "type": "string"
+          },
+          "default_subject": {
+            "title": "Default Subject",
+            "type": "string"
+          },
+          "locale": {
+            "enum": [
+              "en-US",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "samples": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Samples",
+            "type": "object"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "locale",
+          "subject",
+          "body",
+          "default_subject",
+          "default_body",
+          "button",
+          "samples"
+        ],
+        "title": "MailCopyOut",
+        "type": "object"
+      },
+      "MailTemplateOut": {
+        "description": "`copies` starts with the locale the mails go out in.",
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/MailCopyOut"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "low_balance",
+              "arrears_stop",
+              "subscription_expiring",
+              "recharge",
+              "retention_warn"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Variables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "enabled",
+          "variables",
+          "copies",
+          "updated_at"
+        ],
+        "title": "MailTemplateOut",
+        "type": "object"
+      },
+      "MailTemplateTest": {
+        "properties": {
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "email": {
+            "description": "Email address; trimmed and lower-cased",
+            "examples": [
+              "user@example.com"
+            ],
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "locale": {
+            "enum": [
+              "en-US",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^[^\\r\\n]*$",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "locale",
+          "subject",
+          "body",
+          "email"
+        ],
+        "title": "MailTemplateTest",
+        "type": "object"
+      },
+      "MailTemplateUpdate": {
+        "description": "Omitted fields stay; a copy equal to the built-in one drops the edit.",
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/MailCopyIn"
+            },
+            "maxItems": 2,
+            "title": "Copies",
+            "type": "array"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "title": "MailTemplateUpdate",
         "type": "object"
       },
       "ManagedPasswordOut": {
@@ -22635,6 +22851,167 @@
         ]
       }
     },
+    "/api/admin/v1/mail-templates": {
+      "get": {
+        "description": "Every notification mail with its switch, the copy in effect, the built-in copy and sample\nvalues for a preview.",
+        "operationId": "admin_list_mail_templates_api_admin_v1_mail_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MailTemplateOut"
+                  },
+                  "title": "Response Admin List Mail Templates Api Admin V1 Mail Templates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin List Mail Templates",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/mail-templates/{kind}": {
+      "put": {
+        "description": "Switch a mail on or off and edit its copy per locale; a copy equal to the built-in one\nrestores it.",
+        "operationId": "admin_update_mail_template_api_admin_v1_mail_templates__kind__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "low_balance",
+                "arrears_stop",
+                "subscription_expiring",
+                "recharge",
+                "retention_warn"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailTemplateUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailTemplateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Update Mail Template",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/v1/mail-templates/{kind}/test": {
+      "post": {
+        "description": "Send the copy as typed with sample values through the SMTP settings (rate-limited).",
+        "operationId": "admin_test_mail_template_api_admin_v1_mail_templates__kind__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "low_balance",
+                "arrears_stop",
+                "subscription_expiring",
+                "recharge",
+                "retention_warn"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailTemplateTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Test Mail Template",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/v1/me": {
       "get": {
         "operationId": "admin_me_api_admin_v1_me_get",
@@ -24316,7 +24693,7 @@
     },
     "/api/admin/v1/platform-config/test-email": {
       "post": {
-        "description": "Send one test verification email through the effective email configuration\n(rate-limited, audited).",
+        "description": "Send one test email through the effective settings of the channel (rate-limited, audited).",
         "operationId": "admin_test_email_api_admin_v1_platform_config_test_email_post",
         "requestBody": {
           "content": {

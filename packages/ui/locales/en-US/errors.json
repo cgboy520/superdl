@@ -322,6 +322,9 @@
     "typePassthroughUnsupported": "{{model}} cannot be passed through whole, so the node cannot serve dedicated instances",
     "typeUnchanged": "This node already serves that type"
   },
+  "notify": {
+    "mailVariableUnknown": "There is no variable {{name}}"
+  },
   "orchestrator": {
     "accessNeedsRunning": "Connection info is available while the instance is running",
     "convertNeedsRunningOrStopped": "Only running or stopped instances can be converted to a subscription",

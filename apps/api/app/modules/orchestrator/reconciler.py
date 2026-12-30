@@ -817,7 +817,7 @@ async def retention_pass(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
             elif instance.status == sm_def.STOPPED and age > warn_after:
                 warn_days = settings.stopped_retention_days - settings.stopped_retention_warn_days
                 async with sm() as session:
-                    await notify_service.notify(
+                    fresh = await notify_service.notify(
                         session,
                         instance.user_id,
                         type_="instance",
@@ -832,6 +832,18 @@ async def retention_pass(sm: async_sessionmaker[AsyncSession]) -> dict[str, int]
                         dedup_key=f"retention_warn:{instance.id}:{int(entered.timestamp())}",
                         target_id=instance.uuid,
                     )
+                    if fresh:
+                        await notify_service.queue_mail(
+                            session,
+                            instance.user_id,
+                            "retention_warn",
+                            {
+                                "instance": instance.name,
+                                "stopped_days": str(warn_days),
+                                "release_days": str(settings.stopped_retention_days),
+                            },
+                            target=instance.uuid,
+                        )
                     await session.commit()
                     counts["gc_warned"] += 1
         except Exception:

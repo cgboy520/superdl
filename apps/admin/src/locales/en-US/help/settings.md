@@ -37,19 +37,29 @@ Choose the service under "Provider" on this page. Then switch on "Enable CAPTCHA
 
 ## Setting up email {#email}
 
-Verification emails are used for sign-up, sign-in, password recovery and binding an email address; there are two providers. When the sender is only an address, recipients see the site name from "Branding".
+Both kinds of mail share the sender. When it is only an address, recipients see the site name from "Branding".
 
-**Aliyun Direct Mail**
+**Verification mail**
+
+Used for sign-up, sign-in, password recovery and binding an email address. With the provider "SMTP" it goes through the SMTP server of the notification mail; for "Aliyun" follow these steps:
 
 1. Create a sending domain in the Direct Mail console and add its DNS records, then create a sender address of the type "Triggered Emails".
 2. Create a verification-code template with the variable `VerifyCode` (case-sensitive) and note its template ID. Subject and body come from the template.
 3. Create a sub-account with the permission `dm:SingleSendMail` and an AccessKey.
 4. Enter the AccessKey ID, AccessKey Secret, verification template ID and sender (the sender address) here, and save.
 
-**SMTP**
+**Notification mail (SMTP)**
 
-1. Activate SMTP sending at your mail provider and get the server address, port, account and password.
-2. Enter the server, port, encryption, username, password and sender, and save.
+1. Activate SMTP sending at your mail provider and get the server address, port, account and password. For Aliyun Direct Mail the server is `smtpdm.aliyun.com`, port 465, encryption "SSL / TLS"; the username and the sender are both the sender address.
+2. Enter the server, port, encryption, username and password, turn "Enabled" on, and save.
+
+Notification mails go only to users with a bound email address; in-app notifications are sent as before.
+
+**Mail templates**
+
+- Each notification mail has its own switch, subject and body. An empty line starts a new paragraph.
+- Click a variable to insert it; the real value is filled in when the mail is sent. The platform adds the button.
+- Mails go out in the default language of the deployment, which comes first in the editor.
 
 Then use "Send test" to mail yourself.
 

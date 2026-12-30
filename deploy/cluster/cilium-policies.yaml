@@ -66,7 +66,7 @@ spec:
 ---
 # Outbound mail: the relay named by the smtp_host platform setting. Replace smtp-relay.invalid with
 # that host, and the ports with smtp_port when it is neither 465 nor 587, before email_provider is
-# set to smtp; left as is, no mail leaves the cluster. A relay addressed by IP takes a toCIDR rule
+# set to smtp or email_notify_enabled is turned on; left as is, no SMTP mail leaves the cluster. A relay addressed by IP takes a toCIDR rule
 # instead of toFQDNs.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy

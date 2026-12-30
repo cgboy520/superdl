@@ -1040,6 +1040,7 @@
       "email_access_key_id": "AccessKey ID",
       "email_access_key_secret": "AccessKey Secret",
       "email_from": "Sender",
+      "email_notify_enabled": "Enabled",
       "email_provider": "Provider",
       "email_reply_to": "Reply-to address",
       "email_template_verify": "Verification template ID",
@@ -1167,6 +1168,60 @@
       "statusPublished": "Published v{{version}}"
     },
     "listSep": ", ",
+    "mail": {
+      "body": "Body",
+      "code": "Verification mail",
+      "colMail": "Mail",
+      "colStatus": "Status",
+      "colWhen": "Sent",
+      "edit": "Edit",
+      "editTitle": "Edit mail: {{name}}",
+      "from": "From",
+      "insert": "Insert variable",
+      "kind": {
+        "arrears_stop": {
+          "name": "Stopped for arrears",
+          "when": "When instances stop for lack of balance"
+        },
+        "low_balance": {
+          "name": "Low balance",
+          "when": "When the estimated hours fall below the user's threshold"
+        },
+        "recharge": {
+          "name": "Top-up received",
+          "when": "After a payment succeeds"
+        },
+        "retention_warn": {
+          "name": "Data reclaim reminder",
+          "when": "Before a stopped instance is released"
+        },
+        "subscription_expiring": {
+          "name": "Expiry reminder",
+          "when": "Before a subscription expires"
+        }
+      },
+      "notify": "Notification mail (SMTP)",
+      "preview": "Preview (sample data)",
+      "required": "Required",
+      "sender": "Sender",
+      "senderName": "Recipients see the name {{name}}",
+      "subject": "Subject",
+      "templates": "Mail templates",
+      "unknownVariable": "There is no variable {{name}}",
+      "variable": {
+        "amount": "amount",
+        "balance": "balance",
+        "days": "days left",
+        "expires": "expiry time",
+        "instance": "instance",
+        "order_no": "order number",
+        "release_days": "release after days",
+        "remaining": "time left",
+        "site": "site name",
+        "stopped_days": "days stopped"
+      },
+      "viaSmtp": "Sent through the SMTP server below"
+    },
     "off": {
       "admin_mfa_enabled": "Admins then sign in with a password alone.",
       "captcha_enabled": "Verification codes are then guarded by rate limits only.",

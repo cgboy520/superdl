@@ -4,8 +4,13 @@
  * SuperDL API
  * OpenAPI spec version: 0.1.0
  */
+import type { EmailTestRequestChannel } from './emailTestRequestChannel';
 
+/**
+ * channel: the verification code channel or the SMTP server of the notification mails.
+ */
 export interface EmailTestRequest {
+  channel?: EmailTestRequestChannel;
   /**
      * Email address; trimmed and lower-cased
      * @maxLength 254

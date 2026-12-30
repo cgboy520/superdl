@@ -327,6 +327,13 @@ class RuntimeConfig:
         " aliyun sends a Direct Mail template through its API",
         prod_hint="Email provider is mock in production: verification codes are a fixed value",
     )
+    email_notify_enabled: bool = _setting(
+        "email",
+        "bool",
+        default="false",
+        hint="When on, notification mails go to users with a verified address through the SMTP"
+        " server below (needs smtp_host and email_from)",
+    )
     smtp_host: str = _setting(
         "email",
         "str",
@@ -1139,6 +1146,16 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "Email provider is SMTP but smtp_host / email_from are missing: "
                 "every email will fail",
                 "config.email_settings",
+            )
+        )
+    if cfg.email_notify_enabled and not (cfg.smtp_host and cfg.email_from):
+        out.append(
+            ConfigWarning(
+                "email_notify_enabled",
+                "error",
+                "Notification mail is on but smtp_host / email_from are missing: no notification"
+                " mail is sent",
+                "config.email_notify_settings",
             )
         )
     if cfg.email_provider == "aliyun" and not (

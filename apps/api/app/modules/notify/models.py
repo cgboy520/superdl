@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, CheckConstraint, Index, String, Text, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -85,3 +85,18 @@ class Announcement(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     revoked_by: Mapped[int | None]
     revoked_at: Mapped[datetime | None]
+
+
+class MailTemplate(Base):
+    """What the console changed about one notification mail kind; a kind without a row uses the
+    built-in switch and copy. `copies`: locale → {subject, body}, only the edited locales."""
+
+    __tablename__ = "mail_templates"
+
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool]
+    copies: Mapped[dict[str, dict[str, str]]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    updated_by: Mapped[int | None]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
