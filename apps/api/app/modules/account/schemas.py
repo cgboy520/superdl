@@ -18,7 +18,7 @@ class VerificationCodeRequest(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    """The compliance profile's primary handle and its code are required (`primary_handle` of
+    """One of the site's sign-up handles and its code are required (`signup_handles` of
     `GET /site-config`); the other handle is optional and comes with its own code."""
 
     email: NormalizedEmail | None = None
@@ -30,9 +30,9 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    """A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when
-    no account holds it; that needs `accept_terms`, which any sign-in records as the consent to
-    the current terms and privacy policy."""
+    """A code for a sign-up handle of the site (`signup_handles` of `GET /site-config`) signs up
+    when no account holds it; that needs `accept_terms`, which any sign-in records as the consent
+    to the current terms and privacy policy."""
 
     handle: NormalizedHandle
     code: str | None = Field(default=None, min_length=4, max_length=8)

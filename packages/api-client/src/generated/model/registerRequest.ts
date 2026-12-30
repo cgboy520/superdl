@@ -6,7 +6,7 @@
  */
 
 /**
- * The compliance profile's primary handle and its code are required (`primary_handle` of
+ * One of the site's sign-up handles and its code are required (`signup_handles` of
  * `GET /site-config`); the other handle is optional and comes with its own code.
  */
 export interface RegisterRequest {

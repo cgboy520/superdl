@@ -79,8 +79,16 @@ function makeSku(over: Partial<SkuMarketOut>): SkuMarketOut {
   };
 }
 
-const CN_SITE: Partial<SiteConfigOut> = { primary_handle: "phone", phone_dial_codes: ["86"] };
-const GENERIC_SITE: Partial<SiteConfigOut> = { primary_handle: "email", phone_dial_codes: [] };
+const CN_SITE: Partial<SiteConfigOut> = {
+  primary_handle: "phone",
+  signup_handles: ["phone", "email"],
+  phone_dial_codes: ["86"],
+};
+const GENERIC_SITE: Partial<SiteConfigOut> = {
+  primary_handle: "email",
+  signup_handles: ["email"],
+  phone_dial_codes: [],
+};
 
 /** The route component is code-split: wait for the page title before querying. */
 async function renderLogin() {
@@ -259,7 +267,7 @@ describe("consent", () => {
     const user = userEvent.setup();
     await renderLogin();
     const label = () => box().closest("label");
-    expect(label()).toHaveTextContent("我已阅读并同意《用户协议》《隐私政策》,并授权为未注册手机号自动注册"); // cjk-ok
+    expect(label()).toHaveTextContent("我已阅读并同意《用户协议》《隐私政策》,并授权为未注册账号自动注册"); // cjk-ok
     expect(screen.queryByRole("button", { name: /注册/ })).not.toBeInTheDocument(); // cjk-ok
     await user.click(screen.getByRole("button", { name: "密码登录" })); // cjk-ok
     expect(label()).toHaveTextContent(/《隐私政策》$/); // cjk-ok

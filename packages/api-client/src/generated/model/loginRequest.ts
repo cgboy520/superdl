@@ -6,9 +6,9 @@
  */
 
 /**
- * A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when
- * no account holds it; that needs `accept_terms`, which any sign-in records as the consent to
- * the current terms and privacy policy.
+ * A code for a sign-up handle of the site (`signup_handles` of `GET /site-config`) signs up
+ * when no account holds it; that needs `accept_terms`, which any sign-in records as the consent
+ * to the current terms and privacy policy.
  */
 export interface LoginRequest {
   accept_terms?: boolean;
