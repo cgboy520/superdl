@@ -73,11 +73,10 @@ class TestAdminSite:
     async def test_console_reads_site_name_and_identity_form_from_the_admin_api(
         self, client: AsyncClient, sm, monkeypatch
     ):
-        """The admin host routes /api/admin only: without this endpoint the console loses its brand
-        and hides the identity-verification editor."""
-        assert (await client.get("/api/admin/v1/site")).status_code == 401
-        readonly = await admin_headers(sm, client, role="readonly")
-        body = (await client.get("/api/admin/v1/site", headers=readonly)).json()
+        """The admin host routes /api/admin only: without this endpoint the sign-in page and the
+        console lose their brand and the identity-verification editor is hidden. It answers without
+        a sign-in, so it carries these two fields and nothing else."""
+        body = (await client.get("/api/admin/v1/site")).json()
         assert body == {"site_name": None, "kyc_form": None}
 
         admin = await admin_headers(sm, client, role="admin")
@@ -88,5 +87,5 @@ class TestAdminSite:
         )
         assert resp.status_code == 200, resp.text
         monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
-        body = (await client.get("/api/admin/v1/site", headers=readonly)).json()
+        body = (await client.get("/api/admin/v1/site")).json()
         assert body == {"site_name": "YesGPU", "kyc_form": "cn_id_card"}
