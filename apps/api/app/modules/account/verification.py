@@ -110,8 +110,7 @@ async def _deliver(
     session: AsyncSession, handle: Handle, purpose: str, code: str, locale: Locale
 ) -> None:
     if handle.kind == "email":
-        cfg = await get_runtime_config(session)
-        content = code_email(purpose, code, locale, site_name=cfg.site_name)
+        content = code_email(purpose, code, locale)
         channel = await get_email_channel(session)
         await channel.send(handle.value, content.subject, content.text, content.html)
     else:

@@ -9,8 +9,6 @@ from dataclasses import dataclass
 
 from app.core.locale import DEFAULT_LOCALE, Locale
 
-DEFAULT_BRAND = "SuperDL"
-
 _SMS: dict[str, str] = {
     "en-US": "[SuperDL] Your verification code is {code}. Do not share it with anyone.",
     "zh-CN": "【SuperDL】您的验证码是 {code},请勿泄露给他人。",  # cjk-ok
@@ -18,20 +16,20 @@ _SMS: dict[str, str] = {
 
 _EMAIL_SUBJECT: dict[str, dict[str, str]] = {
     "en-US": {
-        "register": "Confirm your {brand} sign-up",
-        "login": "Your {brand} sign-in code",
-        "reset_password": "Reset your {brand} password",
-        "bind_handle": "Confirm your new {brand} contact",
-        "delete_account": "Confirm the deletion of your {brand} account",
-        "test": "{brand} email channel test",
+        "register": "Confirm your SuperDL sign-up",
+        "login": "Your SuperDL sign-in code",
+        "reset_password": "Reset your SuperDL password",
+        "bind_handle": "Confirm your new SuperDL contact",
+        "delete_account": "Confirm the deletion of your SuperDL account",
+        "test": "SuperDL email channel test",
     },
     "zh-CN": {
-        "register": "确认注册 {brand}",  # cjk-ok
-        "login": "您的 {brand} 登录验证码",  # cjk-ok
-        "reset_password": "重置 {brand} 密码",  # cjk-ok
-        "bind_handle": "确认新的 {brand} 联系方式",  # cjk-ok
-        "delete_account": "确认注销 {brand} 账号",  # cjk-ok
-        "test": "{brand} 邮件渠道测试",  # cjk-ok
+        "register": "确认注册 SuperDL",  # cjk-ok
+        "login": "您的 SuperDL 登录验证码",  # cjk-ok
+        "reset_password": "重置 SuperDL 密码",  # cjk-ok
+        "bind_handle": "确认新的 SuperDL 联系方式",  # cjk-ok
+        "delete_account": "确认注销 SuperDL 账号",  # cjk-ok
+        "test": "SuperDL 邮件渠道测试",  # cjk-ok
     },
 }
 
@@ -63,13 +61,10 @@ def sms_code_text(code: str, locale: Locale = DEFAULT_LOCALE) -> str:
     return _SMS.get(locale, _SMS[DEFAULT_LOCALE]).format(code=code)
 
 
-def code_email(
-    purpose: str, code: str, locale: Locale = DEFAULT_LOCALE, *, site_name: str = ""
-) -> EmailContent:
-    """Subject, text and HTML for a verification-code email; unknown purposes use the login copy.
-    The subject names the site, without a site name the built-in brand."""
+def code_email(purpose: str, code: str, locale: Locale = DEFAULT_LOCALE) -> EmailContent:
+    """Subject, text and HTML for a verification-code email; unknown purposes use the login copy."""
     subjects = _pick(_EMAIL_SUBJECT, locale)
-    subject = subjects.get(purpose, subjects["login"]).format(brand=site_name or DEFAULT_BRAND)
+    subject = subjects.get(purpose, subjects["login"])
     text = _EMAIL_BODY.get(locale, _EMAIL_BODY[DEFAULT_LOCALE]).format(code=code)
     paragraphs = "".join(f"<p>{html.escape(p)}</p>" for p in text.split("\n\n"))
     return EmailContent(
