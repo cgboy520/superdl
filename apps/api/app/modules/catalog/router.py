@@ -42,6 +42,7 @@ async def get_site_config(session: DbSession) -> SiteConfigOut:
         ],
         compliance_profile=profile.name,
         primary_handle=profile.primary_handle,
+        signup_handles=list(profile.signup_handles),
         phone_required=profile.phone_required,
         phone_dial_codes=list(profile.phone_dial_codes),
         kyc_form=profile.kyc_form,

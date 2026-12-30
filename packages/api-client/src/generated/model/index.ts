@@ -590,6 +590,7 @@ export * from './serviceRevisionCreatePeriod';
 export * from './settlementGapResolve';
 export * from './siteConfigOut';
 export * from './siteConfigOutPrimaryHandle';
+export * from './siteConfigOutSignupHandlesItem';
 export * from './skuAdminOut';
 export * from './skuCapacityPreviewApiAdminV1SkusCapacityPreviewGetParams';
 export * from './skuCapacityPreviewApiAdminV1SkusCapacityPreviewGetTier';

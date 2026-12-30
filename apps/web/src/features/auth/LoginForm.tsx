@@ -1,4 +1,4 @@
-/** Account sign-in: one account box (phone or email), then a code or the password; a link on the label row switches between the two. A code for a primary handle without an account signs up. Signing in and asking for a code both need the consent (`useAgreeTerms`). */
+/** Account sign-in: one account box (phone or email), then a code or the password; a link on the label row switches between the two. A code for a sign-up handle of the site without an account signs up. Signing in and asking for a code both need the consent (`useAgreeTerms`). */
 
 import type { TokenPairOut } from "@superdl/api-client";
 import { HandleField } from "@superdl/ui/components";
@@ -31,7 +31,7 @@ export function LoginForm({
   const handleField = useHandleField();
   const codes = useVerificationCode("login", t("login.codeSent"));
   const login = useLogin({ onSuccess: (data) => onLoggedIn(data as TokenPairOut) });
-  const terms = useAgreeTerms(form, method === "code" ? (site?.primary_handle ?? "email") : undefined);
+  const terms = useAgreeTerms(form, method === "code" ? (site?.signup_handles ?? ["email"]) : []);
 
   const switchLink = (
     <Button

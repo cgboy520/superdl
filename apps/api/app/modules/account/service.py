@@ -107,14 +107,9 @@ async def _user_by_handle(
 
 
 def _check_phone_policy(phone: str | None) -> None:
-    """Compliance profile: phone required / restricted to the profile's dial codes."""
-    profile = current_profile()
-    if phone is None:
-        if profile.phone_required:
-            raise AppError(ErrorCode.VALIDATION_ERROR, key="account.phoneRequired")
-        return
-    codes = profile.phone_dial_codes
-    if codes and not any(phone.startswith(f"+{c}") for c in codes):
+    """Compliance profile: a phone is restricted to the profile's dial codes."""
+    codes = current_profile().phone_dial_codes
+    if phone is not None and codes and not any(phone.startswith(f"+{c}") for c in codes):
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
             key="account.phoneRegionNotAllowed",
@@ -125,12 +120,16 @@ def _check_phone_policy(phone: str | None) -> None:
 def _register_handles(
     email: str | None, email_code: str | None, phone: str | None, phone_code: str | None
 ) -> list[tuple[Handle, str, str]]:
-    """(handle, code, taken-error key) of each handle given at sign-up, primary first. The
-    profile's primary handle must be among them, the phone must satisfy the profile, and every
+    """(handle, code, taken-error key) of each handle given at sign-up, primary first. One of the
+    profile's sign-up handles must be among them, the phone must satisfy the profile, and every
     handle carries a code."""
     profile = current_profile()
-    if profile.primary_handle == "email" and email is None:
-        raise AppError(ErrorCode.VALIDATION_ERROR, key="account.emailRequired")
+    given = {"email": email, "phone": phone}
+    if not any(given[kind] for kind in profile.signup_handles):
+        key = (
+            "account.handleRequired" if len(profile.signup_handles) > 1 else "account.emailRequired"
+        )
+        raise AppError(ErrorCode.VALIDATION_ERROR, key=key)
     _check_phone_policy(phone)
     handles: list[tuple[Handle, str, str]] = []
     if phone:
@@ -155,9 +154,9 @@ async def register(
     accept_terms: bool = False,
     client_ip: str | None = None,
 ) -> TokenPair:
-    """Sign up with the compliance profile's primary handle (email, or phone under `cn`); the
-    other handle is bound at sign-up only when given, and each handle is verified with its own
-    code."""
+    """Sign up with one of the compliance profile's sign-up handles (email; phone or email under
+    `cn`); the other handle is bound at sign-up only when given, and each handle is verified with
+    its own code."""
     if not accept_terms:
         raise AppError(ErrorCode.TERMS_NOT_ACCEPTED, key="account.termsNotAccepted")
     handles = _register_handles(email, email_code, phone, phone_code)
@@ -257,9 +256,9 @@ async def _login_by_code(
     accept_terms: bool,
     client_ip: str | None,
 ) -> tuple[User, bool]:
-    """(user, created). A valid code for the profile's primary handle signs up when no account
-    holds it; any other unknown handle is refused. The refusals after the code check leave the
-    code usable."""
+    """(user, created). A valid code for one of the profile's sign-up handles signs up when no
+    account holds it; any other unknown handle is refused. The refusals after the code check leave
+    the code usable."""
     _require_contact(handle)
     try:
         await verification.consume_code(session, handle, code, "login")
@@ -274,7 +273,7 @@ async def _login_by_code(
     if user is not None:
         await session.commit()
         return user, False
-    if handle.kind != current_profile().primary_handle:
+    if handle.kind not in current_profile().signup_handles:
         raise _LoginFailed("account.userNotFound", registered=False)
     if not accept_terms:
         raise AppError(ErrorCode.TERMS_NOT_ACCEPTED, key="account.termsNotAccepted")

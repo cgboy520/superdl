@@ -23,6 +23,7 @@ from tests.helpers import (
     refresh_via_cookie,
     register,
     send_code,
+    set_platform_setting,
 )
 
 EMAIL = "u13800000001@test.local"
@@ -141,12 +142,14 @@ class TestRegister:
 
 
 class TestComplianceProfilePhoneRules:
-    async def test_cn_profile_requires_a_plus86_phone(self, client: AsyncClient, sm, monkeypatch):
+    async def test_cn_profile_takes_plus86_phones_only(self, client: AsyncClient, sm, monkeypatch):
+        """Fails when a sign-up without any handle passes, or a foreign number gets in next to an
+        email."""
         monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
-        await issue_code(sm, EMAIL, "register")
-        resp = await client.post("/api/v1/auth/register", json=_register_body(EMAIL))
+        resp = await client.post("/api/v1/auth/register", json={"accept_terms": True})
         assert resp.status_code == 400
-        assert resp.json()["message_key"] == "account.phoneRequired"
+        assert resp.json()["message_key"] == "account.handleRequired"
+        await issue_code(sm, EMAIL, "register")
         await issue_code(sm, "+14155550123", "register")
         resp = await client.post(
             "/api/v1/auth/register",
@@ -178,6 +181,16 @@ class TestComplianceProfilePhoneRules:
         assert resp.status_code == 200, resp.text
         assert resp.json()["user"]["id"] == user["id"]
 
+    async def test_cn_profile_registers_with_an_email_alone(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """Fails when profile cn still demands a phone at sign-up."""
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
+        await issue_code(sm, EMAIL, "register")
+        resp = await client.post("/api/v1/auth/register", json=_register_body(EMAIL))
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["user"]["email"] == EMAIL and resp.json()["user"]["phone"] is None
+
     async def test_cn_profile_optional_email_needs_its_own_code(
         self, client: AsyncClient, sm, monkeypatch
     ):
@@ -205,11 +218,17 @@ class TestComplianceProfilePhoneRules:
         assert resp.status_code == 400
         assert resp.json()["message_key"] == "account.emailRequired"
 
-    async def test_site_config_publishes_the_primary_handle(self, client: AsyncClient, monkeypatch):
-        assert (await client.get("/api/v1/site-config")).json()["primary_handle"] == "email"
+    async def test_site_config_publishes_the_sign_up_handles(
+        self, client: AsyncClient, monkeypatch
+    ):
+        """Fails when the console asks for the wrong handle or tells an unregistered one that it
+        will not be signed up."""
+        site = (await client.get("/api/v1/site-config")).json()
+        assert site["primary_handle"] == "email" and site["signup_handles"] == ["email"]
         monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
         site = (await client.get("/api/v1/site-config")).json()
         assert site["primary_handle"] == "phone" and site["phone_dial_codes"] == ["86"]
+        assert site["signup_handles"] == ["phone", "email"]
 
     async def test_generic_profile_accepts_any_region(self, client: AsyncClient, sm):
         data = await _register_with_phone(client, sm, EMAIL, "+14155550123")
@@ -344,13 +363,36 @@ class TestCodeLoginSignsUp:
         assert resp.status_code == 200, resp.text
         assert resp.json()["user"]["email_verified_at"] is not None
 
-    async def test_other_handle_kind_never_signs_up(self, client: AsyncClient, sm, monkeypatch):
-        """Fails when an email code opens an account without the phone the cn profile requires."""
+    async def test_email_signs_up_under_cn_and_binds_a_phone_before_verification(
+        self, client: AsyncClient, sm, monkeypatch
+    ):
+        """Fails when an email code answers "account not found" on a cn site, when a second code
+        makes a second account, or when such an account gets verified without a phone."""
         monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
         await issue_code(sm, EMAIL, "login")
-        resp = await self._login(client, EMAIL)
+        first = await self._login(client, EMAIL)
+        assert first.status_code == 200, first.text
+        assert first.json()["user"]["phone"] is None
+        await issue_code(sm, EMAIL, "login")
+        second = await self._login(client, EMAIL)
+        assert second.json()["user"]["id"] == first.json()["user"]["id"]
+        await set_platform_setting(sm, "real_name_enabled", "true")
+        resp = await client.post(
+            "/api/v1/me/kyc",
+            json={"full_name": "Zhang San", "identity_number": "11010519491231002X"},
+            headers={"Authorization": f"Bearer {second.json()['access_token']}"},
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["message_key"] == "account.kycPhoneRequired"
+
+    async def test_handles_that_do_not_sign_up(self, client: AsyncClient, sm, monkeypatch):
+        """Fails when a phone code opens an account without the email a generic site requires, or a
+        foreign number gets in on a cn site."""
+        await issue_code(sm, PHONE, "login")
+        resp = await self._login(client, PHONE)
         assert resp.status_code == 400
         assert resp.json()["message_key"] == "account.userNotFound"
+        monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
         await issue_code(sm, "+14155550123", "login")
         resp = await self._login(client, "+14155550123")
         assert resp.json()["message_key"] == "account.phoneRegionNotAllowed"

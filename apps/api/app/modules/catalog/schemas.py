@@ -44,6 +44,7 @@ class SiteConfigOut(BaseModel):
     payment_channels: list[PaymentChannelOut]
     compliance_profile: str
     primary_handle: Literal["email", "phone"]
+    signup_handles: list[Literal["email", "phone"]]
     phone_required: bool
     phone_dial_codes: list[str]
     kyc_form: str | None

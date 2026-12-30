@@ -1,6 +1,6 @@
 ## Signing up and signing in {#sign-in}
 
-Signing up and signing in are one step: log in with a verification code and an unregistered account is created for you, no password needed. Sites in mainland China sign up by phone number, other sites by email. You can bind the other contact later in [Account settings]({{console}}/settings).
+Signing up and signing in are one step: log in with a verification code and an unregistered account is created for you, no password needed. Sites in mainland China sign up by phone number or email, other sites by email. You can bind the other contact later in [Account settings]({{console}}/settings).
 
 - **Code**: receive a verification code on your phone number or email. "Account not found" means no account uses that contact: try the one you signed up with.
 - **Password**: set one first in [Account settings]({{console}}/settings), at least 12 characters. If you forget it, choose **Forgot password?** on the login page and set a new one with a code.

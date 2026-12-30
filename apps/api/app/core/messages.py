@@ -34,6 +34,7 @@ MESSAGES: dict[str, str] = {
         "This site requires an email address: enter it together with the email code"
     ),
     "account.emailTaken": "This email is already registered — sign in instead",
+    "account.handleRequired": "Enter a phone number or an email together with its code",
     "account.handleTaken": "This contact is already bound to another account",
     "account.kycIdentityInvalid": "The identity number is malformed or fails its checksum",
     "account.kycNotAvailable": "Identity verification is not available on this site",
@@ -47,9 +48,6 @@ MESSAGES: dict[str, str] = {
     "account.loginFailed": "Wrong password, or no password has been set",
     "account.phoneRegionNotAllowed": (
         "This site only accepts phone numbers with dial codes: {codes}"
-    ),
-    "account.phoneRequired": (
-        "This site requires a phone number: enter it together with the SMS code"
     ),
     "account.phoneRequiredByProfile": (
         "This site requires a phone number on file; it cannot be removed"

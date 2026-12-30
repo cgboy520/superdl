@@ -9458,7 +9458,7 @@
         "type": "object"
       },
       "LoginRequest": {
-        "description": "A code for the site's primary handle (`primary_handle` of `GET /site-config`) signs up when\nno account holds it; that needs `accept_terms`, which any sign-in records as the consent to\nthe current terms and privacy policy.",
+        "description": "A code for a sign-up handle of the site (`signup_handles` of `GET /site-config`) signs up\nwhen no account holds it; that needs `accept_terms`, which any sign-in records as the consent\nto the current terms and privacy policy.",
         "properties": {
           "accept_terms": {
             "default": false,
@@ -14866,7 +14866,7 @@
         "type": "object"
       },
       "RegisterRequest": {
-        "description": "The compliance profile's primary handle and its code are required (`primary_handle` of\n`GET /site-config`); the other handle is optional and comes with its own code.",
+        "description": "One of the site's sign-up handles and its code are required (`signup_handles` of\n`GET /site-config`); the other handle is optional and comes with its own code.",
         "properties": {
           "accept_terms": {
             "default": false,
@@ -15993,6 +15993,17 @@
             "title": "Primary Handle",
             "type": "string"
           },
+          "signup_handles": {
+            "items": {
+              "enum": [
+                "email",
+                "phone"
+              ],
+              "type": "string"
+            },
+            "title": "Signup Handles",
+            "type": "array"
+          },
           "site_name": {
             "anyOf": [
               {
@@ -16048,6 +16059,7 @@
           "payment_channels",
           "compliance_profile",
           "primary_handle",
+          "signup_handles",
           "phone_required",
           "phone_dial_codes",
           "kyc_form",

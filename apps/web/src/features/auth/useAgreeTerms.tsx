@@ -7,14 +7,14 @@ import { Trans, useTranslation } from "react-i18next";
 
 export function useAgreeTerms(
   form: FormInstance,
-  /** Kind of handle this form signs up when it has no account. */
-  signsUp?: "phone" | "email",
+  /** Kinds of handle this form signs up when they have no account. */
+  signsUp: readonly ("phone" | "email")[] = [],
 ): { whenAgreed: (action: () => void) => void; field: ReactNode } {
   const { t } = useTranslation();
   const [waiting, setWaiting] = useState<{ action: () => void } | null>(null);
   const text = (
     <Trans
-      i18nKey={signsUp === undefined ? "login.agree" : signsUp === "phone" ? "login.agreePhone" : "login.agreeEmail"}
+      i18nKey={signsUp.length === 0 ? "login.agree" : signsUp.length > 1 ? "login.agreeAny" : "login.agreeEmail"}
       components={{
         terms: <a href="/legal/terms" target="_blank" rel="noreferrer" />,
         privacy: <a href="/legal/privacy" target="_blank" rel="noreferrer" />,

@@ -6,6 +6,7 @@
  */
 import type { PaymentChannelOut } from './paymentChannelOut';
 import type { SiteConfigOutPrimaryHandle } from './siteConfigOutPrimaryHandle';
+import type { SiteConfigOutSignupHandlesItem } from './siteConfigOutSignupHandlesItem';
 
 /**
  * Public site configuration (site name and slogan, footer filing numbers, operator information
@@ -27,6 +28,7 @@ export interface SiteConfigOut {
   phone_required: boolean;
   police_record_number: string | null;
   primary_handle: SiteConfigOutPrimaryHandle;
+  signup_handles: SiteConfigOutSignupHandlesItem[];
   site_name: string | null;
   site_slogan: string | null;
   support_email: string | null;
