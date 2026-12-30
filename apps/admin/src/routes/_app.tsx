@@ -22,11 +22,12 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { fetchAdminMe, useAlertGroups, useAlertSummary, useSiteConfig } from "../api";
+import { fetchAdminMe, useAlertGroups, useAlertSummary } from "../api";
 import { COMMAND_KBD_HINT, COMMAND_PALETTE_OPEN_EVENT, CommandPalette } from "../components/CommandPalette";
 import { SetPassword } from "../components/SetPassword";
 import { AdminQuickHelp } from "../features/help/AdminQuickHelp";
 import { useAckAlertsWithFeedback, useAlertText } from "../lib/alertLink";
+import { useSiteName } from "../lib/brand";
 import { useEnvironment } from "../lib/environment";
 import { MENU, MENU_GROUP_LABEL_KEY, MENU_GROUP_ORDER, ROLE_LABEL_KEY, UNTITLED_GROUPS, canSeeMenu } from "../lib/menu";
 import { queryClient } from "../lib/queryClient";
@@ -174,13 +175,10 @@ function CommandTrigger() {
 /** localStorage key of the desktop manual-collapse state */
 const SIDER_COLLAPSED_KEY = "superdl.adminSider";
 
-const DEFAULT_SITE_NAME = "SuperDL";
-
-/** Site name set by the operator, else the built-in one. */
 function useBrand(): string {
   const { t } = useTranslation();
-  const { data: site } = useSiteConfig();
-  return `${site?.site_name || DEFAULT_SITE_NAME} · ${t("shell.brandSuffix")}`;
+  const name = useSiteName();
+  return name && `${name} · ${t("shell.brandSuffix")}`;
 }
 
 function Brand() {

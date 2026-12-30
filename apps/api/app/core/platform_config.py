@@ -135,6 +135,10 @@ def _num(kind: Literal["int", "decimal"], default: str, lo: str, hi: str, hint: 
     return _setting(POLICY_GROUP, kind, default=default, lo=Decimal(lo), hi=Decimal(hi), hint=hint)
 
 
+#: The site's name while the operator has set none.
+DEFAULT_SITE_NAME = "SuperDL"
+
+
 @dataclass(frozen=True)
 class RuntimeConfig:
     """The platform settings, each declared once: the field type is the typed view, `_setting`
@@ -421,7 +425,8 @@ class RuntimeConfig:
         "str",
         pattern=_SINGLE_LINE,
         max_len=32,
-        hint="Site name in the console logo, page titles, sign-in page and footer; empty = SuperDL",
+        hint="Site name in the consoles, code emails and SMS, and payment subjects;"
+        " empty = SuperDL",
     )
     site_slogan: str = _setting(
         "branding",
@@ -872,6 +877,11 @@ class RuntimeConfig:
         return effective_image_allowlist(
             allowed_registries=self.image_allowed_registries, registry_host=self.registry_host
         )
+
+    @property
+    def brand(self) -> str:
+        """The name users read wherever the platform names itself."""
+        return self.site_name or DEFAULT_SITE_NAME
 
 
 SETTING_SPECS: dict[str, SettingSpec] = {f.name: f.metadata["spec"] for f in fields(RuntimeConfig)}

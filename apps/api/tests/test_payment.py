@@ -465,6 +465,8 @@ class TestChannelFactory:
             cfg = replace(cfg, alipay_private_key="key-2")
             c3 = await pc.get_channel("alipay", session)
             assert c3 is not c1
+            cfg = replace(cfg, site_name="Acme")
+            assert await pc.get_channel("alipay", session) is not c3
 
 
 class TestMockChannelGuard:

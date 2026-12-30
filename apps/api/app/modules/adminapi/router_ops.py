@@ -518,7 +518,7 @@ async def admin_test_email(
     await check_rate_limit("admin:test-email", max_attempts=10, window_seconds=3600.0)
     await ensure_email_platform_quota()
     cfg = await get_runtime_config(session)
-    content = code_email("test", f"{secrets.randbelow(10**6):06d}")
+    content = code_email("test", f"{secrets.randbelow(10**6):06d}", brand=cfg.brand)
     try:
         channel = await get_email_channel(session)
         await channel.send(body.email, content.subject, content.text, content.html)

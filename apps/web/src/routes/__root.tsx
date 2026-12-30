@@ -26,7 +26,7 @@ function AppProviders({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const siteName = siteBrand(site).name;
   useEffect(() => {
-    document.title = t("app.title", { name: siteName });
+    if (siteName) document.title = t("app.title", { name: siteName });
   }, [t, siteName]);
   useEffect(() => {
     applyDeploymentLocale(site?.default_locale);

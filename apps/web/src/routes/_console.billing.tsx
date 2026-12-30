@@ -33,6 +33,7 @@ import { useFormat } from "@superdl/ui";
 import { useBillSummary, useDailySummary, useMe, useWallet } from "../api/queries";
 import { RealNameNotice } from "../components/Detour";
 import { HelpLink } from "../features/help/HelpLink";
+import { useSiteBrand } from "../lib/brand";
 import { requireAuth } from "../lib/guard";
 import { inSitePath } from "../lib/returnTo";
 import { useRealName } from "../lib/useRealName";
@@ -160,6 +161,7 @@ function BillingPage() {
       replace: true,
     });
 
+  const { name: siteName } = useSiteBrand();
   const { doExport: exportCsv, exporting } = useCsvExport(async (tz, lang) => {
     const isBills = activeTab === "bills";
     const csv = (await exportBillingApiV1BillingExportGet(
@@ -167,7 +169,7 @@ function BillingPage() {
         ? { dataset: "hourly", month, tz_offset_minutes: tz, lang }
         : { dataset: "ledger", tz_offset_minutes: tz, lang },
     )) as string;
-    return downloadCsvChecked(isBills ? `superdl-hourly-${month}.csv` : "superdl-ledger.csv", csv);
+    return downloadCsvChecked(isBills ? `${siteName}-hourly-${month}.csv` : `${siteName}-ledger.csv`, csv);
   });
 
   const byInstance = useMemo(() => {

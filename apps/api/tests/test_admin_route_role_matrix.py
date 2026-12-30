@@ -144,7 +144,7 @@ MATRIX: dict[str, str | frozenset[str]] = {
     "POST /api/admin/v1/refunds/{refund_id}/payout": _FIN,
     "POST /api/admin/v1/refunds/{refund_id}/review": _FIN,
     "GET /api/admin/v1/reports/revenue": _ANY_READ,
-    "GET /api/admin/v1/site": "any",
+    "GET /api/admin/v1/site": "anon",
     "GET /api/admin/v1/skus": _ANY_READ,
     "POST /api/admin/v1/skus": _ADMIN_ONLY,
     "GET /api/admin/v1/skus/capacity-preview": _OPS_RO,

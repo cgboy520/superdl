@@ -88,7 +88,7 @@
     }
   },
   "app": {
-    "title": "SuperDL Admin Console"
+    "title": "{{name}} Admin Console"
   },
   "bulk": {
     "ackSelected_one": "Acknowledge {{count}} selected",

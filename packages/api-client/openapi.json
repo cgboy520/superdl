@@ -25826,7 +25826,7 @@
     },
     "/api/admin/v1/site": {
       "get": {
-        "description": "Site name and identity form of the deployment, read by the console shell; the admin host\ndoes not route the user API.",
+        "description": "Site name and identity form of the deployment, read by the sign-in page and the console\nshell: public like the user console's /site-config, which the admin host does not route.",
         "operationId": "admin_site_api_admin_v1_site_get",
         "responses": {
           "200": {
@@ -25840,11 +25840,6 @@
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Admin Site",
         "tags": [
           "admin"

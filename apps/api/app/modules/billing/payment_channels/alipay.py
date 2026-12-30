@@ -57,6 +57,7 @@ class AlipayChannel:
         self._client = DefaultAlipayClient(alipay_client_config=client_cfg)
         self._public_key = cfg.alipay_public_key
         self._app_id = cfg.alipay_app_id
+        self._brand = cfg.brand
         self._seller_id = cfg.alipay_seller_id or ""
         if get_settings().environment == "prod" and not self._seller_id:
             raise channel_error("billing.alipaySellerIdRequired")
@@ -83,7 +84,9 @@ class AlipayChannel:
         model = AlipayTradePrecreateModel()
         model.out_trade_no = order.order_no
         model.total_amount = str(order.amount)
-        model.subject = server_copy("billing.recharge.subject", order_no=order.order_no)
+        model.subject = server_copy(
+            "billing.recharge.subject", brand=self._brand, order_no=order.order_no
+        )
         remaining_min = int((order.expires_at - now_utc()).total_seconds() // 60)
         model.timeout_express = f"{max(1, remaining_min)}m"
         req = AlipayTradePrecreateRequest(biz_model=model)

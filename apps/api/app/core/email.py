@@ -1,6 +1,7 @@
 """Email channel (Protocol + factory): `mock` logs, `smtp` delivers through aiosmtplib. Carries
 verification codes; server and sender come from the platform config center."""
 
+from email.headerregistry import Address
 from email.message import EmailMessage
 from typing import Any, Literal, Protocol
 
@@ -116,6 +117,13 @@ def set_email_channel(channel: EmailChannel | None) -> None:
     _channel = channel
 
 
+def sender_of(cfg: RuntimeConfig) -> str:
+    """`email_from`; an address without a name of its own goes out under the site's name."""
+    if "<" in cfg.email_from:
+        return cfg.email_from
+    return str(Address(cfg.brand, addr_spec=cfg.email_from))
+
+
 def build_email_channel(cfg: RuntimeConfig) -> EmailChannel:
     """Channel for the effective `email_provider`; a missing server or sender raises EmailError."""
     if cfg.email_provider == "mock":
@@ -129,7 +137,7 @@ def build_email_channel(cfg: RuntimeConfig) -> EmailChannel:
         security,
         username=cfg.smtp_username or None,
         password=cfg.smtp_password or None,
-        sender=cfg.email_from,
+        sender=sender_of(cfg),
         reply_to=cfg.email_reply_to or None,
     )
 

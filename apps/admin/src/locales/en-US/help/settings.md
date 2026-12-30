@@ -226,6 +226,6 @@ With "Mainland China" the rules on phone numbers, identity verification and fili
 
 ## Site information {#site}
 
-- Branding: the site name (at most 32 characters) and the slogan (at most 64 characters) show in the top bar, the browser title, the home page and the sign-in page of the user console. Left empty, the default name is used. All languages share one value, so write it in the main users' language.
+- Branding: the site name (at most 32 characters) and the slogan (at most 64 characters) show in the top bar, the browser title, the home page and the sign-in page of the user console. The site name is also used in code emails, Twilio messages and the title of top-up orders; the signature of Alibaba Cloud messages needs the carriers' approval and is entered in the SMS settings. Left empty, the default name is used. All languages share one value, so write it in the main users' language.
 - Filing: the ICP filing number and the public security filing number show in the footer of the user console and link to the filing systems. The company name, address, phone and business licence link show in the footer too; fields left empty are not shown.
 - Support: the support email and WeChat show in the footer and on the help page of the user console; fields left empty are not shown.

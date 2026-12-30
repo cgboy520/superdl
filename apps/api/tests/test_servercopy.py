@@ -28,6 +28,8 @@ def test_profile_locale_and_fallback(monkeypatch: pytest.MonkeyPatch):
     falls back to English."""
     monkeypatch.setattr(get_settings(), "compliance_profile", None)
     assert copy("billing.remark.recharge", channel="stripe") == "stripe top-up"
+    subject = copy("billing.recharge.subject", locale="zh-CN", brand="Acme", order_no="R1")
+    assert subject == "Acme 云服务器充值 R1"  # cjk-ok
     monkeypatch.setattr(get_settings(), "compliance_profile", "cn")
     assert copy("billing.remark.recharge", channel="stripe") == "stripe 充值"  # cjk-ok
     monkeypatch.setitem(_COPY, "test.en_only", {"en-US": "only {x}"})

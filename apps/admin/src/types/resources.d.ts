@@ -87,7 +87,7 @@ export default interface Resources {
       }
     },
     "app": {
-      "title": "SuperDL 管理控制台"
+      "title": "{{name}} 管理控制台"
     },
     "bulk": {
       "ackSelected": "确认所选 {{count}} 条",

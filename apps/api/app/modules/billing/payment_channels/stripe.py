@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from app.core.currencies import CURRENCY_MINOR_UNITS
 from app.core.errors import AppError, ErrorCode
 from app.core.platform_config import RuntimeConfig
+from app.core.servercopy import copy as server_copy
 from app.core.timeutil import now_utc
 from app.modules.billing.payment_channels.base import (
     SDK_TIMEOUT,
@@ -61,6 +62,7 @@ class StripeChannel:
         if not all(getattr(cfg, k) for k in STRIPE_CFG_KEYS):
             raise channel_error("billing.stripeCredentialsIncomplete")
         self._webhook_secret = cfg.stripe_webhook_secret
+        self._brand = cfg.brand
         if client is None:
             import stripe
 
@@ -82,7 +84,13 @@ class StripeChannel:
                     "price_data": {
                         "currency": order.currency.lower(),
                         "unit_amount": to_minor(order.amount, order.currency),
-                        "product_data": {"name": f"SuperDL balance top-up {order.order_no}"},
+                        "product_data": {
+                            "name": server_copy(
+                                "billing.recharge.subject",
+                                brand=self._brand,
+                                order_no=order.order_no,
+                            )
+                        },
                     },
                 }
             ],

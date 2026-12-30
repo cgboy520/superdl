@@ -58,7 +58,7 @@ class TestHourlyExport:
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/csv")
         assert "attachment" in resp.headers["content-disposition"]
-        assert "superdl-hourly-2026-08.csv" in resp.headers["content-disposition"]
+        assert "hourly-2026-08.csv" in resp.headers["content-disposition"]
 
         text = resp.text
         cur = platform_currency()

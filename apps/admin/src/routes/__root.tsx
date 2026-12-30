@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAppLocale } from "@superdl/ui";
 import { useDeployment } from "../api";
+import { useSiteName } from "../lib/brand";
 import { useAuth } from "../stores/auth";
 
 export const Route = createRootRoute({
@@ -19,9 +20,10 @@ export const Route = createRootRoute({
 function DarkShell({ children }: { children: ReactNode }) {
   const antdLocale = useAppLocale();
   const { t } = useTranslation();
+  const siteName = useSiteName();
   useEffect(() => {
-    document.title = t("app.title");
-  }, [t]);
+    if (siteName) document.title = t("app.title", { name: siteName });
+  }, [t, siteName]);
   const { accessToken } = useAuth();
   const { data: deployment } = useDeployment({ enabled: accessToken != null });
   return (

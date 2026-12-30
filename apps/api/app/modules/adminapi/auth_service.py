@@ -274,8 +274,9 @@ async def begin_totp_setup(session: AsyncSession, ticket: str) -> tuple[str, str
         locked.totp_secret = encrypt_str(secret, aad=f"totp:{locked.id}")
     else:
         secret = _decrypt_totp_secret(locked)
+    brand = (await get_runtime_config(session)).brand
     await session.commit()
-    uri = pyotp.TOTP(secret).provisioning_uri(name=locked.username, issuer_name="SuperDL admin")
+    uri = pyotp.TOTP(secret).provisioning_uri(name=locked.username, issuer_name=f"{brand} admin")
     return secret, uri
 
 

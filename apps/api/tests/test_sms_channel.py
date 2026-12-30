@@ -60,14 +60,14 @@ class TestAliyunSignature:
 
 class TestTwilio:
     def test_request_form_uses_from_or_messaging_service(self):
-        number = TwilioSmsChannel("AC" + "0" * 32, "tok", "+14155550123")
+        number = TwilioSmsChannel("AC" + "0" * 32, "tok", "+14155550123", brand="Acme")
         form = number.request_form("+8613800001111", "654321", "en-US")
         assert form["To"] == "+8613800001111" and form["From"] == "+14155550123"
         assert "654321" in form["Body"] and "MessagingServiceSid" not in form
-        service = TwilioSmsChannel("AC" + "0" * 32, "tok", "MG" + "a" * 32)
+        service = TwilioSmsChannel("AC" + "0" * 32, "tok", "MG" + "a" * 32, brand="Acme")
         form = service.request_form("+8613800001111", "654321", "zh-CN")
         assert form["MessagingServiceSid"] == "MG" + "a" * 32 and "From" not in form
-        assert form["Body"].startswith("【SuperDL】") and "654321" in form["Body"]  # cjk-ok
+        assert form["Body"].startswith("【Acme】") and "654321" in form["Body"]  # cjk-ok
 
     async def test_send_ok_and_rejected(self):
         seen: list[httpx.Request] = []
@@ -79,7 +79,11 @@ class TestTwilio:
             return httpx.Response(400, json={"code": 21211, "message": "Invalid 'To' number"})
 
         ch = TwilioSmsChannel(
-            "AC" + "1" * 32, "secret-token", "+14155550123", transport=httpx.MockTransport(handler)
+            "AC" + "1" * 32,
+            "secret-token",
+            "+14155550123",
+            brand="Acme",
+            transport=httpx.MockTransport(handler),
         )
         await ch.send_code("+8613800001111", "1234")
         assert seen[0].url.path == "/2010-04-01/Accounts/AC" + "1" * 32 + "/Messages.json"

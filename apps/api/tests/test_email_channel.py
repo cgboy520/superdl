@@ -5,7 +5,13 @@ import pytest
 from httpx import AsyncClient
 
 from app.core import email as email_module
-from app.core.email import EmailError, MockEmailChannel, SmtpEmailChannel, build_email_channel
+from app.core.email import (
+    EmailError,
+    MockEmailChannel,
+    SmtpEmailChannel,
+    build_email_channel,
+    sender_of,
+)
 from app.core.platform_config import runtime_config_from_strings as rc
 from app.core.verification import code_email, sms_code_text
 from tests.helpers import admin_headers
@@ -88,23 +94,56 @@ class TestFactory:
         assert "username" not in ch.connect_kwargs()
 
 
+class TestSender:
+    def test_bare_address_goes_out_under_the_site_name(self):
+        """Fails = the inbox shows another name than the site's, or a name the operator wrote into
+        the sender is overridden."""
+        cfg = {"email_provider": "smtp", "smtp_host": "smtp.example.com"}
+        bare = {**cfg, "email_from": "no-reply@example.com"}
+        assert sender_of(rc(bare)) == "SuperDL <no-reply@example.com>"
+        assert sender_of(rc({**bare, "site_name": "Acme"})) == "Acme <no-reply@example.com>"
+        named = {**cfg, "email_from": "Billing <b@example.com>", "site_name": "Acme"}
+        assert sender_of(rc(named)) == "Billing <b@example.com>"
+
+
 class TestTemplates:
     def test_code_email_per_locale_and_unknown_purpose(self):
-        en = code_email("register", "123456")
-        assert en.subject == "Confirm your SuperDL sign-up" and "123456" in en.text
+        en = code_email("register", "123456", brand="Acme")
+        assert en.subject == "Confirm your Acme sign-up" and "123456" in en.text
         assert "<strong>123456</strong>" in en.html
-        zh = code_email("reset_password", "654321", "zh-CN")
-        assert zh.subject == "重置 SuperDL 密码" and "654321" in zh.text  # cjk-ok
-        assert code_email("unknown", "1", "en-US").subject == code_email("login", "1").subject
+        zh = code_email("reset_password", "654321", "zh-CN", brand="Acme")
+        assert zh.subject == "重置 Acme 密码" and "654321" in zh.text  # cjk-ok
+        unknown = code_email("unknown", "1", "en-US", brand="Acme")
+        assert unknown.subject == code_email("login", "1", brand="Acme").subject
 
     def test_sms_text_locale_fallback(self):
-        assert sms_code_text("42") == sms_code_text("42", "fr-FR")  # type: ignore[arg-type]
-        assert "42" in sms_code_text("42", "zh-CN") and sms_code_text(
-            "42", "zh-CN"
-        ) != sms_code_text("42")
+        fallback = sms_code_text("42", "fr-FR", brand="Acme")  # type: ignore[arg-type]
+        english = sms_code_text("42", brand="Acme")
+        chinese = sms_code_text("42", "zh-CN", brand="Acme")
+        assert fallback == english != chinese and "42" in chinese
 
 
 class TestQuotaAndEndpoint:
+    async def test_code_mail_names_the_site(self, client: AsyncClient, sm):
+        """Fails = users of a branded site get a code mail that names the built-in brand."""
+        from tests.helpers import set_platform_setting
+
+        subjects: list[str] = []
+
+        class _Recording:
+            async def send(self, to, subject, text, html=None):
+                subjects.append(subject)
+
+        email_module.set_email_channel(_Recording())
+        await set_platform_setting(sm, "site_name", "Acme GPU")
+        resp = await client.post(
+            "/api/v1/auth/verification-code",
+            json={"handle": "brand@test.local", "purpose": "register"},
+            headers={"Accept-Language": "en-US"},
+        )
+        assert resp.status_code == 204, resp.text
+        assert subjects == ["Confirm your Acme GPU sign-up"]
+
     async def test_email_quota_is_separate_from_sms(self, sm, monkeypatch):
         from app.core import sms as sms_module
         from app.core.errors import AppError
