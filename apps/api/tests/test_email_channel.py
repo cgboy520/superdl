@@ -135,7 +135,7 @@ class TestAliyun:
         assert (form["AccountName"], form["ToAddress"]) == ("no-reply@example.com", "a@example.com")
         assert json.loads(form["Template"]) == {
             "TemplateId": "123456",
-            "TemplateData": {"code": "654321"},
+            "TemplateData": {"VerifyCode": "654321"},
         }
         assert len(form["FromAlias"]) < 15 and form["Signature"]
 

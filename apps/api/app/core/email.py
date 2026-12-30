@@ -1,6 +1,6 @@
 """Email channel for verification codes (Protocol + factory): `mock` logs, `smtp` delivers the
 built-in copy through aiosmtplib, `aliyun` sends the Direct Mail template `email_template_verify`
-(variable `code`) through SingleSendMail. Settings come from the platform config center."""
+(variable `VerifyCode`) through SingleSendMail. Settings come from the platform config center."""
 
 import json
 from email.headerregistry import Address
@@ -85,7 +85,7 @@ class AliyunEmailChannel:
 
     def request_params(self, to: str, code: str) -> dict[str, str]:
         """SingleSendMail business parameters (common parameters and signature: core/aliyun)."""
-        template = {"TemplateId": self._template_id, "TemplateData": {"code": code}}
+        template = {"TemplateId": self._template_id, "TemplateData": {"VerifyCode": code}}
         return {
             "Action": "SingleSendMail",
             "Version": "2015-11-23",

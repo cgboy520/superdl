@@ -363,7 +363,7 @@ class RuntimeConfig:
         "str",
         pattern=r"[0-9]{1,20}",
         hint="ID of the verification-code template (Direct Mail console, digits only); its variable"
-        " must be code. Subject and body come from the template",
+        " must be VerifyCode. Subject and body come from the template",
     )
     email_from: str = _setting(
         "email",

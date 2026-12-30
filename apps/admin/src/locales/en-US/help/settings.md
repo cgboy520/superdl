@@ -42,7 +42,7 @@ Verification emails are used for sign-up, sign-in, password recovery and binding
 **Aliyun Direct Mail**
 
 1. Create a sending domain in the Direct Mail console and add its DNS records, then create a sender address of the type "Triggered Emails".
-2. Create a verification-code template with the variable `code` and note its template ID. Subject and body come from the template.
+2. Create a verification-code template with the variable `VerifyCode` (case-sensitive) and note its template ID. Subject and body come from the template.
 3. Create a sub-account with the permission `dm:SingleSendMail` and an AccessKey.
 4. Enter the AccessKey ID, AccessKey Secret, verification template ID and sender (the sender address) here, and save.
 
