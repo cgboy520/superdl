@@ -179,7 +179,7 @@ async def export_billing(
         stream = billing_export.stream_ledger_csv(
             session, user.id, tz_offset_minutes=tz_offset_minutes, lang=lang
         )
-    return csv_response(stream, f"superdl-{dataset}-{month or 'all'}.csv")
+    return csv_response(stream, f"{dataset}-{month or 'all'}.csv")
 
 
 @router.post("/wallet/recharges", status_code=201)

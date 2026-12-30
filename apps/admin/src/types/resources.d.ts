@@ -87,7 +87,7 @@ export default interface Resources {
       }
     },
     "app": {
-      "title": "SuperDL 管理控制台"
+      "title": "{{name}} 管理控制台"
     },
     "bulk": {
       "ackSelected": "确认所选 {{count}} 条",
@@ -1023,9 +1023,12 @@ export default interface Resources {
         "company_address": "公司地址",
         "company_name": "公司名称",
         "company_phone": "联系电话",
+        "email_access_key_id": "AccessKey ID",
+        "email_access_key_secret": "AccessKey Secret",
         "email_from": "发件人",
         "email_provider": "服务商",
         "email_reply_to": "回复地址",
+        "email_template_verify": "验证码模板 ID",
         "grafana_url": "Grafana 地址",
         "icp_number": "ICP 备案号",
         "image_allowed_registries": "允许的镜像来源",

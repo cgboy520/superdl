@@ -45,6 +45,7 @@ spec:
               - matchPattern: "*"
     - toFQDNs:
         - matchName: dysmsapi.aliyuncs.com
+        - matchName: dm.aliyuncs.com
         - matchName: api.twilio.com
         - matchName: challenges.cloudflare.com
         - matchName: captcha.cn-shanghai.aliyuncs.com

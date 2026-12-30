@@ -128,6 +128,7 @@ class TestSessionParams:
         assert params["payment_intent_data"] == {"metadata": {"order_no": order.order_no}}
         item = params["line_items"][0]["price_data"]
         assert (item["currency"], item["unit_amount"]) == ("usd", 5000)
+        assert item["product_data"]["name"] == f"SuperDL cloud server top-up {order.order_no}"
         assert (
             params["success_url"].endswith("recharge=R") and params["cancel_url"] == "https://c/x"
         )

@@ -37,11 +37,21 @@ Choose the service under "Provider" on this page. Then switch on "Enable CAPTCHA
 
 ## Setting up email {#email}
 
-Verification emails are sent through SMTP, for sign-up, sign-in, password recovery and binding an email address.
+Verification emails are used for sign-up, sign-in, password recovery and binding an email address; there are two providers. When the sender is only an address, recipients see the site name from "Branding".
+
+**Aliyun Direct Mail**
+
+1. Create a sending domain in the Direct Mail console and add its DNS records, then create a sender address of the type "Triggered Emails".
+2. Create a verification-code template with the variable `VerifyCode` (case-sensitive) and note its template ID. Subject and body come from the template.
+3. Create a sub-account with the permission `dm:SingleSendMail` and an AccessKey.
+4. Enter the AccessKey ID, AccessKey Secret, verification template ID and sender (the sender address) here, and save.
+
+**SMTP**
 
 1. Activate SMTP sending at your mail provider and get the server address, port, account and password.
 2. Enter the server, port, encryption, username, password and sender, and save.
-3. Use "Send test" to mail yourself.
+
+Then use "Send test" to mail yourself.
 
 With the provider "Mock (development only)" no mail is really sent and the verification code is always 123456; it is for testing only and not allowed in production.
 
@@ -226,6 +236,6 @@ With "Mainland China" the rules on phone numbers, identity verification and fili
 
 ## Site information {#site}
 
-- Branding: the site name (at most 32 characters) and the slogan (at most 64 characters) show in the top bar, the browser title, the home page and the sign-in page of the user console. Left empty, the default name is used. All languages share one value, so write it in the main users' language.
+- Branding: the site name (at most 32 characters) and the slogan (at most 64 characters) show in the top bar, the browser title, the home page and the sign-in page of the user console. The site name is also used in code emails, Twilio messages and the title of top-up orders; the signature of Alibaba Cloud messages needs the carriers' approval and is entered in the SMS settings. Left empty, the default name is used. All languages share one value, so write it in the main users' language.
 - Filing: the ICP filing number and the public security filing number show in the footer of the user console and link to the filing systems. The company name, address, phone and business licence link show in the footer too; fields left empty are not shown.
 - Support: the support email and WeChat show in the footer and on the help page of the user console; fields left empty are not shown.

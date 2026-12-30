@@ -9,6 +9,7 @@ import type { AdminOut } from "@superdl/api-client";
 
 import { useAdminLogin, useMfaSetupBegin, useMfaSetupConfirm, useMfaVerify } from "../api";
 import { useApiErrorText } from "@superdl/ui";
+import { useSiteName } from "../lib/brand";
 import { authStore } from "../stores/auth";
 
 export const Route = createFileRoute("/login")({
@@ -186,6 +187,7 @@ function LoginPage() {
   const errText = useApiErrorText();
   const { message } = App.useApp();
   const finishLogin = useFinishLogin();
+  const siteName = useSiteName();
   const [challenge, setChallenge] = useState<{ status: "mfa_setup" | "mfa_required"; ticket: string } | null>(null);
   const login = useAdminLogin({
     mutation: {
@@ -217,7 +219,7 @@ function LoginPage() {
         style={{ width: "min(380px, 92vw)" }}
         title={
           challenge == null
-            ? t("app.title")
+            ? siteName && t("app.title", { name: siteName })
             : challenge.status === "mfa_setup"
               ? t("login.mfaSetupTitle")
               : t("login.mfaTitle")

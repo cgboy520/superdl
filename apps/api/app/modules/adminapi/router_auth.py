@@ -1,6 +1,6 @@
 """Admin routes (auth / MFA / self-service password change)."""
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.core.audit import set_audit_actor, set_audit_target
 from app.core.compliance import current_profile
@@ -11,7 +11,6 @@ from app.modules.adminapi import auth_service
 from app.modules.adminapi.deps import (
     CurrentAdmin,
     SignedInAdmin,
-    get_signed_in_admin,
     require_roles,
 )
 from app.modules.adminapi.schemas import (
@@ -128,10 +127,10 @@ async def admin_me(admin: SignedInAdmin) -> AdminOut:
     return AdminOut.model_validate(admin)
 
 
-@router.get("/site", dependencies=[Depends(get_signed_in_admin)])
+@router.get("/site")
 async def admin_site(session: DbSession) -> AdminSiteOut:
-    """Site name and identity form of the deployment, read by the console shell; the admin host
-    does not route the user API."""
+    """Site name and identity form of the deployment, read by the sign-in page and the console
+    shell: public like the user console's /site-config, which the admin host does not route."""
     cfg = await get_runtime_config(session)
     return AdminSiteOut(site_name=cfg.site_name or None, kyc_form=current_profile().kyc_form)
 

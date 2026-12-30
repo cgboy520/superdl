@@ -65,6 +65,7 @@ class WechatChannel:
         )
         self._mchid = cfg.wechat_mchid
         self._appid = cfg.wechat_appid
+        self._brand = cfg.brand
         self._public_key_id = cfg.wechat_public_key_id
 
     async def create_payment(  # pragma: no cover
@@ -76,7 +77,9 @@ class WechatChannel:
     ) -> PaymentInit:
         code, message = await run_in_sdk_pool(
             self._wxpay.pay,
-            description=server_copy("billing.recharge.subject", order_no=order.order_no),
+            description=server_copy(
+                "billing.recharge.subject", brand=self._brand, order_no=order.order_no
+            ),
             out_trade_no=order.order_no,
             amount={"total": int(order.amount * 100)},
             time_expire=order.expires_at.isoformat(timespec="seconds"),

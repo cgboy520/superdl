@@ -110,15 +110,17 @@ class TwilioSmsChannel:
         auth_token: str,
         sender: str,
         *,
+        brand: str,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._sid = account_sid
         self._token = auth_token
         self._sender = sender
+        self._brand = brand
         self._transport = transport
 
     def request_form(self, phone: str, code: str, locale: Locale) -> dict[str, str]:
-        form = {"To": phone, "Body": sms_code_text(code, locale)}
+        form = {"To": phone, "Body": sms_code_text(code, locale, brand=self._brand)}
         form["MessagingServiceSid" if self._sender.startswith("MG") else "From"] = self._sender
         return form
 
@@ -171,7 +173,10 @@ def build_sms_channel(cfg: RuntimeConfig) -> SmsChannel:
                 "(sms_twilio_account_sid / sms_twilio_auth_token / sms_twilio_from)"
             )
         return TwilioSmsChannel(
-            cfg.sms_twilio_account_sid, cfg.sms_twilio_auth_token, cfg.sms_twilio_from
+            cfg.sms_twilio_account_sid,
+            cfg.sms_twilio_auth_token,
+            cfg.sms_twilio_from,
+            brand=cfg.brand,
         )
     if not aliyun_sms_complete(cfg):
         raise SmsError(

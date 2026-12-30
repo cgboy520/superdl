@@ -28,7 +28,6 @@ from app.core.platform_config import get_runtime_config
 from app.core.ratelimit import check_rate_limit
 from app.core.sms import SmsError, ensure_sms_platform_quota, get_sms_channel
 from app.core.timeutil import ensure_utc, now_utc
-from app.core.verification import code_email
 from app.modules.account.models import VerificationCode
 
 logger = get_logger(__name__)
@@ -110,9 +109,8 @@ async def _deliver(
     session: AsyncSession, handle: Handle, purpose: str, code: str, locale: Locale
 ) -> None:
     if handle.kind == "email":
-        content = code_email(purpose, code, locale)
         channel = await get_email_channel(session)
-        await channel.send(handle.value, content.subject, content.text, content.html)
+        await channel.send_code(handle.value, code, purpose, locale=locale)
     else:
         sms = await get_sms_channel(session)
         await sms.send_code(handle.value, code, locale=locale)

@@ -1272,7 +1272,7 @@ export function fetchAdminMe(): Promise<AdminOut> {
   return adminMeApiAdminV1MeGet();
 }
 
-/** Site name and identity form (kyc_form) of the deployment, from the admin API: the admin host routes /api/admin only. */
+/** Site name and identity form (kyc_form) of the deployment, readable before sign-in, from the admin API: the admin host routes /api/admin only. */
 export function useSiteConfig() {
   return useKeyedQuery(["admin", "site"], () => adminSiteApiAdminV1SiteGet(), { staleTime: 5 * 60_000 });
 }

@@ -135,6 +135,10 @@ def _num(kind: Literal["int", "decimal"], default: str, lo: str, hi: str, hint: 
     return _setting(POLICY_GROUP, kind, default=default, lo=Decimal(lo), hi=Decimal(hi), hint=hint)
 
 
+#: The site's name while the operator has set none.
+DEFAULT_SITE_NAME = "SuperDL"
+
+
 @dataclass(frozen=True)
 class RuntimeConfig:
     """The platform settings, each declared once: the field type is the typed view, `_setting`
@@ -317,9 +321,10 @@ class RuntimeConfig:
         "email",
         "choice",
         default="mock",
-        choices=("mock", "smtp"),
+        choices=("mock", "smtp", "aliyun"),
         prod_forbidden=("mock",),
-        hint="mock only logs the message (development); smtp delivers through the server below",
+        hint="mock only logs the message (development); smtp delivers through the server below;"
+        " aliyun sends a Direct Mail template through its API",
         prod_hint="Email provider is mock in production: verification codes are a fixed value",
     )
     smtp_host: str = _setting(
@@ -346,6 +351,20 @@ class RuntimeConfig:
     )
     smtp_username: str = _setting("email", "str", max_len=128, hint="Leave empty for no auth")
     smtp_password: str = _setting("email", "secret", max_len=256)
+    email_access_key_id: str = _setting(
+        "email",
+        "str",
+        pattern=r"[0-9A-Za-z]{16,30}",
+        hint="AccessKey ID (a RAM sub-account that may call dm:SingleSendMail)",
+    )
+    email_access_key_secret: str = _setting("email", "secret", max_len=128)
+    email_template_verify: str = _setting(
+        "email",
+        "str",
+        pattern=r"[0-9]{1,20}",
+        hint="ID of the verification-code template (Direct Mail console, digits only); its variable"
+        " must be VerifyCode. Subject and body come from the template",
+    )
     email_from: str = _setting(
         "email",
         "str",
@@ -421,7 +440,8 @@ class RuntimeConfig:
         "str",
         pattern=_SINGLE_LINE,
         max_len=32,
-        hint="Site name in the console logo, page titles, sign-in page and footer; empty = SuperDL",
+        hint="Site name in the consoles, code emails and SMS, and payment subjects;"
+        " empty = SuperDL",
     )
     site_slogan: str = _setting(
         "branding",
@@ -873,6 +893,11 @@ class RuntimeConfig:
             allowed_registries=self.image_allowed_registries, registry_host=self.registry_host
         )
 
+    @property
+    def brand(self) -> str:
+        """The name users read wherever the platform names itself."""
+        return self.site_name or DEFAULT_SITE_NAME
+
 
 SETTING_SPECS: dict[str, SettingSpec] = {f.name: f.metadata["spec"] for f in fields(RuntimeConfig)}
 _KIND_TYPES: dict[str, type] = {"bool": bool, "int": int, "decimal": Decimal}
@@ -1113,6 +1138,21 @@ def compute_config_warnings(cfg: RuntimeConfig, environment: str) -> list[Config
                 "error",
                 "Email provider is SMTP but smtp_host / email_from are missing: "
                 "every email will fail",
+                "config.email_settings",
+            )
+        )
+    if cfg.email_provider == "aliyun" and not (
+        cfg.email_access_key_id
+        and cfg.email_access_key_secret
+        and cfg.email_template_verify
+        and cfg.email_from
+    ):
+        out.append(
+            ConfigWarning(
+                "email_provider",
+                "error",
+                "Email provider is Aliyun but the AccessKey, verification template or sender is"
+                " missing: every email will fail",
                 "config.email_settings",
             )
         )

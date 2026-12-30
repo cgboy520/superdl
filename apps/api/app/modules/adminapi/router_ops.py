@@ -43,7 +43,6 @@ from app.core.registry import probe_harbor
 from app.core.servercopy import copy as server_copy
 from app.core.sms import SmsError, ensure_sms_platform_quota, get_sms_channel
 from app.core.timeutil import now_utc
-from app.core.verification import code_email
 from app.modules.account import service as account_service
 from app.modules.adminapi import export as admin_export, overview
 from app.modules.adminapi.deps import CurrentAdmin, require_roles
@@ -518,10 +517,9 @@ async def admin_test_email(
     await check_rate_limit("admin:test-email", max_attempts=10, window_seconds=3600.0)
     await ensure_email_platform_quota()
     cfg = await get_runtime_config(session)
-    content = code_email("test", f"{secrets.randbelow(10**6):06d}")
     try:
         channel = await get_email_channel(session)
-        await channel.send(body.email, content.subject, content.text, content.html)
+        await channel.send_code(body.email, f"{secrets.randbelow(10**6):06d}", "test")
     except EmailError as exc:
         raise AppError(
             ErrorCode.CODE_SEND_FAILED,

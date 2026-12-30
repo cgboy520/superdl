@@ -762,8 +762,8 @@ _COPY: dict[str, dict[str, str]] = {
         "zh-CN": "{channel} 充值(人工补单)",  # cjk-ok
     },
     "billing.recharge.subject": {
-        "en-US": "SuperDL top-up {order_no}",
-        "zh-CN": "SuperDL 充值 {order_no}",  # cjk-ok
+        "en-US": "{brand} cloud server top-up {order_no}",
+        "zh-CN": "{brand} 云服务器充值 {order_no}",  # cjk-ok
     },
     "billing.anomaly.lost_callback": {
         "en-US": "{channel} order pending for more than 10 minutes, callback probably lost",

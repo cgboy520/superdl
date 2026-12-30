@@ -3936,8 +3936,8 @@ export const getAdminSiteApiAdminV1SiteGetUrl = () => {
 }
 
 /**
- * Site name and identity form of the deployment, read by the console shell; the admin host
- * does not route the user API.
+ * Site name and identity form of the deployment, read by the sign-in page and the console
+ * shell: public like the user console's /site-config, which the admin host does not route.
  * @summary Admin Site
  */
 export const adminSiteApiAdminV1SiteGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSiteOut> => {

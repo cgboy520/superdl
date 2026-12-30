@@ -73,6 +73,7 @@ class TestSetupFlow:
         )
         assert a.json()["secret"] == b.json()["secret"]
         assert a.json()["otpauth_uri"].startswith("otpauth://totp/")
+        assert "issuer=SuperDL%20admin" in a.json()["otpauth_uri"]
         resp = await client.post(
             "/api/admin/v1/auth/mfa/setup/confirm",
             json={"ticket": ticket, "code": pyotp.TOTP(a.json()["secret"]).now()},

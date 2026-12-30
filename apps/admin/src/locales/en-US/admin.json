@@ -88,7 +88,7 @@
     }
   },
   "app": {
-    "title": "SuperDL Admin Console"
+    "title": "{{name}} Admin Console"
   },
   "bulk": {
     "ackSelected_one": "Acknowledge {{count}} selected",
@@ -1037,9 +1037,12 @@
       "company_address": "Company address",
       "company_name": "Company name",
       "company_phone": "Contact phone",
+      "email_access_key_id": "AccessKey ID",
+      "email_access_key_secret": "AccessKey Secret",
       "email_from": "Sender",
       "email_provider": "Provider",
       "email_reply_to": "Reply-to address",
+      "email_template_verify": "Verification template ID",
       "grafana_url": "Grafana URL",
       "icp_number": "ICP 备案 (ICP filing) number",
       "image_allowed_registries": "Allowed image sources",

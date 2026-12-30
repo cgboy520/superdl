@@ -74,14 +74,15 @@ def channel_spec(name: str) -> ChannelSpec:
 
 async def get_channel(name: str, session: AsyncSession) -> PaymentChannel:
     """Channel instance for `name`: dev-only channels need `payment_mock`; real channels are built
-    from the runtime config and cached until any of their `config_keys` changes."""
+    from the runtime config and cached until the site's name or any of their `config_keys`
+    changes."""
     spec = channel_spec(name)
     if spec.dev_only:
         if not get_settings().payment_mock:
             raise channel_error("billing.mockDevOnly")
         return MockChannel()
     cfg = await get_runtime_config(session)
-    fingerprint = tuple(getattr(cfg, k) for k in spec.config_keys)
+    fingerprint = (cfg.brand, *(getattr(cfg, k) for k in spec.config_keys))
     cached = _real_channel_cache.get(name)
     if cached is not None and cached[0] == fingerprint:
         return cached[1]
