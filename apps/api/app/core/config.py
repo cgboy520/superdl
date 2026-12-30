@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     k8s_connect_timeout_seconds: float = 5.0
     k8s_read_timeout_seconds: float = 30.0
     admin_host: str = "admin.superdl.example.com"
+    # Further hostnames the admin console answers on, comma separated.
+    admin_extra_hosts: str = ""
     admin_edge_token: str = ""
     process_role: Literal["api", "worker"] = "api"
     # Instances are <uuid>.<suffix>, service endpoints svc-<slug>.<suffix>; the TLS entry issues
@@ -254,6 +256,9 @@ class Settings(BaseSettings):
                     f"{name} is malformed: must be a bare hostname (port allowed),"
                     " no scheme or metacharacters"
                 )
+        for host in self.admin_hosts():
+            if not _HOSTNAME_RE.match(host):
+                raise ValueError(f"admin_extra_hosts has a malformed hostname: {host}")
         if ":" in self.instance_domain_suffix:
             raise ValueError("instance_domain_suffix takes no port: the entry serves it on 443")
         if len(self.instance_domain_suffix) > _INSTANCE_SUFFIX_MAX:
@@ -397,6 +402,11 @@ class Settings(BaseSettings):
             )
         return tuple(sorted(out))
 
+    def admin_hosts(self) -> tuple[str, ...]:
+        """Every hostname of the admin console, lower-cased, without a port."""
+        listed = (self.admin_host, *self.admin_extra_hosts.split(","))
+        return tuple(h.strip().split(":")[0].lower() for h in listed if h.strip())
+
     def parsed_netgw_egress_ips(self) -> tuple[str, ...]:
         """Public egress addresses of the gateway nodes, shown to tenants for their allow-lists."""
         return tuple(p.strip() for p in self.netgw_egress_ips.split(",") if p.strip())
@@ -514,6 +524,7 @@ class Settings(BaseSettings):
                 "public_base_url",
                 "web_base_url",
                 "admin_host",
+                "admin_extra_hosts",
             )
             if "example.com" in getattr(self, name)
         )

@@ -97,6 +97,26 @@ class TestTemplates:
         assert zh.subject == "重置 SuperDL 密码" and "654321" in zh.text  # cjk-ok
         assert code_email("unknown", "1", "en-US").subject == code_email("login", "1").subject
 
+    async def test_code_mail_names_the_site(self, client: AsyncClient, sm):
+        """Fails = users of a branded site get a code mail that names the built-in brand."""
+        from tests.helpers import set_platform_setting
+
+        subjects: list[str] = []
+
+        class _Recording:
+            async def send(self, to, subject, text, html=None):
+                subjects.append(subject)
+
+        email_module.set_email_channel(_Recording())
+        await set_platform_setting(sm, "site_name", "Acme GPU")
+        resp = await client.post(
+            "/api/v1/auth/verification-code",
+            json={"handle": "brand@test.local", "purpose": "register"},
+            headers={"Accept-Language": "en-US"},
+        )
+        assert resp.status_code == 204, resp.text
+        assert subjects == ["Confirm your Acme GPU sign-up"]
+
     def test_sms_text_locale_fallback(self):
         assert sms_code_text("42") == sms_code_text("42", "fr-FR")  # type: ignore[arg-type]
         assert "42" in sms_code_text("42", "zh-CN") and sms_code_text(

@@ -20,7 +20,7 @@ When the recovery codes are used up as well, ask another super admin to click "R
 
 Change a role right in the role column; it takes effect at once and the person is signed out. "Disable", once confirmed, signs the account out at once and it can no longer sign in; "Enable" restores it. You cannot change your own role or disable yourself.
 
-"Reset password" sets a new password for someone else; that person's existing sign-ins end at once.
+"Reset password" sets a new password for someone else; that person's existing sign-ins end at once. Whoever signs in with an initial or a reset password has to replace it before the console opens.
 
 Change your own password with "Change my password"; afterwards you sign in again with the new one.
 

@@ -93,6 +93,9 @@ data:
   SUPERDL_TENANT_SERVICE_CIDR: "10.43.0.0/16"
   SUPERDL_CORS_ORIGINS: '["https://console.superdl.example.com","https://admin.superdl.example.com"]'
   SUPERDL_ADMIN_HOST: "admin.superdl.example.com"
+  # Further hostnames of the admin console, comma separated; each one is also a hostname of the
+  # Caddyfile (05-caddy.yaml) and an admin listener of the gateway (04-gateway.yaml).
+  SUPERDL_ADMIN_EXTRA_HOSTS: ""
   SUPERDL_REGISTRY_HOST: "harbor.superdl.example.com"
   SUPERDL_REGISTRY_PROJECT: "superdl"
   # Staging of uploaded image archives: the superdl-uploads volume (a CephFS subvolume shared by

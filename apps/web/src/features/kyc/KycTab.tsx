@@ -21,6 +21,7 @@ const isWaiting = (state: string | undefined) => state === "scan" || state === "
 export function KycTab({
   me,
   enabled,
+  phoneRequired,
   loading,
   error,
   onRetry,
@@ -28,6 +29,8 @@ export function KycTab({
 }: {
   me: UserOut | undefined;
   enabled: boolean;
+  /** The deployment requires a phone on every account */
+  phoneRequired: boolean;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
@@ -74,7 +77,7 @@ export function KycTab({
       ) : !enabled ? (
         <Typography.Text type="secondary">{t("settings.realNameDisabled")}</Typography.Text>
       ) : (
-        <KycFlow key={me.id} userId={me.id} status={status} next={next} />
+        <KycFlow key={me.id} userId={me.id} needsPhone={phoneRequired && !me.phone} status={status} next={next} />
       )}
     </Card>
   );

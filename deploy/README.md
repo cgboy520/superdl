@@ -104,7 +104,7 @@ The repository defines only the full/light tiers, no staging overlay. Build your
 
 ## Admin console access boundary
 
-- The admin API is unreachable under the public api domain (in prod any Host other than the admin domain answers 404, always on, no switch, see `docs/reference/security.md`); `admin.superdl.example.com` itself is only TLS + admin JWT + TOTP (enforced for every role).
+- The admin API is unreachable under the public api domain (in prod any Host other than an admin domain, `SUPERDL_ADMIN_HOST` or one of `SUPERDL_ADMIN_EXTRA_HOSTS`, answers 404, always on, no switch, see `docs/reference/security.md`); `admin.superdl.example.com` itself is only TLS + admin JWT + TOTP (enforced for every role).
 - Production must add a network boundary on top: `SecurityPolicy superdl-admin-allowlist` in `app/k8s/04-gateway.yaml` (attached to the `superdl-admin` HTTPRoute) enables a source IP allow-list **by default**: `authorization.defaultAction: Deny` plus one `action: Allow` rule with `principal.clientCIDRs` holding the office / bastion egress CIDRs (several rules for several ranges). A VPN or an identity-aware proxy (oauth2-proxy etc.) can replace it.
 - The placeholder is `192.0.2.0/24`; `preflight.sh` scans for that range and refuses to pass while it is unreplaced.
 - `defaultAction: Deny` must not be omitted.

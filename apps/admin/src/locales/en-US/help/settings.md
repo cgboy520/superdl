@@ -43,6 +43,12 @@ Verification emails are sent through SMTP, for sign-up, sign-in, password recove
 2. Enter the server, port, encryption, username, password and sender, and save.
 3. Use "Send test" to mail yourself.
 
+**Alibaba Cloud Direct Mail**
+
+1. Create a sending domain in the Direct Mail console, add the DNS records it asks for and verify it.
+2. Create a sender address of the type "Triggered Emails" and set its SMTP password.
+3. Server `smtpdm.aliyun.com`, port 465, encryption TLS; the username is the sender address, and the address in "Sender" must be the same one, with a name in front if you like: `Name <noreply@example.com>`.
+
 With the provider "Mock (development only)" no mail is really sent and the verification code is always 123456; it is for testing only and not allowed in production.
 
 ## Getting SMS credentials {#sms}

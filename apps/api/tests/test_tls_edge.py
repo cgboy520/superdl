@@ -30,6 +30,7 @@ def _settings(addr: str) -> Settings:
         public_base_url="https://api.superdl.cn",
         web_base_url="https://Console.superdl.cn/",
         admin_host="admin.superdl.cn:443",
+        admin_extra_hosts="ops.app.superdl.cn",
         config_encryption_key=base64.urlsafe_b64encode(b"k" * 32).decode(),
     )
 
@@ -94,7 +95,7 @@ class TestProbe:
         date."""
         addr, seen = entry
         assert await tls_edge.probe_platform_certificates(_settings(addr)) == 0
-        hosts = ["admin.superdl.cn", "api.superdl.cn", "console.superdl.cn"]
+        hosts = ["admin.superdl.cn", "api.superdl.cn", "console.superdl.cn", "ops.app.superdl.cn"]
         assert sorted(h for h in seen if h) == hosts
         for host in hosts:
             assert _sample("superdl_cert_not_after_seconds", domain=host) == NOT_AFTER.timestamp()
@@ -102,7 +103,7 @@ class TestProbe:
 
     async def test_unreachable_entry_is_reported_as_failing(self, closed_addr):
         """Fails = an entry that is down keeps looking healthy on the last good value."""
-        assert await tls_edge.probe_platform_certificates(_settings(closed_addr)) == 3
+        assert await tls_edge.probe_platform_certificates(_settings(closed_addr)) == 4
         assert _sample("superdl_cert_probe_success", domain="api.superdl.cn") == 0
 
     async def test_no_entry_address_reports_nothing(self):

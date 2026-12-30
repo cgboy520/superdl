@@ -386,8 +386,16 @@ async def reset_totp(session: AsyncSession, actor: AdminUser, target_id: int) ->
     return target
 
 
-async def create_admin(session: AsyncSession, username: str, password: str, role: str) -> AdminUser:
-    admin = AdminUser(username=username, password_hash=await hash_password(password), role=role)
+async def create_admin(
+    session: AsyncSession, username: str, password: str, role: str, *, temporary: bool = False
+) -> AdminUser:
+    """temporary = the password was chosen for the account, which has to change it first."""
+    admin = AdminUser(
+        username=username,
+        password_hash=await hash_password(password),
+        role=role,
+        password_change_required=temporary,
+    )
     session.add(admin)
     try:
         await session.commit()
@@ -463,9 +471,13 @@ async def update_admin(
     return admin, before
 
 
-async def reset_admin_password(session: AsyncSession, admin_id: int, password: str) -> AdminUser:
+async def reset_admin_password(
+    session: AsyncSession, admin_id: int, password: str, *, actor_id: int
+) -> AdminUser:
+    """Another admin's new password holds until that account signs in and changes it."""
     admin = await _get_admin(session, admin_id)
     admin.password_hash = await hash_password(password)
+    admin.password_change_required = admin_id != actor_id
     admin.token_version += 1
     await session.commit()
     await session.refresh(admin)
@@ -480,6 +492,7 @@ async def change_own_password(
     if not await verify_password(current_password, admin.password_hash):
         raise AppError(ErrorCode.LOGIN_FAILED, key="adminapi.loginFailed")
     admin.password_hash = await hash_password(new_password)
+    admin.password_change_required = False
     admin.token_version += 1
     await session.commit()
 

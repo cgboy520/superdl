@@ -70,7 +70,7 @@ def platform_hosts(settings: Settings | None = None) -> list[str]:
     admin console."""
     s = settings or get_settings()
     names = [urlsplit(s.public_base_url).hostname, urlsplit(s.web_base_url).hostname]
-    names.append(s.admin_host.split(":")[0] or None)
+    names.extend(s.admin_hosts())
     return sorted({n.lower() for n in names if n})
 
 

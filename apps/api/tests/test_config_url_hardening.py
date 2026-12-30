@@ -98,6 +98,13 @@ class TestPublicBaseUrlShape:
         with pytest.raises(ValidationError, match=name):
             _settings(**{name: 'evil.cn";id;#'})
 
+    def test_admin_extra_hosts_are_a_list_of_bare_hostnames(self):
+        """Fails = a second admin hostname is not recognised, or a malformed one boots."""
+        ok = _settings(admin_host="admin.superdl.cn:443", admin_extra_hosts="Ops.app.superdl.cn, ")
+        assert ok.admin_hosts() == ("admin.superdl.cn", "ops.app.superdl.cn")
+        with pytest.raises(ValidationError, match="admin_extra_hosts"):
+            _settings(admin_extra_hosts='ok.superdl.cn, evil.cn";id;#')
+
 
 class TestPublicBaseUrlScheme:
     def test_prod_rejects_plain_http(self):

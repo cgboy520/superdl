@@ -300,7 +300,7 @@ async def start_kyc(
 ) -> KycStartOut:
     """Start identity verification: returns the URL for the QR code the user scans with a phone
     (valid 10 minutes, a new one voids the old). 400 malformed ID number, 409 already verified /
-    switched off / not offered / identity cap."""
+    switched off / not offered / no phone bound where the profile requires one / identity cap."""
     url, expires_at = await kycflow.start_kyc(
         session, user, full_name=body.full_name, identity_number=body.identity_number
     )

@@ -1,7 +1,7 @@
-"""Edge cut-off (always on in prod, off in dev/test): /api/admin/* needs both Host = admin_host and
-X-Admin-Edge-Token = admin_edge_token (injected by the admin-domain nginx, see
-deploy/app/nginx.admin.conf); /metrics and /api/internal requests carrying X-Forwarded-For
-get 404."""
+"""Edge cut-off (always on in prod, off in dev/test): /api/admin/* needs both a Host among the admin
+hostnames (admin_host, admin_extra_hosts) and X-Admin-Edge-Token = admin_edge_token (injected by the
+admin-domain nginx, see deploy/app/nginx.admin.conf); /metrics and /api/internal requests carrying
+X-Forwarded-For get 404."""
 
 import hmac
 
@@ -30,7 +30,7 @@ class EdgeGuardMiddleware:
                 token_ok = hmac.compare_digest(
                     (headers.get("x-admin-edge-token") or "").encode(), edge.encode()
                 )
-                if host != settings.admin_host.lower() or not token_ok:
+                if host not in settings.admin_hosts() or not token_ok:
                     await PlainTextResponse("not found", status_code=404)(scope, receive, send)
                     return
             elif (path.startswith(("/metrics", "/api/internal"))) and "x-forwarded-for" in headers:

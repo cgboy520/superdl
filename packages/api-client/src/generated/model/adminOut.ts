@@ -5,8 +5,13 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * password_change_required = signed in with a password another admin set; every endpoint but
+ * the own account's answers 403 until it is changed.
+ */
 export interface AdminOut {
   id: number;
+  password_change_required?: boolean;
   role: string;
   username: string;
 }

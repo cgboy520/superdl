@@ -150,10 +150,13 @@ def checked_identity(identity_number: str) -> str:
 async def start_kyc(
     session: AsyncSession, user: User, *, full_name: str, identity_number: str
 ) -> tuple[str, datetime]:
-    """Validate name, PRC ID number and age, the per-identity cap and the switches, then open a scan
-    attempt. Returns the URL the QR code carries (`/kyc/scan#<token>`, the token in the fragment
-    never reaches server logs) and its expiry; a new attempt voids the previous QR code."""
+    """Validate the bound phone, name, PRC ID number and age, the per-identity cap and the switches,
+    then open a scan attempt. Returns the URL the QR code carries (`/kyc/scan#<token>`, the token in
+    the fragment never reaches server logs) and its expiry; a new attempt voids the previous QR
+    code."""
     await _ensure_kyc_open(session, user)
+    if current_profile().phone_required and user.phone is None:
+        raise conflict(key="account.kycPhoneRequired")
     identity_number = checked_identity(identity_number)
     await check_rate_limit(f"real-name-qr:{user.id}", max_attempts=10, window_seconds=3600.0)
     digest_candidates = hash_kyc_identity_candidates(identity_number)

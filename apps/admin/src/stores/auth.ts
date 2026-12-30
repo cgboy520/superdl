@@ -12,6 +12,8 @@ export interface AdminInfo {
   id: number;
   username: string;
   role: string;
+  /** Signed in with a password another admin set */
+  password_change_required?: boolean;
 }
 
 interface AuthSession {

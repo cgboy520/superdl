@@ -25,7 +25,10 @@ async def admin_list_admins(session: DbSession) -> list[AdminAccountOut]:
 async def admin_create_admin(
     body: AdminCreateRequest, session: DbSession, request: Request
 ) -> AdminAccountOut:
-    created = await auth_service.create_admin(session, body.username, body.password, body.role)
+    """The account changes the given password at its first sign-in."""
+    created = await auth_service.create_admin(
+        session, body.username, body.password, body.role, temporary=True
+    )
     set_audit_target(
         request,
         f"admin:{created.id}",
@@ -60,8 +63,15 @@ async def admin_update_admin(
 
 @router.post("/admins/{admin_id}/reset-password", dependencies=[require_roles()])
 async def admin_reset_password(
-    admin_id: int, body: AdminResetPasswordRequest, session: DbSession, request: Request
+    admin_id: int,
+    body: AdminResetPasswordRequest,
+    admin: CurrentAdmin,
+    session: DbSession,
+    request: Request,
 ) -> AdminAccountOut:
-    updated = await auth_service.reset_admin_password(session, admin_id, body.password)
+    """The account changes the given password at its next sign-in; one's own stays as set."""
+    updated = await auth_service.reset_admin_password(
+        session, admin_id, body.password, actor_id=admin.id
+    )
     set_audit_target(request, f"admin:{admin_id}", detail={"action": "reset_password"})
     return AdminAccountOut.model_validate(updated)

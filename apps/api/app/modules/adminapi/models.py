@@ -23,6 +23,7 @@ class AdminUser(Base):
     role: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), default="active")
     token_version: Mapped[int] = mapped_column(default=0, server_default="0")
+    password_change_required: Mapped[bool] = mapped_column(default=False, server_default="false")
     totp_secret: Mapped[str | None] = mapped_column(String(255))
     totp_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     totp_recovery: Mapped[list[str] | None] = mapped_column(JSONB)

@@ -666,6 +666,28 @@ class TestEdgeGuard:
         assert resp.status_code == 400
         assert (await client.get("/healthz", headers={"Host": "api.superdl.cn"})).status_code == 200
 
+    async def test_every_admin_hostname_reaches_the_admin_api(
+        self, client: AsyncClient, monkeypatch
+    ):
+        """Fails = the console on its second hostname gets 404 from its API, or a hostname nobody
+        configured is let in."""
+        from app.core.config import get_settings
+
+        settings = get_settings()
+        monkeypatch.setattr(settings, "environment", "prod", raising=False)
+        monkeypatch.setattr(settings, "admin_host", "admin.superdl.cn", raising=False)
+        monkeypatch.setattr(settings, "admin_extra_hosts", "ops.app.superdl.cn", raising=False)
+        monkeypatch.setattr(settings, "admin_edge_token", "edge-secret-1", raising=False)
+        for host, expected in (
+            ("admin.superdl.cn", 401),
+            ("OPS.app.superdl.cn", 401),
+            ("0e05c3da.app.superdl.cn", 404),
+        ):
+            resp = await client.get(
+                "/api/admin/v1/me", headers={"Host": host, "X-Admin-Edge-Token": "edge-secret-1"}
+            )
+            assert resp.status_code == expected, host
+
     async def test_admin_api_rejects_host_match_without_edge_token(
         self, client: AsyncClient, monkeypatch
     ):
